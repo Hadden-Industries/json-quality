@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "relationships": [
+    {
+      "from": "tooling/markdown/check-planning-markdown.test.js",
+      "target": "docs/plans/2026-10-21-nfc-presentation-proof.md",
+      "kind": "reads-resource",
+      "evidence": "runQuality({ root, mode: \"check\", files })",
+      "optional": false,
+      "rationale": "Check the NFC research draft and its linked implementation plan for Markdown formatting, lint and local links."
+    },
+    {
+      "from": "tooling/markdown/check-planning-markdown.test.js",
+      "target": "docs/plans/2026-10-21-oversized-json-values-implementation-plan.md",
+      "kind": "reads-resource",
+      "evidence": "runQuality({ root, mode: \"check\", files })",
+      "optional": false,
+      "rationale": "Check the implementation draft and its linked research report for Markdown formatting, lint and local links."
+    }
+  ]
+}

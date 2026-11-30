@@ -33,6 +33,18 @@ The `format:markdown` script supplies the required `--write` flag.
 Use `check:code-formatting-and-markdown` for both the generic code formatting check and the Markdown checks.
 Its writing counterpart is `format:code-and-markdown`.
 
+### HISEW verification for the oversized JSON drafts
+
+The [resource relationships](../tooling/architecture/explicit-relationships.json) route the two linked drafts to a [scoped Markdown check](../tooling/markdown/check-planning-markdown.test.js).
+The check uses both literal paths in that manifest so the formatting, lint and link verdict covers the linked pair.
+Preview the choice with HISEW's `verify-change-execution --list-only`.
+For a change limited to the pair, the affected plan should select only the Markdown check.
+Use a matrix-enabled HISEW Store for the named test receipt.
+
+```sh
+node --test tooling/markdown/check-planning-markdown.test.js
+```
+
 ### Inspect policy or consume JSON results
 
 ```sh
