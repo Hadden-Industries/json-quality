@@ -10,15 +10,15 @@
   },
   "platform": "win32-x64",
   "nodeApiVersion": 9,
-  "sourceInputsSha256": "d5d1b3766d160006f396d2b25371783b876ebe8b58b7d27f3a9743945ae70689",
+  "sourceInputsSha256": "e6d13c4ee86548fe21b4d6b4f8a31d4d59ed4fae584ad7aec833d9633ba5f6ce",
   "artifacts": {
     "json-quality.node": {
-      "sha256": "da4cd8dc542f278145379d845a26c84323a64aa4c36ebebceb44e42bfa5b1c2b",
-      "bytes": 36298240
+      "sha256": "3f91643e8562966934daf7e1b0667a95d90e6e1257c978e2c3778e4978a8a822",
+      "bytes": 36308480
     },
     "json-quality-native.exe": {
-      "sha256": "cd62ad61d02b989f9cfcb42eeea22545a54020e059331f341f6bc1a22d5ab6e1",
-      "bytes": 36287488
+      "sha256": "153b9fa09a68663b95751d3e31dcc989facd6367ced09060963cf85045423e73",
+      "bytes": 36283392
     }
   },
   "configurationSchemaSha256": "6f8ebded630f7a3b0b9f95ee2c43646006aefe3c8fd59a2156446543c89107c4",

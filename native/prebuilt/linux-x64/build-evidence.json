@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "status": "pending installed, rights and final review qualification",
+  "status": "local continuation using verified ICU data and configured native targets; pending installed, rights and final review qualification",
   "sourceInputs": {
-    "native/CMakeLists.txt": "133b8daf6a834cf862c405b3946d520f17ece4434cd1968137bd05996862d0df",
+    "native/CMakeLists.txt": "40381f885ef419e6686576be4fd077c7de4c72d1b9dd4fdb362e2da2ca59691f",
     "native/dependencies.json": "246bee9dfbbbaeca3fce1c6c98c3b585238e137ff467838f726b2b2d5df07556",
     "native/icu-windows.props.in": "e82fbda22ab86278e259841fa2eb6fb51398bee1fc4e38bc5aa034354c097b89",
     "native/build.py": "0a9ff91a68b9cdc476ebe95467af2503678c821a97e3fc40518566c8663fb8ed",
@@ -36,12 +36,13 @@
     "native/core/value_pointer.hpp": "6f57715f111850900c1bd77bfdad0fdfc75158c762b591f071e720de27849979",
     "native/core/wire_integer.hpp": "8040ee6b11266c12127fc6d64f4013fb1c631c9e50749b83b95bc6128f037415",
     "native/bindings/framed_stdio.cpp": "90889acde29c39026eeda75ca60869d91a14bb2cf12968d7fd422fac13343c68",
-    "native/bindings/node_api.cpp": "87ba5545c8773f816bed010bdad375794b4774136260ac18b0681544b3726ac8",
+    "native/bindings/node_api.cpp": "297c853c61a5ca773efb3d6ea996cb10bbc543a6880fcf6a1cdc50712a9d19d2",
+    "native/bindings/rewrite_access.cpp": "45aeefcb12bb7c9ba7d72410268c65515067edb31f7a9c4d0dab1a8ebe0885cf",
     "schemas/configuration.schema.json": "6f8ebded630f7a3b0b9f95ee2c43646006aefe3c8fd59a2156446543c89107c4",
     "schemas/source-contract.schema.json": "53af09247162d3eb8edf5a434936f575ef0307c7a35426812dab8193b4fcda2a",
     "schemas/contract-cohort.json": "3168a26bd95c7bfde250581276d3a7df175232d22d0561182dbaed642fca457e"
   },
-  "sourceInputsSha256": "d5d1b3766d160006f396d2b25371783b876ebe8b58b7d27f3a9743945ae70689",
+  "sourceInputsSha256": "e6d13c4ee86548fe21b4d6b4f8a31d4d59ed4fae584ad7aec833d9633ba5f6ce",
   "platform": "linux-x64",
   "dependencies": [
     {
@@ -91,14 +92,14 @@
     {
       "language": "C",
       "id": "GNU",
-      "version": "13.3.0",
-      "executableSha256": "1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26"
+      "version": "14.2.0",
+      "executableSha256": "a23ecab8ff08f09ad8c80602c2c5df7f49e09c25905cb8975902e101bf72635f"
     },
     {
       "language": "CXX",
       "id": "GNU",
-      "version": "13.3.0",
-      "executableSha256": "1353e9bdd29a7295c7226bf6c63abccce056d8cac31f112e5cdbecc3f28c2769"
+      "version": "14.2.0",
+      "executableSha256": "6b3696e4dcb85e1c949c732a02befa50e3983ecf94ce7e8e58d9d503b954b79d"
     }
   ],
   "generatedFiles": {
@@ -108,9 +109,9 @@
   },
   "artifactFiles": {
     "THIRD-PARTY-NOTICES.txt": "0eb3cbd86a354cfee4d3c031ec1f4cd8f3195313ecf3eca41d835030dc20af5d",
-    "component.json": "75d2782e0ff3c522ef369f8bd75e17aaf1bba68ddd2a3910f63a7bb61f28db73",
-    "json-quality-native": "25e9bcfb746cad43f3ddce57b93383f9dd35dd2307342cf954d68d19484cd006",
-    "json-quality.node": "516e01c9066d15b6c8818cc1e34107b91425f0f6a36d539cb23fffd963c78506",
+    "component.json": "9ab94406648b0ede30a973d947658c7084c6baf6fd0bf4beab3d83d5e13bbc70",
+    "json-quality-native": "a5e0f6c880f98e187f10b54b1cadf46a25843e0ad2bada2bcf6c160c314c66ea",
+    "json-quality.node": "8e0008504664b3f89e140cb22425116d45a14b7528ae60ec4c9e41b2017f2fb5",
     "notice-inventory.json": "7186b1c9eb3741cadadd53219dd4ad4d5e485fdba0ce479c0627fd140d6743fb",
     "notices/boost/LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "notices/doubleConversion/AUTHORS": "02f8e5babc63a87d460219a74b97e15046d198ed3bab061e3d46b4f44ea77a9d",

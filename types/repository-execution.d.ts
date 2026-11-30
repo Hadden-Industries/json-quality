@@ -20,6 +20,7 @@ export declare function createRepositoryExecution(
   }: any,
 ): Promise<{
   core: NativeSession;
+  rewriteBinding: any;
   implementationIdentity: {
     coreSourceInputsSha256: any;
     icuVersion: any;

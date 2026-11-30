@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "status": "pending installed, rights and final review qualification",
   "sourceInputs": {
-    "native/CMakeLists.txt": "133b8daf6a834cf862c405b3946d520f17ece4434cd1968137bd05996862d0df",
+    "native/CMakeLists.txt": "40381f885ef419e6686576be4fd077c7de4c72d1b9dd4fdb362e2da2ca59691f",
     "native/dependencies.json": "246bee9dfbbbaeca3fce1c6c98c3b585238e137ff467838f726b2b2d5df07556",
     "native/icu-windows.props.in": "e82fbda22ab86278e259841fa2eb6fb51398bee1fc4e38bc5aa034354c097b89",
     "native/build.py": "0a9ff91a68b9cdc476ebe95467af2503678c821a97e3fc40518566c8663fb8ed",
@@ -36,12 +36,13 @@
     "native/core/value_pointer.hpp": "6f57715f111850900c1bd77bfdad0fdfc75158c762b591f071e720de27849979",
     "native/core/wire_integer.hpp": "8040ee6b11266c12127fc6d64f4013fb1c631c9e50749b83b95bc6128f037415",
     "native/bindings/framed_stdio.cpp": "90889acde29c39026eeda75ca60869d91a14bb2cf12968d7fd422fac13343c68",
-    "native/bindings/node_api.cpp": "87ba5545c8773f816bed010bdad375794b4774136260ac18b0681544b3726ac8",
+    "native/bindings/node_api.cpp": "297c853c61a5ca773efb3d6ea996cb10bbc543a6880fcf6a1cdc50712a9d19d2",
+    "native/bindings/rewrite_access.cpp": "45aeefcb12bb7c9ba7d72410268c65515067edb31f7a9c4d0dab1a8ebe0885cf",
     "schemas/configuration.schema.json": "6f8ebded630f7a3b0b9f95ee2c43646006aefe3c8fd59a2156446543c89107c4",
     "schemas/source-contract.schema.json": "53af09247162d3eb8edf5a434936f575ef0307c7a35426812dab8193b4fcda2a",
     "schemas/contract-cohort.json": "3168a26bd95c7bfde250581276d3a7df175232d22d0561182dbaed642fca457e"
   },
-  "sourceInputsSha256": "d5d1b3766d160006f396d2b25371783b876ebe8b58b7d27f3a9743945ae70689",
+  "sourceInputsSha256": "e6d13c4ee86548fe21b4d6b4f8a31d4d59ed4fae584ad7aec833d9633ba5f6ce",
   "platform": "win32-x64",
   "dependencies": [
     {
@@ -105,14 +106,14 @@
     {
       "language": "C",
       "id": "MSVC",
-      "version": "19.51.36260.0",
-      "executableSha256": "b0a1818ebae6da7f18230a84e76ce839212584ac4c2ab55b97a0d5268085da57"
+      "version": "19.44.35230.0",
+      "executableSha256": "e87e78b3ef6580b75aebda843f8a22e874612d9f766344046551399f898eb226"
     },
     {
       "language": "CXX",
       "id": "MSVC",
-      "version": "19.51.36260.0",
-      "executableSha256": "b0a1818ebae6da7f18230a84e76ce839212584ac4c2ab55b97a0d5268085da57"
+      "version": "19.44.35230.0",
+      "executableSha256": "e87e78b3ef6580b75aebda843f8a22e874612d9f766344046551399f898eb226"
     },
     {
       "language": "RC",
@@ -128,9 +129,9 @@
     "source_contract_enums.hpp": "8b2b94f3a745266f232e779ba3681b29c7eecddcd9732c020ec632ee17288262"
   },
   "artifactFiles": {
-    "component.json": "cc483b58cc67578710f32e91a792c097e7d70be912ea5bba77add8adf33e6d80",
-    "json-quality-native.exe": "cd62ad61d02b989f9cfcb42eeea22545a54020e059331f341f6bc1a22d5ab6e1",
-    "json-quality.node": "da4cd8dc542f278145379d845a26c84323a64aa4c36ebebceb44e42bfa5b1c2b",
+    "component.json": "61c3cabb1f893393fb49ca3c5c27df1fa5597c8f81d6123bfebed2611442848c",
+    "json-quality-native.exe": "153b9fa09a68663b95751d3e31dcc989facd6367ced09060963cf85045423e73",
+    "json-quality.node": "3f91643e8562966934daf7e1b0667a95d90e6e1257c978e2c3778e4978a8a822",
     "notice-inventory.json": "cb9bd3641bc03aedb6c4dbefe84baf3bd2deda7c938f88415dbae80f87c94a83",
     "notices/boost/LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "notices/doubleConversion/AUTHORS": "02f8e5babc63a87d460219a74b97e15046d198ed3bab061e3d46b4f44ea77a9d",

@@ -92,7 +92,7 @@ endif()
 
 add_executable(json_quality_native bindings/framed_stdio.cpp)
 set_target_properties(json_quality_native PROPERTIES OUTPUT_NAME json-quality-native)
-add_library(json_quality_node MODULE bindings/node_api.cpp)
+add_library(json_quality_node MODULE bindings/node_api.cpp bindings/rewrite_access.cpp)
 set_target_properties(json_quality_node PROPERTIES PREFIX "" SUFFIX ".node" OUTPUT_NAME json-quality)
 target_compile_definitions(json_quality_node PRIVATE NAPI_VERSION=9
   NODE_GYP_MODULE_NAME=json_quality BUILDING_NODE_EXTENSION)

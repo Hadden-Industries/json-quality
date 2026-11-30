@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One guarded file replacement. Batch peer admission belongs to its caller.
-import { constants } from "node:fs";
+import { constants, lstatSync } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
 import { observeRegularFile } from "./regular-file-observation.js";
-import { basename, dirname, join, posix } from "node:path";
+import { basename, dirname, join, posix, toNamespacedPath } from "node:path";
 import { randomUUID } from "node:crypto";
 import { assertRegularSource } from "./paths.js";
 import { sourceObservation } from "./source-observation.js";
@@ -14,10 +14,37 @@ import {
 } from "./repository-source.js";
 import { transformResources } from "./transform-capabilities.js";
 
-/** Stage only an already admitted bounded candidate. Rehash actual staged bytes
- * and recheck the original descriptor/path identity before rename. Permissions
- * are preserved; batches have no atomicity guarantee. Hostile concurrent path
- * replacement outside these observations is outside the supported guarantee.
+/** Match Node's signed BigInt stat representation to the native file identity. */
+function nativeIdentity(/** @type {import("node:fs").BigIntStats} */ stat) {
+  return [BigInt.asUintN(64, stat.dev), BigInt.asUintN(64, stat.ino)];
+}
+
+function observeDestination(/** @type {*} */ root, /** @type {*} */ member) {
+  const destination = assertRegularSource(root, member.path),
+    stat = observeRegularFile(destination);
+  if (sourceObservation(stat) !== member.observation)
+    throw new Error(`Source changed before replacement: ${member.path}`);
+  return { destination, stat };
+}
+
+/** Read access metadata during batch admission, only for changed destinations. */
+export function preflightReplacementAccess(
+  /** @type {*} */ { root, member, binding },
+) {
+  if (typeof binding?.observeRewriteAccess !== "function")
+    throw new Error("The native component lacks guarded replacement support.");
+  const { destination, stat } = observeDestination(root, member);
+  binding.observeRewriteAccess(
+    toNamespacedPath(destination),
+    ...nativeIdentity(stat),
+    false,
+  );
+}
+
+/** Stage an admitted candidate privately. Verify file identity, bytes and
+ * supported access metadata across the per-file rename. Callers own batch
+ * admission and accounting. Hostile path substitution between observations
+ * remains outside the repository writer's supported concurrency model.
  */
 export async function replaceObservedSource(
   /** @type {*} */ {
@@ -27,6 +54,7 @@ export async function replaceObservedSource(
     chunks,
     signal,
     transformControls,
+    binding,
   },
 ) {
   const controls = transformResources(undefined, transformControls);
@@ -41,28 +69,37 @@ export async function replaceObservedSource(
     throw new TypeError("Expected admitted bounded replacement identity.");
   signal?.throwIfAborted();
   await recheckRepositorySource({ root, member, signal });
-  const destination = assertRegularSource(root, member.path),
-    before = observeRegularFile(destination);
-  if (sourceObservation(before) !== member.observation)
-    throw new Error(`Source changed before staging: ${member.path}`);
+  const { destination, stat: before } = observeDestination(root, member);
   const leaf =
       "." + basename(destination) + ".json-quality-" + randomUUID() + ".tmp",
     stage = join(dirname(destination), leaf),
     stageRelative = posix.join(posix.dirname(member.path), leaf);
   let descriptor,
-    created = false,
+    stageIdentity,
+    access,
     renamed = false,
     primary;
   try {
+    access = binding.observeRewriteAccess(
+      toNamespacedPath(destination),
+      ...nativeIdentity(before),
+      true,
+    );
+    stageIdentity = binding.createPrivateRewriteStage(toNamespacedPath(stage));
     descriptor = await open(
       stage,
-      constants.O_WRONLY |
-        constants.O_CREAT |
-        constants.O_EXCL |
-        (constants.O_NOFOLLOW ?? 0),
-      Number(before.mode) & 0o777,
+      constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
     );
-    created = true;
+    const opened = await descriptor.stat({ bigint: true }),
+      [openedDevice, openedInode] = nativeIdentity(opened);
+    if (
+      !opened.isFile() ||
+      opened.nlink !== 1n ||
+      opened.size !== 0n ||
+      openedDevice !== stageIdentity.dev ||
+      openedInode !== stageIdentity.ino
+    )
+      throw new Error("Replacement stage changed before writing.");
     let length = 0;
     for await (const fragment of chunks) {
       signal?.throwIfAborted();
@@ -90,7 +127,6 @@ export async function replaceObservedSource(
     }
     if (String(length) !== candidate.byteLength)
       throw new Error("Incomplete replacement staging.");
-    await descriptor.chmod(Number(before.mode) & 0o777);
     await descriptor.sync();
     await descriptor.close();
     descriptor = undefined;
@@ -110,8 +146,25 @@ export async function replaceObservedSource(
     if (sourceObservation(observeRegularFile(stage)) !== staged.observation)
       throw new Error("Replacement stage changed before rename.");
     signal?.throwIfAborted();
+    binding.applyRewriteAccess(
+      toNamespacedPath(stage),
+      stageIdentity.dev,
+      stageIdentity.ino,
+      access,
+    );
+    binding.verifyRewriteAccess(
+      toNamespacedPath(destination),
+      ...nativeIdentity(before),
+      access,
+    );
     await rename(stage, destination);
     renamed = true;
+    binding.verifyRewriteAccess(
+      toNamespacedPath(destination),
+      stageIdentity.dev,
+      stageIdentity.ino,
+      access,
+    );
     const actual = await identifyRepositorySource({
       root,
       member: observeRepositorySource(root, member.path),
@@ -138,9 +191,32 @@ export async function replaceObservedSource(
     } catch (cleanup) {
       cleanupErrors.push(cleanup);
     }
-    if (created && !renamed)
+    if (stageIdentity && !renamed)
       try {
-        await rm(stage, { force: true });
+        const current = lstatSync(stage, {
+          bigint: true,
+          throwIfNoEntry: false,
+        });
+        if (current) {
+          const [device, inode] = nativeIdentity(current);
+          if (
+            !current.isFile() ||
+            current.nlink !== 1n ||
+            inode !== stageIdentity.ino ||
+            (device !== stageIdentity.dev &&
+              !(process.platform === "win32" && device === 0n))
+          )
+            cleanupErrors.push(
+              new Error("Replacement stage identity changed before cleanup."),
+            );
+          else await rm(stage, { force: true });
+        }
+      } catch (cleanup) {
+        cleanupErrors.push(cleanup);
+      }
+    if (access)
+      try {
+        binding.releaseRewriteAccess(access);
       } catch (cleanup) {
         cleanupErrors.push(cleanup);
       }

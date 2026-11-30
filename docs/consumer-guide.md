@@ -294,7 +294,12 @@ Protected/ignored/native/logical/JSONL sources never acquire generic write permi
 Windows policy matching also checks the actual filesystem spelling of a Git alias.
 
 `write-preflight`, `written` and `write-terminal`/`write-failure` report decimal selected, changed and confirmed-written counts.
-Replacement uses exclusive sibling staging, permissions, actual staged-byte hashes, original observations and post-rename verification.
+The writer creates a private sibling stage before it writes any bytes.
+It verifies the staged bytes and preserves supported ownership and access rules before replacement.
+It verifies both again on the committed path.
+On Linux this covers owner, group, ordinary mode bits and the POSIX access ACL.
+On Windows NTFS it covers owner, group, discretionary access rules and their inheritance and protection state.
+A changed file is refused if the writer cannot read, apply or verify the required metadata with the caller's filesystem rights.
 Failures can report an uncertain path.
 Batches are not atomic; completed writes are not silently rolled back.
 The policy is replaced last.

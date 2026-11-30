@@ -158,6 +158,7 @@ export async function createRepositoryExecution(
       closed = false;
     return {
       core,
+      rewriteBinding: component.binding,
       implementationIdentity: {
         coreSourceInputsSha256: component.manifest.sourceInputsSha256,
         icuVersion: component.manifest.components.icuVersion,

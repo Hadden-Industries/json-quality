@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
+  chmod,
   mkdtemp,
   writeFile,
   readFile,
@@ -17,8 +18,9 @@ import { createRepositoryExecution } from "../../src/repository-execution.js";
 import { rewriteRepository } from "../../src/repository-rewrite.js";
 import { createRepositorySession } from "../../src/session-surface.js";
 import { nativeTemporaryRoot, verifiedComponent } from "./client.mjs";
+import { fileAccess } from "./file-access-fixture.mjs";
 
-async function fixture(documents, run, executionOptions = {}) {
+async function fixture(documents, run, { prepare, ...executionOptions } = {}) {
   const root = await mkdtemp(join(nativeTemporaryRoot, "repository-rewrite-"));
   let execution;
   try {
@@ -48,6 +50,7 @@ async function fixture(documents, run, executionOptions = {}) {
     );
     for (const [path, bytes] of Object.entries(documents))
       await writeFile(join(root, path), bytes);
+    await prepare?.(root);
     execution = await createRepositoryExecution({
       root,
       component: verifiedComponent,
@@ -68,6 +71,13 @@ test("no-op repository formatting streams multiple ignore batches without per-fi
     Array.from({ length: 257 }, (_, index) => [`file-${index}.json`, "{}\n"]),
   );
   await fixture(documents, async (root, execution) => {
+    execution.rewriteBinding = {
+      observeRewriteAccess() {
+        assert.fail(
+          "A no-op rewrite must not inspect filesystem access metadata.",
+        );
+      },
+    };
     let ignoreChildren = 0,
       terminal;
     const observe = ({ process: child }) =>
@@ -90,6 +100,44 @@ test("no-op repository formatting streams multiple ignore batches without per-fi
       unsubscribe("child_process", observe);
     }
   });
+});
+
+test("unsupported access metadata refuses the entire write before its first rename", async () => {
+  const windows = process.platform === "win32";
+  await fixture(
+    { "a.json": "0", "b.json": "1" },
+    async (root, execution) => {
+      try {
+        let terminal;
+        for await (const event of rewriteRepository(
+          execution,
+          { root },
+          "format",
+        ))
+          terminal = event;
+        assert.equal(terminal.type, "write-failure");
+        assert.equal(terminal.preflightComplete, false);
+        assert.equal(terminal.writtenPathCount, "0");
+        assert.equal(terminal.uncertainPath, null);
+        assert.match(
+          terminal.message,
+          /Cannot preserve (?:access metadata|special permission bits)/u,
+        );
+        assert.equal(await readFile(join(root, "a.json"), "utf8"), "0");
+        assert.equal(await readFile(join(root, "b.json"), "utf8"), "1");
+      } finally {
+        await chmod(join(root, "b.json"), 0o644);
+      }
+    },
+    {
+      async prepare(root) {
+        const file = join(root, "b.json");
+        await chmod(file, windows ? 0o444 : 0o1644);
+        const mode = (await stat(file)).mode;
+        assert.equal(mode & (windows ? 0o200 : 0o1000), windows ? 0 : 0o1000);
+      },
+    },
+  );
 });
 
 test("an ignore-rule change after preflight refuses the pending physical write", async () => {
@@ -539,6 +587,7 @@ test("format preview rechecks ignore protection after provisional candidate deli
 });
 
 test("explicit NFC replacement preserves numeric lexemes and full postconditions", async () => {
+  let access;
   await fixture(
     { "a.json": '{\n  "a": "é",\n  "n": 1.00\n}\n' },
     async (root, execution) => {
@@ -555,6 +604,12 @@ test("explicit NFC replacement preserves numeric lexemes and full postconditions
         await readFile(join(root, "a.json"), "utf8"),
         '{\n  "a": "é",\n  "n": 1.00\n}\n',
       );
+      assert.equal(fileAccess(join(root, "a.json")), access);
+    },
+    {
+      prepare(root) {
+        access = fileAccess(join(root, "a.json"), true);
+      },
     },
   );
 });

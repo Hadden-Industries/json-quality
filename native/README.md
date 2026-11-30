@@ -85,7 +85,13 @@ Ordinary findings retain the necessary structural ancestors, while explicit valu
 `resource_policy.hpp` uses annotations projected from the configuration schema by the verified builder.
 One session accounts for source bytes and counts, records, diagnostics, transport output, retained state and materialization reservations across successive sources.
 
-Admission ceilings may be removed explicitly; finite working memory, scratch, nesting, elapsed time and the single active checking lane remain enforced.
+Disabling admission ceilings leaves the selected runtime controls in effect.
+Set `runtimeControls: false` or set individual runtime controls to `null` to remove those ceilings.
+The 32 MiB working target can still trigger spill.
+Frame bodies stay bounded at 64 KiB, and a session still serializes operations.
+Managed allocation covers declared ownership within the checker.
+Whole-process RSS has separate owners.
+See [resource limits](../docs/resource-limits.md) and the [native protocol](../docs/native-protocol.md).
 Repository and acquisition adapters apply the remaining tool, Git, cache and policy controls through their owning operations.
 
 ### Linked sources and repository inventory
@@ -115,6 +121,10 @@ The exported session API/CLI and strict policy bootstrap compose these owners; e
 `bindings/node_api.cpp` transfers bounded byte frames through Node-API 9 asynchronous work.
 `bindings/framed_stdio.cpp` supplies the same service without a Node runtime.
 Neither binding implements grammar or quality decisions.
+
+`bindings/rewrite_access.cpp` supplies the Node writer with handle-based file identity and access checks.
+It uses Win32 security descriptors on NTFS and the Linux kernel POSIX access ACL interface.
+The framed helper and the control protocol remain independent of filesystem writes.
 Windows path boundaries convert UTF-8 explicitly to native filesystem paths and use UTF-8 for the SQLite C API.
 
 ### Build inputs and conformance tests

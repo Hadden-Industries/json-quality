@@ -30,7 +30,11 @@ Payload segments, SQLite metadata, decoded/NFC values, pointers, findings, ident
 A bounded immutable schema template is a separate module-level reserve with private per-session connections.
 There is no input-result cache or shared mutable execution database.
 
-Runtime controls stay finite when admission ceilings are removed.
+Removing admission ceilings preserves the selected runtime controls.
+Callers can independently disable runtime controls or remove individual ceilings with `null`.
+The 32 MiB working target can still trigger spill.
+The 64 KiB frame-body limit and per-session serialization remain in effect.
+See [resource limits](resource-limits.md) and the [native protocol](native-protocol.md).
 Storage exhaustion, nesting/time limits, cancellation, invalid handles and incomplete source or diagnostic delivery refuse completion. Independent sessions do not share a checking lane or budget. The managed target excludes separately owned runtime/loader/OS and consumer allocations; whole-process RSS requires separate measurement.
 
 ## Repository composition
@@ -73,7 +77,11 @@ Native authority protection remains independently enforced in the core.
 
 ### Commit a file replacement
 
-`guarded-replacement.js` owns one exclusive sibling stage, partial-write completion, permissions, fsync/close, staged-byte identity, original preimage recheck, rename and committed-path verification.
+`guarded-replacement.js` owns one private sibling stage, partial-write completion, fsync/close, staged-byte identity, original preimage recheck, rename and committed-path verification.
+The verified Node addon observes and applies filesystem access metadata for the shared writer.
+The writer verifies metadata before and after rename.
+Batch admission checks only changed physical destinations.
+Source checks and previews need no access-metadata calls.
 The policy is replaced last.
 Batches are not atomic; failures report confirmed writes and any uncertain path.
 Concurrent hostile mutation beyond the declared observation model is outside the replacement guarantee.

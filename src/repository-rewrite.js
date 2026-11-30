@@ -15,7 +15,10 @@ import {
 import { gitIgnoreBatchLimits, ignoredGitPaths } from "./git-ignore.js";
 import { formatSource } from "./native-formatting.js";
 import { normalizeSource } from "./native-normalization.js";
-import { replaceObservedSource } from "./guarded-replacement.js";
+import {
+  preflightReplacementAccess,
+  replaceObservedSource,
+} from "./guarded-replacement.js";
 import {
   transformResources,
   transformWorkspaceReservation,
@@ -467,6 +470,18 @@ export async function* rewriteRepository(
         path: member.path,
         source: captured.source,
       });
+      // The core independently binds candidate identity and decides which paths
+      // may reach rename. Inspect access only for a changed physical candidate.
+      if (
+        !options.dryRun &&
+        (captured.sha256 !== member.sha256 ||
+          captured.byteLength !== member.byteLength)
+      )
+        preflightReplacementAccess({
+          root,
+          member,
+          binding: execution.rewriteBinding,
+        });
       if (options.dryRun && operation === "normalize")
         for (const change of transformed.normalizationChanges)
           yield {
@@ -600,6 +615,7 @@ export async function* rewriteRepository(
         chunks: sourceBytes(core, candidate.source, execution.signal),
         signal: execution.signal,
         transformControls: controls,
+        binding: execution.rewriteBinding,
       });
       await core.command("rewrite-written", {
         path: member.path,

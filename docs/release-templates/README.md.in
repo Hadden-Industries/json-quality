@@ -100,7 +100,9 @@ For large inputs, see the [defaults and overrides for each operation](docs/resou
 ### Runtime support
 
 Frontend projects can run JSON Quality in Node.js build or CI jobs.
-The SDK and ESLint integration require Node.js and the matching native companion.
+Use the supported Node.js installation with its matching native companion.
+The ESLint entry loads the JavaScript rule and package metadata.
+CLI document operations and SDK checking sessions acquire the native companion.
 For browser execution, macOS, ARM or Linux musl, choose tooling that supports that environment.
 
 ## Defaults and exceptions

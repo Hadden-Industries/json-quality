@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <node_api.h>
+napi_status defineRewriteAccess(napi_env env, napi_value exports);
 // A handle belongs to this loaded module, including when another binary copy
 // with the same compiled source cohort is loaded into the process.
 static unsigned char moduleIdentity;
@@ -248,6 +249,7 @@ static napi_value initialize(napi_env env, napi_value exports) {
         {"cancel", nullptr, cancel, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"release", nullptr, release, nullptr, nullptr, nullptr, napi_default, nullptr}};
     status(napi_define_properties(env, exports, 5, properties));
+    status(defineRewriteAccess(env, exports));
     return exports;
   } catch (const std::exception &error) {
     napi_throw_error(env, nullptr, error.what());

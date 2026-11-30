@@ -1,7 +1,11 @@
-/** Stage only an already admitted bounded candidate. Rehash actual staged bytes
- * and recheck the original descriptor/path identity before rename. Permissions
- * are preserved; batches have no atomicity guarantee. Hostile concurrent path
- * replacement outside these observations is outside the supported guarantee.
+/** Read access metadata during batch admission, only for changed destinations. */
+export declare function preflightReplacementAccess(
+  /** @type {*} */ { root, member, binding }: any,
+): void;
+/** Stage an admitted candidate privately. Verify file identity, bytes and
+ * supported access metadata across the per-file rename. Callers own batch
+ * admission and accounting. Hostile path substitution between observations
+ * remains outside the repository writer's supported concurrency model.
  */
 export declare function replaceObservedSource(
   /** @type {*} */ {
@@ -11,6 +15,7 @@ export declare function replaceObservedSource(
     chunks,
     signal,
     transformControls,
+    binding,
   }: any,
 ): Promise<{
   path: any;

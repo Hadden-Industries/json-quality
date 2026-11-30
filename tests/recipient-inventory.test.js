@@ -36,7 +36,7 @@ function temp(t) {
   return directory;
 }
 
-test("real packed native payloads conserve original producer bytes, linked components and notices", async (t) => {
+test("real packed native payloads conserve build evidence, linked components and notices", async (t) => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const scratch = temp(t);
   const inputs = nativeSourceInputs(root),
@@ -61,6 +61,8 @@ test("real packed native payloads conserve original producer bytes, linked compo
       archive: { sha256: sha256(readFileSync(file)) },
     };
     const origin = origins.platforms[platform];
+    // This offline fixture uses the staged local build evidence. Release
+    // admission separately obtains and authenticates the original hosted bytes.
     const original = {
       origin,
       files: Object.fromEntries(
@@ -76,10 +78,7 @@ test("real packed native payloads conserve original producer bytes, linked compo
       dependencies,
       original,
     );
-    assert.equal(
-      result.sourceInputsSha256,
-      "d5d1b3766d160006f396d2b25371783b876ebe8b58b7d27f3a9743945ae70689",
-    );
+    assert.equal(result.sourceInputsSha256, build.sourceInputsSha256);
     assert.equal(
       result.artifacts["json-quality.node"].sha256,
       build.artifactFiles["json-quality.node"],
