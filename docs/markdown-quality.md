@@ -1,8 +1,8 @@
 # Markdown quality
 
 Markdown Quality formats and checks this repository's Markdown as a root development dependency.
-The root `package.json` declares `@hadden-industries/markdown-quality` as `>=3.0.4`.
-`package-lock.json` records the core, matching native companions, and the npm resolutions for ESLint, ESLint Markdown, and their transitive dependencies.
+The root `package.json` declares `@hadden-industries/markdown-quality` as `>=4.0.0`.
+`package-lock.json` resolves 4.0.0, which bundles the Snapper WebAssembly formatter.
 
 ## Setup and commands
 
