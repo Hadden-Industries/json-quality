@@ -17,6 +17,7 @@ import { jsonBytes } from "../scripts/release-contract.js";
 import { archiveInventory, sha256 } from "../scripts/release-contract.js";
 import {
   nativeSourceInputs,
+  nativeInventory,
   reconcileNativeDistribution,
   acquireNativeProduction,
 } from "../scripts/release-distribution.js";
@@ -46,18 +47,20 @@ test("real packed native payloads conserve build evidence, linked components and
   const origins = JSON.parse(
     readFileSync(join(root, "native/production-origins.json")),
   );
+  const packed = runNpmPack(root, {
+    npm: process.env.npm_execpath,
+    destination: scratch,
+  });
+  const file = join(scratch, packed.filename);
+  const archive = await archiveInventory(file);
   for (const platform of ["win32-x64", "linux-x64"]) {
     const directory = join(root, "native/prebuilt", platform),
       build = JSON.parse(readFileSync(join(directory, "build-evidence.json")));
-    const packed = runNpmPack(directory, {
-      npm: process.env.npm_execpath,
-      destination: scratch,
-    });
-    const file = join(scratch, packed.filename);
-    const inventory = await archiveInventory(file);
+    const inventory = nativeInventory(archive, platform);
     const subject = {
       platform,
-      package: JSON.parse(readFileSync(join(directory, "package.json"))).name,
+      directory: "native/prebuilt/" + platform,
+      package: packed.name,
       archive: { sha256: sha256(readFileSync(file)) },
     };
     const origin = origins.platforms[platform];

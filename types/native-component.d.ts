@@ -11,3 +11,8 @@ export declare function loadNativeComponent(
     directory: any;
   }>
 >;
+/** Both the offline inventory and the runtime require the same component contract. */
+export declare function assertComponentManifest(
+  /** @type {*} */ manifest: any,
+  /** @type {string} */ platform: string,
+): void;

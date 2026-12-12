@@ -39,7 +39,7 @@ function hostedReservation(phase, env, observed, reservations) {
 }
 
 const scope = (env) => ({
-  stagePhase: env.STAGE_PHASE || "natives",
+  stagePhase: env.STAGE_PHASE || "package",
   manifestSha256: env.MANIFEST_SHA,
   reviewSha256: env.REVIEW_SHA,
   continuationReviewSha256: env.CONTINUATION_REVIEW_SHA || null,

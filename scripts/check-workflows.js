@@ -33,8 +33,7 @@ const admittedWriterCondition =
   "${{ !cancelled() && needs.admit.result == 'success' }}";
 const githubWriterCondition =
   "${{ !cancelled() && needs.admit.result == 'success' && needs.npm.result == 'success' && needs.npm.outputs.availability == 'npm-and-github' }}";
-const stagingWriterCondition =
-  "${{ !cancelled() && needs.admit.result == 'success' && ((inputs.stage_phase || 'natives') == 'natives' && needs.native-public.result == 'skipped' || inputs.stage_phase == 'core' && needs.native-public.result == 'success') }}";
+const stagingWriterCondition = admittedWriterCondition;
 const availabilityCompletionGate = `node --input-type=module -e 'import assert from "node:assert/strict"; const n=JSON.parse(process.env.NEEDS_JSON); assert.equal(n.admit.result,"success"); assert.equal(n.npm.result,"success","npm writer did not succeed"); const a=n.npm.outputs.availability; assert.ok(["npm-only","npm-and-github"].includes(a),"Missing admitted availability"); assert.equal(n.github.result,a==="npm-only"?"skipped":"success","Selected GitHub writer did not succeed");'`;
 const archiveCompletionGate = `node --input-type=module -e 'import assert from "node:assert/strict"; const needs=JSON.parse(process.env.NEEDS_JSON); assert.equal(needs.archive?.result,"success","Archival writer did not succeed");'`;
 
@@ -721,7 +720,7 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   assert.deepEqual(promotion.jobs.complete.needs, ["admit", "npm", "github"]);
   assert.deepEqual(promotion.jobs.github.needs, ["admit", "npm"]);
   const staging = workflows.get("./.github/workflows/stage-release.yml");
-  for (const name of ["admit", "native-public", "stage"]) {
+  for (const name of ["admit", "stage"]) {
     const checkouts = staging.jobs[name].steps.filter((step) =>
       step.uses?.startsWith("actions/checkout@"),
     );
@@ -751,27 +750,17 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     0,
     "Registry stage recovery requires Git history",
   );
-  assert.deepEqual(staging.on.workflow_dispatch.inputs.stage_phase.options, [
-    "natives",
-    "core",
-  ]);
-  assert.equal(
-    staging.on.workflow_dispatch.inputs.stage_phase.default,
-    "natives",
-  );
-  assert.deepEqual(staging.jobs.stage.needs, ["admit", "native-public"]);
-  assert.equal(
-    staging.jobs["native-public"].if,
-    "inputs.stage_phase == 'core'",
-  );
-  assert.equal(
-    staging.jobs["native-public"].name,
-    "${{ inputs.stage_phase == 'core' && format('native-public ({0})', matrix.os) || 'native-public' }}",
-  );
-  assert.deepEqual(staging.jobs["native-public"].permissions, {
-    contents: "read",
-    actions: "read",
-  });
+  assert.equal(staging.env.STAGE_PHASE, "package");
+  assert.deepEqual(Object.keys(staging.jobs).sort(), ["admit", "stage"]);
+  assert.deepEqual(staging.jobs.stage.needs, ["admit"]);
+  for (const input of [
+    "stage_phase",
+    "native_stage_run",
+    "native_stage_attempt",
+    "continuation_review_json",
+    "continuation_review_sha",
+  ])
+    assert.equal(staging.on.workflow_dispatch.inputs[input], undefined);
   const receipt = workflows
     .get("./.github/workflows/ci.yml")
     ?.jobs.acceptance.steps.find(

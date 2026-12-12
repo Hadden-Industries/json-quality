@@ -10,9 +10,9 @@ Use package exports for supported entry points.
 ### Check and read sources
 
 - **`openJsonSourceSession(options?)`** returns a promise for a source/value session.
-  Opening verifies the installed native companion.
+  Opening verifies the matching embedded native component.
   The session owns memory and scratch until `close()`.
-  Invalid controls, a missing or mismatched companion, and native failures reject.
+  Invalid controls, a missing or mismatched component, and native failures reject.
 - **`checkJsonFiles(options)`** streams events for named physical files under root policy without writing them.
   An invalid selection, stale source or cleanup failure prevents a successful `selection-terminal`.
   See the [selected-file example](#repository-operations).
@@ -202,6 +202,8 @@ The [packed consumer corpus](https://github.com/Hadden-Industries/json-quality/b
 
 `@hadden-industries/json-quality/eslint` exports the typed plugin and recommended flat configuration described in the [rule reference](rules/no-json-stringify-identity.md).
 `configuration-schema`, `effective-policy-schema`, `source-contract-schema`, `event-schema` and `contract-cohort` export the package's actual JSON files.
+`@hadden-industries/json-quality/native-platforms` exports the JSON map of embedded component directories and executable names.
+See [standalone discovery](native-protocol.md#verify-the-executable-and-cohort) and [installation verification](migration-guide.md#update-installation-verification).
 Use [the schema identifiers and offline registration procedure](configuration.md).
 
 ## Provider declarations

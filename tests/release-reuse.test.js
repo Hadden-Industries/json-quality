@@ -134,21 +134,20 @@ test("complete reuse admits all original attempts and layouts without invoking a
     subject.files = archive.files;
   }
   for (const subject of release.distribution.native)
-    subject.archiveSha256 = release.platformArchives.find(
-      (item) => item.package === subject.package,
-    ).archive.sha256;
+    subject.archiveSha256 = release.archive.sha256;
   verifyManifest(release);
   const manifestBytes = jsonBytes(release);
   for (const lane of f.records) {
-    lane.schemaVersion = 3;
+    lane.schemaVersion = 5;
     lane.releaseEvidence = { manifestSha256: sha256(manifestBytes) };
     for (const consumer of Object.values(lane.consumers)) {
       consumer.archiveSha256 = release.archive.sha256;
-      const native = release.platformArchives.find(
-        (item) => item.package === consumer.nativePackage.name,
-      );
-      consumer.nativePackage.integrity = native.archive.integrity;
-      consumer.minimalCli.nativePackage.integrity = native.archive.integrity;
+      const path = consumer.nativeComponent.directory + "/component.json";
+      consumer.nativeComponent.manifestSha256 = release.archive.files.find(
+        (member) => member.path === path,
+      ).sha256;
+      consumer.minimalCli.nativeComponent.manifestSha256 =
+        consumer.nativeComponent.manifestSha256;
       consumer.minimalCli.corePackage.sha256 = release.archive.sha256;
       consumer.minimalCli.corePackage.integrity = release.archive.integrity;
     }
@@ -318,7 +317,7 @@ test("promotion preserves original subjects and exact proof/lock bytes while aut
   original.source.lockSha256 = sha256(lock);
   const manifestBytes = jsonBytes(original);
   const receipt = {
-    schemaVersion: 3,
+    schemaVersion: 5,
     mode: "FULL",
     repository: "Hadden-Industries/json-quality",
     repositoryId: 11,

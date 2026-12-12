@@ -33,6 +33,6 @@ body:
       label: Expected and actual behavior
       description: |-
         Identify the command and include the exit code and final event or summary.
-        For CI, link the run and attempt. Give the native companion and effective capacity and runtime settings. Keep diagnostics in the original job logs.
+        For CI, link the run and attempt. Give the native platform and component digest and effective capacity and runtime settings. Keep diagnostics in the original job logs.
     validations:
       required: true

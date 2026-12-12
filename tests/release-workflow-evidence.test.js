@@ -232,7 +232,7 @@ test("pending npm observations cover exact family, effect identity, freshness an
       if (args[0] === "--version") return nodeSupport.producerNpm.version;
       if (args[0] === "whoami") return "maksymshostak";
       return JSON.stringify(
-        args[2].endsWith("-win32-x64")
+        args[2] === "@hadden-industries/json-quality"
           ? [{ packageName: args[2], status: "pending", id: stageId }]
           : [],
       );

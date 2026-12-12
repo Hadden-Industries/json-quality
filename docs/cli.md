@@ -2,7 +2,7 @@
 
 Run the local binary with `npm exec -- json-quality` followed by a command.
 Command-specific help lists the accepted flags.
-Help and version discovery work outside a repository without reading stdin or loading Git, policy or the native companion.
+Help and version discovery work outside a repository without reading stdin or loading Git, policy or the embedded native component.
 
 ```sh
 npm exec -- json-quality --version

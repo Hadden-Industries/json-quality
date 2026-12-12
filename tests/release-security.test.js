@@ -14,7 +14,7 @@ import { securityScans } from "../scripts/security-scans.js";
 import { ubuntuRunner, windowsRunner } from "../scripts/runner-policy.js";
 
 function promotedSecurity(t) {
-  const world = writerWorld(t, "stage", { schema3: true });
+  const world = writerWorld(t, "stage", { schema3: true, embedded: false });
   const original = structuredClone(world.release);
   const lock = Buffer.from('{"lockfileVersion":3,"packages":{}}\n');
   original.source.lockSha256 = sha256(lock);

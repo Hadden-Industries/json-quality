@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Same producer-owned staging pattern as Markdown Quality: development file links
-// never escape into the published core's exact registry dependency declarations.
+// Stage the explicit runtime and native trees from the same package root.
 import assert from "node:assert/strict";
 import {
   cpSync,
@@ -11,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { nativePackages } from "../src/native-packages.js";
+import { distribution, nativePlatforms } from "../src/native-packages.js";
 import { DEFAULT_PACKAGE_VERIFICATION_LIMITS as bounds } from "../src/package-payload.js";
 import { isPathContained } from "../src/paths.js";
 import { projectPolicyInputs } from "./project-policy-inputs.js";
@@ -47,11 +46,13 @@ export function stageCore(root, destination) {
     });
   const published = { ...metadata };
   delete published.scripts;
-  published.optionalDependencies = Object.fromEntries(
-    Object.values(nativePackages).map((spec) => [
-      spec.package,
-      metadata.version,
-    ]),
+  assert.equal(published.optionalDependencies, undefined);
+  assert.deepEqual(published.jsonQuality, distribution);
+  assert.deepEqual(
+    published.files.filter((name) => name.startsWith("native/")).sort(),
+    Object.values(nativePlatforms)
+      .map(({ directory }) => directory + "/")
+      .sort(),
   );
   writeFileSync(
     join(destination, "package.json"),

@@ -235,7 +235,7 @@ Keep both executable basenames unchanged and migrate direct callers to the verif
 Preserve existing commands in installs pinned to the old family.
 Expose no unvalidated filesystem or environment-selected executable.
 A direct host supplies the absolute fresh owned scratch directory, verifies the selected executable and its hello, and supervises the process through close and exit.
-[Current package projection](../../scripts/project-native-packages.js) · [Package contract checks](../../scripts/check-package.js) · [Host protocol](../native-protocol.md#verify-the-executable-and-cohort)
+[Package projection at the planning baseline](https://github.com/Hadden-Industries/json-quality/blob/29571e49e727bc89a8ae5afe1a3753af567abdac/scripts/project-native-packages.js) · [Package contract checks](../../scripts/check-package.js) · [Host protocol](../native-protocol.md#verify-the-executable-and-cohort)
 
 ### DEC-003 · Verify one archive and load only the matching component
 

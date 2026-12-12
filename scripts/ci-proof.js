@@ -300,8 +300,8 @@ function lanes(records, ctx, matrix) {
     );
     assert.equal(matches.length, 1, "Missing or duplicate consumer receipt");
     const record = matches[0];
-    assert.ok([2, 3].includes(record.schemaVersion), "Obsolete lane contract");
-    if (record.schemaVersion === 3)
+    assert.ok([4, 5].includes(record.schemaVersion), "Obsolete lane contract");
+    if (record.schemaVersion === 5)
       assert.match(record.releaseEvidence?.manifestSha256, /^[a-f0-9]{64}$/u);
     assert.equal(record.status, "passed");
     assert.equal(record.repositoryId, ctx.repositoryId);
@@ -402,7 +402,7 @@ export async function createReceipt({
     await verifyProducingAttempt(job, record.runAttempt, run, read);
   }
   return {
-    schemaVersion: executed.every((lane) => lane.schemaVersion === 3) ? 3 : 2,
+    schemaVersion: executed.every((lane) => lane.schemaVersion === 5) ? 5 : 4,
     mode: "FULL",
     repository,
     repositoryId: ctx.repositoryId,
@@ -515,12 +515,12 @@ export async function verifyProof({
   equal(selected, selection, "Provider selection changed during admission");
   const { run, pr } = selected;
   assert.ok(
-    [2, 3].includes(receipt.schemaVersion),
+    [4, 5].includes(receipt.schemaVersion),
     "Obsolete aggregate proof contract",
   );
-  if (receipt.schemaVersion === 3)
+  if (receipt.schemaVersion === 5)
     assert.ok(
-      receipt.lanes.every((lane) => lane.schemaVersion === 3),
+      receipt.lanes.every((lane) => lane.schemaVersion === 5),
       "Incomplete release-capable lanes",
     );
   assert.equal(receipt.mode, "FULL");

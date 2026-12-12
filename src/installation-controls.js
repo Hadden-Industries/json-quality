@@ -5,7 +5,7 @@ import {
   resolveResourceProfile,
 } from "./resource-profile.js";
 
-/** Quotas for the core and selected platform payload family. */
+/** Quotas for the complete package, including both native components. */
 export function installationResources(/** @type {*} */ selected) {
   return resolveResourceProfile(
     resourceDefaults("installationControls"),
@@ -21,6 +21,17 @@ export function nativeQualityCachePath(
   /** @type {*} */ selected = undefined,
 ) {
   const controls = installationResources(selected);
+  // npm 12 protects the cache setting from `config get`. A lifecycle caller
+  // already supplies its resolved cache directory alongside the selected CLI.
+  const cache = process.env.npm_config_cache;
+  if (cache && npmCliPath === process.env.npm_execpath) {
+    if (
+      controls.maxCacheOutputBytes !== null &&
+      Buffer.byteLength(cache) > controls.maxCacheOutputBytes
+    )
+      throw new Error("npm cache path exceeds the installation output limit.");
+    return cache;
+  }
   return execFileSync(
     process.execPath,
     [npmCliPath, "config", "get", "cache"],

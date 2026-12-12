@@ -3,6 +3,17 @@
 Package versions follow [Semantic Versioning](https://semver.org/).
 Configuration, event and native protocol versions advance as a [contract cohort](schemas/contract-cohort.json).
 
+## 2.0.0
+
+- Ship the Windows x64 and Linux x64 glibc bindings inside one npm archive.
+  A scripts-disabled install with optional dependencies omitted includes both native trees.
+- Link ICU common with the upstream empty data library.
+  Keep ICU 79.1, Unicode 18.0, protocol 5, Node-API 9 and the existing JSON and JSONL checking rules.
+- Move to cohort 7.
+  Direct hosts use the [platform map](docs/native-protocol.md#verify-the-executable-and-cohort) instead of the npm-installed `json-quality-native` command.
+  Installation verification now reports one registry integrity and two embedded components.
+  See the [migration guide](docs/migration-guide.md) for the return type and downgrade procedure.
+
 ## 1.0.2
 
 This compatible patch makes qualified CI archives reusable for publication, improves interrupted-release recovery and refreshes development tooling.

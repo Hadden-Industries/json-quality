@@ -13,7 +13,11 @@ import {
   verifyArchive,
   releasePackages,
 } from "./release-contract.js";
-import { nativePlatformSpec, nativePackages } from "../src/native-packages.js";
+import {
+  nativePlatformSpec,
+  nativePlatforms,
+  distribution,
+} from "../src/native-packages.js";
 import { verifyBundle } from "./release-evidence.js";
 import { budgets, native } from "./qualification-process.js";
 
@@ -101,7 +105,10 @@ export function verifyPublicMetadata(metadata, release) {
     metadata.dist.attestations?.url && metadata.dist.signatures?.length,
     "Native signatures and provenance metadata required",
   );
-  if (release.platformArchives) {
+  if (release.schemaVersion >= 5) {
+    assert.equal(metadata.optionalDependencies, undefined);
+    assert.deepEqual(metadata.jsonQuality, distribution);
+  } else if (release.platformArchives) {
     assert.deepEqual(
       metadata.optionalDependencies,
       Object.fromEntries(
@@ -112,7 +119,7 @@ export function verifyPublicMetadata(metadata, release) {
       ),
     );
   } else if (release.platform) {
-    const spec = nativePackages[release.platform];
+    const spec = nativePlatforms[release.platform];
     for (const key of ["os", "cpu", "libc"])
       assert.deepEqual(
         metadata[key],

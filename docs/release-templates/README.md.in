@@ -6,7 +6,7 @@ Use the Node.js CLI or typed library to check files, format a document or normal
 
 This guide covers **JSON Quality {{release.version}}**.
 Read the [release notes](CHANGELOG.md#{{release.versionAnchor}}).
-Upgrading from {{release.previousVersion}} keeps the CLI, SDK and configuration contracts; follow the [upgrade guide](docs/migration-guide.md#{{release.migrationAnchor}}).
+For changes to installation verification and direct executable discovery since {{release.previousVersion}}, see the [upgrade guide](docs/migration-guide.md#{{release.migrationAnchor}}).
 
 ## Install and first check
 
@@ -14,7 +14,7 @@ Use Node.js on **Windows x64** or **Linux x64 with glibc**.
 [Supported Node and npm versions](docs/node-runtime-compatibility.md)
 
 From an existing Git repository, install version {{release.version}} (contract cohort {{release.cohortVersion}}).
-Keep npm optional dependencies enabled for the native companion.
+The package includes both native components and supports installation with `--ignore-scripts --omit=optional`.
 
 ```sh
 npm install --save-dev --save-exact @hadden-industries/json-quality@{{release.version}}
@@ -100,9 +100,9 @@ For large inputs, see the [defaults and overrides for each operation](docs/resou
 ### Runtime support
 
 Frontend projects can run JSON Quality in Node.js build or CI jobs.
-Use the supported Node.js installation with its matching native companion.
+Use a supported Node.js installation.
 The ESLint entry loads the JavaScript rule and package metadata.
-CLI document operations and SDK checking sessions acquire the native companion.
+CLI document operations and SDK checking sessions verify and load the embedded addon for the current host.
 For browser execution, macOS, ARM or Linux musl, choose tooling that supports that environment.
 
 ## Defaults and exceptions

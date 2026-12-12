@@ -11,12 +11,11 @@
             <desc id="release-handoffs-desc">
               Resolve reusable qualification evidence and original archives,
               then have the owner review identities, sign the tag and choose the
-              npm channel. Automation stages the native packages; the owner
-              approves both with npm 2FA. After their public checks, automation
-              stages core and the owner approves it. Qualify the public family
-              and archive the immutable GitHub release. Verify availability
-              against the reviewed decision. Direct latest publication does not
-              require a pilot-to-latest promotion.
+              npm channel. Automation stages one package. The owner checks its
+              digest and approves it with npm 2FA. Qualify both platforms,
+              review the results and archive the immutable GitHub release.
+              Verify availability against the reviewed decision. Direct latest
+              publication does not require a pilot-to-latest promotion.
             </desc>
             <defs>
               <marker
@@ -135,7 +134,7 @@
                 fill="#1d2733"
               >
                 <tspan x="256.0" dy="0">Resolve qualified</tspan>
-                <tspan x="256.0" dy="30">candidate and archives</tspan>
+                <tspan x="256.0" dy="30">candidate and archive</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -180,7 +179,7 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Stage native packages</tspan>
+                <tspan x="256.0" dy="0">Stage one npm archive</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -202,8 +201,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Approve both native</tspan>
-                <tspan x="704.0" dy="30">stages with npm 2FA</tspan>
+                <tspan x="704.0" dy="0">Approve the verified</tspan>
+                <tspan x="704.0" dy="30">stage with npm 2FA</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -225,8 +224,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Verify public natives;</tspan>
-                <tspan x="256.0" dy="30">stage core</tspan>
+                <tspan x="256.0" dy="0">Test public installs</tspan>
+                <tspan x="256.0" dy="30">on both platforms</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -248,8 +247,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Approve core stage</tspan>
-                <tspan x="704.0" dy="30">with npm 2FA</tspan>
+                <tspan x="704.0" dy="0">Accept verified results</tspan>
+                <tspan x="704.0" dy="30">for publication</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -271,7 +270,7 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Verify public family;</tspan>
+                <tspan x="256.0" dy="0">Recheck evidence and</tspan>
                 <tspan x="256.0" dy="30">archive immutable release</tspan>
               </text>
             </g>

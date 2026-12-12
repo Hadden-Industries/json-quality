@@ -24,7 +24,6 @@ const version = (name) =>
 export async function qualifyPublicApi({
   directory,
   archive,
-  platforms,
   npm,
   installedRoot,
   files,
@@ -45,7 +44,7 @@ export async function qualifyPublicApi({
         eslint: qualificationEslintVersion(),
         "@types/node": version("@types/node"),
       },
-      overrides: { ...qualificationEslintOverrides(), ...platforms },
+      overrides: qualificationEslintOverrides(),
     }),
   );
   native(

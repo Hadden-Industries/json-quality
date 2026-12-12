@@ -10,7 +10,7 @@ import { recoveryArtifactNames } from "./release-records.js";
 import { sameJobExecution } from "./github-job-execution.js";
 import {
   packageName,
-  releasePackageNames,
+  legacyPackageNames,
   repository,
 } from "./release-identity.js";
 import { verifyOwnerTagSignature } from "./release-signing.js";
@@ -790,7 +790,7 @@ function admitHistorySubject(entry, retainedRecord) {
       "Retained writer step changed",
     );
   }
-  const packages = new Set(releasePackageNames);
+  const packages = new Set(legacyPackageNames);
   let subject;
   for (const [index, intent] of intents.entries()) {
     assert.equal(intent.state, "intent");

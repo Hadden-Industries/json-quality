@@ -38,14 +38,20 @@ add_library(json_quality_double_conversion STATIC ${conversion_files})
 target_include_directories(json_quality_double_conversion SYSTEM PUBLIC "${JSON_QUALITY_DOUBLE_CONVERSION_ROOT}")
 
 set(icu_output "${CMAKE_BINARY_DIR}/icu")
-file(MAKE_DIRECTORY "${icu_output}")
+file(MAKE_DIRECTORY "${icu_output}/lib")
+# ICU common provides the NFC, casing and character-property tables we use.
+# With UDATA_NO_FILES at runtime, both bindings need only ICU's empty package.
+add_library(json_quality_icu_stub STATIC
+  "${JSON_QUALITY_ICU_ROOT}/source/stubdata/stubdata.cpp")
+target_compile_definitions(json_quality_icu_stub PRIVATE U_STATIC_IMPLEMENTATION)
+target_include_directories(json_quality_icu_stub SYSTEM PRIVATE
+  "${JSON_QUALITY_ICU_ROOT}/source/common")
 if(WIN32)
-  if(NOT CMAKE_VS_MSBUILD_COMMAND OR NOT IS_DIRECTORY "${JSON_QUALITY_ICU_TOOLS_ROOT}")
-    message(FATAL_ERROR "Windows builds require a Visual Studio generator and verified ICU producer tools")
+  if(NOT CMAKE_VS_MSBUILD_COMMAND)
+    message(FATAL_ERROR "Windows builds require a Visual Studio generator")
   endif()
   configure_file(icu-windows.props.in "${CMAKE_BINARY_DIR}/icu-windows.props" COPYONLY)
   set(icu_common "${icu_output}/icuuc-static.lib")
-  set(icu_data "${icu_output}/icudt79l_dat.obj")
   add_custom_command(OUTPUT "${icu_common}"
     COMMAND "${CMAKE_VS_MSBUILD_COMMAND}" "${JSON_QUALITY_ICU_ROOT}/source/common/common.vcxproj"
       /nologo /m:1 /nodeReuse:false /verbosity:minimal /p:Configuration=Release
@@ -59,13 +65,7 @@ if(WIN32)
       /p:BuildProjectReferences=false
     DEPENDS "${CMAKE_BINARY_DIR}/icu-windows.props"
     VERBATIM)
-  add_custom_command(OUTPUT "${icu_data}"
-    COMMAND "${JSON_QUALITY_ICU_TOOLS_ROOT}/bin64/genccode.exe" -o --skip-dll-export
-      -e icudt79 -d "${icu_output}" "${JSON_QUALITY_ICU_ROOT}/source/data/in/icudt79l.dat"
-    WORKING_DIRECTORY "${JSON_QUALITY_ICU_TOOLS_ROOT}/bin64"
-    VERBATIM)
-  add_custom_target(json_quality_icu DEPENDS "${icu_common}" "${icu_data}")
-  set_source_files_properties("${icu_data}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+  add_custom_target(json_quality_icu DEPENDS "${icu_common}")
 else()
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
     message(FATAL_ERROR "Native platform artifacts support Windows x64 and glibc Linux x64 only")
@@ -80,13 +80,12 @@ else()
       "CC=${CMAKE_C_COMPILER}" "CXX=${CMAKE_CXX_COMPILER}"
       "CFLAGS=-fPIC" "CXXFLAGS=-fPIC"
       "${JSON_QUALITY_ICU_ROOT}/source/runConfigureICU" Linux
-      --disable-shared --enable-static --with-data-packaging=static
+      --disable-shared --enable-static
       --disable-tests --disable-samples
-    BUILD_COMMAND "${JSON_QUALITY_MAKE}" -j2
+    BUILD_COMMAND "${JSON_QUALITY_MAKE}" -C common -j2
     INSTALL_COMMAND ""
-    BUILD_BYPRODUCTS "${icu_output}/lib/libicuuc.a" "${icu_output}/lib/libicudata.a")
+    BUILD_BYPRODUCTS "${icu_output}/lib/libicuuc.a")
   set(icu_common "${icu_output}/lib/libicuuc.a")
-  set(icu_data "${icu_output}/lib/libicudata.a")
   find_package(Threads REQUIRED)
 endif()
 
@@ -106,14 +105,14 @@ foreach(target json_quality_native json_quality_node)
   target_include_directories(${target} SYSTEM PRIVATE "${JSON_QUALITY_BOOST_ROOT}"
     "${JSON_QUALITY_SQLITE_ROOT}" "${JSON_QUALITY_ICU_ROOT}/source/common")
   target_include_directories(${target} PRIVATE "${JSON_QUALITY_GENERATED_ROOT}")
-  target_link_libraries(${target} PRIVATE json_quality_sqlite json_quality_double_conversion "${icu_common}")
+  target_link_libraries(${target} PRIVATE json_quality_sqlite json_quality_double_conversion
+    "${icu_common}" json_quality_icu_stub)
   if(WIN32)
-    target_sources(${target} PRIVATE "${icu_data}")
     target_link_libraries(${target} PRIVATE Bcrypt Advapi32 User32)
     target_compile_options(${target} PRIVATE /utf-8 /W4 /WX /external:W0)
     target_link_options(${target} PRIVATE /Brepro)
   else()
-    target_link_libraries(${target} PRIVATE "${icu_data}" Threads::Threads ${CMAKE_DL_LIBS} m)
+    target_link_libraries(${target} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
   endif()
 endforeach()

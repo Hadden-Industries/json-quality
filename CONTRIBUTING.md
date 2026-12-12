@@ -84,7 +84,8 @@ See [CLI commands and scope](docs/cli.md#commands-and-scope) and the [consumer c
 
 ### Synchronize generated metadata
 
-Select a new candidate only in `package.json.version`, then run `npm run sync:version`; `npm run check:version` checks the generated companion and lockfile metadata without writing.
+Select the candidate in `package.json.version` and run `npm run sync:version`.
+Run `npm run check:version` to check the generated lockfile metadata and guides without writing.
 
 Policy input paths and dependency names have their own dependency-cruiser projection: run `sync:policy-inputs` after changing that graph and `check:policy-inputs` to detect drift.
 The inventory contains no checksums; runtime fingerprints use actual input bytes and selected runtime dependency declarations, so unrelated package metadata changes require no inventory update.

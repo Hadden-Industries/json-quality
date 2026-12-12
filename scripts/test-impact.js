@@ -3,7 +3,7 @@
 export const fullFiles = new Set([
   "src/installation.js", // Reads the installed source/lock/metadata graph as data.
   "src/installed-component.js", // Fixed installed native assets are non-import inputs.
-  "src/native-packages.js", // Native npm platform packages are resolved dynamically.
+  "src/native-packages.js", // The host selects an embedded platform directory at runtime.
   "src/native-component.js", // Admission binds binary and generated-control bytes.
 ]);
 export const relations = [

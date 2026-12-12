@@ -4,21 +4,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, appendFileSync, readdirSync, copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  readJson,
-  regularBytes,
-  manualControl,
-  verifyRun,
-  verifyNativeStageEvidence,
-} from "./release-contract.js";
-import {
-  artifactUnavailable,
-  download,
-  readHistoryRecord,
-} from "./release-provider.js";
+import { manualControl } from "./release-contract.js";
+import { artifactUnavailable, download } from "./release-provider.js";
 import {
   acquireStagePredecessor,
-  observeStagePredecessor,
   selectedStageCheckpoint,
 } from "./stage-predecessor.js";
 import { originalAvailabilityEffect } from "./release-availability-contract.js";
@@ -39,49 +28,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   manualControl(process.env, phase);
   mkdirSync(scratch, { recursive: true });
   mkdirSync(output);
-  if (phase === "stage" && process.env.STAGE_PHASE === "core") {
-    assert.match(process.env.NATIVE_STAGE_RUN, /^[1-9]\d{0,15}$/u);
-    assert.match(process.env.NATIVE_STAGE_ATTEMPT, /^[1-9]\d{0,15}$/u);
-    assert.notEqual(
-      process.env.NATIVE_STAGE_RUN,
-      process.env.GITHUB_RUN_ID,
-      "Core requires a new dispatch",
-    );
-    const expected = {
-      run: process.env.NATIVE_STAGE_RUN,
-      attempt: process.env.NATIVE_STAGE_ATTEMPT,
-      stagePhase: "natives",
-      manifestSha256: process.env.MANIFEST_SHA,
-      reviewSha256: process.env.REVIEW_SHA,
-    };
-    const selected = selectedStageCheckpoint(output, process.env);
-    const history = selected ? readHistoryRecord(selected) : null;
-    const prior = acquireStagePredecessor(
-      expected,
-      scratch,
-      selected,
-      history ? { history: () => history } : {},
-    );
-    const release = verifyBundle(prior.directory, process.env.MANIFEST_SHA);
-    copyTree(prior.directory, output);
-    const context = readJson(join(output, "context.json"));
-    assert.equal(context.nativeStage.run, process.env.NATIVE_STAGE_RUN);
-    assert.equal(context.nativeStage.attempt, process.env.NATIVE_STAGE_ATTEMPT);
-    assert.ok(!context.stage, "Core was already requested");
-    verifyNativeStageEvidence(
-      release,
-      context.nativeStage,
-      process.env.MANIFEST_SHA,
-      (name) => regularBytes(join(output, name)),
-    );
-    verifyRun(
-      observeStagePredecessor(expected, history),
-      "stage",
-      context.nativeStage.controller,
-      readJson(join(output, "release-manifest.json")).matrix,
-      { stagePhase: "natives" },
-    );
-  } else if (phase === "stage")
+  if (phase === "stage")
     assembleQualification(
       process.env.QUALIFICATION_RUN,
       process.env.QUALIFICATION_ATTEMPT,
@@ -126,7 +73,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
               {
                 run,
                 attempt,
-                stagePhase: "core",
+                stagePhase: "package",
                 manifestSha256: process.env.MANIFEST_SHA,
                 reviewSha256: process.env.REVIEW_SHA,
               },

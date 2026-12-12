@@ -598,7 +598,6 @@ def main():
         configure.append("-DJSON_QUALITY_" + variable + "_ROOT=" + str(roots[name]))
     if host == "win32-x64":
         configure += [
-            "-DJSON_QUALITY_ICU_TOOLS_ROOT=" + str(roots["icuWindowsTools"]),
             "-DJSON_QUALITY_NODE_IMPORT_LIBRARY="
             + str(roots["nodeImportLibrary"] / "node.lib"),
         ]

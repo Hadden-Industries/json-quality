@@ -19,8 +19,13 @@ import configuration from "@hadden-industries/json-quality/configuration-schema"
 import effectivePolicy from "@hadden-industries/json-quality/effective-policy-schema" with { type: "json" };
 import sourceContract from "@hadden-industries/json-quality/source-contract-schema" with { type: "json" };
 import eventContract from "@hadden-industries/json-quality/event-schema" with { type: "json" };
+import platforms from "@hadden-industries/json-quality/native-platforms" with { type: "json" };
 import cohort from "@hadden-industries/json-quality/contract-cohort" with { type: "json" };
 
+assert.equal(
+  platforms[process.platform + "-" + process.arch].directory,
+  "native/prebuilt/" + process.platform + "-" + process.arch,
+);
 const root = process.argv[2],
   policyPath = join(root, ".json-quality.json"),
   original = readFileSync(policyPath),
@@ -60,6 +65,10 @@ async function repository(options = {}, operation, files) {
   }
 }
 try {
+  assert.equal(
+    await api.normalizeJsonSource(' { "e\\u0301": "e\\u0301", "n": 1e2 } '),
+    ' { "é": "é", "n": 1e2 } ',
+  );
   assert.equal(
     configuration.properties.schemaVersion.const,
     cohort.configurationSchemaVersion,

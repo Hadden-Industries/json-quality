@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
-import contractCohort from "../schemas/contract-cohort.json" with { type: "json" };
+import { nativeQualityCachePath } from "../src/installation-controls.js";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
@@ -200,7 +200,7 @@ import {
   controllerReviewFor,
 } from "../scripts/release-evidence.js";
 import { DEFAULT_PACKAGE_VERIFICATION_LIMITS } from "../src/package-payload.js";
-import { nativePackages } from "../src/native-packages.js";
+import { legacyNativePackages as nativePackages } from "../scripts/release-identity.js";
 import { nodeMatrixFixture } from "./node-matrix-fixture.js";
 import { verifyOperationDecision } from "../scripts/release-availability-contract.js";
 
@@ -3401,7 +3401,7 @@ test("release regression: source installation retains override context before pr
   mkdirSync(install);
   const metadata = JSON.parse(readFileSync(join(source, "package.json"))),
     original = readFileSync(join(source, "package-lock.json")),
-    cache = native(process.execPath, [npm, "config", "get", "cache"]).trim(),
+    cache = nativeQualityCachePath(source, npm),
     env = {
       ...isolatedNpmEnvironment(directory),
       NPM_CONFIG_CACHE: cache,
@@ -3545,7 +3545,7 @@ test("consumer reports cannot substitute a source, lane, registry boundary or sc
       minimalCli: {
         status: "passed",
         packageVersion: release.version,
-        cohortVersion: contractCohort.cohortVersion,
+        cohortVersion: 6, // Historical two-package consumer.
         policy: "package-defaults",
         defaultPolicySha256: sha,
         command: "npm exec -- json-quality",

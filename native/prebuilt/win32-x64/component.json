@@ -1,7 +1,7 @@
 {
   "schemaVersion": 4,
   "cohort": {
-    "cohortVersion": 6,
+    "cohortVersion": 7,
     "configurationSchemaVersion": 4,
     "eventSchemaVersion": 5,
     "nativeProtocolVersion": 5,
@@ -10,15 +10,15 @@
   },
   "platform": "win32-x64",
   "nodeApiVersion": 9,
-  "sourceInputsSha256": "e6d13c4ee86548fe21b4d6b4f8a31d4d59ed4fae584ad7aec833d9633ba5f6ce",
+  "sourceInputsSha256": "821b5f5e5afa6983f178c08065d88b4d5cf43d11b477e19384f483e2dc67e7d7",
   "artifacts": {
     "json-quality.node": {
-      "sha256": "3f91643e8562966934daf7e1b0667a95d90e6e1257c978e2c3778e4978a8a822",
-      "bytes": 36308480
+      "sha256": "8407891e3c604931aa1b72551a8e2de8fc3fc710229e6ffdc50fd53e5894df37",
+      "bytes": 2759168
     },
     "json-quality-native.exe": {
-      "sha256": "153b9fa09a68663b95751d3e31dcc989facd6367ced09060963cf85045423e73",
-      "bytes": 36283392
+      "sha256": "772d0167e80afb191d9492d12f91d0ecd740007a1b137b0f6880c01480c58776",
+      "bytes": 2731008
     }
   },
   "configurationSchemaSha256": "6f8ebded630f7a3b0b9f95ee2c43646006aefe3c8fd59a2156446543c89107c4",
@@ -32,7 +32,7 @@
       "bytes": 2099
     },
     "contract-cohort.json": {
-      "sha256": "3168a26bd95c7bfde250581276d3a7df175232d22d0561182dbaed642fca457e",
+      "sha256": "def6a68013a31ef651873007dfc2b9c28abd43bcc3b7eb18d369c074bce24c1a",
       "bytes": 171
     }
   },

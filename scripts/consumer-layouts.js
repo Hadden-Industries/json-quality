@@ -17,7 +17,7 @@ const fields = [
   "architecture",
   "archiveSha256",
   "packageVersion",
-  "nativePackage",
+  "nativeComponent",
   "publicExports",
   "cliPhysicalFiles",
   "qualification",
@@ -70,16 +70,16 @@ export function validateConsumers(
   assert.equal(value.platform, os.startsWith("windows") ? "win32" : "linux");
   assert.equal(value.architecture, "x64");
   assert.match(value.archiveSha256, /^[a-f0-9]{64}$/u);
-  assert.equal(value.publicExports, 7);
+  assert.equal(value.publicExports, 8);
   assert.equal(value.cliPhysicalFiles, 2);
   assert.equal(value.qualification, "transported archive");
   assert.equal(value.installSource, "producer-archive");
+  assert.equal(value.nativeComponent.platform, value.platform + "-x64");
   assert.equal(
-    value.nativePackage.name,
-    `@hadden-industries/json-quality-${value.platform}-x64`,
+    value.nativeComponent.directory,
+    "native/prebuilt/" + value.nativeComponent.platform,
   );
-  assert.equal(value.nativePackage.version, value.packageVersion);
-  assert.match(value.nativePackage.integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/u);
+  assert.match(value.nativeComponent.manifestSha256, /^[a-f0-9]{64}$/u);
   for (const consumer of Object.values(consumers))
     validateMinimalCli(
       consumer.minimalCli,
@@ -91,10 +91,11 @@ export function validateConsumers(
         version: value.packageVersion,
         sha256: value.archiveSha256,
       },
-      value.nativePackage,
+      value.nativeComponent,
     );
   const sharedMinimal = ({
     generatedLockSha256: _generatedLockSha256,
+    installedFootprint: _installedFootprint,
     ...value
   }) => value;
   assert.deepEqual(
@@ -113,11 +114,18 @@ export function validateMinimalCli(
 ) {
   assert.equal(value.status, "passed");
   assert.equal(value.packageVersion, packageVersion);
-  assert.equal(value.cohortVersion, contractCohort.cohortVersion);
+  assert.equal(
+    value.cohortVersion,
+    expectedNativePackage?.platform ? contractCohort.cohortVersion : 6,
+  );
   assert.equal(value.policy, "package-defaults");
   assert.equal(value.command, "npm exec -- json-quality");
   assert.equal(value.packageName, packageName);
-  assert.deepEqual(value.nativePackage, expectedNativePackage);
+  const embedded = expectedNativePackage?.platform !== undefined;
+  if (embedded) {
+    assert.equal(value.nativePackage, undefined);
+    assert.deepEqual(value.nativeComponent, expectedNativePackage);
+  } else assert.deepEqual(value.nativePackage, expectedNativePackage);
   assert.match(value.corePackage.integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/u);
   assert.deepEqual(
     value.corePackage,
@@ -141,7 +149,9 @@ export function validateMinimalCli(
     value.routing,
     installSource === "registry"
       ? "anonymous-registry"
-      : "npm-generated-lock-with-transported-file-archives",
+      : embedded
+        ? "npm-generated-single-archive-lock"
+        : "npm-generated-lock-with-transported-file-archives",
   );
   if (installSource === "registry")
     assert.equal(value.specifier, packageVersion);

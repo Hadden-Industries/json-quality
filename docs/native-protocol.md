@@ -1,22 +1,26 @@
-# Native protocol 5, contract cohort 6
+# Native protocol 5, contract cohort 7
 
 Use the framed executable to check original JSON bytes from a non-Node host.
 Verify the packaged binary, exchange frames on stdin and stdout, and consume the terminal and close acknowledgement before claiming completion.
 
 ## Verify the executable and cohort
 
-The current contract vector uses cohort 6, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
+The current contract vector uses cohort 7, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
 Protocol 5 adds pull-based JSON reply fragments; protocol-4 binaries fail cohort admission and must be rebuilt through the native owner.
 
-Each platform package supplies the standalone executable and Node addon from the same core.
-`@hadden-industries/json-quality-linux-x64` contains `json-quality-native`; `@hadden-industries/json-quality-win32-x64` contains `json-quality-native.exe`.
-Both packages expose the executable through `./executable` and retain their component/build manifests and notices.
+Read `assets/native-packages.json` in the verified package root, also exported as `./native-platforms`.
+Confirm the `jsonQuality` declaration has layout `embedded-v1`, cohort 7 and that exact map path.
+Only the following platform entries are supported.
 
-The JavaScript core declares these packages as exact-version optional dependencies; keep optional dependencies enabled so native npm installs the matching payload.
-An omitted matching dependency fails explicitly, including when an unrelated ancestor or global installation has a same-version native package.
+| Platform             | Directory                   | Executable                |
+| -------------------- | --------------------------- | ------------------------- |
+| Windows x64          | `native/prebuilt/win32-x64` | `json-quality-native.exe` |
+| Linux x64 with glibc | `native/prebuilt/linux-x64` | `json-quality-native`     |
 
-Qualified hosts launch the verified package-relative executable, rather than resolving a command from `PATH`.
-The Linux platform archive must retain its executable's POSIX execute bit; package qualification rejects an archive that loses it.
+Resolve the directory under the verified root through regular ancestors.
+Refuse links, redirects, missing files, unrecognized platforms and a Linux executable without execute permission.
+Read the adjacent `component.json`, then verify the executable and `json-quality.node` against their recorded lengths and SHA-256 digests.
+Launch the verified absolute executable directly without searching PATH.
 
 A non-Node host needs the matching verified platform payload and its own process supervision; it does not need Node, a compiler, global ICU or an additional JSON parser for source data.
 Python hosts can use standard-library process and binary-I/O facilities.
@@ -97,7 +101,8 @@ Every request must include:
 
 The displayed owner is a placeholder.
 Requests must use the actual hello owner.
-Native `requestId` is a strictly increasing canonical positive decimal sequence of at most 64 digits; it is distinct from public API/CLI correlation strings. Check response correlation and owner/cohort boundaries.
+Native `requestId` is a strictly increasing canonical positive decimal sequence of at most 64 digits; it is distinct from public API/CLI correlation strings.
+Check response correlation and owner/cohort boundaries.
 Native IDs belong to that live session and must not be persisted as transferable capabilities.
 
 ### Check one source through completion
@@ -149,7 +154,9 @@ A host can hash, validate or forward fragments without materializing complete va
 `reserve-materialization` and `reserve-control-materialization` explicitly admit a bounded conversion before allocation.
 Their `maximumBytes` argument bounds the selected representation.
 
-The latter requires a retained value from a completely parsed, positively checked source and charges conservative byte/node workspace. Roots use the indexed source node count; subtrees use their raw byte length as a conservative node-count bound, excluding unrelated siblings without a growing traversal. The host supplies its existing complete domain validator, owns converted objects and retains/releases the corresponding reservation through `release-materialization`.
+The latter requires a retained value from a completely parsed, positively checked source and charges conservative byte/node workspace.
+Roots use the indexed source node count; subtrees use their raw byte length as a conservative node-count bound, excluding unrelated siblings without a growing traversal.
+The host supplies its existing complete domain validator, owns converted objects and retains/releases the corresponding reservation through `release-materialization`.
 The core does not implement arbitrary consumer JSON Schema dialects.
 
 The same service also supplies census, linkage and candidate commands used by the trusted repository controller.
@@ -160,8 +167,11 @@ Use the maintained Node repository controller when that composition is appropria
 
 ## Supervision and evidence
 
-The host owns finite pipe/read/write deadlines, cancellation, child-process settlement, diagnostic-output bounds and its Windows Job/POSIX process containment policy. Internal runtime controls do not rescue a host that blocks indefinitely without supervising its pipes. A forced termination cannot establish successful cleanup; reconcile any owned residual scratch through its actual owner/evidence instead of deleting a guessed path.
+The host owns finite pipe/read/write deadlines, cancellation, child-process settlement, diagnostic-output bounds and its Windows Job/POSIX process containment policy.
+Internal runtime controls do not rescue a host that blocks indefinitely without supervising its pipes.
+A forced termination cannot establish successful cleanup; reconcile any owned residual scratch through its actual owner/evidence instead of deleting a guessed path.
 
-Retain the exact package/component/source identity, request controls, input identity, complete event/output delivery, exit status and cleanup outcome. Qualify small no-spill, giant spill, malformed/late-byte, cancellation, foreign-identity, truncated-frame and missing-EOF paths against the same packaged executable.
+Retain the exact package/component/source identity, request controls, input identity, complete event/output delivery, exit status and cleanup outcome.
+Qualify small no-spill, giant spill, malformed/late-byte, cancellation, foreign-identity, truncated-frame and missing-EOF paths against the same packaged executable.
 Windows evidence does not establish Linux behavior.
 Consumer domain validation, installed transport qualification and publication remain separate claims.

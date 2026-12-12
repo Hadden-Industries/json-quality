@@ -21,7 +21,9 @@ json-quality-qualify-git --trusted-root /trusted --candidate-root /candidate \
 ```
 
 Both identities must be full 40-character commit object IDs.
-The scope is explicitly `immutable-git-json`: checkout/HEAD cleanliness is not a qualification claim. The command reads the selected objects, leaving dirty or transformed working bytes untouched. A missing/non-commit identity or nonregular/unreadable trusted policy refuses completion; proven policy absence at the exact trusted commit selects package defaults.
+The scope is explicitly `immutable-git-json`: checkout/HEAD cleanliness is not a qualification claim.
+The command reads the selected objects, leaving dirty or transformed working bytes untouched.
+A missing/non-commit identity or nonregular/unreadable trusted policy refuses completion; proven policy absence at the exact trusted commit selects package defaults.
 
 ### Policy and source boundaries
 
@@ -40,11 +42,14 @@ Candidate policy is ordinary checked candidate data; it never selects the govern
 
 Raw native Git metadata and blob streams supply the candidate census.
 Blob length and Git's framed object SHA-1 are independently verified before the source terminator.
-JSON parsing and byte/rule checking occur in the shared native core. No complete document array, copied scratch checkout or second JavaScript JSON checker is used. Recognized unsupported dialects and tracked symlink/nonregular JSON entries refuse admission.
+JSON parsing and byte/rule checking occur in the shared native core.
+No complete document array, copied scratch checkout or second JavaScript JSON checker is used.
+Recognized unsupported dialects and tracked symlink/nonregular JSON entries refuse admission.
 
 Git is selected as an external native tool outside both source roots.
 Its identity is observed and rechecked.
-Inherited Git directory/config injection, replacement objects and lazy fetching are disabled. The path uses `ls-tree`/raw `cat-file`; it does not invoke candidate npm scripts, imports, dependency graphs, Git status/fsmonitor, checkout filters or hooks.
+Inherited Git directory/config injection, replacement objects and lazy fetching are disabled.
+The path uses `ls-tree`/raw `cat-file`; it does not invoke candidate npm scripts, imports, dependency graphs, Git status/fsmonitor, checkout filters or hooks.
 The trusted policy cannot fetch schemas or executable providers from data.
 
 Source-only qualification refuses policy requirements for native sources, original native/logical presentation or expected logical linkage.
@@ -67,7 +72,8 @@ Acquisition, resource, identity, cancellation, cleanup or output failure returns
 Exact expected negatives can satisfy their pinned contracts while intrinsic `qualityPassed` is false; findings remain visible.
 
 The API takes `{ trustedRoot, candidateRoot, trustedCommitId, candidateCommitId, capacityLimits, runtimeControls, temporaryDirectory, signal, requestId }`.
-Consume the iterator to completion or cancel/return it. CLI resource/runtime flags share the ordinary vocabulary and environment contracts in the [resource guide](resource-limits.md).
+Consume the iterator to completion or cancel/return it.
+CLI resource/runtime flags share the ordinary vocabulary and environment contracts in the [resource guide](resource-limits.md).
 
 ### Workflow permissions
 
@@ -86,7 +92,7 @@ Feature pushes and `synchronize` do not launch full qualification.
 The source/base head must match the checked-out integration and frozen matrix.
 Required `CI / acceptance` admits product/native/dependency/CodeQL results and every packed-consumer receipt; skipped, incomplete, foreign or failed mandatory jobs remain blocking.
 
-Every ordinary and release lane runs the source suite once and qualifies both root and isolated installed layouts from the same transported core/native tuple.
+Every ordinary and release lane runs the source suite once and qualifies both root and isolated layouts from the same two-platform archive.
 Reference-runtime API/type/tooling checks run in both layouts; minimum-runtime lanes retain native engine checks without producer-only tooling.
 
 Producer work retains Node and npm as one absolute executable pair when a lane switches to its consumer runtime.
@@ -96,7 +102,9 @@ Partial producer identities refuse execution rather than combining producer npm 
 `JSON_QUALITY_LAYOUT_OUTPUT` names the directory containing exclusively created `root-result.json` and `isolated-result.json`.
 `JSON_QUALITY_RELEASE_EVIDENCE` separately enables release audits, inventories and SBOMs; ordinary qualification leaves it unset.
 
-Lane and aggregate proof schema 2 requires both keyed layout results with matching source, controller, Node/npm, core archive and native package identities.
+Lane and aggregate proof schemas 4 and 5 require both keyed layouts, the same source, controller, Node/npm versions, archive digest and selected embedded component identity.
+Schema 5 also binds the release manifest.
+Older release records retain their historical proof contracts and cannot qualify a new package.
 Old single-layout proof produces `FULL_REQUIRED`; it is never padded with an inferred isolated success.
 Schema-2 performance reports also require complete per-sample process observation and cleanup, including the warmup.
 

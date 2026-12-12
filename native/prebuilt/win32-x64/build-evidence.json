@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "status": "pending installed, rights and final review qualification",
   "sourceInputs": {
-    "native/CMakeLists.txt": "40381f885ef419e6686576be4fd077c7de4c72d1b9dd4fdb362e2da2ca59691f",
-    "native/dependencies.json": "246bee9dfbbbaeca3fce1c6c98c3b585238e137ff467838f726b2b2d5df07556",
+    "native/CMakeLists.txt": "680b03665aa921ddd481c760c939f7398a07467dbd1517bc19e0044e332b75f4",
+    "native/dependencies.json": "c8e92261b39280531e08d09a4c7d5a0ce2ba41666cde1c9479f4235490df0d3b",
     "native/icu-windows.props.in": "e82fbda22ab86278e259841fa2eb6fb51398bee1fc4e38bc5aa034354c097b89",
-    "native/build.py": "0a9ff91a68b9cdc476ebe95467af2503678c821a97e3fc40518566c8663fb8ed",
+    "native/build.py": "1df26554ec1ca32e53ff5eb94b6640949615d811cb4067a363d465ac8e4bb344",
     "native/core/adaptive_store.hpp": "a198f383a5f3fa58834c9a1c8f336bb95176deeefa20ead5e724911085248d7d",
     "native/core/allocation_ledger.hpp": "acc407e4980abed2248e527369c44083747a2300e105fc6c811705edb5ed58e1",
     "native/core/control_memory.hpp": "9ac5346e5819cde4421d5ae73c8d5a8b80eb045995fa4def7b5e1aaf7194e25f",
@@ -40,9 +40,9 @@
     "native/bindings/rewrite_access.cpp": "45aeefcb12bb7c9ba7d72410268c65515067edb31f7a9c4d0dab1a8ebe0885cf",
     "schemas/configuration.schema.json": "6f8ebded630f7a3b0b9f95ee2c43646006aefe3c8fd59a2156446543c89107c4",
     "schemas/source-contract.schema.json": "53af09247162d3eb8edf5a434936f575ef0307c7a35426812dab8193b4fcda2a",
-    "schemas/contract-cohort.json": "3168a26bd95c7bfde250581276d3a7df175232d22d0561182dbaed642fca457e"
+    "schemas/contract-cohort.json": "def6a68013a31ef651873007dfc2b9c28abd43bcc3b7eb18d369c074bce24c1a"
   },
-  "sourceInputsSha256": "e6d13c4ee86548fe21b4d6b4f8a31d4d59ed4fae584ad7aec833d9633ba5f6ce",
+  "sourceInputsSha256": "821b5f5e5afa6983f178c08065d88b4d5cf43d11b477e19384f483e2dc67e7d7",
   "platform": "win32-x64",
   "dependencies": [
     {
@@ -57,14 +57,7 @@
       "url": "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-sources.zip",
       "sha256": "86fed675c2270afd2faa4ec0c3f37342bd38740feb101432e131758292ae72e7",
       "bytes": 29605234,
-      "role": "compiled common code and embedded Unicode data"
-    },
-    {
-      "name": "icuWindowsTools",
-      "url": "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-Win64-MSVC2026.zip",
-      "sha256": "c4ae1cbadb4187007f76f8b1bcf3a10deb699395ab3c74df01362bfdfa0f1ac2",
-      "bytes": 31399009,
-      "role": "producer-only data-object generator"
+      "role": "compiled common code, built-in Unicode tables and stub data"
     },
     {
       "name": "sqlite",
@@ -106,14 +99,14 @@
     {
       "language": "C",
       "id": "MSVC",
-      "version": "19.44.35230.0",
-      "executableSha256": "e87e78b3ef6580b75aebda843f8a22e874612d9f766344046551399f898eb226"
+      "version": "19.52.37032.0",
+      "executableSha256": "d8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee"
     },
     {
       "language": "CXX",
       "id": "MSVC",
-      "version": "19.44.35230.0",
-      "executableSha256": "e87e78b3ef6580b75aebda843f8a22e874612d9f766344046551399f898eb226"
+      "version": "19.52.37032.0",
+      "executableSha256": "d8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee"
     },
     {
       "language": "RC",
@@ -124,23 +117,22 @@
     }
   ],
   "generatedFiles": {
-    "contract_cohort.hpp": "27bcee71c9c06e8d30cdaf0beb3ad9ff4893e1b65e29da6d7caa3e10e9743a9a",
+    "contract_cohort.hpp": "0ef567cc879a4cefbf20450631f3141d0c18df5dd3a6395610bd042492d8256c",
     "resource_defaults.hpp": "6f8f259c2d2d4ccbef977f9eaa59ca03c759937215e8bcffdd9fa8ea865ac300",
     "source_contract_enums.hpp": "8b2b94f3a745266f232e779ba3681b29c7eecddcd9732c020ec632ee17288262"
   },
   "artifactFiles": {
-    "component.json": "61c3cabb1f893393fb49ca3c5c27df1fa5597c8f81d6123bfebed2611442848c",
-    "json-quality-native.exe": "153b9fa09a68663b95751d3e31dcc989facd6367ced09060963cf85045423e73",
-    "json-quality.node": "3f91643e8562966934daf7e1b0667a95d90e6e1257c978e2c3778e4978a8a822",
-    "notice-inventory.json": "cb9bd3641bc03aedb6c4dbefe84baf3bd2deda7c938f88415dbae80f87c94a83",
+    "component.json": "9939313a3261397f246e0454f7b56885a6cecd332af1b4e39e5c358b7e17c0b5",
+    "json-quality-native.exe": "772d0167e80afb191d9492d12f91d0ecd740007a1b137b0f6880c01480c58776",
+    "json-quality.node": "8407891e3c604931aa1b72551a8e2de8fc3fc710229e6ffdc50fd53e5894df37",
+    "notice-inventory.json": "5d560021f63c12ed400b19db90fb3bb057d0cd2e9d9deece8ec435165b296ee0",
     "notices/boost/LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "notices/doubleConversion/AUTHORS": "02f8e5babc63a87d460219a74b97e15046d198ed3bab061e3d46b4f44ea77a9d",
     "notices/doubleConversion/COPYING": "4af93c12062c58058378de2397dc1c92bbff9ddfb1d583a01c84127557ce97ca",
     "notices/doubleConversion/LICENSE": "4af93c12062c58058378de2397dc1c92bbff9ddfb1d583a01c84127557ce97ca",
     "notices/icu/LICENSE": "2eb5ef4da31e542030455e2d149feca8d8f1217e69ef98ea7e379067043b79ab",
-    "notices/icuWindowsTools/LICENSE": "2eb5ef4da31e542030455e2d149feca8d8f1217e69ef98ea7e379067043b79ab",
     "notices/nodeLicense/LICENSE": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace",
     "notices/sqlite-dedication.txt": "7bb55c35242a9576e378d53227fd863fe7f2eab6a6bf54cf6052e6a4491f48a5",
-    "THIRD-PARTY-NOTICES.txt": "4422384a5a794e51d35ba65c3717e8c139820cd1ec25f3bf95370c0476208c87"
+    "THIRD-PARTY-NOTICES.txt": "07013ff4371bfeae18f81156e2d38a95ee9f2c7d20a67c949cb7123099351eed"
   }
 }

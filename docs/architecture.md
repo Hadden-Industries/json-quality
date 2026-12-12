@@ -19,13 +19,17 @@ Open the diagram for a full-size view.
 `native-session.js` supplies serialized bounded exchanges.
 Raw native IDs, backend selection and event projection are not public capability-minting interfaces.
 
-`native/core/session.hpp` owns configure, immutable capture, parser/rule progress, value access, census and cleanup. Boost 1.92 is the strict syntax authority. ICU 79.1/Unicode 18 owns Unicode operations.
+`native/core/session.hpp` owns configure, immutable capture, parser/rule progress, value access, census and cleanup.
+Boost 1.92 is the strict syntax authority.
+ICU 79.1/Unicode 18 owns Unicode operations.
 Decimal admission retains raw lexemes and uses exact reasoning before any declared conversion.
 Presentation consumes the same parser callbacks and pinned serializer primitives; no scalable path constructs a JavaScript document DOM.
 
 ### Memory and scratch ownership
 
-Payload segments, SQLite metadata, decoded/NFC values, pointers, findings, identities, census rows, retained controls and materialization reservations have explicit owners in the managed ledger. The store starts in memory and can transition once to owned disk. SQLite backup moves metadata into ordinary pages; payload/range identities remain stable.
+Payload segments, SQLite metadata, decoded/NFC values, pointers, findings, identities, census rows, retained controls and materialization reservations have explicit owners in the managed ledger.
+The store starts in memory and can transition once to owned disk.
+SQLite backup moves metadata into ordinary pages; payload/range identities remain stable.
 
 A bounded immutable schema template is a separate module-level reserve with private per-session connections.
 There is no input-result cache or shared mutable execution database.
@@ -35,7 +39,9 @@ Callers can independently disable runtime controls or remove individual ceilings
 The 32 MiB working target can still trigger spill.
 The 64 KiB frame-body limit and per-session serialization remain in effect.
 See [resource limits](resource-limits.md) and the [native protocol](native-protocol.md).
-Storage exhaustion, nesting/time limits, cancellation, invalid handles and incomplete source or diagnostic delivery refuse completion. Independent sessions do not share a checking lane or budget. The managed target excludes separately owned runtime/loader/OS and consumer allocations; whole-process RSS requires separate measurement.
+Storage exhaustion, nesting/time limits, cancellation, invalid handles and incomplete source or diagnostic delivery refuse completion.
+Independent sessions do not share a checking lane or budget.
+The managed target excludes separately owned runtime/loader/OS and consumer allocations; whole-process RSS requires separate measurement.
 
 ## Repository composition
 
@@ -67,7 +73,9 @@ Its declared `immutable-git-json` scope does not qualify mutable working bytes.
 
 ## Explicit effects
 
-`writers.js` admits finite producer/source transformations before acquisition or body copies. Prettier owns finite formatting; native source statistics and exact meaning comparison verify its candidates. NFC repair uses native string/key facts and collision preflight.
+`writers.js` admits finite producer/source transformations before acquisition or body copies.
+Prettier owns finite formatting; native source statistics and exact meaning comparison verify its candidates.
+NFC repair uses native string/key facts and collision preflight.
 Producer-owned materialized values have their own declared serialization capability.
 
 `source_rewrites.hpp` indexes selections and actual candidate captures within the same store.
@@ -89,13 +97,17 @@ Concurrent hostile mutation beyond the declared observation model is outside the
 ## Packaging and verification
 
 `installed-component.js` resolves only the fixed `win32-x64` or `linux-x64` package location.
-Missing or mismatched payloads fail; runtime compilation/download and environment-selected binaries are absent. The component/build manifests bind dependency versions, source/control identities, toolchain and artifact hashes.
+Missing or mismatched payloads fail; runtime compilation/download and environment-selected binaries are absent.
+The component/build manifests bind dependency versions, source/control identities, toolchain and artifact hashes.
 `native/build.py` admits pinned producer inputs; `native/stage.py` verifies the exact closed payload before explicit staging.
 Consumers need neither a compiler nor global ICU.
 
-`installation.js` and `package-payload.js` retain exact selector, lock, npm-cache/SRI and installed-member verification. Package binaries have independent finite capabilities; the JSON source-byte admission is not a binary-size ceiling. Archive members and installed files are hashed incrementally without extraction. Installer/SDK memory ownership is separate from checker memory accounting.
+`installation.js` and `package-payload.js` retain exact selector, lock, npm-cache/SRI and installed-member verification.
+Package binaries have independent finite capabilities; the JSON source-byte admission is not a binary-size ceiling.
+Archive members and installed files are hashed incrementally without extraction.
+Installer/SDK memory ownership is separate from checker memory accounting.
 
-The producer supports Windows x64 and Linux x64/glibc and stages both source-bound companion payloads through the same owner.
+The producer supports Windows x64 and Linux x64/glibc and stages both source-bound component trees through the same owner.
 Hosted Linux production is separate from installed/runtime qualification; a staged binary alone does not establish Linux acceptance.
 Node-API compatibility, clean package transport, rights, non-Node supervision and whole-process measurements must be reported for the actual candidate.
 
@@ -142,7 +154,9 @@ The JavaScript identity ESLint plugin is separate from JSON parsing.
 ESLint and `@eslint/json` are development dependencies; the latter also supports the immutable finite-v1 test oracle.
 The oracle is excluded from npm membership and never selected at runtime.
 
-Dependency-cruiser enforces package declarations, private/runtime boundaries, cycles and foundation direction. Native npm membership independently closes shipped imports and exports. The affected selector recognizes `.test.js` and `.test.mjs`, snapshots graph text/resources without native binary bodies, and binds source identity through bounded file hashing.
+Dependency-cruiser enforces package declarations, private/runtime boundaries, cycles and foundation direction.
+Native npm membership independently closes shipped imports and exports.
+The affected selector recognizes `.test.js` and `.test.mjs`, snapshots graph text/resources without native binary bodies, and binds source identity through bounded file hashing.
 Unknown or non-import scope selects the full suite.
 
 Strict source JSDoc checking, committed declarations and offline 2020-12 schema projections add package contracts without introducing a second runtime implementation.

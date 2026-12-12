@@ -21,9 +21,7 @@ import {
   releasePackages,
   releaseNpmTag,
 } from "./release-contract.js";
-import { verifyNativeStageProofs } from "./qualify-native-stage.js";
 import { consumeWriterAdmission } from "./release-writer-admission.js";
-import { verifyMatrixRunner } from "./runner-policy.js";
 import {
   admittedStageOrigins,
   requireHostedStageInventory,
@@ -37,9 +35,6 @@ import {
   signedTag,
   sealBundle,
   pages,
-  provider,
-  download,
-  producingAttempt,
 } from "./release-provider.js";
 import { isolatedNpmEnvironment } from "./release-inventory.js";
 import { native, npmCommand } from "./qualification-process.js";
@@ -152,7 +147,15 @@ export function stage(directory, scratch, env = process.env) {
         : "release-review.json",
     ),
   );
-  const phase = env.STAGE_PHASE || "natives";
+  const phase = env.STAGE_PHASE;
+  assert.equal(phase, "package", "Only one unified package may be staged");
+  assert.ok(
+    [5, 6].includes(release.schemaVersion),
+    "Legacy releases are read-only",
+  );
+  assert.equal(context.nativeStage, undefined);
+  assert.equal(context.continuationReviewSha256, undefined);
+  assert.equal(context.packageOrigins, undefined);
   const verifyTag = () =>
     assert.equal(
       signedTag(release).reference.object.sha,
@@ -160,52 +163,8 @@ export function stage(directory, scratch, env = process.env) {
       "Original release tag object changed",
     );
   verifyTag();
-  assert.ok(["natives", "core"].includes(phase));
-  if (phase === "core") {
-    const observed = provider(env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT);
-    const reports = release.platformArchives.map((subject) => {
-      const os = release.matrix.os.find((value) =>
-        value.startsWith(
-          subject.platform === "win32-x64" ? "windows" : "ubuntu",
-        ),
-      );
-      const name = `native-public (${os})`;
-      const jobs = observed.jobs.jobs.filter((job) => job.name === name);
-      assert.equal(jobs.length, 1);
-      assert.equal(jobs[0].status, "completed");
-      assert.equal(jobs[0].conclusion, "success");
-      assert.equal(jobs[0].head_sha, env.GITHUB_SHA);
-      assert.equal(jobs[0].run_id, Number(env.GITHUB_RUN_ID));
-      assert.equal(jobs[0].run_attempt, Number(env.GITHUB_RUN_ATTEMPT));
-      verifyMatrixRunner(jobs[0], os, Boolean(observed.run.workflow_id));
-      const attempt = producingAttempt(observed, name);
-      const acquired = download(
-        env.GITHUB_RUN_ID,
-        attempt,
-        `native-public-${subject.platform}-${attempt}`,
-        scratch,
-      );
-      const record = readJson(join(acquired.directory, "native-public.json"));
-      assert.equal(record.attempt, String(attempt));
-      const signatures = regularBytes(
-        join(acquired.directory, "signatures.json"),
-      );
-      assert.equal(
-        sha256(Buffer.from(JSON.stringify(JSON.parse(signatures)))),
-        record.signaturesSha256,
-      );
-      save(join(directory, `native-public-${subject.platform}.json`), {
-        ...record,
-        artifact: acquired.identity,
-        providerJob: jobs[0],
-      });
-      return record;
-    });
-    verifyNativeStageProofs(release, context, reports, env);
-  }
-  const selected = releasePackages(release).filter((subject) =>
-    phase === "natives" ? subject.platform : !subject.platform,
-  );
+  const selected = releasePackages(release);
+  assert.equal(selected.length, 1);
   if (release.schemaVersion >= 3) {
     const latest = optionalApi("releases/latest");
     const marker = (value) =>
@@ -256,17 +215,7 @@ export function stage(directory, scratch, env = process.env) {
           ),
         ),
         tags = metadata["dist-tags"] ?? {};
-      const publicNative = phase === "core" && subject.platform;
-      if (publicNative)
-        assert.equal(
-          tags[releaseNpmTag(review)],
-          release.version,
-          "Approved native channel changed before core request",
-        );
-      const latest =
-        publicNative && releaseNpmTag(review) === "latest"
-          ? release.version
-          : review.priorAvailability.npmLatest[subject.package];
+      const latest = review.priorAvailability.npmLatest[subject.package];
       assert.equal(
         tags.latest ?? null,
         latest,
@@ -275,9 +224,7 @@ export function stage(directory, scratch, env = process.env) {
     }
   };
   // Preflight the entire family before the first privileged effect.
-  for (const subject of phase === "natives"
-    ? releasePackages(release)
-    : selected) {
+  for (const subject of selected) {
     const metadata = npmViewObject(
       npmCommand(
         [
@@ -370,23 +317,9 @@ export function stage(directory, scratch, env = process.env) {
       stageId: stages.find((value) => value.package === subject.package)
         .stageId,
     };
-  if (phase === "natives") context.nativeStage = origin;
-  else {
-    context.stage = origin;
-    const native = readJson(join(directory, "native-stage-outcome.json"));
-    assert.equal(native.manifestSha256, env.MANIFEST_SHA);
-    assert.deepEqual(native.origin, context.nativeStage);
-    result.stages = releasePackages(release).map((subject) =>
-      [...native.result.stages, ...stages].find(
-        (value) => value.package === subject.package,
-      ),
-    );
-  }
+  context.stage = origin;
   writeContext(directory, context);
-  const outcomePath = join(
-    directory,
-    phase === "natives" ? "native-stage-outcome.json" : "stage-outcome.json",
-  );
+  const outcomePath = join(directory, "stage-outcome.json");
   save(outcomePath, {
     schemaVersion: 2,
     manifestSha256: env.MANIFEST_SHA,

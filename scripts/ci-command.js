@@ -225,7 +225,7 @@ async function main(mode) {
     assert.equal(transport.expired, false);
     assert.equal(transport.workflow_run.id, ctx.runId);
     const record = {
-      schemaVersion: process.env.CI_RELEASE_EVIDENCE === "true" ? 3 : 2,
+      schemaVersion: process.env.CI_RELEASE_EVIDENCE === "true" ? 5 : 4,
       status: "passed",
       repositoryId: ctx.repositoryId,
       runId: ctx.runId,
@@ -310,7 +310,7 @@ async function main(mode) {
       needs: JSON.parse(process.env.NEEDS_JSON),
       read,
     });
-    if (receipt.schemaVersion === 3) {
+    if (receipt.schemaVersion === 5) {
       const { captureCiAssurance } = await import("./release-security.js");
       receipt.assurance = captureCiAssurance(receipt, nodeSupport);
     }

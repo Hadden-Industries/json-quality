@@ -34,9 +34,15 @@ const repository = "Hadden-Industries/json-quality";
 export function writerWorld(
   t,
   phase,
-  { npmTag, schema3 = false, promoted = false, pilotRetirement = false } = {},
+  {
+    npmTag,
+    schema3 = false,
+    promoted = false,
+    pilotRetirement = false,
+    embedded = phase === "stage",
+  } = {},
 ) {
-  schema3 ||= promoted;
+  schema3 ||= promoted || embedded;
   const root = mkdtempSync(join(tmpdir(), "json-writer-entry-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const directory = join(root, "admitted"),
@@ -85,6 +91,49 @@ export function writerWorld(
         origin: origins.platforms[subject.platform],
       })),
     };
+    if (embedded) {
+      // Model a new archive separately from the retained three-subject fixture.
+      // Real packed-byte and independent producer checks live in recipient-inventory.
+      release.schemaVersion = 5;
+      release.distribution.schemaVersion = 2;
+      for (const component of release.distribution.native) {
+        const directory = "native/prebuilt/" + component.platform;
+        const read = (path) =>
+          readFileSync(join(repositoryRoot, directory, path));
+        const build = JSON.parse(read("build-evidence.json"));
+        const manifest = JSON.parse(read("component.json"));
+        Object.assign(component, {
+          package: release.package,
+          directory,
+          archiveSha256: release.archive.sha256,
+          buildEvidenceSha256: sha256(read("build-evidence.json")),
+          sourceInputsSha256: manifest.sourceInputsSha256,
+          artifacts: manifest.artifacts,
+          components: build.dependencies,
+          notices: JSON.parse(read("notice-inventory.json")).originalFiles,
+        });
+        for (const name of [
+          "build-evidence.json",
+          ...Object.keys(build.artifactFiles),
+        ]) {
+          const bytes = read(name);
+          release.archive.files.push({
+            path: directory + "/" + name,
+            size: bytes.length,
+            sha256: sha256(bytes),
+          });
+        }
+      }
+      release.platformArchives = [];
+      packages.splice(0, packages.length, ...releasePackages(release));
+      release.distribution.subjects = [
+        {
+          package: release.package,
+          archiveSha256: release.archive.sha256,
+          files: release.archive.files,
+        },
+      ];
+    }
     verifyManifest(release);
   }
   if (promoted) {
@@ -95,7 +144,7 @@ export function writerWorld(
     release.source.lockSha256 = sha256(lock);
     const build = jsonBytes(release);
     const proof = jsonBytes({
-      schemaVersion: 3,
+      schemaVersion: embedded ? 5 : 3,
       mode: "FULL",
       repository,
       repositoryId: 11,
@@ -117,7 +166,7 @@ export function writerWorld(
         })),
       ),
     });
-    release.schemaVersion = 4;
+    release.schemaVersion = embedded ? 6 : 4;
     release.promotion = {
       schemaVersion: 1,
       repository,
@@ -170,7 +219,7 @@ export function writerWorld(
     EXPECTED_LABELS: "",
     RESTORE_VERSION: "",
     RESTORATION_SHA: "",
-    STAGE_PHASE: "natives",
+    STAGE_PHASE: embedded ? "package" : "natives",
     CONTINUATION_REVIEW_SHA: "",
     NPM_TOKEN: "",
     NODE_AUTH_TOKEN: "",

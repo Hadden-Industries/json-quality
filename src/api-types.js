@@ -15,7 +15,8 @@
  * @typedef {boolean | import("../types/schemas/configuration.js").AcquisitionControls} AcquisitionControls
  * @typedef {JsonSourceContract & {path: string, excludeUntrackedSources: boolean, exceptions: {owner: string, reason: string}[]}} JsonContract
  * @typedef {{toolingRoot: string, npmCliPath?: string, cachePath?: string, installationControls?: InstallationControls, verificationControls?: VerificationControls, signal?: AbortSignal}} InstallationVerificationOptions
- * @typedef {{specifier: string, coordinate: {kind: "registry", version: string}, integrity: string, fileCount: number, native: {name: string, version: string, integrity: string, fileCount: number}}} InstallationVerification
+ * @typedef {{directory: string, manifestSha256: string, sourceInputsSha256: string, fileCount: number, artifacts: Record<string, {sha256: string, bytes: number}>}} InstalledComponent
+ * @typedef {{specifier: string, coordinate: {kind: "registry", version: string}, integrity: string, fileCount: number, native: {selectedPlatform: string, components: Record<string, InstalledComponent>}}} InstallationVerification
  * @typedef {{capacityLimits?: CapacityLimits, runtimeControls?: RuntimeControls, temporaryDirectory?: string, signal?: AbortSignal}} SessionOptions
  * @typedef {{readonly kind: "source", readonly referenceId: string, readonly byteLength?: string, readonly sha256?: string}} SourceReference
  * @typedef {{readonly kind: "value", readonly referenceId: string, readonly valueKind?: ValueKind}} ValueReference

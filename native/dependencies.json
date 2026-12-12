@@ -33,7 +33,7 @@
       "maximumArchiveBytes": 33554432,
       "maximumExtractedBytes": 536870912,
       "platform": "win32-x64",
-      "role": "compiled common code and embedded Unicode data"
+      "role": "compiled common code, built-in Unicode tables and stub data"
     },
     "icuLinux": {
       "url": "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-sources.tgz",
@@ -47,21 +47,7 @@
       "maximumArchiveBytes": 33554432,
       "maximumExtractedBytes": 536870912,
       "platform": "linux-x64",
-      "role": "compiled common code and embedded Unicode data from the official POSIX source archive"
-    },
-    "icuWindowsTools": {
-      "url": "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-Win64-MSVC2026.zip",
-      "sha256": "c4ae1cbadb4187007f76f8b1bcf3a10deb699395ab3c74df01362bfdfa0f1ac2",
-      "format": "zip",
-      "prefix": "",
-      "include": [
-        "bin64/",
-        "LICENSE"
-      ],
-      "maximumArchiveBytes": 33554432,
-      "maximumExtractedBytes": 268435456,
-      "platform": "win32-x64",
-      "role": "producer-only data-object generator"
+      "role": "compiled common code, built-in Unicode tables and stub data from the POSIX source archive"
     },
     "sqlite": {
       "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip",

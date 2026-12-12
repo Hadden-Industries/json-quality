@@ -3,16 +3,16 @@
 # JSON Quality consumer guide
 
 Use this guide to [read a value from its original bytes](#stream-a-source-and-read-lossless-values), [check a complete repository](#complete-repository-checks-and-trusted-adapters), or [apply a guarded repair](#explicit-transformations-and-replacements).
-The examples use JSON Quality 1.0.2 and the Node.js ESM API from contract cohort 6.
+The examples use JSON Quality 2.0.0 and the Node.js ESM API from contract cohort 7.
 For individual signatures and return types, see the [API reference](api.md).
-For an existing installation, follow the [upgrade from 1.0.1](migration-guide.md#from-101-to-102).
+For an existing installation, follow the [upgrade from 1.0.2](migration-guide.md#from-102-to-200).
 
 ## Acquisition and public exports
 
-Install version 1.0.2 as a development dependency and invoke its public binary:
+Install version 2.0.0 as a development dependency and invoke its public binary:
 
 ```sh
-npm install --save-dev --save-exact @hadden-industries/json-quality@1.0.2
+npm install --save-dev --save-exact @hadden-industries/json-quality@2.0.0
 npm exec -- json-quality check
 ```
 
@@ -31,7 +31,7 @@ Both JavaScript exports put an explicit browser refusal before their Node condit
 Their TypeScript declarations are selected within the Node condition; use Node-aware module resolution such as `NodeNext`.
 Browser conditions also refuse declarations, and generic bundler resolution without the Node condition cannot select them.
 
-The four JSON schemas and `./contract-cohort` remain independent data exports under all of these conditions.
+The four JSON schemas, `./contract-cohort` and `./native-platforms` are independent data exports under all of these conditions.
 Reading those resources does not make the SDK browser-compatible.
 
 ### Find a package export
@@ -49,7 +49,7 @@ Private source paths and retired schema exports are denied.
 
 ### Advanced installation verification
 
-Consumers can optionally verify package-family integrity independently of installation, including in an isolated tooling graph.
+Consumers can optionally verify the whole package independently of installation, including in an isolated tooling graph.
 Declare the qualified exact package version in that graph and keep lifecycle scripts disabled when its admission workflow requires it.
 `parseJsonQualityRegistrySpecifier` admits exact registry versions or exact aliases of this package; ranges, Git dependencies, file archives and alternate packages are refused.
 
@@ -65,13 +65,11 @@ The cache is populated by native npm acquisition from the locked registry artifa
 Git dependencies do not guarantee a portable packed-archive digest and cannot supply this proof.
 
 `assertJsonQualityInstallationRoot(toolingRoot)` prevents a tooling bridge from silently resolving a parent installation.
-The core declares exact-version optional packages for Windows x64 and Linux x64 glibc, matching Markdown Quality's distribution pattern.
-Native npm installs the matching package; keep optional dependencies enabled.
-The installed checker resolves that package and requires its version to match the core.
-
-Each native package contains both the Node addon and standalone executable, component identities and notices.
+One registry archive contains both platform trees, including their manifests and notices.
+Normal startup selects the local directory using the [native platform map](native-protocol.md#verify-the-executable-and-cohort).
+Full installation verification checks both trees against the same registry integrity, including the inactive platform.
+Read `native.selectedPlatform` and use that key in `native.components` for the local record.
 There is no environment override, PATH search, runtime compiler or acquisition fallback.
-Omitting the matching optional dependency fails explicitly.
 
 ## Stream a source and read lossless values
 
@@ -316,8 +314,8 @@ Raw source checking cannot replace trusted repository obligations.
 
 ### Upgrade an existing integration
 
-Upgrade the core and platform companions together.
-The `contract-cohort` export identifies cohort 6, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
+Upgrade the root package and remove explicit companion pins or overrides for this installation.
+The `contract-cohort` export identifies cohort 7, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
 Historical artifacts retain their original versions.
 Use cohort-matched evidence for qualification and [migrate retired policy fields](configuration.md#provenance-and-migration).
 

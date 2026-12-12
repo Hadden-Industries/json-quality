@@ -159,7 +159,7 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
   };
   const records = matrix.os.flatMap((os) =>
     matrix.node.map((node) => ({
-      schemaVersion: 2,
+      schemaVersion: 4,
       status: "passed",
       repositoryId: 11,
       runId: 71,
@@ -190,12 +190,14 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
             architecture: "x64",
             archiveSha256: "e".repeat(64),
             packageVersion: "1.0.0-rc.1",
-            nativePackage: {
-              name: `@hadden-industries/json-quality-${os.startsWith("windows") ? "win32" : "linux"}-x64`,
-              version: "1.0.0-rc.1",
-              integrity: "sha512-Ynl0ZXM=",
+            nativeComponent: {
+              platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
+              directory:
+                "native/prebuilt/" +
+                (os.startsWith("windows") ? "win32-x64" : "linux-x64"),
+              manifestSha256: "d".repeat(64),
             },
-            publicExports: 7,
+            publicExports: 8,
             cliPhysicalFiles: 2,
             qualification: "transported archive",
             installSource: "producer-archive",
@@ -211,17 +213,19 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
               generatedLockSha256: "b".repeat(64),
               packageName: "@hadden-industries/json-quality",
               specifier: "file:fixture.tgz",
-              routing: "npm-generated-lock-with-transported-file-archives",
+              routing: "npm-generated-single-archive-lock",
               corePackage: {
                 name: "@hadden-industries/json-quality",
                 version: "1.0.0-rc.1",
                 integrity: "sha512-Ynl0ZXM=",
                 sha256: "e".repeat(64),
               },
-              nativePackage: {
-                name: `@hadden-industries/json-quality-${os.startsWith("windows") ? "win32" : "linux"}-x64`,
-                version: "1.0.0-rc.1",
-                integrity: "sha512-Ynl0ZXM=",
+              nativeComponent: {
+                platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
+                directory:
+                  "native/prebuilt/" +
+                  (os.startsWith("windows") ? "win32-x64" : "linux-x64"),
+                manifestSha256: "d".repeat(64),
               },
             },
           },

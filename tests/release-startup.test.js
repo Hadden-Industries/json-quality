@@ -18,7 +18,6 @@ import { runReleaseCommand } from "../scripts/release-command.js";
 import { writerWorld } from "./release-entry-fixture.mjs";
 import { prepareWriterAdmission } from "../scripts/release-writer-admission.js";
 import { verifyOperationDecision } from "../scripts/release-availability-contract.js";
-import { mkdirSync } from "node:fs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -59,12 +58,12 @@ test("ordinary dependency-free staging preserves a promoted build and verifies i
   const result = world.run("stage");
   assert.equal(result.status, 0, result.stderr);
   const state = world.state();
-  assert.equal(state.mutations.length, 2);
+  assert.equal(state.mutations.length, 1);
   assert.ok(
     state.mutations.every(
       (mutation) =>
         mutation.service === "stage" &&
-        mutation.package !== world.release.package,
+        mutation.package === world.release.package,
     ),
   );
   assert.deepEqual(
@@ -120,7 +119,7 @@ test("native writer admits upload and reconciled SHA256 forms but refuses change
       const result = world.run("stage");
       if (["bare", "prefixed"].includes(form)) {
         assert.equal(result.status, 0, result.stderr);
-        assert.equal(world.state().mutations.length, 2);
+        assert.equal(world.state().mutations.length, 1);
       } else {
         assert.notEqual(result.status, 0);
         assert.deepEqual(world.state().mutations, []);
@@ -128,19 +127,19 @@ test("native writer admits upload and reconciled SHA256 forms but refuses change
     });
 });
 
-test("ordinary native staging dispatch loads without project packages and preserves omitted or explicit channel", async (t) => {
+test("single-package staging dispatch loads without project packages and preserves omitted or explicit channel", async (t) => {
   for (const npmTag of [undefined, "latest"])
     await t.test(npmTag ?? "omitted pilot", (subtest) => {
       const world = writerWorld(subtest, "stage", { npmTag });
       const result = world.run("stage");
       assert.equal(result.status, 0, result.stderr);
       const state = world.state();
-      assert.equal(state.mutations.length, 2);
+      assert.equal(state.mutations.length, 1);
       assert.ok(
         state.mutations.every(
           (request) =>
             request.service === "stage" &&
-            request.package !== world.release.package &&
+            request.package === world.release.package &&
             request.args.includes(`--tag=${npmTag ?? "pilot"}`) &&
             request.args.includes("--fetch-retries=0"),
         ),
@@ -148,9 +147,9 @@ test("ordinary native staging dispatch loads without project packages and preser
       const context = JSON.parse(
         readFileSync(join(world.directory, "context.json")),
       );
-      assert.equal(context.nativeStage.run, "17");
-      assert.equal(context.stage, undefined);
-      assert.equal(Object.keys(context.packageOrigins).length, 2);
+      assert.equal(context.stage.run, "17");
+      assert.equal(context.nativeStage, undefined);
+      assert.equal(Object.keys(context.packageOrigins).length, 1);
     });
 });
 
@@ -557,132 +556,37 @@ test("ordinary writer rejects substituted admission and an incomplete predecesso
   assert.deepEqual(missing.state().mutations, []);
 });
 
-test("ordinary core dispatcher requires both exact native provider artifacts before its one request", async (t) => {
+test("a unified release rejects a split-stage dispatch and changed tag before any write", async (t) => {
   for (const failure of [
-    null,
-    "skipped",
-    "attempt",
-    "digest",
-    "controller",
-    "missing-proof",
-    "channel-drift",
+    "natives",
+    "core",
     "tag-object",
+    "channel-drift",
+    "legacy",
   ])
-    await t.test(failure ?? "both native platforms", (subtest) => {
+    await t.test(failure, (subtest) => {
       const world = writerWorld(subtest, "stage", {
         schema3: true,
         npmTag: "latest",
+        embedded: failure !== "legacy",
       });
-      assert.equal(world.run("stage").status, 0);
-      const context = JSON.parse(
-        readFileSync(join(world.directory, "context.json")),
-      );
-      world.env.GITHUB_RUN_ID = "18";
-      world.env.STAGE_PHASE = "core";
-      world.update((state) => {
-        for (const subject of world.release.platformArchives)
-          state.npm[subject.package].latest = world.release.version;
-        if (failure === "channel-drift")
-          state.npm[world.release.platformArchives[0].package].latest = "0.9.0";
-        state.routes["actions/runs/18/attempts/1"] = {
-          ...state.routes["actions/runs/17/attempts/1"],
-          id: 18,
-        };
-        const jobs = state.routes[
-          "actions/runs/17/attempts/1/jobs?per_page=100"
-        ].jobs.map((job) => ({ ...job, run_id: 18 }));
-        for (const [index, os] of world.release.matrix.os.entries())
-          jobs.push({
-            ...jobs[0],
-            id: 100 + index,
-            name: `native-public (${os})`,
-            status: "completed",
-            conclusion:
-              failure === "skipped" && index === 0 ? "skipped" : "success",
-          });
-        state.routes["actions/runs/18/attempts/1/jobs?per_page=100"] = {
-          total_count: jobs.length,
-          jobs,
-        };
-        state.routes["actions/artifacts/50"] = world.artifact(
-          50,
-          "admitted-stage-1",
-        );
-      });
-      world.env.ADMISSION_RECEIPT_SHA = prepareWriterAdmission(
-        world.directory,
-        "stage",
-        { release: world.release, context },
-        world.env,
-      ).sha256;
-      for (const [index, subject] of world.release.platformArchives.entries()) {
-        const output = join(world.root, `native-proof-${index}`);
-        mkdirSync(output);
-        const signatures = Buffer.from("{}\n");
-        writeFileSync(join(output, "signatures.json"), signatures);
-        const record = {
-          schemaVersion: 1,
-          state: "native-public-qualified",
-          package: subject.package,
-          platform: subject.platform,
-          version: subject.version,
-          integrity: subject.archive.integrity,
-          origin: context.packageOrigins[subject.package],
-          manifestSha256: world.env.MANIFEST_SHA,
-          reviewSha256: world.env.REVIEW_SHA,
-          controller:
-            failure === "controller" && index === 0
-              ? "f".repeat(40)
-              : world.env.GITHUB_SHA,
-          run: "18",
-          attempt: failure === "attempt" && index === 0 ? "2" : "1",
-          operation: "Native NFC operation fixture",
-          signaturesSha256: sha256(Buffer.from("{}")),
-        };
-        if (failure !== "missing-proof" || index !== 0)
-          writeFileSync(
-            join(output, "native-public.json"),
-            JSON.stringify(record),
-          );
-        world.retainNativeArtifact(
-          80 + index,
-          `native-public-${subject.platform}-1`,
-          output,
-        );
-      }
-      if (failure === "digest")
+      if (failure === "channel-drift")
         world.update((state) => {
-          state.routes[
-            "actions/runs/18/artifacts?per_page=100"
-          ].artifacts[0].digest = "sha256:" + "f".repeat(64);
+          state.npm[world.release.package].latest = "0.8.0";
         });
       if (failure === "tag-object") {
-        const frozen = JSON.parse(
-          readFileSync(join(world.directory, "signed-tag.json")),
-        );
+        const path = join(world.directory, "signed-tag.json");
+        const frozen = JSON.parse(readFileSync(path));
         frozen.reference.object.sha = "f".repeat(40);
         frozen.annotation.sha = "f".repeat(40);
-        writeFileSync(
-          join(world.directory, "signed-tag.json"),
-          JSON.stringify(frozen),
-        );
+        writeFileSync(path, JSON.stringify(frozen));
       }
-      const result = world.run("stage");
-      assert.equal(result.status === 0, !failure, result.stderr);
-      const core = world
-        .state()
-        .mutations.filter(
-          (request) => request.package === world.release.package,
-        );
-      assert.equal(core.length, failure ? 0 : 1);
-      if (!failure) {
-        const outcome = JSON.parse(
-          readFileSync(join(world.directory, "stage-outcome.json")),
-        );
-        assert.equal(outcome.origins[world.release.package].run, "18");
-        for (const subject of world.release.platformArchives)
-          assert.equal(outcome.origins[subject.package].run, "17");
-      }
+      const result = world.run(
+        "stage",
+        ["core", "natives"].includes(failure) ? { STAGE_PHASE: failure } : {},
+      );
+      assert.notEqual(result.status, 0);
+      assert.deepEqual(world.state().mutations, []);
     });
 });
 

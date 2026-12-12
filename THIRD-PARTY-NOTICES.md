@@ -22,7 +22,7 @@ Dependency-cruiser (MIT) is a development dependency used for affected-test sele
 Native npm installation retains dependency licence files; dependency versions and integrity are frozen in `package-lock.json`.
 The final transported dependency graph and applicable source/notice delivery must be reviewed before consumer activation or distribution.
 
-## Native platform packages
+## Embedded native components
 
 The shared native component incorporates Boost 1.92.0 (Boost Software License 1.0), ICU 79.1 and its Unicode 18 data (the upstream ICU/Unicode license and included third-party notices), SQLite 3.54.1 (public-domain dedication), and double-conversion 3.4.0 (BSD-style license).
 
@@ -33,8 +33,9 @@ The build statically links the selected core libraries into the Node-API module 
 Each staged platform payload retains its dependency notices, component manifest and build evidence.
 Those records bind compiled source/control identities and actual output hashes; the producer retains original source archives and build logs separately.
 
-The source integration, build and staging tools are shipped under `native/` so a recipient can inspect and reproduce the selected integration from the declared upstream inputs.
-Producer-only ICU Windows data-generation tools are not a consumer runtime dependency.
+The corresponding source includes the integration and producer tools under `native/`.
+The npm archive contains the compiled components and their individual notice inventories.
+Both producers link the upstream ICU stub data target and the Unicode tables in ICU common.
 
 These notices describe source and payload ownership.
 Final rights review, complete transported notices/source delivery, platform qualification and release authorization remain separate acceptance obligations.

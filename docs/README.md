@@ -2,8 +2,8 @@
 
 # JSON Quality documentation
 
-These guides describe JSON Quality 1.0.2 and contract cohort 6.
-Start with [installation and the first check](../README.md#install-and-first-check), or [upgrade from 1.0.1](migration-guide.md#from-101-to-102).
+These guides describe JSON Quality 2.0.0 and contract cohort 7.
+Start with [installation and the first check](../README.md#install-and-first-check), or [upgrade from 1.0.2](migration-guide.md#from-102-to-200).
 Read [support and release](support-and-release.md) for compatibility and the complete change summary.
 
 ## Use JSON Quality

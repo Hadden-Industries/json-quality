@@ -125,10 +125,10 @@ export function promoteManifest({
   proofBytes,
 }) {
   const original = verifyManifest(JSON.parse(manifestBytes));
-  assert.equal(original.schemaVersion, 3);
+  assert.ok([3, 5].includes(original.schemaVersion));
   assert.equal(
     receipt.schemaVersion,
-    3,
+    original.schemaVersion,
     "Original CI proof is not release-capable",
   );
   assert.equal(original.source.commit, receipt.snapshot.commit);
@@ -141,7 +141,7 @@ export function promoteManifest({
   }
   return verifyManifest({
     ...original,
-    schemaVersion: 4,
+    schemaVersion: original.schemaVersion + 1,
     promotion: {
       schemaVersion: 1,
       repository,
@@ -202,7 +202,7 @@ export async function reuseQualification({
     });
     assert.equal(
       receipt.schemaVersion,
-      3,
+      5,
       "Required release-capable proof is unavailable; explicit force-fresh required",
     );
     const inventory = await read(

@@ -6,20 +6,20 @@ JSON Quality checks strict JSON, JSONL and NDJSON directly from the source bytes
 It catches duplicate keys such as `{"a":1,"\u0061":2}` and unsafe integers such as `9007199254740992`.
 Use the Node.js CLI or typed library to check files, format a document or normalize Unicode.
 
-This guide covers **JSON Quality 1.0.2**.
-Read the [release notes](CHANGELOG.md#102).
-Upgrading from 1.0.1 keeps the CLI, SDK and configuration contracts; follow the [upgrade guide](docs/migration-guide.md#from-101-to-102).
+This guide covers **JSON Quality 2.0.0**.
+Read the [release notes](CHANGELOG.md#200).
+For changes to installation verification and direct executable discovery since 1.0.2, see the [upgrade guide](docs/migration-guide.md#from-102-to-200).
 
 ## Install and first check
 
 Use Node.js on **Windows x64** or **Linux x64 with glibc**.
 [Supported Node and npm versions](docs/node-runtime-compatibility.md)
 
-From an existing Git repository, install version 1.0.2 (contract cohort 6).
-Keep npm optional dependencies enabled for the native companion.
+From an existing Git repository, install version 2.0.0 (contract cohort 7).
+The package includes both native components and supports installation with `--ignore-scripts --omit=optional`.
 
 ```sh
-npm install --save-dev --save-exact @hadden-industries/json-quality@1.0.2
+npm install --save-dev --save-exact @hadden-industries/json-quality@2.0.0
 npm exec -- json-quality check --root .
 ```
 
@@ -102,9 +102,9 @@ For large inputs, see the [defaults and overrides for each operation](docs/resou
 ### Runtime support
 
 Frontend projects can run JSON Quality in Node.js build or CI jobs.
-Use the supported Node.js installation with its matching native companion.
+Use a supported Node.js installation.
 The ESLint entry loads the JavaScript rule and package metadata.
-CLI document operations and SDK checking sessions acquire the native companion.
+CLI document operations and SDK checking sessions verify and load the embedded addon for the current host.
 For browser execution, macOS, ARM or Linux musl, choose tooling that supports that environment.
 
 ## Defaults and exceptions
@@ -160,9 +160,9 @@ Use the [documentation index](docs/README.md) to find references and operator ru
 
 For visual explanations, see:
 
-- [Session lifetimes](https://github.com/Hadden-Industries/json-quality/blob/v1.0.2/docs/consumer-guide.md#stream-a-source-and-read-lossless-values)
-- [Guarded rewrites](https://github.com/Hadden-Industries/json-quality/blob/v1.0.2/docs/consumer-guide.md#preview-and-apply-a-repository-rewrite)
-- [CI trust boundaries](https://github.com/Hadden-Industries/json-quality/blob/v1.0.2/docs/ci-trust.md#policy-and-source-boundaries)
+- [Session lifetimes](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/consumer-guide.md#stream-a-source-and-read-lossless-values)
+- [Guarded rewrites](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/consumer-guide.md#preview-and-apply-a-repository-rewrite)
+- [CI trust boundaries](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/ci-trust.md#policy-and-source-boundaries)
 
 See [contributing](CONTRIBUTING.md) for development setup and PR qualification, [CI runs](https://github.com/Hadden-Industries/json-quality/actions/workflows/ci.yml) for candidate results, the [changelog](CHANGELOG.md) for release changes, and the [security policy](SECURITY.md) for private vulnerability reporting.
 

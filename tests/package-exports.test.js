@@ -15,6 +15,7 @@ const resources = [
   "source-contract-schema",
   "event-schema",
   "contract-cohort",
+  "native-platforms",
 ];
 const resourceProbe = `
   for (const resource of ${JSON.stringify(resources)}) {

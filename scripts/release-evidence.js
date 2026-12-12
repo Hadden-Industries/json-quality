@@ -434,6 +434,12 @@ export function refreshAdmission(
     readJson(join(directory, "signed-tag.json")).reference.object.sha,
     "Release tag object changed after original admission",
   );
+  if (release.schemaVersion >= 5) {
+    assert.equal(context.nativeStage, undefined);
+    assert.equal(context.continuationReviewSha256, undefined);
+    if (phase === "stage") assert.equal(env.STAGE_PHASE, "package");
+    else if (!stagedRestore) assert.equal(context.stage.phase, "package");
+  }
   if (phase !== "stage" && !stagedRestore) {
     if (context.nativeStage) {
       const native = readProvider("stage", context.nativeStage);
@@ -663,9 +669,13 @@ function retainProvider(directory, phase, observed) {
     );
   }
 }
-/** Every optional package is an independently approved immutable publication. */
+/** Require exactly one stage per npm subject of the admitted manifest. */
 export function verifyStageFamily(stages, release) {
-  assert.equal(stages?.length, 3, "Incomplete staged package family");
+  assert.equal(
+    stages?.length,
+    releasePackages(release).length,
+    "Incomplete staged package family",
+  );
   for (const [index, subject] of releasePackages(release).entries()) {
     const actual = stages[index];
     assert.equal(actual.package, subject.package);

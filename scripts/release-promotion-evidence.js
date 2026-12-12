@@ -13,7 +13,7 @@ export function releaseCommit(release) {
 }
 
 export function verifyPromotion(release) {
-  if (release.schemaVersion !== 4) {
+  if (![4, 6].includes(release.schemaVersion)) {
     assert.equal(release.promotion, undefined);
     return;
   }
@@ -40,7 +40,7 @@ export function verifyBuildEvidence(
   { read = readFileSync } = {},
 ) {
   verifyPromotion(release);
-  assert.equal(release.schemaVersion, 4);
+  assert.ok([4, 6].includes(release.schemaVersion));
   const p = release.promotion;
   const manifest = read(join(directory, "build-manifest.json"));
   const proof = read(join(directory, "build-qualification.json"));
@@ -48,7 +48,7 @@ export function verifyBuildEvidence(
   assert.equal(sha256(proof), p.proofSha256);
   const original = { ...release };
   delete original.promotion;
-  original.schemaVersion = 3;
+  original.schemaVersion = release.schemaVersion - 1;
   assert.deepEqual(
     JSON.parse(manifest),
     original,
@@ -61,7 +61,7 @@ export function verifyBuildEvidence(
   const receipt = JSON.parse(proof);
   assert.equal(
     receipt.schemaVersion,
-    3,
+    original.schemaVersion,
     "Release-capable original proof required",
   );
   assert.equal(receipt.mode, "FULL");

@@ -4,10 +4,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { nativePackages } from "../src/native-packages.js";
+
 import { validVersion } from "./release-contract.js";
 import { packageName } from "./release-identity.js";
-import { nativePackageMetadata } from "./project-native-packages.js";
+
 import {
   releaseDocumentationInputs,
   releaseDocumentationProjection,
@@ -15,12 +15,7 @@ import {
 } from "./release-documentation.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-export const VERSION_PROJECTION_PATHS = Object.freeze([
-  "package-lock.json",
-  ...Object.keys(nativePackages).map(
-    (platform) => `native/prebuilt/${platform}/package.json`,
-  ),
-]);
+export const VERSION_PROJECTION_PATHS = Object.freeze(["package-lock.json"]);
 
 /** Project current identity only: dependencies, payloads and evidence stay owned. */
 export function projectPackageVersion(files, metadata) {
@@ -33,21 +28,8 @@ export function projectPackageVersion(files, metadata) {
   assert.equal(lock.packages[""].name, metadata.name);
   lock.version = version;
   lock.packages[""].version = version;
-  for (const [platform, spec] of Object.entries(nativePackages)) {
-    const path = `native/prebuilt/${platform}`;
-    assert.equal(lock.packages[path].name, spec.package);
-    assert.equal(
-      lock.packages[""].optionalDependencies[spec.package],
-      `file:${path}`,
-    );
-    assert.deepEqual(lock.packages[`node_modules/${spec.package}`], {
-      resolved: path,
-      link: true,
-    });
-    lock.packages[path].version = version;
-    output[`${path}/package.json`] =
-      JSON.stringify(nativePackageMetadata(metadata, platform), null, 2) + "\n";
-  }
+  assert.equal(metadata.optionalDependencies, undefined);
+  assert.equal(lock.packages[""].optionalDependencies, undefined);
   output["package-lock.json"] = JSON.stringify(lock, null, 2) + "\n";
   return output;
 }

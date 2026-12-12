@@ -1,7 +1,8 @@
 # Node runtime compatibility
 
 Use the CLI, SDK and ESLint integration on Windows x64 or Linux x64 with glibc.
-Install the matching native companion through npm’s optional dependencies.
+The npm archive embeds both supported native components.
+Optional dependencies may be omitted.
 Use current security patches within a supported family.
 
 ## Node and npm versions
@@ -38,7 +39,8 @@ Frontend repositories may use them as development dependencies in Node.js build 
 
 The root SDK and `./eslint` exports explicitly refuse browser conditions, including when Node is also selected, and have no fallback for unmatched environments.
 Their declarations require Node-aware TypeScript resolution such as `NodeNext`.
-The schema and cohort JSON subpaths remain independently accessible as data; they do not provide a browser SDK.
+The schema, cohort and platform map subpaths remain independently accessible as JSON data.
+The SDK requires Node.js.
 
 ## Update the development toolchain
 
@@ -72,7 +74,8 @@ Consumer lanes exercise real installed CLI/API/plugin/schema behavior, preservat
 The compatibility floor remains owned by the policy above; producer/development tools retain their own engine requirements independently of the JSON runtime reader.
 JSON import attributes exist at that floor; native glob and filesystem behavior require real platform qualification.
 
-The current source selects contract cohort 6, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9; historical packages retain their own cohorts.
+The current source selects contract cohort 7, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
+Historical packages retain their own cohorts.
 The same artifact must be qualified on each selected runtime; an ABI declaration alone is not runtime proof.
 Missing platform components fail without a compiler/downloader fallback.
 

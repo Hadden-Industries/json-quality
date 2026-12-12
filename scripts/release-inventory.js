@@ -36,7 +36,7 @@ import {
   releasePackages,
   publicationOrigin,
 } from "./release-contract.js";
-import { nativePackages } from "../src/native-packages.js";
+import { nativePlatforms } from "../src/native-packages.js";
 import { gh } from "./release-provider.js";
 import { requireCleanAudit as verifyAudit } from "./dependency-audit-policy.js";
 export { verifyAudit };
@@ -419,8 +419,8 @@ export async function recipientEvidence({
     );
     assert.equal(
       subjects.length,
-      2,
-      "Registry recipient must contain core and exactly one native package",
+      publication.release.schemaVersion >= 5 ? 1 : 2,
+      "Registry recipient has unexpected JSON Quality package membership",
     );
     for (const subject of subjects)
       verifyProvenance(
@@ -468,7 +468,6 @@ export function installSourceProduction(directory, install, environment) {
   // declarations, even when development packages are omitted from installation.
   delete metadata.scripts;
   save(join(install, "package.json"), metadata);
-  stageSourceNativePackages(directory, install);
   npmCommand(
     ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
     { cwd: install, env: environment, phase: "source-production-install" },
@@ -540,7 +539,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     rmSync(workspace, { recursive: true, force: true });
   }
 }
-/** Preserve the producer's checked-in development links in a disposable install. */
+
+/** Recreate source links only for an archived pre-2.0 development graph. */
 export function stageSourceNativePackages(directory, install) {
   function inspect(path) {
     const info = lstatSync(path);
@@ -549,7 +549,7 @@ export function stageSourceNativePackages(directory, install) {
       for (const name of readdirSync(path)) inspect(join(path, name));
     else assert.ok(info.isFile(), "Nonregular source native package");
   }
-  for (const platform of Object.keys(nativePackages)) {
+  for (const platform of Object.keys(nativePlatforms)) {
     const path = join(directory, "native", "prebuilt", platform);
     inspect(path);
     cpSync(path, join(install, "native", "prebuilt", platform), {

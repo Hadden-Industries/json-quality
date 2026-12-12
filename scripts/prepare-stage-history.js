@@ -65,7 +65,8 @@ export function prepareStageHistory(
   const reviewSha256 = sha256(reviewBytes);
   const release = verifyBundle(directory, manifestSha256);
   const context = readJson(join(directory, "context.json"));
-  const stagePhase = context.stage ? "core" : "natives";
+  const stagePhase =
+    release.schemaVersion >= 5 ? "package" : context.stage ? "core" : "natives";
   const origin = context.stage ?? context.nativeStage;
   assert.equal(origin.run, run);
   assert.equal(origin.attempt, attempt);
@@ -73,12 +74,17 @@ export function prepareStageHistory(
   verifyRun(observed, "stage", origin.controller, release.matrix, {
     stagePhase,
   });
-  verifyNativeStageEvidence(
-    release,
-    context.nativeStage,
-    manifestSha256,
-    (name) => regularBytes(join(directory, name)),
-  );
+  if (stagePhase === "package") {
+    assert.equal(origin.phase, "package");
+    assert.equal(context.nativeStage, undefined);
+    assert.deepEqual(Object.keys(context.packageOrigins), [release.package]);
+  } else
+    verifyNativeStageEvidence(
+      release,
+      context.nativeStage,
+      manifestSha256,
+      (name) => regularBytes(join(directory, name)),
+    );
   if (!acquired.writerReceipt)
     authenticateLegacyStageUpload(job, acquired.identity);
   const selection = previousSelection

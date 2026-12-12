@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Freeze the existing packer's core and platform archives as one release family. */
+/** Freeze one npm archive and reconcile both embedded native inventories. */
 import assert from "node:assert/strict";
 import { appendFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   acquireNativeProduction,
+  nativeInventory,
   nativeSourceInputs,
   reconcileNativeDistribution,
 } from "./release-distribution.js";
@@ -13,6 +14,7 @@ import { provider, download } from "./release-provider.js";
 import { fileURLToPath } from "node:url";
 import {
   archiveInventory,
+  assertNativeExecutableModes,
   readJson,
   regularBytes,
   releaseArtifactBytes,
@@ -24,7 +26,8 @@ import {
   validVersion,
   manualControl,
 } from "./release-contract.js";
-import { nativePackages } from "../src/native-packages.js";
+import { nativePlatforms, distribution } from "../src/native-packages.js";
+import { verifyPackageSize } from "./package-size.js";
 import {
   native,
   npmCommand,
@@ -41,7 +44,14 @@ export async function freezeRelease(directory, matrix, version) {
   assert.equal(provenance.version, version);
   const archive = join(directory, provenance.archive),
     bytes = releaseArtifactBytes(archive);
-  const { files, contents } = await archiveInventory(archive);
+  const { files, contents, embeddedExecutableMode } =
+    await archiveInventory(archive);
+  assertNativeExecutableModes([
+    {
+      path: nativePlatforms["linux-x64"].executable,
+      mode: embeddedExecutableMode,
+    },
+  ]);
   assert.deepEqual(
     files.map(({ path, size }) => ({ path, size })),
     provenance.files
@@ -52,45 +62,38 @@ export async function freezeRelease(directory, matrix, version) {
   const manifest = JSON.parse(contents.get("package.json"));
   assert.equal(manifest.name, provenance.name);
   assert.equal(manifest.version, version);
-  const platformArchives = [];
+  assert.equal(provenance.schemaVersion, 2);
+  assert.deepEqual(manifest.jsonQuality, distribution);
+  assert.equal(manifest.optionalDependencies, undefined);
+  assert.deepEqual(verifyPackageSize(bytes.length, files), provenance.sizes);
+  verifyArchive(bytes, {
+    size: bytes.length,
+    sha256: provenance.sha256,
+    integrity: provenance.integrity,
+  });
+  assert.deepEqual(
+    provenance.components.map((entry) => entry.platform).sort(),
+    Object.keys(nativePlatforms).sort(),
+  );
   const nativeDistribution = [];
   const inputs = nativeSourceInputs(process.cwd());
   const dependencies = readJson("native/dependencies.json");
   const origins = readJson("native/production-origins.json");
-  for (const entry of provenance.platformPackages) {
-    const path = join(directory, entry.archive),
-      bytes = releaseArtifactBytes(path),
-      inventory = await archiveInventory(path),
-      metadata = JSON.parse(inventory.contents.get("package.json"));
-    assert.equal(metadata.name, entry.name);
-    assert.equal(metadata.version, version);
-    const spec = nativePackages[entry.platform];
-    assert.ok(spec);
-    for (const key of ["os", "cpu", "libc"])
-      assert.deepEqual(metadata[key], spec[key]);
-    verifyArchive(bytes, {
-      size: bytes.length,
-      sha256: entry.sha256,
-      integrity: entry.integrity,
-    });
-    assert.equal(manifest.optionalDependencies[entry.name], version);
-    assert.deepEqual(
-      inventory.files.map(({ path, size }) => ({ path, size })),
-      entry.files
-        .map(({ path, size }) => ({ path, size }))
-        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+  for (const entry of provenance.components) {
+    const { platform } = entry;
+    const spec = nativePlatforms[platform];
+    assert.equal(entry.directory, spec.directory);
+    const inventory = nativeInventory({ files, contents }, platform);
+    assert.equal(
+      entry.manifestSha256,
+      inventory.files.find((file) => file.path === "component.json")?.sha256,
     );
     const subject = {
-      platform: entry.platform,
-      package: entry.name,
+      platform,
+      directory: spec.directory,
+      package: provenance.name,
       version,
-      archive: {
-        filename: entry.archive,
-        size: bytes.length,
-        sha256: entry.sha256,
-        integrity: entry.integrity,
-        files: inventory.files,
-      },
+      archive: { sha256: provenance.sha256 },
     };
     const scratch = mkdtempSync(join(tmpdir(), "json-native-origin-"));
     try {
@@ -117,14 +120,13 @@ export async function freezeRelease(directory, matrix, version) {
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
-    platformArchives.push(subject);
   }
   const policyBytes = regularBytes(
       new URL("../assets/node-support.json", import.meta.url),
     ),
     policy = JSON.parse(policyBytes);
   const release = {
-    schemaVersion: 3,
+    schemaVersion: 5,
     package: provenance.name,
     version,
     source: {
@@ -140,17 +142,12 @@ export async function freezeRelease(directory, matrix, version) {
       integrity: provenance.integrity,
       files,
     },
-    platformArchives,
+    platformArchives: [],
     distribution: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       packing: provenance.production,
       subjects: [
         { package: provenance.name, archiveSha256: provenance.sha256, files },
-        ...platformArchives.map((entry) => ({
-          package: entry.package,
-          archiveSha256: entry.archive.sha256,
-          files: entry.archive.files,
-        })),
       ],
       native: nativeDistribution,
     },

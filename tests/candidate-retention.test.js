@@ -9,7 +9,7 @@ import { qualifiedCiFixture } from "./ci-proof-fixture.js";
 async function retentionWorld() {
   const f = qualifiedCiFixture(2);
   for (const lane of f.records) {
-    lane.schemaVersion = 3;
+    lane.schemaVersion = 5;
     lane.releaseEvidence = { manifestSha256: "b".repeat(64) };
   }
   const receipt = await createReceipt({

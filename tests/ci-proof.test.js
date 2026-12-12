@@ -191,11 +191,11 @@ test("an observer rerun uses its complete current probes alongside retained olde
 test("release-capable proof preserves original lane identity and reads each original attempt once per admission", async () => {
   const f = fixture(2);
   for (const lane of f.records) {
-    lane.schemaVersion = 3;
+    lane.schemaVersion = 5;
     lane.releaseEvidence = { manifestSha256: "b".repeat(64) };
   }
   const args = await proof(f);
-  assert.equal(args.receipt.schemaVersion, 3);
+  assert.equal(args.receipt.schemaVersion, 5);
   const counts = new Map();
   const result = await verifyProof({
     ...args,
@@ -685,11 +685,11 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
     },
     ...[
       (value) => delete value.corePackage,
-      (value) => delete value.nativePackage,
+      (value) => delete value.nativeComponent,
       (value) => (value.corePackage.sha256 = "f".repeat(64)),
       (value) => (value.corePackage.version = "1.0.0-rc.2"),
-      (value) => (value.nativePackage.integrity = "sha512-ZGlmZmVyZW50"),
-      (value) => (value.nativePackage.version = "1.0.0-rc.2"),
+      (value) => (value.nativeComponent.manifestSha256 = "sha512-ZGlmZmVyZW50"),
+      (value) => (value.nativeComponent.platform = "1.0.0-rc.2"),
     ].map((mutate) => (record) => {
       for (const consumer of Object.values(record.consumers))
         mutate(consumer.minimalCli);
@@ -701,7 +701,7 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
       "npm",
       "sourceCommit",
       "controllerCommit",
-      "nativePackage",
+      "nativeComponent",
       "publicExports",
       "cliPhysicalFiles",
       "qualification",

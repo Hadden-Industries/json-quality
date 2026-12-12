@@ -2,7 +2,8 @@
 
 The Node-API addon and standalone executable share one C++20 checker.
 Use this guide to produce and stage verified native payloads on Windows x64 and Linux x64/glibc.
-Consumers install the matching platform package with npm.
+One npm archive contains both payloads.
+The runtime verifies the matching component on first use.
 See the [native protocol](../docs/native-protocol.md) to call the executable from another host and the [design checkpoint](../docs/plans/2026-10-23-oversized-json-design-checkpoint.md) for its design history.
 
 ## Reuse the maintained producer
@@ -55,7 +56,7 @@ Staging independently checks the current producer/control inputs and copied memb
 
 Commit the resulting verified platform asset changes as a new candidate before packing: the packer requires clean committed source and consumes `native/prebuilt`, not the workflow's remote artifacts.
 The release qualification workflow does not automatically adopt a separate native build's outputs.
-Qualify the resulting frozen core/platform archives in the required Windows/Linux runtime lanes and root/isolated layouts, following [release operations](../docs/release-operations.md).
+Qualify the resulting frozen two-platform archive in the required Windows/Linux runtime lanes and root/isolated layouts, following [release operations](../docs/release-operations.md).
 
 Rebuild both platforms when any embedded first-party producer/control input changes.
 The input inventory includes the producer and configuration/source-contract schema bytes, so a dialect/identifier migration requires new binaries even if the C++ source is unchanged.
@@ -131,7 +132,9 @@ Windows path boundaries convert UTF-8 explicitly to native filesystem paths and 
 
 Build only from pinned, verified dependency artifacts.
 ICU's official ZIP supplies Windows sources; its separately pinned POSIX tar archive supplies Linux sources with their original shell-script line endings.
-The producer preserves their executable mode bits on POSIX hosts while removing set-id and group/world write permissions.
+Both targets link ICU common with the upstream static stub data target.
+The Unicode conformance and ICU data tests cover the built-in tables and absence of the full ICU archive.
+The producer preserves executable mode bits on POSIX hosts while removing set-id and group/world write permissions.
 Build progress is written to standard error; standard output contains only the final JSON result.
 
 Consumer acquisition must load verified platform artifacts without lifecycle downloads, a compiler, global ICU or an alternate JavaScript reader.

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "status": "local continuation using verified ICU data and configured native targets; pending installed, rights and final review qualification",
+  "status": "pending installed, rights and final review qualification",
   "sourceInputs": {
-    "native/CMakeLists.txt": "40381f885ef419e6686576be4fd077c7de4c72d1b9dd4fdb362e2da2ca59691f",
-    "native/dependencies.json": "246bee9dfbbbaeca3fce1c6c98c3b585238e137ff467838f726b2b2d5df07556",
+    "native/CMakeLists.txt": "680b03665aa921ddd481c760c939f7398a07467dbd1517bc19e0044e332b75f4",
+    "native/dependencies.json": "c8e92261b39280531e08d09a4c7d5a0ce2ba41666cde1c9479f4235490df0d3b",
     "native/icu-windows.props.in": "e82fbda22ab86278e259841fa2eb6fb51398bee1fc4e38bc5aa034354c097b89",
-    "native/build.py": "0a9ff91a68b9cdc476ebe95467af2503678c821a97e3fc40518566c8663fb8ed",
+    "native/build.py": "1df26554ec1ca32e53ff5eb94b6640949615d811cb4067a363d465ac8e4bb344",
     "native/core/adaptive_store.hpp": "a198f383a5f3fa58834c9a1c8f336bb95176deeefa20ead5e724911085248d7d",
     "native/core/allocation_ledger.hpp": "acc407e4980abed2248e527369c44083747a2300e105fc6c811705edb5ed58e1",
     "native/core/control_memory.hpp": "9ac5346e5819cde4421d5ae73c8d5a8b80eb045995fa4def7b5e1aaf7194e25f",
@@ -40,9 +40,9 @@
     "native/bindings/rewrite_access.cpp": "45aeefcb12bb7c9ba7d72410268c65515067edb31f7a9c4d0dab1a8ebe0885cf",
     "schemas/configuration.schema.json": "6f8ebded630f7a3b0b9f95ee2c43646006aefe3c8fd59a2156446543c89107c4",
     "schemas/source-contract.schema.json": "53af09247162d3eb8edf5a434936f575ef0307c7a35426812dab8193b4fcda2a",
-    "schemas/contract-cohort.json": "3168a26bd95c7bfde250581276d3a7df175232d22d0561182dbaed642fca457e"
+    "schemas/contract-cohort.json": "def6a68013a31ef651873007dfc2b9c28abd43bcc3b7eb18d369c074bce24c1a"
   },
-  "sourceInputsSha256": "e6d13c4ee86548fe21b4d6b4f8a31d4d59ed4fae584ad7aec833d9633ba5f6ce",
+  "sourceInputsSha256": "821b5f5e5afa6983f178c08065d88b4d5cf43d11b477e19384f483e2dc67e7d7",
   "platform": "linux-x64",
   "dependencies": [
     {
@@ -57,7 +57,7 @@
       "url": "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-sources.tgz",
       "sha256": "06fa63ecb521048f8082f12ad988f6b678d90cbd88aafce24cbc94902b191d99",
       "bytes": 28162455,
-      "role": "compiled common code and embedded Unicode data from the official POSIX source archive"
+      "role": "compiled common code, built-in Unicode tables and stub data from the POSIX source archive"
     },
     {
       "name": "sqlite",
@@ -92,26 +92,26 @@
     {
       "language": "C",
       "id": "GNU",
-      "version": "14.2.0",
-      "executableSha256": "a23ecab8ff08f09ad8c80602c2c5df7f49e09c25905cb8975902e101bf72635f"
+      "version": "15.2.0",
+      "executableSha256": "b5f1b773a7c733738352000c92a077dc5852a1a2fc6d836b1e411be1e9ec5f88"
     },
     {
       "language": "CXX",
       "id": "GNU",
-      "version": "14.2.0",
-      "executableSha256": "6b3696e4dcb85e1c949c732a02befa50e3983ecf94ce7e8e58d9d503b954b79d"
+      "version": "15.2.0",
+      "executableSha256": "e6718f7e0c7d057c3ff77b550c603da9bc4030e3ede3c053705acce1293dbe4d"
     }
   ],
   "generatedFiles": {
-    "contract_cohort.hpp": "c2f218205c598b6ad240841e6d97e1eefda9f38e9423937c9dc6a685bbe3a4b1",
+    "contract_cohort.hpp": "09decfef0b120b5c1c70f9f5e47c2f591cfb1666913211a056120f8274b031bb",
     "resource_defaults.hpp": "6f8f259c2d2d4ccbef977f9eaa59ca03c759937215e8bcffdd9fa8ea865ac300",
     "source_contract_enums.hpp": "95948dde3b0b965d984e50ae652514324352c4cc19d4f64ea11021449af9c7bc"
   },
   "artifactFiles": {
     "THIRD-PARTY-NOTICES.txt": "0eb3cbd86a354cfee4d3c031ec1f4cd8f3195313ecf3eca41d835030dc20af5d",
-    "component.json": "9ab94406648b0ede30a973d947658c7084c6baf6fd0bf4beab3d83d5e13bbc70",
-    "json-quality-native": "a5e0f6c880f98e187f10b54b1cadf46a25843e0ad2bada2bcf6c160c314c66ea",
-    "json-quality.node": "8e0008504664b3f89e140cb22425116d45a14b7528ae60ec4c9e41b2017f2fb5",
+    "component.json": "2211c5c3113b3a24e9f328bade57bc9b556e8d61677ea2e33e9d0625d71b2040",
+    "json-quality-native": "a61eafb7efc5751ea66cb2541e0f8315007d2ce5a2085d1ecfe2d94e43f2dce5",
+    "json-quality.node": "658fe0df0a3edaf4c24b7049f8506218d55c96bb4e2c578e1911c4fac789ec9e",
     "notice-inventory.json": "7186b1c9eb3741cadadd53219dd4ad4d5e485fdba0ce479c0627fd140d6743fb",
     "notices/boost/LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "notices/doubleConversion/AUTHORS": "02f8e5babc63a87d460219a74b97e15046d198ed3bab061e3d46b4f44ea77a9d",

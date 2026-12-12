@@ -103,8 +103,8 @@ export function bundleReleaseAssets(
   });
   assert.equal(
     assets.length,
-    10,
-    "Release assets must remain proportionate to the three-package family",
+    7 + releasePackages(release).length,
+    "Release asset count differs from the frozen package set",
   );
   return { bundle, assets };
 }

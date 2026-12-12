@@ -102,7 +102,7 @@ const validateEffectivePolicy = ajv.compile(effectivePolicy);
 ```
 
 `contract-cohort` inventories the coupled configuration, source-contract, event and native-protocol versions.
-Upgrade the core and rebuilt platform companions together.
+Upgrade the single package and verify the component selected for this platform.
 `npm run check:public-schemas` checks strict admission for the four exported schemas; `build:types` regenerates source/schema declarations.
 Types do not replace runtime validation.
 

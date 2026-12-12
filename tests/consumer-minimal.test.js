@@ -62,10 +62,10 @@ test("minimal CLI evidence rejects missing, duplicate, stale and substituted obs
       integrity: "sha512-Ynl0ZXM=",
       sha256: "c".repeat(64),
     },
-    nativePackage = {
-      name: "@hadden-industries/json-quality-win32-x64",
-      version: "1.2.3",
-      integrity: "sha512-Ynl0ZXM=",
+    nativeComponent = {
+      platform: "win32-x64",
+      directory: "native/prebuilt/win32-x64",
+      manifestSha256: "d".repeat(64),
     };
   const receipt = {
     status: "passed",
@@ -79,9 +79,9 @@ test("minimal CLI evidence rejects missing, duplicate, stale and substituted obs
     generatedLockSha256: "b".repeat(64),
     packageName: "@hadden-industries/json-quality",
     specifier: "file:fixture.tgz",
-    routing: "npm-generated-lock-with-transported-file-archives",
+    routing: "npm-generated-single-archive-lock",
     corePackage,
-    nativePackage,
+    nativeComponent,
   };
   validateMinimalCli(
     receipt,
@@ -89,7 +89,7 @@ test("minimal CLI evidence rejects missing, duplicate, stale and substituted obs
     "producer-archive",
     "a".repeat(64),
     corePackage,
-    nativePackage,
+    nativeComponent,
   );
   for (const change of [
     (value) => value.cases.pop(),
@@ -101,12 +101,12 @@ test("minimal CLI evidence rejects missing, duplicate, stale and substituted obs
     (value) => (value.routing = "anonymous-registry"),
     (value) => (value.defaultPolicySha256 = "f".repeat(64)),
     (value) => delete value.corePackage,
-    (value) => delete value.nativePackage,
+    (value) => delete value.nativeComponent,
     (value) => (value.corePackage.integrity = "sha512-ZGlmZmVyZW50"),
     (value) => (value.corePackage.sha256 = "f".repeat(64)),
     (value) => (value.corePackage.version = "1.2.4"),
-    (value) => (value.nativePackage.integrity = "sha512-ZGlmZmVyZW50"),
-    (value) => (value.nativePackage.version = "1.2.4"),
+    (value) => (value.nativeComponent.manifestSha256 = "sha512-ZGlmZmVyZW50"),
+    (value) => (value.nativeComponent.platform = "1.2.4"),
   ]) {
     const corrupted = structuredClone(receipt);
     change(corrupted);
@@ -117,7 +117,7 @@ test("minimal CLI evidence rejects missing, duplicate, stale and substituted obs
         "producer-archive",
         "a".repeat(64),
         corePackage,
-        nativePackage,
+        nativeComponent,
       ),
     );
   }
@@ -140,8 +140,7 @@ test("native npm binds its dependency-only generated lock and installed bytes to
   const directory = temporaryDirectory(t, "json-minimal-lock-routing-"),
     npmCliPath = process.env.npm_execpath,
     env = isolatedNpmEnvironment(directory),
-    core = "@fixture/json-minimal-core",
-    companion = "@fixture/json-minimal-native";
+    core = "@fixture/json-minimal-core";
   assert.ok(npmCliPath);
   const npm = (args, cwd) =>
     execFileSync(process.execPath, [npmCliPath, ...args], {
@@ -150,15 +149,17 @@ test("native npm binds its dependency-only generated lock and installed bytes to
       encoding: "utf8",
       windowsHide: true,
     });
-  const pack = (name, optionalDependencies = undefined) => {
+  const pack = (name) => {
     const source = join(directory, name.split("/").at(-1));
     mkdirSync(source);
     writeFileSync(
       join(source, "package.json"),
-      JSON.stringify({ name, version: "1.2.3", optionalDependencies }),
+      JSON.stringify({ name, version: "1.2.3" }),
     );
     writeFileSync(join(source, "payload.js"), "// frozen executable payload\n");
     writeFileSync(join(source, "defaults.json"), "{}\n");
+    mkdirSync(join(source, "native"));
+    writeFileSync(join(source, "native", "component.json"), "{}\n");
     // Fixture archives use the qualified producer's keyed npm pack report;
     // dependency resolution, installation and inventory retain the consumer npm.
     const { filename } = readPackReport(
@@ -177,8 +178,7 @@ test("native npm binds its dependency-only generated lock and installed bytes to
     );
     return join(directory, filename);
   };
-  const nativeArchive = pack(companion),
-    coreArchive = pack(core, { [companion]: "1.2.3" }),
+  const coreArchive = pack(core),
     seed = join(directory, "seed");
   mkdirSync(seed);
   writeFileSync(
@@ -188,7 +188,6 @@ test("native npm binds its dependency-only generated lock and installed bytes to
       version: "0.0.0",
       private: true,
       dependencies: { [core]: `file:${coreArchive}` },
-      overrides: { [core]: { [companion]: `file:${nativeArchive}` } },
     }),
   );
   npm(
@@ -199,10 +198,7 @@ test("native npm binds its dependency-only generated lock and installed bytes to
   const seedLock = readFileSync(join(seed, "package-lock.json")),
     frozenLock = JSON.parse(seedLock),
     frozen = await Promise.all(
-      [
-        [core, coreArchive],
-        [companion, nativeArchive],
-      ].map(async ([name, archive]) => ({
+      [[core, coreArchive]].map(async ([name, archive]) => ({
         name,
         version: "1.2.3",
         integrity: frozenLock.packages[`node_modules/${name}`].integrity,
@@ -216,13 +212,16 @@ test("native npm binds its dependency-only generated lock and installed bytes to
       env,
       packageName: core,
       specifier: `file:${coreArchive}`,
-      seedLock,
       corePackage: frozen[0],
-      nativePackage: frozen[1],
+      nativeComponent: {
+        platform: "win32-x64",
+        directory: "native",
+        manifestSha256: sha256(Buffer.from("{}\n")),
+      },
     };
   // npm still resolves the real same-version archives. A different frozen SRI
   // must fail before the offline install creates any executable package tree.
-  for (const key of ["corePackage", "nativePackage"])
+  for (const key of ["corePackage"])
     for (const [field, substituted] of [
       ["integrity", "sha512-ZGlmZmVyZW50"],
       ["version", "1.2.4"],
@@ -246,15 +245,8 @@ test("native npm binds its dependency-only generated lock and installed bytes to
     integrity: frozen[0].integrity,
     sha256: frozen[0].sha256,
   });
-  assert.deepEqual(result.nativePackage, {
-    name: companion,
-    version: "1.2.3",
-    integrity: frozen[1].integrity,
-  });
-  assert.equal(
-    result.routing,
-    "npm-generated-lock-with-transported-file-archives",
-  );
+  assert.deepEqual(result.nativeComponent, options.nativeComponent);
+  assert.equal(result.routing, "npm-generated-single-archive-lock");
   const manifest = JSON.parse(readFileSync(join(root, "package.json"))),
     lock = JSON.parse(readFileSync(join(root, "package-lock.json")));
   assert.deepEqual(
@@ -263,16 +255,14 @@ test("native npm binds its dependency-only generated lock and installed bytes to
   );
   assert.deepEqual(
     Object.keys(lock.packages).sort(),
-    ["", `node_modules/${core}`, `node_modules/${companion}`].sort(),
+    ["", `node_modules/${core}`].sort(),
   );
   assert.equal(
-    resolve(root, lock.packages[`node_modules/${companion}`].resolved.slice(5)),
-    nativeArchive,
+    resolve(root, lock.packages[`node_modules/${core}`].resolved.slice(5)),
+    coreArchive,
   );
   assert.ok(
-    existsSync(
-      join(root, "node_modules", ...companion.split("/"), "package.json"),
-    ),
+    existsSync(join(root, "node_modules", core, "native", "component.json")),
   );
   // Matching metadata and default bytes cannot hide changed core/native code.
   verifyMinimalInstalledFiles(root, frozen);

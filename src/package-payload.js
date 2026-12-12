@@ -231,6 +231,7 @@ export async function verifyPackagePayload(
     integrity,
     installedRoot,
     packageFamilyBudget,
+    onVerifiedMember,
     signal,
     verificationControls,
   },
@@ -422,6 +423,7 @@ export async function verifyPackagePayload(
               (maximumTotal !== null && installedBytes > BigInt(maximumTotal))
             )
               throw new Error("Installed package resource limit exceeded.");
+            onVerifiedMember?.(key, actual);
             expected.delete(key);
           }
         }

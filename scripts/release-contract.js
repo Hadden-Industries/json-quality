@@ -16,7 +16,8 @@ import {
   DEFAULT_PACKAGE_VERIFICATION_LIMITS as packageCapabilities,
   packageTarSink,
 } from "../src/package-payload.js";
-import { nativePackages } from "../src/native-packages.js";
+import { verifyPackageSize } from "./package-size.js";
+import { legacyNativePackages as nativePackages } from "./release-identity.js";
 import { securityScans } from "./security-scans.js";
 import { packageName, repository } from "./release-identity.js";
 import { verifyDistributionInventory } from "./release-distribution.js";
@@ -175,9 +176,18 @@ export function verifyManifest(release, { historical = false } = {}) {
     verifyDistributionInventory(release);
   verifyPromotion(release);
   validVersion(release.version);
+  const embedded = release.schemaVersion === 5 || release.schemaVersion === 6;
+  if (embedded) {
+    verifyPackageSize(release.archive.size, release.archive.files);
+    assert.ok(
+      release.archive.files.some(
+        (file) => file.path === "assets/native-packages.json",
+      ),
+    );
+  }
   assert.deepEqual(
     release.platformArchives.map((entry) => entry.platform).sort(),
-    Object.keys(nativePackages).sort(),
+    embedded ? [] : Object.keys(nativePackages).sort(),
     "Missing, duplicate or unexpected platform archive",
   );
   for (const entry of release.platformArchives) {
@@ -199,7 +209,7 @@ export function verifyManifest(release, { historical = false } = {}) {
   assert.equal(
     new Set(releasePackages(release).map((entry) => entry.archive.filename))
       .size,
-    3,
+    embedded ? 1 : 3,
     "Colliding package archive names",
   );
   for (const { archive } of releasePackages(release)) {
@@ -264,7 +274,7 @@ export function verifyManifest(release, { historical = false } = {}) {
   );
   return release;
 }
-/** One frozen publication family; stage platform packages before its core. */
+/** Enumerate npm subjects independently of embedded native component count. */
 export function releasePackages(release) {
   return [
     ...release.platformArchives,
@@ -410,6 +420,7 @@ export async function archiveInventory(path, npm = npmCli()) {
   const tar = createRequire(npm)("tar");
   const files = [],
     contents = new Map();
+  let embeddedExecutableMode;
   let total = 0,
     retained = 0,
     indexBytes = 0,
@@ -430,6 +441,8 @@ export async function archiveInventory(path, npm = npmCli()) {
       const name = safeMember(entry.path.slice(8));
       if (name === linuxNativeExecutable)
         assertNativeExecutableModes([{ path: name, mode: entry.mode }]);
+      if (name === "native/prebuilt/linux-x64/" + linuxNativeExecutable)
+        embeddedExecutableMode = entry.mode;
       assert.ok(
         !contents.has(name.toLowerCase()) &&
           contents.size < packageCapabilities.maximumMembers,
@@ -502,7 +515,7 @@ export async function archiveInventory(path, npm = npmCli()) {
   );
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   assert.ok(files.length);
-  return { files, contents };
+  return { files, contents, embeddedExecutableMode };
 }
 /** Installed documentation can only link to shipped files or explicit remote URLs. */
 export function verifyShippedLinks(files, contents) {
@@ -753,7 +766,7 @@ export function verifyRun(
     jobs.jobs.some((job) => job.name === "writer-result")
   )
     names = [...names, "writer-result"];
-  if (phase === "stage" && stagePhase) {
+  if (phase === "stage" && stagePhase && stagePhase !== "package") {
     assert.ok(["natives", "core"].includes(stagePhase));
     const nativeNames = jobs.jobs
       .filter(

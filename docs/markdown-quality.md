@@ -35,7 +35,7 @@ Its writing counterpart is `format:code-and-markdown`.
 
 ### HISEW verification for the oversized JSON drafts
 
-The [resource relationships](../tooling/architecture/explicit-relationships.json) route the two linked drafts to a [scoped Markdown check](../tooling/markdown/check-planning-markdown.test.js).
+The [resource relationships](https://github.com/Hadden-Industries/json-quality/blob/main/tooling/architecture/explicit-relationships.json) route the two linked drafts to a [scoped Markdown check](https://github.com/Hadden-Industries/json-quality/blob/main/tooling/markdown/check-planning-markdown.test.js).
 The check uses both literal paths in that manifest so the formatting, lint and link verdict covers the linked pair.
 Preview the choice with HISEW's `verify-change-execution --list-only`.
 For a change limited to the pair, the affected plan should select only the Markdown check.

@@ -152,24 +152,31 @@ test("native npm 12 pack reporting admits exactly one package and rejects legacy
   );
   const report = readPackReport(output);
   assert.equal(report.name, "@hadden-industries/json-quality");
-  assert.ok(
-    !report.files.some(({ path }) => path.startsWith("native/")),
-    "The core must not ship platform payloads.",
+  for (const key of ["linux-x64", "win32-x64"]) {
+    const prefix = "native/prebuilt/" + key + "/";
+    const files = report.files
+      .filter(({ path }) => path.startsWith(prefix))
+      .map((file) => ({ ...file, path: file.path.slice(prefix.length) }));
+    for (const required of [
+      "component.json",
+      "json-quality.node",
+      key === "linux-x64" ? "json-quality-native" : "json-quality-native.exe",
+    ])
+      assert.ok(
+        files.some(({ path }) => path === required),
+        required,
+      );
+    assert.ok(!files.some(({ path }) => path === "package.json"));
+    if (key === "linux-x64" && process.platform === "linux")
+      assertNativeExecutableModes(files);
+  }
+  assert.throws(
+    () =>
+      assertNativeExecutableModes([
+        { path: "json-quality-native", mode: 0o644 },
+      ]),
+    /execute|executable/,
   );
-  const nativeReport = runNpmPack(
-    fileURLToPath(new URL("../native/prebuilt/linux-x64/", import.meta.url)),
-    { npm },
-  );
-  const nativeExecutable = nativeReport.files.find(
-    ({ path }) => path === "json-quality-native",
-  );
-  assert.ok(
-    nativeExecutable,
-    "The Linux package must ship its standalone executable.",
-  );
-  // npm owns bin-mode normalization even when the producer runs on Windows.
-  assert.notEqual(nativeExecutable.mode & 0o111, 0);
-  assert.doesNotThrow(() => assertNativeExecutableModes(nativeReport.files));
   assert.ok(report.files.some((file) => file.path === "src/cli.js"));
   verifyShippedLinks(
     report.files,
@@ -206,7 +213,7 @@ test("native npm 12 pack reporting admits exactly one package and rejects legacy
   );
 });
 
-test("producer staging publishes exact optional registry versions without changing development inputs", (t) => {
+test("producer staging publishes both embedded components without changing development inputs", (t) => {
   const root = fileURLToPath(new URL("../", import.meta.url)),
     parent = temporaryDirectory(t, "json-core-stage-"),
     before = readFileSync(join(root, "package.json")),
@@ -214,12 +221,12 @@ test("producer staging publishes exact optional registry versions without changi
   const published = stageCore(root, destination);
   assert.deepEqual(readFileSync(join(root, "package.json")), before);
   assert.equal(published.scripts, undefined);
-  assert.deepEqual(published.optionalDependencies, {
-    "@hadden-industries/json-quality-linux-x64": published.version,
-    "@hadden-industries/json-quality-win32-x64": published.version,
-  });
-  assert.ok(!readdirSync(destination).includes("native"));
+  assert.equal(published.optionalDependencies, undefined);
+  assert.ok(readdirSync(destination).includes("native"));
   const report = runNpmPack(destination, { npm: process.env.npm_execpath });
-  assert.ok(report.unpackedSize < 2 * 1024 * 1024);
-  assert.ok(!report.files.some(({ path }) => /\.(?:node|exe)$/u.test(path)));
+  assert.ok(report.unpackedSize <= 20_000_000);
+  assert.equal(
+    report.files.filter(({ path }) => path.endsWith(".node")).length,
+    2,
+  );
 });

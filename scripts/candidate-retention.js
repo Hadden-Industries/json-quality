@@ -17,7 +17,7 @@ import { budgets } from "./qualification-budgets.js";
 export function candidateArtifacts(receipt, inventory, proofArtifact) {
   assert.equal(
     receipt.schemaVersion,
-    3,
+    5,
     "Latest candidate lacks release-capable proof",
   );
   const selected = [proofArtifact, receipt.lanes[0].transport];

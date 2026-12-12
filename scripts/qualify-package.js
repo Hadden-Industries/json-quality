@@ -9,8 +9,9 @@ import {
   realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep, dirname } from "node:path";
+import { join, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
 import { packCandidate } from "./pack.js";
 import {
   assertNativeNpmRuntime,
@@ -25,17 +26,24 @@ import {
   qualifyMinimalCli,
 } from "./consumer-cli-probe.js";
 import { nodeSupport } from "./node-matrix.js";
-import { verifyArchive, archiveInventory, sha256 } from "./release-contract.js";
+import {
+  verifyArchive,
+  archiveInventory,
+  sha256,
+  assertNativeExecutableModes,
+} from "./release-contract.js";
 import {
   recipientEvidence,
   isolatedNpmEnvironment,
   installedInventory,
 } from "./release-inventory.js";
 import {
-  nativePlatformSpec,
-  resolveNativePackage,
-  nativePackages,
+  resolveNativeComponent,
+  nativePlatforms,
 } from "../src/native-packages.js";
+import { verifyPackageSize } from "./package-size.js";
+import { legacyNativePackages } from "./release-identity.js";
+import { nativeInventory } from "./release-distribution.js";
 
 const { values } = parseArgs({
   options: {
@@ -73,10 +81,6 @@ try {
         provenance: JSON.parse(readFileSync(values.provenance, "utf8")),
       }
     : packCandidate(join(directory, "archives"));
-  if (sha256(readFileSync(archive)) !== provenance.sha256)
-    throw new Error(
-      "Transported archive hash differs from producer provenance.",
-    );
   const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
     windowsHide: true,
@@ -99,45 +103,41 @@ try {
       ? join(directory, "consumer", "tooling", "json")
       : join(directory, "consumer");
   const fixture = join(directory, "fixture");
-  const selectedPlatform = nativePlatformSpec(),
-    platformArchive = provenance.platformPackages.find(
-      (entry) => entry.platform === selectedPlatform.platform,
+  const bytes = readFileSync(archive);
+  verifyArchive(bytes, {
+    size: bytes.length,
+    sha256: provenance.sha256,
+    integrity: provenance.integrity,
+  });
+  const inventory = await archiveInventory(archive, npm);
+  assertNativeExecutableModes([
+    {
+      path: nativePlatforms["linux-x64"].executable,
+      mode: inventory.embeddedExecutableMode,
+    },
+  ]);
+  const coreFiles = inventory.files;
+  const sizes = verifyPackageSize(bytes.length, coreFiles);
+  if (
+    provenance.schemaVersion !== 2 ||
+    provenance.sizes?.compressedBytes !== sizes.compressedBytes ||
+    provenance.sizes?.unpackedBytes !== sizes.unpackedBytes ||
+    provenance.components?.length !== Object.keys(nativePlatforms).length
+  )
+    throw new Error("Missing unified package evidence");
+  for (const [platform, spec] of Object.entries(nativePlatforms)) {
+    const component = nativeInventory(inventory, platform);
+    const record = provenance.components.find(
+      (entry) => entry.platform === platform,
     );
-  if (
-    !platformArchive ||
-    platformArchive.name !== selectedPlatform.spec.package ||
-    platformArchive.version !== provenance.version
-  )
-    throw new Error("Missing or mismatched frozen platform package");
-  const archiveDirectory = dirname(archive);
-  const nativeArchive = join(archiveDirectory, platformArchive.archive);
-  const platformArchives = values.registry
-    ? [platformArchive]
-    : provenance.platformPackages;
-  const transportedPlatforms = {};
-  for (const entry of platformArchives) {
-    const spec = nativePackages[entry.platform];
     if (
-      !spec ||
-      spec.package !== entry.name ||
-      entry.version !== provenance.version
+      !record ||
+      record.directory !== spec.directory ||
+      record.manifestSha256 !==
+        component.files.find((file) => file.path === "component.json")?.sha256
     )
-      throw new Error("Invalid transported platform identity");
-    const path = join(archiveDirectory, entry.archive);
-    const bytes = readFileSync(path);
-    verifyArchive(bytes, {
-      size: bytes.length,
-      sha256: entry.sha256,
-      integrity: entry.integrity,
-    });
-    if (!values.registry) transportedPlatforms[entry.name] = `file:${path}`;
+      throw new Error("Transported component differs from producer evidence");
   }
-  if (
-    !values.registry &&
-    Object.keys(transportedPlatforms).length !==
-      Object.keys(nativePackages).length
-  )
-    throw new Error("Incomplete transported platform family");
   mkdirSync(consumer, { recursive: true });
   mkdirSync(fixture);
   writeFileSync(
@@ -154,12 +154,7 @@ try {
             ? provenance.version
             : `file:${archive}`,
         },
-        overrides: {
-          ...qualificationEslintOverrides(),
-          ...(!values.registry
-            ? { [provenance.name]: transportedPlatforms }
-            : {}),
-        },
+        overrides: qualificationEslintOverrides(),
       },
       null,
       2,
@@ -173,6 +168,7 @@ try {
       "--timing",
       "--engine-strict",
       "--ignore-scripts",
+      "--omit=optional",
       "--no-audit",
       "--no-fund",
       "--registry=https://registry.npmjs.org/",
@@ -190,39 +186,65 @@ try {
     "node_modules",
     ...provenance.name.split("/"),
   );
-  const selectedNative = await resolveNativePackage(coreRoot);
-  if (selectedNative.metadata.name !== platformArchive.name)
-    throw new Error("Installed optional package differs from its platform");
-  const installedPlatforms = (await installedInventory(consumer, npm)).filter(
-    (entry) =>
-      Object.values(nativePackages).some((spec) => spec.package === entry.name),
+  const selected = resolveNativeComponent(coreRoot);
+  const legacy = new Set(
+    Object.values(legacyNativePackages).map((spec) => spec.package),
   );
   if (
-    installedPlatforms.length !== 1 ||
-    installedPlatforms[0].name !== platformArchive.name
+    (await installedInventory(consumer, npm)).some((entry) =>
+      legacy.has(entry.name),
+    )
   )
-    throw new Error(
-      "Recipient installed an unexpected optional platform payload",
+    throw new Error("Unexpected companion package in the installed graph");
+  for (const member of coreFiles) {
+    if (sha256(readFileSync(join(coreRoot, member.path))) !== member.sha256)
+      throw new Error(`Installed payload differs: ${member.path}`);
+  }
+  const nativeComponent = provenance.components.find(
+    (value) => value.platform === selected.platform,
+  );
+  // The actual installed binary must complete protocol 5 without an npm shim.
+  const python =
+    process.env.JSON_QUALITY_PYTHON ??
+    (process.platform === "win32" ? "python" : "python3");
+  const direct = JSON.parse(
+    native(
+      python,
+      [
+        fileURLToPath(
+          new URL("../tests/native/stdio_probe.py", import.meta.url),
+        ),
+        join(selected.directory, selected.spec.executable),
+        join(selected.directory, "component.json"),
+        directory,
+        String(process.pid),
+        "ordinary",
+      ],
+      { phase: "installed-standalone", cwd: consumer, timeout: budgets.read },
+    ),
+  );
+  const manifest = JSON.parse(
+    readFileSync(join(selected.directory, "component.json")),
+  );
+  if (
+    direct.ordinary?.contractSatisfied !== true ||
+    direct.ordinary.returncode !== 0 ||
+    direct.executableSha256 !==
+      manifest.artifacts[selected.spec.executable].sha256 ||
+    direct.sourceInputsSha256 !== manifest.sourceInputsSha256
+  )
+    throw new Error("Installed standalone verification failed");
+  if (process.platform === "linux") {
+    const { accessSync, constants } = await import("node:fs");
+    accessSync(
+      join(selected.directory, selected.spec.executable),
+      constants.X_OK,
     );
-  let coreFiles, nativeFiles;
-  for (const [path, installedRoot] of [
-    [archive, coreRoot],
-    [nativeArchive, selectedNative.directory],
-  ]) {
-    const inventory = await archiveInventory(path, npm);
-    if (path === archive) coreFiles = inventory.files;
-    else nativeFiles = inventory.files;
-    for (const member of inventory.files) {
-      const installed = readFileSync(join(installedRoot, member.path));
-      if (sha256(installed) !== member.sha256)
-        throw new Error(`Installed payload differs: ${member.path}`);
-    }
   }
   if (process.versions.node === nodeSupport.reference)
     await qualifyPublicApi({
       directory,
       archive,
-      platforms: transportedPlatforms,
       npm,
       installedRoot: coreRoot,
       files: coreFiles,
@@ -280,9 +302,6 @@ try {
     env: isolatedNpmEnvironment(directory),
     packageName: provenance.name,
     specifier: values.registry ? provenance.version : `file:${archive}`,
-    seedLock: values.registry
-      ? undefined
-      : readFileSync(join(consumer, "package-lock.json")),
     corePackage: {
       name: provenance.name,
       version: provenance.version,
@@ -290,12 +309,7 @@ try {
       sha256: provenance.sha256,
       files: coreFiles,
     },
-    nativePackage: {
-      name: platformArchive.name,
-      version: platformArchive.version,
-      integrity: platformArchive.integrity,
-      files: nativeFiles,
-    },
+    nativeComponent,
   });
   const minimalCli = qualifyMinimalCli({
     root: minimalRoot,
@@ -314,6 +328,7 @@ try {
       "--offline",
       "--engine-strict",
       "--ignore-scripts",
+      "--omit=optional",
       "--no-audit",
       "--no-fund",
     ],
@@ -352,12 +367,6 @@ try {
           version: provenance.version,
           integrity: provenance.integrity,
         },
-        {
-          path: nativeArchive,
-          name: platformArchive.name,
-          version: platformArchive.version,
-          integrity: platformArchive.integrity,
-        },
       ],
     });
   }
@@ -374,14 +383,11 @@ try {
     nativeToolchain: toolchain,
     packageVersion: provenance.version,
     installSource: values.registry ? "registry" : "producer-archive",
-    nativePackage: {
-      name: platformArchive.name,
-      version: platformArchive.version,
-      integrity: platformArchive.integrity,
-    },
+    nativeComponent,
     qualification: values.registry ? "public registry" : "transported archive",
     layout: values.layout,
-    publicExports: 7,
+    publicExports: 8,
+    sizes,
     cliPhysicalFiles: 2,
     minimalCli: { ...minimalCli, ...minimalInstallation },
   };

@@ -74,15 +74,7 @@ async function verifyMember(/** @type {*} */ path, /** @type {*} */ expected) {
 export async function loadNativeComponent(/** @type {*} */ directory) {
   if (!isAbsolute(directory)) throw new TypeError("native-component-directory");
   const manifest = await readManifest(join(directory, "component.json"));
-  if (
-    manifest.schemaVersion !== cohort.componentSchemaVersion ||
-    !isDeepStrictEqual(manifest.cohort, cohort) ||
-    manifest.platform !== process.platform + "-" + process.arch ||
-    manifest.nodeApiVersion !== cohort.nodeApiVersion ||
-    Number(process.versions.napi) < manifest.nodeApiVersion ||
-    !/^[a-f0-9]{64}$/u.test(manifest.sourceInputsSha256)
-  )
-    throw new Error("native-component-cohort");
+  assertComponentManifest(manifest, process.platform + "-" + process.arch);
   for (const name of [
     "configuration.schema.json",
     "source-contract.schema.json",
@@ -108,4 +100,20 @@ export async function loadNativeComponent(/** @type {*} */ directory) {
     join(directory, "json-quality.node"),
   );
   return Object.freeze({ manifest, binding, directory });
+}
+
+/** Both the offline inventory and the runtime require the same component contract. */
+export function assertComponentManifest(
+  /** @type {*} */ manifest,
+  /** @type {string} */ platform,
+) {
+  if (
+    manifest.schemaVersion !== cohort.componentSchemaVersion ||
+    !isDeepStrictEqual(manifest.cohort, cohort) ||
+    manifest.platform !== platform ||
+    manifest.nodeApiVersion !== cohort.nodeApiVersion ||
+    Number(process.versions.napi) < manifest.nodeApiVersion ||
+    !/^[a-f0-9]{64}$/u.test(manifest.sourceInputsSha256)
+  )
+    throw new Error("native-component-cohort");
 }

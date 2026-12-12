@@ -29,7 +29,7 @@ Both JavaScript exports put an explicit browser refusal before their Node condit
 Their TypeScript declarations are selected within the Node condition; use Node-aware module resolution such as `NodeNext`.
 Browser conditions also refuse declarations, and generic bundler resolution without the Node condition cannot select them.
 
-The four JSON schemas and `./contract-cohort` remain independent data exports under all of these conditions.
+The four JSON schemas, `./contract-cohort` and `./native-platforms` are independent data exports under all of these conditions.
 Reading those resources does not make the SDK browser-compatible.
 
 ### Find a package export
@@ -47,7 +47,7 @@ Private source paths and retired schema exports are denied.
 
 ### Advanced installation verification
 
-Consumers can optionally verify package-family integrity independently of installation, including in an isolated tooling graph.
+Consumers can optionally verify the whole package independently of installation, including in an isolated tooling graph.
 Declare the qualified exact package version in that graph and keep lifecycle scripts disabled when its admission workflow requires it.
 `parseJsonQualityRegistrySpecifier` admits exact registry versions or exact aliases of this package; ranges, Git dependencies, file archives and alternate packages are refused.
 
@@ -63,13 +63,11 @@ The cache is populated by native npm acquisition from the locked registry artifa
 Git dependencies do not guarantee a portable packed-archive digest and cannot supply this proof.
 
 `assertJsonQualityInstallationRoot(toolingRoot)` prevents a tooling bridge from silently resolving a parent installation.
-The core declares exact-version optional packages for Windows x64 and Linux x64 glibc, matching Markdown Quality's distribution pattern.
-Native npm installs the matching package; keep optional dependencies enabled.
-The installed checker resolves that package and requires its version to match the core.
-
-Each native package contains both the Node addon and standalone executable, component identities and notices.
+One registry archive contains both platform trees, including their manifests and notices.
+Normal startup selects the local directory using the [native platform map](native-protocol.md#verify-the-executable-and-cohort).
+Full installation verification checks both trees against the same registry integrity, including the inactive platform.
+Read `native.selectedPlatform` and use that key in `native.components` for the local record.
 There is no environment override, PATH search, runtime compiler or acquisition fallback.
-Omitting the matching optional dependency fails explicitly.
 
 ## Stream a source and read lossless values
 
@@ -314,7 +312,7 @@ Raw source checking cannot replace trusted repository obligations.
 
 ### Upgrade an existing integration
 
-Upgrade the core and platform companions together.
+Upgrade the root package and remove explicit companion pins or overrides for this installation.
 The `contract-cohort` export identifies cohort {{release.cohortVersion}}, events {{release.eventSchemaVersion}}, configuration/source-contract {{release.configurationSchemaVersion}}, native protocol {{release.nativeProtocolVersion}}, component schema {{release.componentSchemaVersion}} and Node-API {{release.nodeApiVersion}}.
 Historical artifacts retain their original versions.
 Use cohort-matched evidence for qualification and [migrate retired policy fields](configuration.md#provenance-and-migration).

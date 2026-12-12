@@ -32,7 +32,7 @@ export function verifyFamilyScope(family, release) {
       .map((value) => value.package)
       .sort(),
   );
-  assert.equal(family.subjects.length, 3);
+  assert.equal(family.subjects.length, releasePackages(release).length);
   for (const subject of family.subjects) {
     assert.equal(typeof subject.selected, "boolean");
     for (const name of ["prior", "target"])
@@ -143,6 +143,10 @@ export function verifyFamilyScope(family, release) {
     assert.equal(github.target.prerelease, false);
   }
   if (family.operation === "align") {
+    assert.ok(
+      release.platformArchives.length,
+      "A single package has no companion labels to align",
+    );
     const core = family.subjects.find(
       (subject) => subject.package === release.package,
     );
@@ -218,6 +222,14 @@ export function verifyFamilyScope(family, release) {
 }
 
 export function familyOrder(family, release) {
+  if ([5, 6].includes(release.schemaVersion)) {
+    assert.deepEqual(release.platformArchives, []);
+    assert.deepEqual(
+      family.subjects.map((subject) => subject.package),
+      [release.package],
+    );
+    return [...family.subjects];
+  }
   return ["win32-x64", "linux-x64"]
     .map((platform) =>
       family.subjects.find(

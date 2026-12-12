@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, isAbsolute, relative, sep } from "node:path";
+import { join, isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import {
@@ -10,11 +11,18 @@ import {
 } from "./installation-controls.js";
 import {
   readPackageMetadata as metadata,
+  readPackageMetadataBytes,
   verificationResources,
   verifyPackagePayload,
 } from "./package-payload.js";
 import { assertRegularSource } from "./paths.js";
-import { nativePackages, resolveNativePackage } from "./native-packages.js";
+import { assertComponentManifest } from "./native-component.js";
+import {
+  distribution,
+  nativePlatforms,
+  resolveNativeComponent,
+  validateNativePlatforms,
+} from "./native-packages.js";
 import { createExecutionDeadline } from "./execution-deadline.js";
 
 const packageName = "@hadden-industries/json-quality";
@@ -124,7 +132,8 @@ export async function verifyJsonQualityInstallation({
       throw new Error("JSON tooling manifest and lock identity disagree.");
     if (
       entry.version !== coordinate.version ||
-      !entry.resolved?.startsWith("https://registry.npmjs.org/")
+      entry.resolved !==
+        `https://registry.npmjs.org/${packageName}/-/json-quality-${coordinate.version}.tgz`
     )
       throw new Error(
         "JSON tooling resolved source disagrees with its selector.",
@@ -147,6 +156,16 @@ export async function verifyJsonQualityInstallation({
     );
     if (installed.name !== packageName || installed.version !== entry.version)
       throw new Error("Installed JSON quality package metadata differs.");
+    if (
+      installed.optionalDependencies !== undefined ||
+      entry.optionalDependencies !== undefined ||
+      !isDeepStrictEqual(installed.jsonQuality, distribution) ||
+      installed.exports?.["./native-platforms"] !==
+        "./" + distribution.platforms
+    )
+      throw new Error("Installed JSON quality distribution differs.");
+
+    const members = new Map();
     const verified = await verifyPackagePayload(npmRequire, {
       cache,
       integrity: entry.integrity,
@@ -154,89 +173,140 @@ export async function verifyJsonQualityInstallation({
       packageFamilyBudget: familyBudget,
       signal,
       verificationControls: selected,
-    });
-    const expectedPlatforms = Object.fromEntries(
-      Object.values(nativePackages).map((spec) => [
-        spec.package,
-        coordinate.version,
-      ]),
-    );
-    if (
-      !isDeepStrictEqual(installed.optionalDependencies, expectedPlatforms) ||
-      !isDeepStrictEqual(entry.optionalDependencies, expectedPlatforms)
-    )
-      throw new Error("Installed JSON quality platform declarations differ.");
-    const platform = await resolveNativePackage(
-        installedRoot,
-        selected,
-        signal,
-      ),
-      location = relative(root, platform.directory).split(sep).join("/");
-    if (
-      !location.startsWith("node_modules/") ||
-      location.split("/").includes("..")
-    )
-      throw new Error(
-        "JSON quality native package escaped its isolated installation.",
-      );
-    assertRegularSource(root, location + "/package.json");
-    const nativeLock = lock.packages[location];
-    if (
-      !nativeLock ||
-      nativeLock.link ||
-      nativeLock.version !== coordinate.version ||
-      !/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(nativeLock.integrity) ||
-      !nativeLock.resolved?.startsWith("https://registry.npmjs.org/") ||
-      !isDeepStrictEqual(platform.metadata.os, platform.spec.os) ||
-      !isDeepStrictEqual(platform.metadata.cpu, platform.spec.cpu) ||
-      !isDeepStrictEqual(platform.metadata.libc, platform.spec.libc)
-    )
-      throw new Error(
-        "JSON quality native package lock or platform identity differs.",
-      );
-    const nativeVerified = await verifyPackagePayload(npmRequire, {
-      cache,
-      integrity: nativeLock.integrity,
-      installedRoot: platform.directory,
-      packageFamilyBudget: {
-        maximumPackageFamilyFiles:
-          familyBudget.maximumPackageFamilyFiles === null
-            ? null
-            : familyBudget.maximumPackageFamilyFiles - verified.files,
-        maximumPackageFamilyBytes:
-          familyBudget.maximumPackageFamilyBytes === null
-            ? null
-            : Number(
-                BigInt(familyBudget.maximumPackageFamilyBytes) -
-                  BigInt(verified.bytes),
-              ),
+      onVerifiedMember(/** @type {string} */ name, /** @type {*} */ identity) {
+        if (
+          name.startsWith("native/") ||
+          name.startsWith("schemas/") ||
+          name === distribution.platforms ||
+          name === "package.json"
+        )
+          members.set(name, identity);
       },
-      signal,
-      verificationControls: selected,
     });
-    const files = verified.files + nativeVerified.files,
-      bytes = BigInt(verified.bytes) + BigInt(nativeVerified.bytes);
-    if (
-      !Number.isSafeInteger(files) ||
-      (familyBudget.maximumPackageFamilyFiles !== null &&
-        files > familyBudget.maximumPackageFamilyFiles) ||
-      (familyBudget.maximumPackageFamilyBytes !== null &&
-        bytes > BigInt(familyBudget.maximumPackageFamilyBytes))
-    )
-      throw new Error("Installed package family resource limit exceeded.");
+
+    // Reconcile small metadata reads with the inventory verified in the single
+    // archive pass. Never load the inactive addon to establish its identity.
+    async function verifiedMetadata(/** @type {string} */ name) {
+      const bytes = await readPackageMetadataBytes(
+        assertRegularSource(installedRoot, name),
+        selected,
+        deadline.signal,
+      );
+      if (
+        createHash("sha256").update(bytes).digest("hex") !==
+        members.get(name)?.sha256
+      )
+        throw new Error(
+          "Installed component metadata differs from verified payload.",
+        );
+      return JSON.parse(bytes.toString("utf8"));
+    }
+    if (!isDeepStrictEqual(await verifiedMetadata("package.json"), installed))
+      throw new Error("Installed JSON quality package metadata changed.");
+    validateNativePlatforms(await verifiedMetadata(distribution.platforms));
+    const { platform: selectedPlatform } =
+      resolveNativeComponent(installedRoot);
+    const components = Object.create(null);
+    let commonSource;
+    for (const [platform, spec] of Object.entries(nativePlatforms)) {
+      const prefix = spec.directory + "/";
+      const path = prefix + "component.json";
+      const component = await verifiedMetadata(path);
+      assertComponentManifest(component, platform);
+      commonSource ??= component.sourceInputsSha256;
+      if (component.sourceInputsSha256 !== commonSource)
+        throw new Error("Native components came from different source inputs.");
+      const required = ["json-quality.node", spec.executable];
+      if (
+        !isDeepStrictEqual(
+          Object.keys(component.artifacts).sort(),
+          required.sort(),
+        )
+      )
+        throw new Error("Unexpected native artifact set.");
+      for (const name of required)
+        verifyIdentity(members.get(prefix + name), component.artifacts[name]);
+      for (const name of [
+        "configuration.schema.json",
+        "source-contract.schema.json",
+        "contract-cohort.json",
+      ])
+        verifyIdentity(
+          members.get("schemas/" + name),
+          component.controlSchemas?.[name],
+        );
+      const built = await verifiedMetadata(prefix + "build-evidence.json");
+      if (
+        built.platform !== platform ||
+        built.sourceInputsSha256 !== commonSource
+      )
+        throw new Error("Native build identity differs.");
+      const files = Object.keys(built.artifactFiles);
+      const notices = await verifiedMetadata(prefix + "notice-inventory.json");
+      if (
+        notices.schemaVersion !== 1 ||
+        !Array.isArray(notices.originalFiles) ||
+        notices.originalFiles.length === 0
+      )
+        throw new Error("Invalid component notice inventory.");
+      const expected = [
+        "component.json",
+        ...required,
+        "notice-inventory.json",
+        "THIRD-PARTY-NOTICES.txt",
+      ];
+      for (const notice of notices.originalFiles) {
+        const name = "notices/" + notice.path;
+        verifyIdentity(members.get(prefix + name), notice);
+        expected.push(name);
+      }
+      if (!isDeepStrictEqual(files.sort(), expected.sort()))
+        throw new Error("Incomplete or unexpected native payload.");
+      const manifestSha256 = members.get(path).sha256;
+      for (const name of files) {
+        const member = prefix + name;
+        if (
+          members.get(member)?.sha256 !== built.artifactFiles[name] ||
+          name === "build-evidence.json" ||
+          name === "package.json"
+        )
+          throw new Error(
+            "Native build member differs from the verified payload.",
+          );
+        members.delete(member);
+      }
+      members.delete(prefix + "build-evidence.json");
+      components[platform] = {
+        directory: spec.directory,
+        manifestSha256,
+        sourceInputsSha256: commonSource,
+        artifacts: component.artifacts,
+        fileCount: files.length + 1,
+      };
+    }
+    for (const name of members.keys())
+      if (name.startsWith("native/"))
+        throw new Error("Unexpected installed native member.");
     return {
       specifier,
       coordinate,
       integrity: entry.integrity,
-      fileCount: files,
-      native: {
-        name: platform.metadata.name,
-        version: platform.metadata.version,
-        integrity: nativeLock.integrity,
-        fileCount: nativeVerified.files,
-      },
+      fileCount: verified.files,
+      native: { selectedPlatform, components },
     };
   } finally {
     deadline.dispose();
   }
+}
+
+/** Compare a manifest assertion to bytes already checked against npm's SRI. */
+function verifyIdentity(/** @type {*} */ actual, /** @type {*} */ declared) {
+  if (
+    !actual ||
+    actual.sha256 !== declared?.sha256 ||
+    !Number.isSafeInteger(declared.bytes) ||
+    declared.bytes <= 0 ||
+    actual.byteLength !== BigInt(declared.bytes)
+  )
+    throw new Error("Native component member identity differs.");
 }

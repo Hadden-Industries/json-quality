@@ -492,11 +492,19 @@ function reconcileOne(
     )
       ? readJson(join(directory, "native-stage-outcome.json"))
       : null;
+    const embedded = release.schemaVersion >= 5;
+    if (embedded)
+      assert.equal(
+        nativeOutcome,
+        null,
+        "Unexpected predecessor for a single package",
+      );
     const coreOnly =
+      !embedded &&
       attempted.length === 1 &&
       attempted[0].package === release.package &&
       nativeOutcome?.schemaVersion === 2;
-    if (attempted.length !== 3 && !coreOnly)
+    if (attempted.length !== releasePackages(release).length && !coreOnly)
       assert.ok(
         ["abandon-family", "supersede", "restore-labels"].includes(
           record.disposition,
@@ -703,14 +711,17 @@ function reconcileOne(
       run: String(record.run),
       attempt: String(record.attempt),
       controller: first.controller,
-      ...(coreOnly
-        ? { phase: "core", reviewSha256: first.guard?.reviewSha256 }
+      ...(coreOnly || embedded
+        ? {
+            phase: embedded ? "package" : "core",
+            reviewSha256: first.guard?.reviewSha256,
+          }
         : {}),
     };
-    if (coreOnly) {
-      context.nativeStage = nativeOutcome.origin;
+    if (coreOnly || embedded) {
+      if (coreOnly) context.nativeStage = nativeOutcome.origin;
       context.packageOrigins = {
-        ...nativeOutcome.origins,
+        ...(coreOnly ? nativeOutcome.origins : {}),
         [release.package]: {
           ...context.stage,
           package: release.package,
@@ -721,7 +732,7 @@ function reconcileOne(
     }
     if (!existsSync(join(directory, "stage-outcome.json")))
       save(join(directory, "stage-outcome.json"), {
-        schemaVersion: coreOnly ? 2 : 1,
+        schemaVersion: coreOnly || embedded ? 2 : 1,
         manifestSha256: env.MANIFEST_SHA,
         subject: {
           package: release.package,
@@ -735,7 +746,7 @@ function reconcileOne(
           stages,
         },
         origin: context.stage,
-        ...(coreOnly ? { origins: context.packageOrigins } : {}),
+        ...(coreOnly || embedded ? { origins: context.packageOrigins } : {}),
         journalSha256: sha256(journal),
       });
     writeFileSync(join(directory, "context.json"), jsonBytes(context), {

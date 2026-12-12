@@ -2,22 +2,49 @@
 
 # Migration guide
 
-## From 1.0.1 to 1.0.2
+## From 1.0.2 to 2.0.0
 
-JSON Quality 1.0.2 keeps the CLI, SDK, configuration and schema contracts of 1.0.1.
-No source or configuration migration is required.
-Read [the release summary](support-and-release.md#changes-since-101) and [the changelog](../CHANGELOG.md#102) for the changes.
+The JSON rules, document formats, configuration and two Node CLI names are unchanged.
+Direct native hosts and consumers of the installation verifier must update their integration.
+Read [the release summary](support-and-release.md#changes-since-102) and [the changelog](../CHANGELOG.md#200) for the changes.
 
 ### Update the installation
 
 Use the [exact-version installation command](consumer-guide.md#acquisition-and-public-exports) in the consumer guide.
-Let npm update its lockfile, keep optional dependencies enabled, and commit both dependency declarations and the lockfile.
-The matching Windows or Linux companion must have the same version as the core.
+Remove direct references and overrides for the former Windows and Linux packages.
+Regenerate the npm lock and commit it with the dependency change.
+The new package contains both native trees even with optional dependencies omitted.
 Run the project's existing JSON checks and integration tests after the update.
 
 Node.js 22.13.0 is the consumer minimum.
 The native platforms remain Windows x64 and Linux x64 with glibc.
 The [runtime compatibility policy](node-runtime-compatibility.md) lists qualified families and separates consumer requirements from contributor tooling.
+
+### Update installation verification
+
+Use the single returned `integrity` for the registry archive.
+The total `fileCount` includes both native trees.
+Replace uses of `native.name`, `native.version` and `native.integrity` with the core package coordinate and the selected component identity.
+
+```js
+const installation = await verifyJsonQualityInstallation({ toolingRoot });
+const { selectedPlatform, components } = installation.native;
+const local = components[selectedPlatform];
+console.log(installation.coordinate.version, local.directory, local.manifestSha256);
+```
+
+Each component records its source digest, artifact sizes and hashes and a file count within the total.
+Reject a mismatched archive or component before running any binary.
+
+### Update standalone process hosts
+
+The old npm-installed `json-quality-native` command and the companions’ `./executable` exports are retired.
+Read the [platform map](native-protocol.md#verify-the-executable-and-cohort) in the verified installation.
+For example, the Linux executable is `native/prebuilt/linux-x64/json-quality-native`.
+Preserve the framed protocol, session supervision and the single absolute scratch-directory argument.
+Upgrade strict HISEW readers before switching their stored installation to cohort 7.
+To downgrade, restore the previous exact dependency, lockfile, compatible reader and original cohort-6 installation.
+Historical core and companion versions stay available.
 
 ### Keep repair selections explicit
 
@@ -29,7 +56,7 @@ npm exec -- json-quality format --write --root . -- authored.json
 ```
 
 An unqualified filesystem format command selects all eligible writable files.
-This is an existing contract clarified in the documentation, not a new behavior in 1.0.2.
+This is an existing contract clarified in the documentation, not a new behavior in 2.0.0.
 Formatting preserves JSON meaning and exact number spellings; Unicode normalization remains a separate explicit operation with collision checks.
 
 ### Adapt release automation
@@ -44,7 +71,7 @@ The original package source and native production identities remain unchanged.
 Writer reservations, private pending-stage observations, owner approvals and public-registry proof remain required.
 Reserve each authorized rerun separately; a retained admission artifact keeps its original reservation and execution identity.
 Use the exact signed staging checkpoint when original transport has expired, and retain the selected predecessor when exporting renewed history.
-An upload-only failure after complete native staging requests can supply a separately admitted core continuation; it never authorizes restaging the native packages.
+A lost submission reply requires reconciliation of the one staged archive before retry.
 For pilot retirement, observe an acknowledged prefix without repeating removals.
 Settle an exact rejected request from native proof and record a fresh owner decision before attempting the remaining aliases.
 See [release operations](release-operations.md) for the complete sequence and [failure recovery](release-operations.md#failure-recovery-and-evidence) before repeating any interrupted action.

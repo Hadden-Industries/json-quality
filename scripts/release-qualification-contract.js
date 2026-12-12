@@ -38,22 +38,37 @@ export function verifyReport(
   assert.equal(report.qualification, qualification);
   assert.equal(report.layout, layout);
   const legacy = historical && isLegacyReleaseManifest(release);
-  assert.equal(report.publicExports, legacy ? 6 : 7);
+  const embedded = release.schemaVersion >= 5;
+  assert.equal(report.publicExports, embedded ? 8 : legacy ? 6 : 7);
   assert.equal(report.cliPhysicalFiles, 2);
   assert.equal(report.packageVersion, release.version);
   assert.equal(
     report.installSource,
     qualification === "public registry" ? "registry" : "producer-archive",
   );
-  const platform = lane.os.startsWith("windows") ? "win32-x64" : "linux-x64",
-    expected = release.platformArchives.find(
-      (entry) => entry.platform === platform,
-    );
-  assert.deepEqual(report.nativePackage, {
-    name: expected.package,
-    version: release.version,
-    integrity: expected.archive.integrity,
-  });
+  const platform = lane.os.startsWith("windows") ? "win32-x64" : "linux-x64";
+  const expected = embedded
+    ? {
+        platform,
+        directory: "native/prebuilt/" + platform,
+        manifestSha256: release.archive.files.find(
+          (member) =>
+            member.path === "native/prebuilt/" + platform + "/component.json",
+        ).sha256,
+      }
+    : release.platformArchives.find((entry) => entry.platform === platform);
+  const identity = embedded
+    ? expected
+    : {
+        name: expected.package,
+        version: release.version,
+        integrity: expected.archive.integrity,
+      };
+  if (embedded) assert.equal(report.nativePackage, undefined);
+  assert.deepEqual(
+    embedded ? report.nativeComponent : report.nativePackage,
+    identity,
+  );
   if (legacy)
     assert.equal(
       report.minimalCli,
@@ -72,11 +87,7 @@ export function verifyReport(
         integrity: release.archive.integrity,
         sha256: release.archive.sha256,
       },
-      {
-        name: expected.package,
-        version: release.version,
-        integrity: expected.archive.integrity,
-      },
+      identity,
     );
 }
 

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { sha256, regularBytes } from "./release-records.js";
-import { nativePackages } from "../src/native-packages.js";
+import { nativePlatforms } from "../src/native-packages.js";
 
 /** Same owned source census as native/build.py; additions must not escape reuse checks. */
 export function nativeSourceInputs(root) {
@@ -35,6 +35,21 @@ export function nativeSourceInputs(root) {
   );
 }
 
+/** Scope a previously validated archive to one fixed component prefix. */
+export function nativeInventory(inventory, platform) {
+  const prefix = nativePlatforms[platform].directory + "/";
+  const files = inventory.files
+    .filter((file) => file.path.startsWith(prefix))
+    .map((file) => ({ ...file, path: file.path.slice(prefix.length) }));
+  const contents = new Map(
+    files.map(({ path }) => [
+      path.toLowerCase(),
+      inventory.contents.get((prefix + path).toLowerCase()),
+    ]),
+  );
+  return { files, contents };
+}
+
 /** The real archive inventory supplies independently streamed digests, including notice bodies. */
 export function reconcileNativeDistribution(
   subject,
@@ -44,7 +59,7 @@ export function reconcileNativeDistribution(
   original,
 ) {
   const { platform } = subject;
-  assert.ok(nativePackages[platform]);
+  assert.ok(nativePlatforms[platform]);
   const files = new Map(inventory.files.map((file) => [file.path, file]));
   const json = (path) => JSON.parse(inventory.contents.get(path));
   const build = json("build-evidence.json"),
@@ -93,6 +108,17 @@ export function reconcileNativeDistribution(
         `Changed native component ${name}`,
       );
   }
+  if (subject.directory) {
+    assert.equal(subject.directory, nativePlatforms[platform].directory);
+    assert.deepEqual(
+      [...files.keys()].sort(),
+      ["build-evidence.json", ...Object.keys(build.artifactFiles)].sort(),
+    );
+    assert.deepEqual(
+      Object.keys(component.artifacts).sort(),
+      ["json-quality.node", nativePlatforms[platform].executable].sort(),
+    );
+  }
   for (const [path, expected] of Object.entries(build.artifactFiles))
     assert.equal(
       files.get(path)?.sha256,
@@ -129,6 +155,7 @@ export function reconcileNativeDistribution(
     );
   return {
     package: subject.package,
+    ...(subject.directory ? { directory: subject.directory } : {}),
     platform,
     archiveSha256: subject.archive.sha256,
     sourceInputsSha256: digest,
@@ -184,7 +211,29 @@ export function acquireNativeProduction(origin, root, { provider, download }) {
 /** Manifest consumers bind inventory subjects to the exact frozen archive census. */
 export function verifyDistributionInventory(release) {
   const distribution = release.distribution;
-  assert.equal(distribution?.schemaVersion, 1);
+  const embedded = release.schemaVersion === 5 || release.schemaVersion === 6;
+  assert.equal(distribution?.schemaVersion, embedded ? 2 : 1);
+  if (embedded) {
+    assert.deepEqual(release.platformArchives, []);
+    assert.deepEqual(
+      distribution.native.map((record) => record.platform).sort(),
+      Object.keys(nativePlatforms).sort(),
+    );
+    assert.equal(
+      new Set(distribution.native.map((record) => record.sourceInputsSha256))
+        .size,
+      1,
+    );
+    assert.match(distribution.native[0].sourceInputsSha256, /^[a-f0-9]{64}$/u);
+    for (const { path } of release.archive.files)
+      if (path.startsWith("native/"))
+        assert.ok(
+          Object.values(nativePlatforms).some((spec) =>
+            path.startsWith(spec.directory + "/"),
+          ),
+          "Unknown native directory",
+        );
+  }
   assert.equal(distribution.packing.source, release.source.commit);
   assert.deepEqual(
     distribution.subjects.map((value) => value.package).sort(),
@@ -204,13 +253,49 @@ export function verifyDistributionInventory(release) {
     assert.deepEqual(record.files, subject.archive.files);
   }
   assert.equal(distribution.native.length, 2);
-  for (const subject of release.platformArchives) {
+  const subjects = embedded
+    ? Object.entries(nativePlatforms).map(([platform, spec]) => ({
+        platform,
+        package: release.package,
+        directory: spec.directory,
+        archive: {
+          sha256: release.archive.sha256,
+          files: nativeInventory(
+            { files: release.archive.files, contents: new Map() },
+            platform,
+          ).files,
+        },
+      }))
+    : release.platformArchives;
+  for (const subject of subjects) {
     const records = distribution.native.filter(
-      (value) => value.package === subject.package,
+      (value) =>
+        value.package === subject.package &&
+        value.platform === subject.platform,
     );
     assert.equal(records.length, 1);
     const record = records[0];
     assert.equal(record.platform, subject.platform);
+    if (embedded) {
+      assert.equal(record.directory, subject.directory);
+      const artifacts = [
+        "json-quality.node",
+        nativePlatforms[subject.platform].executable,
+      ].sort();
+      assert.deepEqual(Object.keys(record.artifacts).sort(), artifacts);
+      assert.deepEqual(
+        subject.archive.files.map((file) => file.path).sort(),
+        [
+          "build-evidence.json",
+          "component.json",
+          "notice-inventory.json",
+          "THIRD-PARTY-NOTICES.txt",
+          ...artifacts,
+          ...record.notices.map((notice) => "notices/" + notice.path),
+        ].sort(),
+        "Incomplete embedded component inventory",
+      );
+    }
     assert.equal(record.archiveSha256, subject.archive.sha256);
     const files = new Map(
       subject.archive.files.map((value) => [value.path, value]),

@@ -221,7 +221,7 @@ test("release writers and their effect steps cannot be disabled or softened", ()
 
 test("every staging job must check out the exact dispatch SHA", () => {
   const path = ".github/workflows/stage-release.yml";
-  for (const name of ["admit", "native-public", "stage"]) {
+  for (const name of ["admit", "stage"]) {
     for (const change of [
       (step) => {
         delete step.with.ref;

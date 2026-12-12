@@ -110,12 +110,12 @@ test("all current Node declarations share the projector inventory and policy", (
       lane === windows ? previousWindows : lane,
     ),
   });
-  for (const path of [
-    workflow,
-    ".github/workflows/stage-release.yml",
-    ".github/workflows/security.yml",
-  ])
+  for (const path of [workflow, ".github/workflows/security.yml"])
     assert.ok(projectedWindows[path].includes(previousWindows));
+  // The one-package writer has no platform matrix. Qualification owns it.
+  const stage = ".github/workflows/stage-release.yml";
+  assert.equal(projectedWindows[stage], files[stage]);
+  assert.ok(rollback[stage].includes(previous));
   assert.deepEqual(projectNodeSupport(projectedWindows), files);
   const source = files[".github/workflows/ci.yml"];
   for (const stale of ["ubuntu-24.04-arm", "ubuntu-slim"]) {

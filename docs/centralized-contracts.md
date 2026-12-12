@@ -7,7 +7,8 @@ Independent test expectations and consumer-specific checks have their own owners
 
 - **Package version.**
   Root `package.json.version`.
-  `npm run sync:version` projects lockfile and platform package metadata; `npm run check:version` rejects drift.
+  `npm run sync:version` projects lockfile metadata and documentation.
+  `npm run check:version` rejects drift.
 - **Contract versions and native ABI cohort.** `schemas/contract-cohort.json`.
   Configuration/event/source controls, component loader, Node-API and executable protocol reject incompatible cohorts.
 - **Package installation integrity.** `installation.js`, `package-payload.js`, maintained npm SDK.
@@ -73,7 +74,8 @@ Independent test expectations and consumer-specific checks have their own owners
 
 ## Independent contracts
 
-The retired v1 runtime and document/result schemas are absent from the package. `tests/oracles/finite-v1` retains immutable baseline bytes solely for independent finite/performance comparison.
+The retired v1 runtime and document/result schemas are absent from the package.
+`tests/oracles/finite-v1` retains immutable baseline bytes solely for independent finite/performance comparison.
 It is development input, never a runtime backend.
 
 Consumer domain schemas, archive census meaning, RDF interpretation, canonical hashes and historical identity protocols remain with their existing native authorities.

@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publint } from "publint";
+import {
+  distribution,
+  nativePlatforms,
+  validateNativePlatforms,
+} from "../src/native-packages.js";
 import { stageCore } from "./package-stage.js";
 import { projectPolicyInputs } from "./project-policy-inputs.js";
 import nodeSupport from "../assets/node-support.json" with { type: "json" };
@@ -39,6 +44,7 @@ export async function checkPackage(
       ".",
       "./eslint",
       "./configuration-schema",
+      "./native-platforms",
       "./effective-policy-schema",
       "./source-contract-schema",
       "./event-schema",
@@ -55,10 +61,16 @@ export async function checkPackage(
     assert.ok(readFileSync(join(directory, entry.node.import)).length);
   }
   assert.equal(metadata.repository.url, `${repositoryUrl}.git`);
-  for (const specifier of Object.values({
-    ...metadata.dependencies,
-    ...metadata.optionalDependencies,
-  }))
+  assert.equal(metadata.optionalDependencies, undefined);
+  assert.deepEqual(metadata.jsonQuality, distribution);
+  assert.equal(
+    metadata.exports["./native-platforms"],
+    "./" + distribution.platforms,
+  );
+  validateNativePlatforms(
+    JSON.parse(readFileSync(join(directory, distribution.platforms))),
+  );
+  for (const specifier of Object.values(metadata.dependencies))
     assert.match(
       specifier,
       /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u,
@@ -72,13 +84,41 @@ export async function checkPackage(
     !metadata.scripts || Object.keys(metadata.scripts).length === 0,
     "Published package must have no lifecycle/tooling scripts",
   );
-  for (const { path } of files)
+  const nativeMembers = new Set();
+  for (const { directory: prefix, executable } of Object.values(
+    nativePlatforms,
+  )) {
+    const evidence = JSON.parse(
+      readFileSync(join(directory, prefix, "build-evidence.json")),
+    );
+    const notices = JSON.parse(
+      readFileSync(join(directory, prefix, "notice-inventory.json")),
+    );
+    const expected = [
+      "component.json",
+      "notice-inventory.json",
+      "THIRD-PARTY-NOTICES.txt",
+      "json-quality.node",
+      executable,
+      ...notices.originalFiles.map(({ path }) => "notices/" + path),
+    ];
+    assert.deepEqual(
+      Object.keys(evidence.artifactFiles).sort(),
+      expected.sort(),
+    );
+    for (const name of ["build-evidence.json", ...expected])
+      nativeMembers.add(prefix + "/" + name);
+  }
+  for (const { path } of files) {
+    if (nativeMembers.delete(path)) continue;
     assert.ok(
       !/^(?:tests|scripts|tooling|\.git|node_modules|docs\/plans|native)(?:\/|$)|(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|[^/]*\.log)$/u.test(
         path,
       ),
       `Forbidden package member: ${path}`,
     );
+  }
+  assert.equal(nativeMembers.size, 0, "Missing embedded native file");
   for (const required of [
     "package.json",
     "LICENSE",

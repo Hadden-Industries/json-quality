@@ -20,7 +20,9 @@
       "enum": [
         2,
         3,
-        4
+        4,
+        5,
+        6
       ]
     },
     "distribution": {
@@ -34,14 +36,17 @@
       ],
       "properties": {
         "schemaVersion": {
-          "const": 1
+          "enum": [
+            1,
+            2
+          ]
         },
         "packing": {
           "type": "object"
         },
         "subjects": {
           "type": "array",
-          "minItems": 3,
+          "minItems": 1,
           "maxItems": 3,
           "items": {
             "type": "object"
@@ -204,7 +209,7 @@
     },
     "platformArchives": {
       "maxItems": 2,
-      "minItems": 2,
+      "minItems": 0,
       "items": {
         "properties": {
           "version": {
@@ -311,7 +316,9 @@
           "schemaVersion": {
             "enum": [
               3,
-              4
+              4,
+              5,
+              6
             ]
           }
         }
@@ -331,7 +338,10 @@
       "if": {
         "properties": {
           "schemaVersion": {
-            "const": 4
+            "enum": [
+              4,
+              6
+            ]
           }
         }
       },
@@ -352,6 +362,62 @@
           ],
           "properties": {
             "promotion": {}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schemaVersion": {
+            "enum": [
+              5,
+              6
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "platformArchives": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 0
+          },
+          "distribution": {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "const": 2
+              },
+              "subjects": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "platformArchives": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "distribution": {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "subjects": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3
+              }
+            }
           }
         }
       }
