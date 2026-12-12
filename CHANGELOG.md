@@ -5,6 +5,7 @@ Configuration, event and native protocol versions advance as a [contract cohort]
 
 ## 2.0.0
 
+- Retain Linux symbols separately from the npm archive.
 - Ship the Windows x64 and Linux x64 glibc bindings inside one npm archive.
   A scripts-disabled install with optional dependencies omitted includes both native trees.
 - Link ICU common with the upstream empty data library.

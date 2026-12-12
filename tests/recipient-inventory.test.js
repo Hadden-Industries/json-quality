@@ -64,6 +64,23 @@ test("real packed native payloads conserve build evidence, linked components and
       archive: { sha256: sha256(readFileSync(file)) },
     };
     const origin = origins.platforms[platform];
+    if (platform === "linux-x64") {
+      const changed = structuredClone(build);
+      delete changed.linuxSymbols.files["json-quality.node.debug"];
+      const contents = new Map(inventory.contents);
+      contents.set("build-evidence.json", Buffer.from(JSON.stringify(changed)));
+      assert.throws(
+        () =>
+          reconcileNativeDistribution(
+            subject,
+            { ...inventory, contents },
+            inputs,
+            dependencies,
+            { origin, files: {} },
+          ),
+        /json-quality\.node\.debug/u,
+      );
+    }
     // This offline fixture uses the staged local build evidence. Release
     // admission separately obtains and authenticates the original hosted bytes.
     const original = {

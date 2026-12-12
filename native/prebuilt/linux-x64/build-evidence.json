@@ -5,7 +5,7 @@
     "native/CMakeLists.txt": "680b03665aa921ddd481c760c939f7398a07467dbd1517bc19e0044e332b75f4",
     "native/dependencies.json": "c8e92261b39280531e08d09a4c7d5a0ce2ba41666cde1c9479f4235490df0d3b",
     "native/icu-windows.props.in": "e82fbda22ab86278e259841fa2eb6fb51398bee1fc4e38bc5aa034354c097b89",
-    "native/build.py": "1df26554ec1ca32e53ff5eb94b6640949615d811cb4067a363d465ac8e4bb344",
+    "native/build.py": "94b67b7a056f6193fe3031dae49f283e8a1ebd22623a6e7d67c8bdcaaae7ca59",
     "native/core/adaptive_store.hpp": "a198f383a5f3fa58834c9a1c8f336bb95176deeefa20ead5e724911085248d7d",
     "native/core/allocation_ledger.hpp": "acc407e4980abed2248e527369c44083747a2300e105fc6c811705edb5ed58e1",
     "native/core/control_memory.hpp": "9ac5346e5819cde4421d5ae73c8d5a8b80eb045995fa4def7b5e1aaf7194e25f",
@@ -42,7 +42,7 @@
     "schemas/source-contract.schema.json": "53af09247162d3eb8edf5a434936f575ef0307c7a35426812dab8193b4fcda2a",
     "schemas/contract-cohort.json": "def6a68013a31ef651873007dfc2b9c28abd43bcc3b7eb18d369c074bce24c1a"
   },
-  "sourceInputsSha256": "821b5f5e5afa6983f178c08065d88b4d5cf43d11b477e19384f483e2dc67e7d7",
+  "sourceInputsSha256": "7569ffa9dddf5844e6a17ac0874605e3aa14156c1996debb69f3751abaaa5dd9",
   "platform": "linux-x64",
   "dependencies": [
     {
@@ -109,9 +109,9 @@
   },
   "artifactFiles": {
     "THIRD-PARTY-NOTICES.txt": "0eb3cbd86a354cfee4d3c031ec1f4cd8f3195313ecf3eca41d835030dc20af5d",
-    "component.json": "2211c5c3113b3a24e9f328bade57bc9b556e8d61677ea2e33e9d0625d71b2040",
-    "json-quality-native": "a61eafb7efc5751ea66cb2541e0f8315007d2ce5a2085d1ecfe2d94e43f2dce5",
-    "json-quality.node": "658fe0df0a3edaf4c24b7049f8506218d55c96bb4e2c578e1911c4fac789ec9e",
+    "component.json": "09255f5da3a1cd56a1b239f29c3fd1ef35183f9b6ad5e0a7741033803f0189ba",
+    "json-quality-native": "b09c1d8ae4fd2709cbe0d18e5ab6bd0a740cb241003c5931a61fa8151dbd7350",
+    "json-quality.node": "27c7a5120e20f137062ed246014355c83e0864c66a4eeab4b289135d8927763b",
     "notice-inventory.json": "7186b1c9eb3741cadadd53219dd4ad4d5e485fdba0ce479c0627fd140d6743fb",
     "notices/boost/LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "notices/doubleConversion/AUTHORS": "02f8e5babc63a87d460219a74b97e15046d198ed3bab061e3d46b4f44ea77a9d",
@@ -120,5 +120,21 @@
     "notices/icuLinux/LICENSE": "e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d",
     "notices/nodeLicense/LICENSE": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace",
     "notices/sqlite-dedication.txt": "7bb55c35242a9576e378d53227fd863fe7f2eab6a6bf54cf6052e6a4491f48a5"
+  },
+  "linuxSymbols": {
+    "tools": {
+      "objcopy": "f9822587d78b68db3bcdfc6e5b0a640fce8491d48ff628d28d388f64eefe2a7c",
+      "strip": "2f8f43e520d44975358c233ef925fc54fc9fdf5349032c51cc4ec77f0ce85237"
+    },
+    "files": {
+      "json-quality.node.debug": {
+        "sha256": "a0cfccc203d646c7eba8390ee261b2f4dc8e8142a5711600722c634af2869b28",
+        "bytes": 1218584
+      },
+      "json-quality-native.debug": {
+        "sha256": "4d151e6cc2389fa237cba64e4476600db5a2e10f8d09202955abf1c13d663ade",
+        "bytes": 1207952
+      }
+    }
   }
 }

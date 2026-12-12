@@ -233,6 +233,26 @@ case "$VERIFICATION_PROFILE" in full|cli-community|resource-controls) ;; *) echo
     "native-${{ matrix.platform }}-${{ job.workflow_sha }}-${{ inputs.run_checks && inputs.verification_profile || 'build-only' }}-${{ github.run_attempt }}",
     message,
   );
+  const symbols = steps.find((step) => step.id === "symbols");
+  assert.equal(symbols.uses, payload.uses, message);
+  assert.equal(
+    symbols.if,
+    "success() && matrix.platform == 'linux-x64'",
+    message,
+  );
+  assert.deepEqual(
+    symbols.with,
+    {
+      name: payload.with.name.replace(
+        "native-${{ matrix.platform }}",
+        "symbols-linux-x64",
+      ),
+      path: "${{ steps.build.outputs.symbols }}",
+      "retention-days": 30,
+    },
+    message,
+  );
+  assert.ok(steps.indexOf(symbols) < steps.indexOf(payload), message);
   const summary = steps.find((step) => step.env?.ARTIFACT_ID);
   assert.equal(
     summary.env.ARTIFACT_ID,

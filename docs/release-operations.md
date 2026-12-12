@@ -73,6 +73,14 @@ Run the installed baseline and candidate under the same runtime without concurre
 Keep only reusable inputs between batches, export verified results and confirm `Shutdown` after testing.
 Protected release jobs independently authenticate the native originals.
 
+Linux production requires GNU binutils.
+The producer uses `objcopy --only-keep-debug` before `strip --strip-unneeded` on each release binding.
+It records the tool digests and each symbol file's size and digest under `linuxSymbols` in `build-evidence.json`.
+Keep the separate `symbols-linux-x64-` workflow artifact with the corresponding build records.
+Verify both digests before using the symbol files and retain them beyond the 30-day workflow window if needed for diagnosis.
+Only the runtime files and their evidence belong in the staged native tree.
+Sanitizer builds keep their symbols for local diagnostics.
+
 Produce both platform components from the reviewed source with the [native workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/native.yml), then verify and stage their immutable payloads through the maintained native staging owner.
 Commit those platform asset changes before freezing the release archives: packing requires clean committed source and uses the checked-in `native/prebuilt` family.
 

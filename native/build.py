@@ -488,6 +488,41 @@ def collect_notices(roots, output):
     )
 
 
+def separate_linux_symbols(binaries, output, logs):
+    """Keep local symbols with the producer and retain loader symbols in npm."""
+    tools = {}
+    for name in ("objcopy", "strip"):
+        path = shutil.which(name)
+        if not path:
+            raise RuntimeError(f"Linux production requires binutils {name}")
+        tools[name] = Path(path).resolve(strict=True)
+    symbols = output.parent / "symbols"
+    symbols.mkdir()
+    files = {}
+    for name in binaries:
+        binary = output / name
+        debug = symbols / (name + ".debug")
+        command(
+            [tools["objcopy"], "--only-keep-debug", binary, debug],
+            output,
+            logs,
+            "symbols-" + name,
+        )
+        command(
+            [tools["strip"], "--strip-unneeded", binary],
+            output,
+            logs,
+            "strip-" + name,
+        )
+        if not debug.stat().st_size or not binary.stat().st_size:
+            raise ValueError("Empty Linux symbol or runtime file")
+        files[debug.name] = {"sha256": digest(debug), "bytes": debug.stat().st_size}
+    return {
+        "tools": {name: digest(path) for name, path in tools.items()},
+        "files": files,
+    }
+
+
 def main():
     global CONTEXT
     parser = argparse.ArgumentParser(description=__doc__)
@@ -659,6 +694,14 @@ def main():
         "json-quality.node",
         "json-quality-native" + (".exe" if host == "win32-x64" else ""),
     ]
+    symbols = None
+    # Instrumented checks need symbolized diagnostics and never publish payloads.
+    if host == "linux-x64" and not any(
+        "-fsanitize=" in os.environ.get(key, "")
+        for key in ("CFLAGS", "CXXFLAGS", "LDFLAGS")
+    ):
+        CONTEXT["stage"] = "separate-linux-symbols"
+        symbols = separate_linux_symbols(binaries, output, logs)
     artifacts = {
         name: {"sha256": digest(output / name), "bytes": (output / name).stat().st_size}
         for name in binaries
@@ -700,6 +743,8 @@ def main():
             if p.is_file()
         },
     }
+    if symbols is not None:
+        evidence["linuxSymbols"] = symbols
     save(output / "build-evidence.json", evidence)
     print(
         json.dumps(

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -35,6 +36,32 @@ for (const name of [
         archiveSha256,
         `Embedded icudt79l.dat at ${offset}`,
       );
+    }
+  });
+}
+
+if (process.platform === "linux") {
+  test("published Linux bindings keep loader symbols and record separate local symbols", async () => {
+    const directory = verifiedComponent.directory;
+    const build = JSON.parse(
+      await readFile(join(directory, "build-evidence.json")),
+    );
+    if (
+      process.env.JSON_QUALITY_NATIVE_TEST_ARTIFACTS &&
+      process.env.CXXFLAGS?.includes("-fsanitize=")
+    ) {
+      assert.equal(build.linuxSymbols, undefined);
+      return;
+    }
+    for (const name of ["json-quality.node", "json-quality-native"]) {
+      const file = build.linuxSymbols.files[name + ".debug"];
+      assert.ok(file.bytes > 0);
+      assert.match(file.sha256, /^[a-f0-9]{64}$/u);
+      const sections = execFileSync("readelf", ["-SW", join(directory, name)], {
+        encoding: "utf8",
+      });
+      assert.match(sections, /\.dynsym\s+DYNSYM/u);
+      assert.doesNotMatch(sections, /\.symtab\s+SYMTAB/u);
     }
   });
 }

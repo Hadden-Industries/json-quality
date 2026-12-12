@@ -80,6 +80,18 @@ jobs:
           assert re.fullmatch(r'[a-f0-9]{64}', result['sourceInputsSha256'])
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               print('artifacts=' + artifacts.as_posix(), file=output)
+              if result['platform'] == 'linux-x64':
+                  import hashlib
+                  symbols = artifacts.parent / 'symbols'
+                  evidence = json.loads((artifacts / 'build-evidence.json').read_text(encoding='utf-8'))
+                  files = evidence['linuxSymbols']['files']
+                  assert set(files) == {'json-quality.node.debug', 'json-quality-native.debug'}
+                  assert set(files) == {path.name for path in symbols.iterdir()}
+                  for name, identity in files.items():
+                      data = (symbols / name).read_bytes()
+                      assert len(data) == identity['bytes'] > 0
+                      assert hashlib.sha256(data).hexdigest() == identity['sha256']
+                  print('symbols=' + symbols.as_posix(), file=output)
               print('source-inputs-sha256=' + result['sourceInputsSha256'], file=output)
           PY
       - name: Stage the verified component through its owner
@@ -120,6 +132,15 @@ jobs:
       - name: Identify production-only evidence
         if: ${{ !inputs.run_checks }}
         run: echo 'Production only. Native tests, installed qualification, rights acceptance and final review remain pending.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain Linux symbols outside the npm payload
+        id: symbols
+        if: success() && matrix.platform == 'linux-x64'
+        uses: ./.github/actions/upload-evidence
+        timeout-minutes: 5
+        with:
+          name: "symbols-linux-x64-${{ job.workflow_sha }}-${{ inputs.run_checks && inputs.verification_profile || 'build-only' }}-${{ github.run_attempt }}"
+          path: "${{ steps.build.outputs.symbols }}"
+          retention-days: 30
       - name: Retain exact native payload, rights and source identities
         id: payload
         if: success()

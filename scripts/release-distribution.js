@@ -109,6 +109,20 @@ export function reconcileNativeDistribution(
       );
   }
   if (subject.directory) {
+    if (platform === "linux-x64") {
+      const { files: symbols, tools } = build.linuxSymbols;
+      assert.deepEqual(Object.keys(symbols).sort(), [
+        "json-quality-native.debug",
+        "json-quality.node.debug",
+      ]);
+      assert.deepEqual(Object.keys(tools).sort(), ["objcopy", "strip"]);
+      for (const hash of Object.values(tools))
+        assert.match(hash, /^[a-f0-9]{64}$/u);
+      for (const { bytes, sha256: hash } of Object.values(symbols)) {
+        assert.match(hash, /^[a-f0-9]{64}$/u);
+        assert.ok(Number.isSafeInteger(bytes) && bytes > 0);
+      }
+    } else assert.equal(build.linuxSymbols, undefined);
     assert.equal(subject.directory, nativePlatforms[platform].directory);
     assert.deepEqual(
       [...files.keys()].sort(),
