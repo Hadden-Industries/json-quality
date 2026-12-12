@@ -1,5 +1,9 @@
 {
   "schemaVersion": 4,
+  "exclude": [
+    "vendor/**",
+    "tests/broken.json"
+  ],
   "exceptions": [
     {
       "paths": [

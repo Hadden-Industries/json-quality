@@ -25,10 +25,20 @@ import plugin from "@hadden-industries/json-quality/eslint";
 import type {
   ResolvedResources,
   FileCheckOptions,
+  JsonQualityConfiguration,
   ReadonlyJsonQualityPolicy,
 } from "@hadden-industries/json-quality";
 import type { Linter } from "eslint";
-const policy = resolveJsonQualityPolicy({ schemaVersion: 4 });
+const policy = resolveJsonQualityPolicy({
+  schemaVersion: 4,
+  exclude: ["vendor/**"],
+} satisfies JsonQualityConfiguration);
+// @ts-expect-error The resolved exclusion policy is immutable.
+policy.exclude?.push("other.json");
+resolveJsonQualityPolicy({
+  // @ts-expect-error A pattern list must contain strings.
+  exclude: [false],
+} satisfies JsonQualityConfiguration);
 const immutableDefaults: ReadonlyJsonQualityPolicy = defaultJsonQualityPolicy;
 const defaultNormalization: "NFC" | "preserve" =
   immutableDefaults.defaults.normalization;
@@ -132,7 +142,24 @@ for await (const event of checkJsonFiles(selectedOptions)) void event;
 // @ts-expect-error Selected checks cannot claim required-output authority.
 checkJsonFiles({ root: process.cwd(), files: ["a.json"], requiredOutputs: [] });
 const repository = await openJsonRepositorySession({ root: process.cwd() });
-for await (const event of repository.check()) void event;
+for await (const event of repository.check()) {
+  if (event.type === "source-excluded") {
+    const omission: [string, string, string, boolean] = [
+      event.path,
+      event.pattern,
+      event.matchedPath,
+      event.tracked,
+    ];
+    void omission;
+  }
+  if (event.type === "execution-terminal") {
+    const counts: [string, string] = [
+      event.excludedSourceCount,
+      event.prunedDirectoryCount,
+    ];
+    void counts;
+  }
+}
 for await (const event of repository.rewrite("normalize", {
   files: ["a.json"],
   dryRun: true,

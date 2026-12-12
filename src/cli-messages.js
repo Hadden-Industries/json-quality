@@ -258,7 +258,20 @@ export function renderHumanEvent(
       ". No source files were replaced. Run check for the full repository verdict.\n"
     );
   }
+  // Detailed omission records are available in NDJSON. Human output reports
+  // only the two observed totals, never a guess about pruned descendants.
+  if (event.type === "source-excluded" || event.type === "directory-excluded")
+    return "";
   if (event.type === "execution-terminal" || event.type === "terminal") {
+    const {
+      excludedSourceCount: excluded = "0",
+      prunedDirectoryCount: pruned = "0",
+    } = event;
+    const counts =
+      event.type === "execution-terminal" &&
+      (excluded !== "0" || pruned !== "0")
+        ? `; ${event.inventoryMemberCount} ${event.inventoryMemberCount === "1" ? "source" : "sources"} checked, ${excluded} known ${excluded === "1" ? "file" : "files"} excluded, ${pruned} ${pruned === "1" ? "directory" : "directories"} pruned`
+        : "";
     if (quiet && event.contractSatisfied) return "";
     const scope = event.operationScope;
     const label =
@@ -273,6 +286,7 @@ export function renderHumanEvent(
       (event.contractSatisfied ? "satisfied" : "failed") +
       "; shared quality " +
       (event.qualityPassed ? "passed" : "has findings") +
+      counts +
       (scope?.kind === "immutable-git-json" || event.type === "terminal"
         ? "; repository-wide obligations were not assessed"
         : "") +

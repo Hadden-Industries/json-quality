@@ -139,6 +139,45 @@ test("no-op repository formatting streams multiple ignore batches without per-fi
   });
 });
 
+test("write rechecks apply the same exclusions to new paths without double reporting", async () => {
+  for (const included of [false, true]) {
+    const policy = { exclude: ["new/**", "excluded.json"] };
+    await fixture(
+      {
+        ".json-quality.json": JSON.stringify(policy, null, 2) + "\n",
+        "a.json": "0",
+        "b.json": "1",
+        "excluded.json": "{",
+      },
+      async (root, execution) => {
+        let terminal;
+        for await (const event of rewriteRepository(
+          execution,
+          { root },
+          "format",
+        )) {
+          // The fixture already consumed discovery. No omission is repeated.
+          assert.ok(!event.type.endsWith("-excluded"));
+          if (event.type === "written" && event.path === "a.json") {
+            await mkdir(join(root, "new"));
+            await writeFile(join(root, "new", "bad.jsonc"), "{");
+            if (included) await writeFile(join(root, "extra.json"), "0\n");
+          }
+          terminal = event;
+        }
+        assert.equal(await readFile(join(root, "excluded.json"), "utf8"), "{");
+        assert.equal(
+          terminal.type,
+          included ? "write-failure" : "write-terminal",
+        );
+        assert.equal(terminal.writtenPathCount, included ? "1" : "2");
+        if (included)
+          assert.match(terminal.message, /New JSON source.*extra\.json/u);
+      },
+    );
+  }
+});
+
 test("unsupported access metadata refuses the entire write before its first rename", async () => {
   const windows = process.platform === "win32";
   await fixture(
@@ -360,7 +399,7 @@ test("advanced facade delivers versioned candidate and write completion events",
       let terminal;
       for await (const event of session.rewrite("format")) terminal = event;
       assert.equal(terminal.type, "write-terminal", terminal.message);
-      assert.equal(terminal.schemaVersion, 5);
+      assert.equal(terminal.schemaVersion, 6);
       assert.equal(terminal.writtenPathCount, "1");
       assert.throws(() => session.rewrite("format"), /already-consumed/);
     } finally {

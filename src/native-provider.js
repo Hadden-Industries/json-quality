@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Stream trusted native-owner inventories and members into the shared checker.
+import { requireIncluded } from "./repository-selection.js";
 import {
   observeRepositorySource,
   captureRepositorySource,
@@ -35,6 +36,7 @@ export async function* checkNativeProvider(
     definition,
     provider,
     contractFor,
+    decide,
     signal,
     retainValues = false,
     retainValuesFor = () => false,
@@ -73,6 +75,7 @@ export async function* checkNativeProvider(
       "authorities",
     )) {
       signal?.throwIfAborted();
+      requireIncluded(decide, pin.path, "Native authority");
       const existing = (
         await session.command("census-get-authority", { path: pin.path })
       ).result.authority;
@@ -105,6 +108,8 @@ export async function* checkNativeProvider(
       "inventory",
     )) {
       signal?.throwIfAborted();
+      requireIncluded(decide, entry.path, "Native provider document");
+      requireIncluded(decide, entry.source.path, "Native authority");
       const authority = (
         await session.command("census-get-authority", {
           path: entry.source.path,
@@ -127,6 +132,7 @@ export async function* checkNativeProvider(
       "documents",
     )) {
       signal?.throwIfAborted();
+      requireIncluded(decide, document.path, "Native provider document");
       const member = (
         await session.command("census-get", { path: document.path })
       ).result.member;

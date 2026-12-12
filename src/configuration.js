@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Typed policy admission and sparse contract resolution. Parsing belongs to the
 // shared reader; generated validators enforce the closed control schema.
+import { exclusionReservation } from "./repository-selection.js";
 import validators from "./generated/configuration.cjs";
 import { assertNfcPreservationSemantics } from "./nfc-preservation.js";
 import packagedDefaults from "../assets/default-json-quality-policy.json" with { type: "json" };
@@ -87,15 +88,24 @@ export function resolvePolicySnapshot(
     ...limits,
     retainedManagedBytes: input.managedReservationBytes + 512n,
   });
-  assertValidJsonQualityPolicy(effective.value);
+  const policy = assertValidJsonQualityPolicy(effective.value);
+  const managedReservationBytes =
+    effective.managedReservationBytes +
+    exclusionReservation(policy.exclude ?? []);
+  const workspaceReservationBytes =
+    input.managedReservationBytes + managedReservationBytes + 512n;
+  if (
+    limits.maximumManagedBytes !== null &&
+    workspaceReservationBytes > BigInt(limits.maximumManagedBytes)
+  )
+    throw new Error("policy-managed-memory-capacity");
   if (performance.now() > limits.deadline)
     throw new Error("policy-check-time-capacity");
   freezeControl(effective.value);
   return {
     policy: effective.value,
-    managedReservationBytes: effective.managedReservationBytes,
-    workspaceReservationBytes:
-      input.managedReservationBytes + effective.managedReservationBytes + 512n,
+    managedReservationBytes,
+    workspaceReservationBytes,
   };
 }
 

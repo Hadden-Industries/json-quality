@@ -82,7 +82,7 @@ test("four origin vectors hash the exact literal UTF-8 tuple without a trailing 
   ]) {
     // Independent literal tuple preimage, without the production control serializer.
     const preimage =
-        '["json-quality-policy-inputs-v1","8","' +
+        '["json-quality-policy-inputs-v1","9","' +
         defaultDigest +
         '","' +
         resolverDigest +
@@ -204,7 +204,7 @@ test("closed origin shapes reject missing identities, noncanonical lengths and G
 
 test("execution event admission binds Git policy origin to qualification identities", () => {
   const event = {
-    schemaVersion: 5,
+    schemaVersion: 6,
     requestId: "provenance-test",
     type: "execution",
     resources: resolveExecutionResources({}).wire,
@@ -338,6 +338,7 @@ test("resolver inventory is canonical sorted local paths and selected dependenci
   );
   assert.deepEqual(inventory.dependencies, []);
   assert.ok(inventory.files.includes("src/generated/configuration.cjs"));
+  assert.ok(inventory.files.includes("src/repository-selection.js"));
   assert.ok(!paths.includes("package.json"));
   for (const required of [
     "src/configuration.js",

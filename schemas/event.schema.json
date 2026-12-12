@@ -1,5 +1,5 @@
 {
-  "title": "JSON Quality event, schema 5",
+  "title": "JSON Quality event, schema 6",
   "description": "One delivered event. Absence of the applicable terminal means incomplete delivery. Serialized reference identities are labels, never access capabilities.",
   "type": "object",
   "additionalProperties": false,
@@ -36,7 +36,7 @@
       }
     },
     "schemaVersion": {
-      "const": 5
+      "const": 6
     },
     "requestId": {
       "type": "string",
@@ -61,7 +61,9 @@
         "selection",
         "selection-terminal",
         "format-preview-change",
-        "format-preview-terminal"
+        "format-preview-terminal",
+        "source-excluded",
+        "directory-excluded"
       ]
     },
     "path": {
@@ -879,6 +881,23 @@
     },
     "candidateByteLength": {
       "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+    },
+    "pattern": {
+      "type": "string",
+      "minLength": 1
+    },
+    "matchedPath": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tracked": {
+      "type": "boolean"
+    },
+    "excludedSourceCount": {
+      "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+    },
+    "prunedDirectoryCount": {
+      "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
     }
   },
   "oneOf": [
@@ -1146,7 +1165,13 @@
           "const": "execution-terminal"
         },
         "operationScope": true,
-        "root": true
+        "root": true,
+        "excludedSourceCount": {
+          "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+        },
+        "prunedDirectoryCount": {
+          "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+        }
       },
       "required": [
         "inventoryComplete",
@@ -1156,7 +1181,9 @@
         "domainComplete",
         "inventoryMemberCount",
         "qualityPassed",
-        "contractSatisfied"
+        "contractSatisfied",
+        "excludedSourceCount",
+        "prunedDirectoryCount"
       ]
     },
     {
@@ -1829,10 +1856,74 @@
           }
         }
       ]
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": true,
+        "requestId": true,
+        "type": {
+          "const": "source-excluded"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "matchedPath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tracked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "requestId",
+        "type",
+        "path",
+        "pattern",
+        "matchedPath",
+        "tracked"
+      ]
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": true,
+        "requestId": true,
+        "type": {
+          "const": "directory-excluded"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "matchedPath": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "requestId",
+        "type",
+        "path",
+        "pattern",
+        "matchedPath"
+      ]
     }
   ],
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Hadden-Industries/json-quality/schema/event/v5",
+  "$id": "https://github.com/Hadden-Industries/json-quality/schema/event/v6",
   "$defs": {
     "rewriteQualityRefusal": {
       "description": "Native refusal identities carried by the existing v5 write-failure message before any replacement.",

@@ -94,7 +94,7 @@ test("public cohort rejects retired aggregate interfaces and document envelopes"
 });
 test("event admission is closed and requires complete terminal evidence", () => {
   const terminal = {
-    schemaVersion: 5,
+    schemaVersion: 6,
     requestId: "fixture",
     type: "execution-terminal",
     inventoryComplete: true,
@@ -103,6 +103,8 @@ test("event admission is closed and requires complete terminal evidence", () => 
     diagnosticsComplete: true,
     domainComplete: false,
     inventoryMemberCount: "2",
+    excludedSourceCount: "0",
+    prunedDirectoryCount: "0",
     qualityPassed: true,
     contractSatisfied: true,
   };

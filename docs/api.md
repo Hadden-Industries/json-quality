@@ -46,7 +46,9 @@ A writer can reject input that exceeds its materialization limits even when stre
   Call the resolver for an independent snapshot.
 - **`resolveJsonSourceContract(path, policy, {tracked?}?)`** synchronously selects a contract for a repository-relative POSIX path.
   Conflicting exceptions throw.
-  Tracked files under excluded installed trees still receive a contract.
+  The contract describes how to validate a source.
+  The root `exclude` list separately determines automatic discovery.
+  Explicit checks still receive the source contract.
 - **`validateJsonQualityEvent(value)`** is a synchronous type predicate for serialized events.
   Invalid events return `false`.
   Access to retained data requires a reference from the owning session.
@@ -179,6 +181,13 @@ if (!terminal.contractSatisfied) throw new Error("Selected contract refused.");
 Neither field establishes domain-specific validity or complete repository acceptance.
 
 ### Check a complete repository and rewrite files
+
+A repository session resolves the [root exclusion policy](configuration.md#exclude-files-and-directories) once.
+Iterate `source-excluded` and `directory-excluded` events as metadata.
+They create no source or value references.
+Compare those counts with `excludedSourceCount` and `prunedDirectoryCount` on the execution terminal.
+The terminal covers configured membership and all required dependencies.
+A missing terminal cannot establish success.
 
 `session.check()` reconciles complete physical/native/logical inventory and emits `execution-terminal` only after source, observation, diagnostic and linkage obligations settle.
 The lazy iterator can be claimed once and must reach `execution-terminal`.

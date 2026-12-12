@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "jsonQuality": {
     "layout": "embedded-v2",
-    "cohortVersion": 8,
+    "cohortVersion": 9,
     "platforms": "assets/native-packages.json"
   },
   "description": "Zero-config strict JSON/JSONL checking and single-document formatting for Node.js, with duplicate-key detection, numeric safety and Unicode NFC repair",

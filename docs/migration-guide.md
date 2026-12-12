@@ -4,9 +4,24 @@
 
 ## From 1.0.2 to 2.0.0
 
-The JSON rules, document formats, configuration and two Node CLI names are unchanged.
+The JSON rules, document formats and two Node CLI names are unchanged.
+Existing configurations retain their selection behavior.
 Direct native hosts and consumers of the installation verifier must update their integration.
 Read [the release summary](support-and-release.md#changes-since-102) and [the changelog](../CHANGELOG.md#200) for the changes.
+
+### Update event readers and repository selection
+
+Upgrade closed event readers to [event schema 6](cli.md) before upgrading the checker.
+Handle `source-excluded` and `directory-excluded` and read the decimal strings `excludedSourceCount` and `prunedDirectoryCount` on the execution terminal.
+The first counts known files and the second counts pruned directories.
+A prune gives no count of undiscovered descendants.
+Compare `inventoryMemberCount` with the selected census.
+
+No policy migration is needed.
+Keep `excludeUntrackedSources` for untracked-only exceptions.
+To omit tracked paths too, adopt the optional [top-level `exclude` list](configuration.md#exclude-files-and-directories) in a reviewed change.
+Check the resulting omissions and upgrade the trusted CI policy separately.
+Remove that field before restoring a checker that predates it.
 
 ### Update the installation
 
@@ -58,7 +73,7 @@ Require component schema 5 and verify the executable, addon and engine as a sing
 Copying just the executable or addon will fail.
 Restore the complete matching tree when upgrading or rolling back.
 Preserve the framed protocol, session supervision and the single absolute scratch-directory argument.
-Upgrade strict HISEW readers before switching their stored installation to cohort 8.
+Upgrade strict HISEW readers before switching their stored installation to cohort 9.
 To downgrade, restore the previous exact dependency, lockfile, compatible reader and original cohort-6 installation.
 Historical core and companion versions stay available.
 

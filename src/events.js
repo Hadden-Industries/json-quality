@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Public serialized event admission does not mint reference capabilities.
+import {
+  createPathDecision,
+  exclusionReservation,
+} from "./repository-selection.js";
+import { JSON_SUFFIX } from "./json-paths.js";
 import validators from "./generated/events.cjs";
 import schema from "../schemas/event.schema.json" with { type: "json" };
 
@@ -10,7 +15,7 @@ const validate =
 
 const rewriteQualityRefusals = new Set(schema.$defs.rewriteQualityRefusal.enum);
 
-/** A native refusal identifier carried in the closed v5 message field. */
+/** A native refusal identifier carried in the closed v6 message field. */
 export function isRewriteQualityRefusal(/** @type {string} */ code) {
   return rewriteQualityRefusals.has(code);
 }
@@ -23,6 +28,29 @@ export function validateJsonQualityEvent(event) {
   if (
     event.operationScope?.completeRepositoryCheck &&
     !["execution", "execution-terminal"].includes(event.type)
+  )
+    return false;
+  if (event.type === "source-excluded" || event.type === "directory-excluded") {
+    try {
+      if (event.type === "source-excluded" && !JSON_SUFFIX.test(event.path))
+        return false;
+      const patterns = [event.pattern];
+      exclusionReservation(patterns);
+      return (
+        createPathDecision(patterns)(
+          event.path,
+          event.type === "directory-excluded",
+        )?.matchedPath === event.matchedPath
+      );
+    } catch {
+      return false;
+    }
+  }
+  if (
+    event.type === "execution-terminal" &&
+    (event.qualification ||
+      event.operationScope?.kind === "immutable-git-json") &&
+    event.prunedDirectoryCount !== "0"
   )
     return false;
   if (event.type === "selection" || event.type === "selection-terminal") {

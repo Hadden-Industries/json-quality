@@ -8,6 +8,7 @@ export declare function checkNativeProvider(
     definition,
     provider,
     contractFor,
+    decide,
     signal,
     retainValues,
     retainValuesFor,

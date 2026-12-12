@@ -3,7 +3,7 @@
 # JSON Quality consumer guide
 
 Use this guide to [read a value from its original bytes](#stream-a-source-and-read-lossless-values), [check a complete repository](#complete-repository-checks-and-trusted-adapters), or [apply a guarded repair](#explicit-transformations-and-replacements).
-The examples use JSON Quality 2.0.0 and the Node.js ESM API from contract cohort 8.
+The examples use JSON Quality 2.0.0 and the Node.js ESM API from contract cohort 9.
 For individual signatures and return types, see the [API reference](api.md).
 For an existing installation, follow the [upgrade from 1.0.2](migration-guide.md#from-102-to-200).
 
@@ -182,6 +182,13 @@ An optional `.json-quality.json` can contain `{}`, sparse overrides, or an expli
 Present configuration is checked by the same core, materialized under a reservation, resolved with the package's local schemas, frozen, and charged to the execution.
 Invocation controls govern bootstrap; effective policy controls govern the main operation.
 
+Apply [repository exclusions](configuration.md#exclude-files-and-directories) through the root policy.
+They skip matching tracked and untracked files during repository checks and automatic repairs.
+Deliberate file checks still read named paths.
+Named repairs and policy-aware stdin transforms refuse excluded paths.
+A provider obligation that conflicts with selection fails the execution.
+[Trusted Git qualification](ci-trust.md) uses the trusted policy for omissions even when a candidate changes its own policy.
+
 Checking reconciles Git, actual owned-tree discovery, required generated outputs, native providers and logical providers.
 Source terminals are provisional.
 `execution-terminal` establishes complete inventory, observations, diagnostics and declared linkage; `domainComplete` remains false.
@@ -323,7 +330,7 @@ Raw source checking cannot replace trusted repository obligations.
 ### Upgrade an existing integration
 
 Upgrade the root package and remove explicit companion pins or overrides for this installation.
-The `contract-cohort` export identifies cohort 8, events 5, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
+The `contract-cohort` export identifies cohort 9, events 6, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
 Historical artifacts retain their original versions.
 Use cohort-matched evidence for qualification and [migrate retired policy fields](configuration.md#provenance-and-migration).
 

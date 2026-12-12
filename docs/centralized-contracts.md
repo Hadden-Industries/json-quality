@@ -55,6 +55,9 @@ Independent test expectations and consumer-specific checks have their own owners
 - **Scoped value authority.** `src/value-session.js`.
   Weak session capabilities, bounded reads, streamed pointers and explicit materialization leases.
 
+- **Repository exclusions.** `src/repository-selection.js` owns ordered pattern matching, the hidden-name rule, required path conflicts and omission totals for discovery and trusted Git checks.
+  Explicit reads and guarded writes have separate scope rules.
+
 ## Transformations and protected writes
 
 - **Pure transformation capabilities.** `transform-capabilities.js`, `producer-json.js`.

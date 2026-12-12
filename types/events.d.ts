@@ -1,4 +1,4 @@
-/** A native refusal identifier carried in the closed v5 message field. */
+/** A native refusal identifier carried in the closed v6 message field. */
 export declare function isRewriteQualityRefusal(
   /** @type {string} */ code: string,
 ): boolean;

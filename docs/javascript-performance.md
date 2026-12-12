@@ -37,7 +37,8 @@ It writes an owned synthetic temporary repository, then removes it after success
 An explicit `--output` also writes the selected report file, including failed attempts.
 
 The source identity is checked before and after sampling; changing measured inputs invalidates the comparison.
-Git commands use the product's sanitized environment, and fixture commits disable hooks.
+Git commands use the product's sanitized environment.
+The benchmark stages its tracked fixture in the index without creating a commit.
 The identity includes the lockfile and measurement scripts; each orchestration sample records the loaded native identity, which must remain stable per variant.
 Use one benchmark process at a time and preserve the complete JSON output, including failed attempts.
 
@@ -92,7 +93,8 @@ Each batch holds at most 256 paths and at most 64 KiB of encoded input, further 
 Captured output is bounded to the smaller of the Git admission ceiling and 256 KiB.
 
 If repeated rule metadata fills a capture, the settled query is retried in smaller batches before selection; a failing singleton remains incomplete.
-The native census retains the complete candidate inventory; JavaScript does not collect a repository-wide candidate array or ignored-path set.
+The native census retains the checked inventory.
+During discovery, JavaScript temporarily reserves the exact tracked file exclusions that can also appear in the directory walk.
 The batch's input, captured output, decoded records and metadata receive a managed control-state reservation before allocation.
 
 Git remains the ignore-rule authority, including nested rules, negation, forced tracked files and local excludes.
@@ -116,6 +118,10 @@ Prettier remains a development reference for comparing the bytes.
 ## Read a benchmark report
 
 The workload recipe specifies JSON count, changed-file count and additional tracked non-JSON records.
+Use `--excluded-files N` to add invalid tracked JSON matched by a file pattern and `--pruned-files N` to add invalid untracked descendants under one excluded directory.
+Keep at least one included document for these comparisons.
+The harness checks emitted decisions and terminal counts against the synthetic inventory.
+For example, run `node scripts/bench-orchestration.js --workload check --files 30 --excluded-files 100 --pruned-files 1000`.
 One policy JSON file is additional to `--files`.
 The maximum is 49,999 documents plus that policy, within the default 50,000-file admission.
 

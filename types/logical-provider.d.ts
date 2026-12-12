@@ -7,6 +7,7 @@ export declare function checkLogicalProvider(
     inventory,
     definition,
     contractFor,
+    decide,
     signal,
     retainValues,
     retainValuesFor,

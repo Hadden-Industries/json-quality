@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  discoverRepositorySources,
+  discoverRepositorySources as discover,
   recheckRepositoryDiscovery,
 } from "../../src/repository-discovery.js";
 import {
@@ -13,6 +13,11 @@ import {
   recheckRepositorySource,
 } from "../../src/repository-source.js";
 import { NativeSession, nativeTemporaryRoot } from "./client.mjs";
+
+// These fixtures exercise census admission with no configured exclusions.
+async function discoverRepositorySources(options) {
+  for await (const event of discover(options)) assert.fail(event.type);
+}
 
 test("real repository discovery rescues tracked boundaries and includes ignored owned JSON", async () => {
   const root = await mkdtemp(join(nativeTemporaryRoot, "repository-census-"));

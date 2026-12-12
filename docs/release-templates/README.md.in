@@ -110,7 +110,19 @@ For browser execution, macOS, ARM or Linux musl, choose tooling that supports th
 ## Defaults and exceptions
 
 The package uses built-in rules when the chosen root has no `.json-quality.json`.
-For example, if a protocol requires exact decoded Unicode sequences for every source, use this policy.
+To skip a whole directory and an individual file, add [repository exclusions](docs/configuration.md#exclude-files-and-directories) to that file.
+
+```json
+{
+  "exclude": ["vendor/**", "tests/broken.json"]
+}
+```
+
+This applies to both tracked and untracked paths.
+Use `check-files -- tests/broken.json` to check the file deliberately.
+Named repairs refuse excluded files.
+
+If a protocol requires exact decoded Unicode sequences for every source, use this policy.
 
 ```json
 {

@@ -30,9 +30,12 @@ export declare function discoverRepositorySources(
     capacities,
     gitExecutable,
     requiredOutputs,
+    decide,
+    omissions,
+    controlStateBytes,
     signal,
   }: any,
-): Promise<any>;
+): AsyncGenerator<any, void, unknown>;
 /** Verify Git index membership and every walked directory remain unchanged.
  * The repository execution owner must finish this and source byte rechecks
  * before publishing overall success; census membership alone is insufficient.
@@ -53,5 +56,6 @@ export declare function recheckRepositoryWriteDiscovery(
     gitExecutable,
     signal,
     contractFor,
+    decide,
   }: any,
 ): Promise<void>;

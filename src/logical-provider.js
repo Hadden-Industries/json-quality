@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Select logical JSON from frozen completed containers through the shared core.
+import { requireIncluded } from "./repository-selection.js";
 import { requireAsyncStream } from "./source-streams.js";
 import { jsonSourceFormat } from "./json-paths.js";
 
@@ -12,6 +13,7 @@ export async function* checkLogicalProvider(
     inventory,
     definition,
     contractFor,
+    decide,
     signal,
     retainValues = false,
     retainValuesFor = () => false,
@@ -32,6 +34,8 @@ export async function* checkLogicalProvider(
     });
     for await (const entry of inventory) {
       signal?.throwIfAborted();
+      requireIncluded(decide, entry.path, "Logical document");
+      requireIncluded(decide, entry.containerPath, "Logical container");
       const container = (
         await session.command("census-get", { path: entry.containerPath })
       ).result.member;

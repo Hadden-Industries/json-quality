@@ -15,7 +15,7 @@ For changes to installation verification and direct executable discovery since 1
 Use Node.js on **Windows x64** or **Linux x64 with glibc**.
 [Supported Node and npm versions](docs/node-runtime-compatibility.md)
 
-From an existing Git repository, install version 2.0.0 (contract cohort 8).
+From an existing Git repository, install version 2.0.0 (contract cohort 9).
 The package includes both native components, has no required runtime npm dependencies and supports installation with `--ignore-scripts --omit=optional`.
 On each platform the Node addon and standalone executable use one bundled checker library.
 ESLint is an optional peer for the ESLint integration.
@@ -112,7 +112,19 @@ For browser execution, macOS, ARM or Linux musl, choose tooling that supports th
 ## Defaults and exceptions
 
 The package uses built-in rules when the chosen root has no `.json-quality.json`.
-For example, if a protocol requires exact decoded Unicode sequences for every source, use this policy.
+To skip a whole directory and an individual file, add [repository exclusions](docs/configuration.md#exclude-files-and-directories) to that file.
+
+```json
+{
+  "exclude": ["vendor/**", "tests/broken.json"]
+}
+```
+
+This applies to both tracked and untracked paths.
+Use `check-files -- tests/broken.json` to check the file deliberately.
+Named repairs refuse excluded files.
+
+If a protocol requires exact decoded Unicode sequences for every source, use this policy.
 
 ```json
 {

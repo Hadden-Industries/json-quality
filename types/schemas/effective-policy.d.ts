@@ -41,6 +41,13 @@ export type PositiveIntegerText = string;
  * via the `definition` "unsignedIntegerText".
  */
 export type UnsignedIntegerText = string;
+/**
+ * Root-relative repository exclusions. Match names and directory ancestors case-sensitively. A wildcard cannot begin a hidden name. Explicit reads still check the source.
+ *
+ * This interface was referenced by `JsonQualityPolicy`'s JSON-Schema
+ * via the `definition` "repositoryExclusions".
+ */
+export type RepositoryExclusions = string[];
 
 export interface JsonQualityPolicy {
   /**
@@ -144,6 +151,7 @@ export interface JsonQualityPolicy {
    * Caller-owned quotas for this operation. False removes every quota; null removes an individual quota; an object overrides only its named fields.
    */
   transformControls?: boolean | TransformControls;
+  exclude?: RepositoryExclusions;
 }
 /**
  * This interface was referenced by `JsonQualityPolicy`'s JSON-Schema

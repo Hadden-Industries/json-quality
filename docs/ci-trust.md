@@ -44,7 +44,15 @@ Raw native Git metadata and blob streams supply the candidate census.
 Blob length and Git's framed object SHA-1 are independently verified before the source terminator.
 JSON parsing and byte/rule checking occur in the shared native core.
 No complete document array, copied scratch checkout or second JavaScript JSON checker is used.
-Recognized unsupported dialects and tracked symlink/nonregular JSON entries refuse admission.
+Only the trusted policy's root `exclude` list selects regular Git blobs.
+The candidate policy remains checked data.
+It cannot grant an exclusion.
+Unmerged or nonregular JSON identities cannot use the list to obtain admission.
+Recognized unsupported dialects outside the exclusions still fail.
+No excluded blob is streamed for checking.
+Each omitted path gets one tracked `source-excluded` record.
+Immutable Git does no filesystem pruning.
+A known omission that leaves only the root policy refuses completion.
 
 Git is selected as an external native tool outside both source roots.
 Its identity is observed and rechecked.
@@ -58,7 +66,7 @@ It also makes no application-domain, archive-meaning or installation-integrity c
 
 ### Read the final verdict
 
-Output uses event-version-5 NDJSON, with correlated `execution`, source/finding/terminal events and final `execution-terminal`.
+Output uses event-version-6 NDJSON, with correlated `execution`, source/finding/terminal events and final `execution-terminal`.
 Execution metadata names trusted/candidate commits, configuration origin and policy-input digests, core source identity and `immutable-git-json` scope.
 `trustedPolicyBlobId` is present only for `git-blob` and equals its origin blob ID; `git-absence` omits it.
 

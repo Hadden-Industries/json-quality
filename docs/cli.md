@@ -76,6 +76,12 @@ Missing root policy selects packaged defaults; malformed or inaccessible policy 
 Ordinary reports identify effective root and policy origin; raw input identifies explicit-contract scope.
 Trusted adapters retain fixed roots and required outputs and cannot be downgraded to selected/raw operations.
 
+Repository discovery uses the [root exclusion list](configuration.md#exclude-files-and-directories) before opening candidate bytes.
+`check-files` still checks explicitly named or virtual inputs.
+A named format or normalize target outside the policy scope refuses the entire batch with exit 2.
+The same applies to policy-aware stdin transforms.
+Raw stdin operations do not use the list.
+
 Selected paths are literal files, with or without `--`; quote spaces and use `--` for leading-hyphen names.
 No directory traversal, internal glob expansion, ignore-based skipping of explicit selections or alternate JSON dialect is supplied.
 Missing, duplicate, escaping, symlink, nonregular and unsupported selected paths fail operationally.
@@ -125,12 +131,19 @@ A scalar override alongside a disabled group re-enables only that quota.
 | ---------------------------------- | ------------------------------------------ | ------------------------------------------------- |
 | Discovery                          | Requested help/version                     | Delivery/argument errors                          |
 | Human check, preview or write      | Empty                                      | Findings, root/policy/scope, progress and summary |
-| `--ndjson` check, preview or write | Complete version-5 events only             | Last-resort operational diagnostics               |
+| `--ndjson` check, preview or write | Complete version-6 events only             | Last-resort operational diagnostics               |
 | Stdin transform                    | One complete transformed UTF-8 source only | Human diagnostics and scoped summary              |
 
 The applicable final terminal is delivered only after cleanup.
-Version 1.x uses the closed version-5 event format by default.
-Future incompatible output requires explicit consumer selection.
+Version 2.0.0 emits closed event schema 6.
+`source-excluded` identifies an observed file with `path`, `pattern`, `matchedPath` and `tracked`.
+`directory-excluded` identifies a pruned directory with the same path fields and no tracking claim.
+These records carry no source handle or quality verdict.
+The execution terminal reports decimal strings for `excludedSourceCount` and `prunedDirectoryCount`.
+A tracked file beneath a pruned directory counts once from Git metadata.
+Unseen children are never counted.
+`inventoryMemberCount` covers checked sources only.
+Human summaries report nonzero exclusions and prunes without listing every omitted path.
 Missing terminals, broken output, incomplete input and failed cleanup cannot establish success.
 A source terminal inside a repository/selected operation does not complete that enclosing operation.
 

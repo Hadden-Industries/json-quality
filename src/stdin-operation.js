@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Scoped stdin operations share native capture, policy and finite transforms.
+import { requireIncluded } from "./repository-selection.js";
 import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -186,7 +187,11 @@ export async function executeStdinOperation(
       policy: policyAware ? "repository" : "explicit-contract",
       completeRepositoryCheck: false,
     };
-    if (policyAware) assertVirtualSourcePath(owner.root, path);
+    if (policyAware) {
+      assertVirtualSourcePath(owner.root, path);
+      if (operation !== "check-files")
+        requireIncluded(owner.decide, path, "Stdin transform");
+    }
     const contract = policyAware
       ? owner.contractFor(path, undefined, true)
       : stdinContract(declared, path);

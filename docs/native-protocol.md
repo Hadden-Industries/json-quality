@@ -1,15 +1,17 @@
-# Native protocol 5, contract cohort 8
+# Native protocol 5, contract cohort 9
 
 Use the framed executable to check original JSON bytes from a non-Node host.
 Verify the packaged binary, exchange frames on stdin and stdout, and consume the terminal and close acknowledgement before claiming completion.
 
 ## Verify the executable and cohort
 
-The current contract vector uses cohort 8, events 5, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
+The current contract vector uses cohort 9, events 6, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
+Repository exclusions and their public events belong to the repository controller.
+The standalone service still checks every source explicitly submitted to it.
 Protocol 5 adds pull-based JSON reply fragments; protocol-4 binaries fail cohort admission and must be rebuilt through the native owner.
 
 Read `assets/native-packages.json` in the verified package root, also exported as `./native-platforms`.
-Confirm the `jsonQuality` declaration has layout `embedded-v2`, cohort 8 and that exact map path.
+Confirm the `jsonQuality` declaration has layout `embedded-v2`, cohort 9 and that exact map path.
 Only the following platform entries are supported.
 
 | Platform             | Directory                   | Executable                | Private engine            |

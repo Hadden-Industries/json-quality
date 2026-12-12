@@ -6,7 +6,9 @@ Release maintainers should follow the [release runbook](release-operations.md).
 
 ## Compatibility
 
-The two Node CLI names, source checking and configuration remain compatible with {{release.previousVersion}}.
+The two Node CLI names, source checking and existing configurations remain compatible with {{release.previousVersion}}.
+The optional [repository exclusion list](configuration.md#exclude-files-and-directories) applies to tracked and untracked paths.
+[Upgrade event readers](migration-guide.md#update-event-readers-and-repository-selection) for the new omission records and terminal counters.
 This release uses contract cohort {{release.cohortVersion}}, event schema {{release.eventSchemaVersion}}, configuration/source-contract schema {{release.configurationSchemaVersion}}, native protocol {{release.nativeProtocolVersion}} and Node-API {{release.nodeApiVersion}}.
 The consumer minimum is Node.js {{release.nodeMinimum}}.
 The native components support Windows x64 and Linux x64 with glibc.

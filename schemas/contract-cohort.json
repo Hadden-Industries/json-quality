@@ -1,7 +1,7 @@
 {
-  "cohortVersion": 8,
+  "cohortVersion": 9,
   "configurationSchemaVersion": 4,
-  "eventSchemaVersion": 5,
+  "eventSchemaVersion": 6,
   "nativeProtocolVersion": 5,
   "componentSchemaVersion": 5,
   "nodeApiVersion": 9

@@ -13,6 +13,10 @@ import {
   createExecutionDeadline,
   remainingDuration,
 } from "./execution-deadline.js";
+import {
+  repositorySelection,
+  ExclusionReport,
+} from "./repository-selection.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { JSON_SUFFIX, jsonSourceFormat } from "./json-paths.js";
 import { repositoryMembers } from "./repository-check.js";
@@ -231,6 +235,11 @@ export async function* qualifyGitJsonSources(options) {
       await core.command("adopt-control-state", {
         byteLength: admitted.controlStateReservationBytes,
       });
+      const decide = repositorySelection(
+          admitted.policy,
+          selectedDeadline.remaining,
+        ),
+        omissions = new ExclusionReport();
       const candidate = context(
         roots[1],
         options.candidateCommitId,
@@ -255,6 +264,11 @@ export async function* qualifyGitJsonSources(options) {
         for await (const member of gitTree(candidate)) {
           if (!JSON_SUFFIX.test(member.path)) continue;
           assertGitJsonBlob(member);
+          const match = decide?.(member.path);
+          if (match) {
+            yield omissions.source(member.path, match, true);
+            continue;
+          }
           jsonSourceFormat(member.path);
           const maximum = selected.wire.admission.maxSourceBytes;
           if (maximum !== null && BigInt(member.byteLength) > BigInt(maximum))
@@ -314,6 +328,7 @@ export async function* qualifyGitJsonSources(options) {
           diagnosticsComplete: true,
           domainComplete: false,
           inventoryMemberCount: status.inventoryMemberCount,
+          ...(await omissions.complete(core, status.inventoryMemberCount)),
           qualityPassed: status.qualityPassed,
           contractSatisfied: status.contractSatisfied,
           qualification,

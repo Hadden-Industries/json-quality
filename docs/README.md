@@ -2,7 +2,7 @@
 
 # JSON Quality documentation
 
-These guides describe JSON Quality 2.0.0 and contract cohort 8.
+These guides describe JSON Quality 2.0.0 and contract cohort 9.
 Start with [installation and the first check](../README.md#install-and-first-check), or [upgrade from 1.0.2](migration-guide.md#from-102-to-200).
 Read [support and release](support-and-release.md) for compatibility and the complete change summary.
 
@@ -17,7 +17,7 @@ Read [support and release](support-and-release.md) for compatibility and the com
 ## Look up a contract
 
 - [Public API](api.md) — ESM exports, session methods, effects and provider declarations.
-- [Configuration and schemas](configuration.md) — defaults, path exceptions, offline registration and migration.
+- [Configuration and schemas](configuration.md) — defaults, exclusions, path exceptions, offline registration and migration.
 - [Resource controls](resource-limits.md) — memory, scratch, input size, deadlines and operation-specific quotas.
 - [Node runtime compatibility](node-runtime-compatibility.md) — supported platforms, Node versions and producer toolchain.
 - [ESLint identity rule](rules/no-json-stringify-identity.md) — configuration, examples and diagnostics.

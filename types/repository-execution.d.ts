@@ -30,6 +30,15 @@ export declare function createRepositoryExecution(
     path: any,
     source?: any,
   ) => import("./api-types.js").JsonContract;
+  decide:
+    | ((
+        path: string,
+        directory?: boolean,
+      ) => Readonly<{
+        pattern: string;
+        matchedPath: string;
+      }> | null)
+    | undefined;
   policyObservation: any;
   policyTransformControls: any;
   controlStateBytes: string;

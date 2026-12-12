@@ -4,7 +4,7 @@ import test from "node:test";
 import { validateJsonQualityEvent } from "../src/events.js";
 
 const selectedTerminal = () => ({
-  schemaVersion: 5,
+  schemaVersion: 6,
   requestId: "selected-contract",
   type: "selection-terminal",
   operationScope: {
@@ -27,6 +27,7 @@ test("scoped event admission refuses repository claims, stale versions and incom
   assert.equal(validateJsonQualityEvent(selectedTerminal()), true);
   for (const change of [
     { schemaVersion: 4 },
+    { schemaVersion: 5 },
     { completedSourceCount: "0" },
     { complete: false },
     { diagnosticsComplete: false },
@@ -90,7 +91,7 @@ test("virtual selection completion requires input closure and cannot claim disk 
 
 test("format preview completion requires exact candidate counts or an explicit complete refusal", () => {
   const preview = {
-    schemaVersion: 5,
+    schemaVersion: 6,
     requestId: "preview-contract",
     type: "format-preview-terminal",
     operation: "format",
@@ -122,4 +123,36 @@ test("format preview completion requires exact candidate counts or an explicit c
   const { message: removedMessage, ...ambiguous } = refusal;
   void removedMessage;
   assert.equal(validateJsonQualityEvent(ambiguous), false);
+});
+
+test("only complete repository events can report exclusion totals", () => {
+  for (const name of ["prunedDirectoryCount", "excludedSourceCount"])
+    assert.equal(
+      validateJsonQualityEvent({ ...selectedTerminal(), [name]: "0" }),
+      false,
+    );
+  const event = {
+    schemaVersion: 6,
+    requestId: "omit",
+    type: "directory-excluded",
+    path: "vendor",
+    matchedPath: "vendor/",
+    pattern: "vendor/**",
+  };
+  assert.equal(validateJsonQualityEvent(event), true);
+  for (const fields of [
+    { tracked: false },
+    { source: "1" },
+    { matchedPath: "elsewhere/" },
+    { scope: "candidate" },
+    { path: "../vendor" },
+    {
+      operationScope: {
+        kind: "selected-files",
+        completeRepositoryCheck: false,
+        policy: "repository",
+      },
+    },
+  ])
+    assert.equal(validateJsonQualityEvent({ ...event, ...fields }), false);
 });

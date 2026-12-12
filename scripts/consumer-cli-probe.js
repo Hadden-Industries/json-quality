@@ -294,7 +294,7 @@ export function qualifyMinimalCli({
         .split("\n")
         .map(JSON.parse)
         .at(-1);
-      assert.equal(terminal.schemaVersion, 5);
+      assert.equal(terminal.schemaVersion, 6);
       assert.equal(terminal.type, "selection-terminal");
       assert.equal(terminal.operationScope.kind, "selected-files");
       assert.equal(terminal.operationScope.completeRepositoryCheck, false);
@@ -349,7 +349,7 @@ export function qualifyMinimalCli({
       .split("\n")
       .map(JSON.parse)
       .at(-1);
-    assert.equal(virtual.schemaVersion, 5);
+    assert.equal(virtual.schemaVersion, 6);
     assert.equal(virtual.type, "selection-terminal");
     assert.equal(virtual.operationScope.kind, "stdin");
     assert.equal(virtual.operationScope.completeRepositoryCheck, false);
@@ -449,8 +449,10 @@ export function qualifyMinimalCli({
       .stdout.trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.ok(events.every((event) => event.schemaVersion === 5));
+    assert.ok(events.every((event) => event.schemaVersion === 6));
     assert.equal(events.at(-1).type, "execution-terminal");
+    assert.equal(events.at(-1).excludedSourceCount, "0");
+    assert.equal(events.at(-1).prunedDirectoryCount, "0");
     const execution = events.find((event) => event.type === "execution");
     assertInstalledPolicyDigest(execution, defaultPolicySha256);
     assert.deepEqual(execution.configurationOrigin, {

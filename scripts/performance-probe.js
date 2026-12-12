@@ -76,6 +76,11 @@ try {
     !terminal.sourceObservationsComplete
   )
     throw new Error("Incomplete benchmark census: " + JSON.stringify(terminal));
+  const census = {
+    inventoryMemberCount: terminal.inventoryMemberCount,
+    excludedSourceCount: terminal.excludedSourceCount,
+    prunedDirectoryCount: terminal.prunedDirectoryCount,
+  };
   if (operation !== "check") {
     const files = operation === "normalize" ? ["000000.json"] : undefined;
     for await (const event of session.rewrite(
@@ -96,6 +101,7 @@ try {
       identity,
       children,
       phases,
+      census,
       peak,
       managedPeakBytes: String(managedPeakBytes),
       scratchPeakBytes: String(scratchPeakBytes),

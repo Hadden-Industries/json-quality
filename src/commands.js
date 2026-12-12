@@ -170,13 +170,15 @@ export function commandHelp(
 const /** @type {Record<string, string[]>} */ commandDetails = {
     check: [
       "Usage: json-quality check [--root PATH] [--ndjson]",
-      "Read-only complete repository check, including providers, required outputs and freshness.",
+      "Check repository sources selected by .json-quality.json, including providers, required outputs and freshness.",
+      "Use exclude in the root policy to skip tracked and untracked paths. --ndjson explains omissions.",
       "Use check-files -- A.json for selected inputs. Root defaults to cwd; no ancestor policy search.",
       "Example: json-quality check --root .",
     ],
     "check-files": [
       "Usage: json-quality check-files [--root PATH] [--stdin --stdin-filepath A.json | -- A.json ...]",
       "Read-only selected sources; repository-wide obligations are not assessed. No Git required.",
+      "Explicit checks include paths excluded from repository discovery.",
       "--stdin requires --stdin-filepath; virtual identity never reads or replaces that file.",
       "Root defaults to cwd and selects repository policy. Directories and internal glob expansion are unsupported.",
       'Example: json-quality check-files --root . -- "data/my file.json"',
@@ -190,6 +192,7 @@ const /** @type {Record<string, string[]>} */ commandDetails = {
     format: [
       "Usage: json-quality format (--write | --dry-run | --stdin) [options] [-- A.json ...]",
       "Filesystem modes preflight the complete repository: --write replaces sources; --dry-run previews actual candidates.",
+      "A named excluded target refuses the whole batch before any write.",
       "Omit the file list to select all eligible writable sources. An explicit empty list after -- is refused.",
       "Stdin emits transformed source only. Without --root it uses --contract JSON (default {}), even with a filename.",
       "Explicit --root selects policy-aware stdin and requires --stdin-filepath; --contract is then forbidden.",
@@ -198,6 +201,7 @@ const /** @type {Record<string, string[]>} */ commandDetails = {
     ],
     normalize: [
       "Usage: json-quality normalize (--write | --dry-run | --stdin) [options] [-- A.json ...]",
+      "A named excluded target refuses the whole batch before any write.",
       "Separate NFC operation; formatting preserves decoded string values. NFC key collisions are refused.",
       "Filesystem --write and --dry-run require explicit files and complete repository preflight.",
       "Stdin emits source only. Without --root it uses --contract JSON (default {}), even with a filename.",

@@ -59,7 +59,7 @@ Qualify and publish that final coordinate through the existing `pilot` route, th
 Do not qualify an RC and relabel its metadata to produce different final-version bytes.
 Once publication consumes a version, a pilot defect requires a new version and fresh qualification; published archives cannot be replaced.
 
-Its contracts use cohort 8, events 5, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
+Its contracts use cohort 9, events 6, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
 The historical `1.0.0-rc.1` release uses configuration/event/native cohort 2.
 Zero-configuration policy resolution remains supported; preparing source does not publish it or select it in consumers.
 Matching new native artifacts and candidate qualification remain required before claiming installed or release acceptance.

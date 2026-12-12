@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Explicit finite file effects after complete peer and candidate preflight.
+import { requireIncluded } from "./repository-selection.js";
 import { assertRepositoryPath, assertRegularSource } from "./paths.js";
 import { realpath } from "node:fs/promises";
 import { relative, sep } from "node:path";
@@ -78,6 +79,7 @@ async function policyAllowsWrite(
   /** @type {*} */ member,
   /** @type {*} */ execution,
 ) {
+  requireIncluded(execution.decide, member.path, "Write target");
   const contract = execution.contractFor(member.path, {
     tracked: member.provider === "git",
   });
@@ -106,6 +108,7 @@ async function policyAllowsWrite(
     )
       .split(sep)
       .join("/");
+    requireIncluded(execution.decide, actual, "Write target");
     const actualContract = execution.contractFor(actual, {
       tracked: member.provider === "git",
     });
@@ -310,6 +313,7 @@ async function fresh(
     gitExecutable,
     signal: execution.signal,
     contractFor: execution.contractFor,
+    decide: execution.decide,
   });
 }
 
@@ -392,6 +396,9 @@ export async function* rewriteRepository(
     preflightComplete = false,
     afterWrites = false;
   try {
+    if (selected)
+      for (const path of selected)
+        requireIncluded(execution.decide, path, "Write target");
     await core.command("rewrite-open", { operation });
     await fresh(root, execution, gitExecutable, false);
     await selectWritablePaths(

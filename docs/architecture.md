@@ -57,8 +57,13 @@ Configuration never selects executable provider code or retrieves schemas.
 
 `repository-discovery.js` reconciles streamed Git records and bounded owned-directory walks into the native census.
 `repository-source.js` captures and rechecks regular source observations and exact bytes.
-Hidden, untracked and ignored generated JSON remain obligations.
-Tracked files inside excluded ancestors remain checked and protected from writes.
+The frozen root `exclude` list selects both tracked and untracked paths before body capture.
+`repository-selection.js` owns the path and ancestor decision for directory traversal, tracked files, Git objects and repair.
+A matched directory is pruned.
+Git metadata still accounts for individual tracked omissions.
+The legacy untracked-only rule continues to rescue tracked files when the root list does not exclude them.
+The core counts checked sources.
+The operation separately counts known omissions and directory prunes, then checks for policy-only completion after providers close.
 
 ### Reconcile provider sources
 

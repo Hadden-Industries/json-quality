@@ -59,6 +59,10 @@ test("standalone validators preserve acceptance of the exported schemas", () => 
       [
         {},
         { schemaVersion: 4 },
+        { exclude: [] },
+        { exclude: ["**/fixtures/**", "generated.json"] },
+        { exclude: [1] },
+        { exclude: ["a", "a"] },
         { ...defaultJsonQualityPolicy },
         { unknown: true },
         { defaults: { normalization: "preserve" } },

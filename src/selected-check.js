@@ -20,6 +20,7 @@ import {
   createExecutionDeadline,
   remainingDuration,
 } from "./execution-deadline.js";
+import { createPathDecision } from "./repository-selection.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { sourcePresentationContract } from "./source-presentation.js";
 import { jsonSourceFormat } from "./json-paths.js";
@@ -253,6 +254,9 @@ export async function openSelectedExecution(
     return {
       root,
       policy: admitted.policy,
+      decide: admitted.policy.exclude?.length
+        ? createPathDecision(admitted.policy.exclude, deadline.remaining)
+        : undefined,
       core,
       values,
       numericResources: selected,

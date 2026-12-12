@@ -69,17 +69,28 @@ Long finite deadlines use representable timer slices.
 The retired `maxConcurrency` setting did not control execution; its rejection introduced in cohort 4 remains in effect.
 One session serializes its protocol operations; use independent sessions for parallel work.
 
-These settings do not expose backend, segment, SQLite page/cache or spill-threshold selection. The same reader starts in memory, spills once when necessary and retains stable range/reference identities.
+These settings do not expose backend, segment, SQLite page/cache or spill-threshold selection.
+The same reader starts in memory, spills once when necessary and retains stable range/reference identities.
 With an unlimited managed-allocation quota, its finite 32 MiB working target still triggers spill; it does not limit total source bytes, nesting, scratch volume or traversal work.
 
 Frame bodies stay at most 64 KiB, and backpressure bounds transport batches independently of complete-document size.
 Existing byte buffers, native allocations, SQLite pages, census/index rows, diagnostics, controls and materialization reservations participate in their declared owners.
 Scratch exhaustion or failed transition makes the operation incomplete; it never selects a different parser.
 
+### Repository exclusion costs
+
+Omitted source bodies do not consume checked-source bytes or counts.
+Patterns still consume policy and managed memory.
+Git metadata, elapsed time and emitted NDJSON still use their usual budgets.
+Directory pruning avoids child traversal.
+For an excluded tracked file that can also appear in the directory walk, discovery reserves space for its exact identity and releases that space after reconciliation.
+If a quota prevents complete accounting, the operation fails without a successful terminal.
+
 ### What the memory quota measures
 
 The managed allocation quota does **not bound whole-process RSS**.
-Node/V8 and native loader/code pages, OS/runtime overhead, the bounded module-level schema template, producer-owned objects and caller-retained output have separate ownership or measurement. Qualify whole-process peaks for the actual operation/platform before making an RSS claim.
+Node/V8 and native loader/code pages, OS/runtime overhead, the bounded module-level schema template, producer-owned objects and caller-retained output have separate ownership or measurement.
+Qualify whole-process peaks for the actual operation/platform before making an RSS claim.
 
 An explicit materialization can refuse even when streamed checking succeeds.
 Raising a policy-byte limit does not automatically raise the runtime workspace needed to validate its object graph.
@@ -136,7 +147,7 @@ The former hidden one-second qualification reporting timeout and 2,048-character
 Invalid or conflicting invocation controls cannot authorize unlimited reporting, and resource-looking filenames after `--` remain literal data.
 Failed sinks are never retried; failure-report delivery cannot turn operational exit 2 into success.
 
-The version-5 event schema admits complete diagnostic messages within the selected output budget and continues to accept historical `truncated: true` failure events.
+The version-6 event schema admits complete diagnostic messages within the selected output budget and continues to accept historical `truncated: true` failure events.
 Consumers using an older schema copy must refresh it before accepting extended messages and the extended resource snapshot.
 
 `maxHumanPathCodePoints` and `maxHumanPointerCodePoints` select terminal display excerpts before control-character escaping; `null` keeps the full text.

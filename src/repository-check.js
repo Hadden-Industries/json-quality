@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Internal execution owner: stream sources, reconcile obligations and revalidate
 // observations before yielding an execution verdict. No source writes occur here.
+import { ExclusionReport } from "./repository-selection.js";
 import { resolve } from "node:path";
 import { nativeJsonSourceFormat } from "./json-paths.js";
 import {
@@ -106,6 +107,8 @@ export async function* checkRepository(
     capacities,
     contractFor,
     requiredOutputs,
+    decide,
+    controlStateBytes,
     gitExecutable,
     nativeProviders = [],
     logicalProviders = [],
@@ -125,7 +128,11 @@ export async function* checkRepository(
         member: policyObservation,
         signal,
       });
-    await discoverRepositorySources({
+    const omissions = new ExclusionReport();
+    yield* discoverRepositorySources({
+      decide,
+      controlStateBytes,
+      omissions,
       root,
       session,
       capacities,
@@ -185,6 +192,7 @@ export async function* checkRepository(
     for (const supplied of nativeProviders)
       for await (const event of checkNativeProvider({
         ...supplied,
+        decide,
         root,
         session,
         signal,
@@ -196,6 +204,7 @@ export async function* checkRepository(
     for (const supplied of logicalProviders)
       for await (const event of checkLogicalProvider({
         ...supplied,
+        decide,
         session,
         signal,
         contractFor: adaptedContract,
@@ -240,6 +249,7 @@ export async function* checkRepository(
       diagnosticsComplete: true,
       domainComplete: false,
       inventoryMemberCount: status.inventoryMemberCount,
+      ...(await omissions.complete(session, status.inventoryMemberCount)),
       qualityPassed: status.qualityPassed,
       contractSatisfied: status.contractSatisfied,
     };

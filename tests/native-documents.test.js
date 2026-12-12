@@ -287,6 +287,39 @@ test("native payload, inventory and diagnostic capacities cannot be bypassed by 
     /diagnostic/iu,
   );
 });
+
+test("excluded authorities and native members cannot be silently discarded", async (t) => {
+  for (const authority of [true, false]) {
+    const f = fixture(t, true);
+    f.policy.exclude = [authority ? "manifest.txt" : f.path];
+    f.savePolicy();
+    let closed = false;
+    f.options.nativeProviders.owner = async () => ({
+      ...suppliedStreams(f.supplied),
+      close() {
+        closed = true;
+      },
+    });
+    await assert.rejects(
+      repositoryEvents(f.options),
+      authority
+        ? /Native authority is excluded/u
+        : /Native provider document is excluded/u,
+    );
+    assert.equal(closed, true);
+  }
+});
+
+test("an admitted native provider prevents the policy-only refusal", async (t) => {
+  const f = fixture(t, true);
+  f.policy.exclude = ["omit.json"];
+  f.savePolicy();
+  writeFileSync(join(f.root, "omit.json"), "{");
+  const terminal = (await repositoryEvents(f.options)).at(-1);
+  assert.equal(terminal.type, "execution-terminal");
+  assert.equal(terminal.excludedSourceCount, "1");
+  assert.equal(terminal.inventoryMemberCount, "2");
+});
 test("standalone CLI cannot silently omit a configured native owner", (t) => {
   const f = fixture(t),
     response = spawnSync(

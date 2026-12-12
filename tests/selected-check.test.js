@@ -144,7 +144,7 @@ test("selected native checks pass beside invalid unselected peers without Git or
   assert.ok(
     events.every(
       (event) =>
-        event.schemaVersion === 5 && event.requestId === "selected-good",
+        event.schemaVersion === 6 && event.requestId === "selected-good",
     ),
   );
   assert.ok(

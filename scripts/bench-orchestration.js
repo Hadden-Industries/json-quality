@@ -17,6 +17,8 @@ const project = dirname(dirname(fileURLToPath(import.meta.url))),
       files: { type: "string", default: "50" },
       changed: { type: "string", default: "0" },
       records: { type: "string", default: "0" },
+      "excluded-files": { type: "string", default: "0" },
+      "pruned-files": { type: "string", default: "0" },
       repetitions: { type: "string", default: "5" },
       baseline: { type: "string" },
       output: { type: "string" },
@@ -26,18 +28,26 @@ const project = dirname(dirname(fileURLToPath(import.meta.url))),
   files = Number(values.files),
   changed = Number(values.changed),
   records = Number(values.records),
+  excluded = Number(values["excluded-files"]),
+  pruned = Number(values["pruned-files"]),
   repetitions = Number(values.repetitions),
   maximumDocuments =
     resolveExecutionResources().admission.maxPhysicalAndNativeSources - 1;
 if (
   !["check", "format", "normalize"].includes(values.workload) ||
-  ![files, changed, records, repetitions].every(Number.isSafeInteger) ||
+  ![files, changed, records, excluded, pruned, repetitions].every(
+    Number.isSafeInteger,
+  ) ||
   files < 0 ||
   files > maximumDocuments ||
   changed < 0 ||
   changed > files ||
   records < 0 ||
   records > 100000 ||
+  excluded < 0 ||
+  excluded > 100000 ||
+  pruned < 0 ||
+  pruned > 100000 ||
   repetitions < 1 ||
   repetitions > 100
 )
@@ -58,6 +68,8 @@ const scratch = await mkdtemp(join(tmpdir(), "json-quality-benchmark-")),
     files,
     changed,
     nonJsonRecords: records,
+    excludedFiles: excluded,
+    prunedFiles: pruned,
     repetitions,
     warmups: 1,
   };
@@ -153,6 +165,14 @@ try {
     JSON.stringify(
       {
         schemaVersion: 4,
+        ...(excluded || pruned
+          ? {
+              exclude: [
+                ...(excluded ? ["excluded/*.json"] : []),
+                ...(pruned ? ["generated/**"] : []),
+              ],
+            }
+          : {}),
         defaults: {
           formatContract: "prettier-json",
           normalization: "NFC",
@@ -186,20 +206,20 @@ try {
         "synthetic\n",
       );
   }
+  async function omitted(folder, count) {
+    if (!count) return;
+    await mkdir(join(root, folder));
+    for (let i = 0; i < count; i++) {
+      const path = folder + "/" + i + ".json";
+      await writeFile(join(root, path), "{");
+      fixtureHash.update(path).update("\0{");
+    }
+  }
+  await omitted("excluded", excluded);
+  // The product enumerates the Git index. Stage known omissions and leave
+  // the pruned population untracked so only its parent should be visited.
   git("add", ".");
-  git(
-    "-c",
-    "core.hooksPath=",
-    "-c",
-    "user.name=Benchmark",
-    "-c",
-    "user.email=benchmark@example.invalid",
-    "commit",
-    "--no-gpg-sign",
-    "--quiet",
-    "-m",
-    "Synthetic fixture",
-  );
+  await omitted("generated", pruned);
   const variants = values.baseline
     ? [
         ["baseline", resolve(values.baseline)],
@@ -283,6 +303,16 @@ try {
             result.children.filter((entry) => entry.role === role).length,
           ]),
         );
+      if (
+        (excluded || pruned) &&
+        (result.census.inventoryMemberCount !== String(files + 1) ||
+          result.census.excludedSourceCount !== String(excluded) ||
+          result.census.prunedDirectoryCount !== String(pruned ? 1 : 0) ||
+          (result.phases.census["source-excluded"]?.count ?? 0) !== excluded ||
+          (result.phases.census["directory-excluded"]?.count ?? 0) !==
+            (pruned ? 1 : 0))
+      )
+        throw new Error("Benchmark exclusion accounting differs from fixture");
       if (!result.identity?.coreSourceInputsSha256)
         throw new Error("Missing benchmark native identity.");
       if (

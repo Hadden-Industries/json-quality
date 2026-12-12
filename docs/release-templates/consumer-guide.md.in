@@ -180,6 +180,13 @@ An optional `.json-quality.json` can contain `{}`, sparse overrides, or an expli
 Present configuration is checked by the same core, materialized under a reservation, resolved with the package's local schemas, frozen, and charged to the execution.
 Invocation controls govern bootstrap; effective policy controls govern the main operation.
 
+Apply [repository exclusions](configuration.md#exclude-files-and-directories) through the root policy.
+They skip matching tracked and untracked files during repository checks and automatic repairs.
+Deliberate file checks still read named paths.
+Named repairs and policy-aware stdin transforms refuse excluded paths.
+A provider obligation that conflicts with selection fails the execution.
+[Trusted Git qualification](ci-trust.md) uses the trusted policy for omissions even when a candidate changes its own policy.
+
 Checking reconciles Git, actual owned-tree discovery, required generated outputs, native providers and logical providers.
 Source terminals are provisional.
 `execution-terminal` establishes complete inventory, observations, diagnostics and declared linkage; `domainComplete` remains false.

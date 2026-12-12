@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import * as api from "@hadden-industries/json-quality";
 import plugin from "@hadden-industries/json-quality/eslint";
@@ -88,7 +88,7 @@ try {
     effectivePolicy.properties.schemaVersion.const,
     cohort.configurationSchemaVersion,
   );
-  assert.equal(cohort.eventSchemaVersion, 5);
+  assert.equal(cohort.eventSchemaVersion, 6);
   for (const name of [
     "runJsonQuality",
     "checkJsonDocument",
@@ -120,6 +120,79 @@ try {
     "function",
   );
   assert.equal((await repository()).at(-1).contractSatisfied, true);
+  // Compare installed SDK and command decisions using independent fixture names.
+  const excluded = join(root, "generated", "invalid.json");
+  const check = (...args) =>
+    spawnSync(
+      process.execPath,
+      [cli, "check", "--ndjson", "--root", root, ...args],
+      { windowsHide: true, encoding: "utf8", timeout: 15000 },
+    );
+  mkdirSync(join(root, "generated"));
+  writeFileSync(excluded, "{");
+  execFileSync(
+    "git",
+    ["-C", root, "add", "--force", "--", "generated/invalid.json"],
+    { windowsHide: true },
+  );
+  try {
+    assert.equal(check().status, 1);
+    writeFileSync(
+      policyPath,
+      await api.formatJsonValue({ ...policy, exclude: ["**/generated/**"] }),
+    );
+    const checked = await repository();
+    const result = check();
+    assert.equal(result.status, 0, result.stderr);
+    const delivered = result.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    for (const run of [checked, delivered]) {
+      assert.ok(run.every((e) => api.validateJsonQualityEvent(e)));
+      const omitted = run.filter((e) => e.type === "source-excluded");
+      assert.deepEqual(
+        omitted.map((e) => [e.path, e.pattern, e.tracked]),
+        [["generated/invalid.json", "**/generated/**", true]],
+      );
+      assert.equal(
+        run.filter((e) => e.type === "directory-excluded").length,
+        1,
+      );
+      assert.equal(run.at(-1).excludedSourceCount, "1");
+      assert.equal(run.at(-1).prunedDirectoryCount, "1");
+    }
+    const selected = spawnSync(
+      process.execPath,
+      [cli, "check-files", "--root", root, "--", "generated/invalid.json"],
+      { windowsHide: true, timeout: 15000 },
+    );
+    assert.equal(selected.status, 1);
+    const refusal = await repository({}, "format", [
+      "source.json",
+      "generated/invalid.json",
+    ]);
+    assert.equal(refusal.at(-1).writtenPathCount, "0");
+    assert.equal(readFileSync(excluded, "utf8"), "{");
+    writeFileSync(
+      policyPath,
+      await api.formatJsonValue({
+        ...policy,
+        exclude: ["generated", "source.json"],
+      }),
+    );
+    assert.equal(check().status, 2);
+    await assert.rejects(repository(), /only .*json-quality\.json/iu);
+  } finally {
+    execFileSync(
+      "git",
+      ["-C", root, "rm", "-q", "--cached", "--", "generated/invalid.json"],
+      { windowsHide: true },
+    );
+    rmSync(excluded);
+    rmdirSync(join(root, "generated"));
+    writeFileSync(policyPath, original);
+  }
   const oneShot = await api.openJsonRepositorySession({ root });
   try {
     for await (const event of oneShot.check())

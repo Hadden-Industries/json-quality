@@ -17,6 +17,8 @@ export declare function checkRepository(
     capacities,
     contractFor,
     requiredOutputs,
+    decide,
+    controlStateBytes,
     gitExecutable,
     nativeProviders,
     logicalProviders,

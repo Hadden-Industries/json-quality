@@ -2,10 +2,10 @@
 import { budgets } from "../../scripts/qualification-process.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { qualifyGitJsonSources } from "../../src/qualification.js";
@@ -24,7 +24,10 @@ const git = (root, ...args) =>
   execFileSync("git", ["-C", root, ...args], { windowsHide: true })
     .toString()
     .trim();
-async function fixture(run, { configuration = policy } = {}) {
+async function fixture(
+  run,
+  { configuration = policy, files = { "value.json": "1.00\n" } } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), "json-git-qualification-"));
   try {
     git(root, "init", "--quiet", "--template=");
@@ -34,7 +37,11 @@ async function fixture(run, { configuration = policy } = {}) {
         join(root, ".json-quality.json"),
         JSON.stringify(configuration, null, 2) + "\n",
       );
-    await writeFile(join(root, "value.json"), "1.00\n");
+    for (const [path, bytes] of Object.entries(files)) {
+      const destination = join(root, path);
+      await mkdir(dirname(destination), { recursive: true });
+      await writeFile(destination, bytes);
+    }
     git(root, "add", ".");
     git(
       root,
@@ -340,4 +347,60 @@ test("tracked symlink JSON is rejected from its Git mode without opening checkou
       /regular Git blobs/u,
     );
   });
+});
+
+test("trusted exclusions precede dialect checks and candidate rules cannot hide a dot path", async () => {
+  const exclude = ["**/vendor/**", "bad.jsonc"];
+  await fixture(
+    async (trusted) => {
+      await fixture(
+        async (candidate) => {
+          const options = {
+            ...candidate,
+            trustedRoot: trusted.trustedRoot,
+            trustedCommitId: trusted.trustedCommitId,
+          };
+          const events = await collect(options);
+          const last = events.at(-1);
+          assert.equal(last.contractSatisfied, false);
+          assert.equal(last.excludedSourceCount, "2");
+          assert.equal(last.prunedDirectoryCount, "0");
+          const omitted = events.filter((e) => e.type === "source-excluded");
+          assert.deepEqual(
+            omitted.map((e) => [e.path, e.tracked]),
+            [
+              ["bad.jsonc", true],
+              ["vendor/bad.json", true],
+            ],
+          );
+          assert.ok(
+            events.some(
+              (e) => e.type === "finding" && e.path === ".tools/vendor/a.json",
+            ),
+          );
+          const explicit = (await collect(candidate)).at(-1);
+          assert.equal(explicit.contractSatisfied, true);
+          assert.equal(explicit.excludedSourceCount, "3");
+        },
+        {
+          configuration: { exclude: [...exclude, ".tools/vendor/**"] },
+          files: {
+            "bad.jsonc": "//",
+            "vendor/bad.json": "{",
+            ".tools/vendor/a.json": "{",
+            "good.json": "0\n",
+          },
+        },
+      );
+    },
+    { configuration: { exclude } },
+  );
+});
+test("immutable qualification refuses a policy-only success caused by omissions", async () => {
+  await fixture(
+    async (options) => {
+      await assert.rejects(collect(options), /only .*json-quality\.json/iu);
+    },
+    { configuration: { exclude: ["value.json"] } },
+  );
 });

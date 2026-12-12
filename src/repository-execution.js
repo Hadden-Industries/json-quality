@@ -8,6 +8,7 @@ import {
   createExecutionDeadline,
   remainingDuration,
 } from "./execution-deadline.js";
+import { repositorySelection } from "./repository-selection.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { sourcePresentationContract } from "./source-presentation.js";
 import { NativeSession } from "./native-session.js";
@@ -66,6 +67,7 @@ export async function createRepositoryExecution(
     await core.command("adopt-control-state", {
       byteLength: admitted.controlStateReservationBytes,
     });
+    const decide = repositorySelection(admitted.policy, deadline.remaining);
     operationSignal.throwIfAborted();
     if (
       Object.keys(nativeProviders).some(
@@ -118,6 +120,7 @@ export async function createRepositoryExecution(
         definition,
         inventory: logicalInventory(core, entry.inventory, {
           definition,
+          decide,
           resources: selected.wire,
           signal: operationSignal,
         }),
@@ -165,6 +168,7 @@ export async function createRepositoryExecution(
         unicodeVersion: component.manifest.components.unicodeVersion,
       },
       contractFor,
+      decide,
       policyObservation: admitted.observation,
       policyTransformControls: admitted.policy.transformControls,
       controlStateBytes: admitted.controlStateReservationBytes,
@@ -204,6 +208,8 @@ export async function createRepositoryExecution(
           root,
           session: core,
           contractFor,
+          decide,
+          controlStateBytes: admitted.controlStateReservationBytes,
           capacities: selected.wire.admission,
           nativeProviders: supplied,
           logicalProviders,

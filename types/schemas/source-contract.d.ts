@@ -66,6 +66,13 @@ export type PositiveIntegerText = string;
  * via the `definition` "unsignedIntegerText".
  */
 export type UnsignedIntegerText = string;
+/**
+ * Root-relative repository exclusions. Match names and directory ancestors case-sensitively. A wildcard cannot begin a hidden name. Explicit reads still check the source.
+ *
+ * This interface was referenced by `undefined`'s JSON-Schema
+ * via the `definition` "repositoryExclusions".
+ */
+export type RepositoryExclusions = string[];
 
 /**
  * This interface was referenced by `undefined`'s JSON-Schema

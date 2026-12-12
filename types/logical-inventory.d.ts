@@ -5,5 +5,5 @@ export declare function isLogicalContainer(
 export declare function logicalInventory(
   /** @type {*} */ core: any,
   /** @type {*} */ factory: any,
-  /** @type {*} */ { definition, resources, signal }: any,
+  /** @type {*} */ { definition, resources, signal, decide }: any,
 ): AsyncGenerator<any, void, unknown>;

@@ -11,7 +11,7 @@ export type JsonQualityEvent = {
     trustedPolicyBlobId?: string;
     scope: "immutable-git-json";
   };
-  schemaVersion: 5;
+  schemaVersion: 6;
   requestId: string;
   type:
     | "source"
@@ -31,7 +31,9 @@ export type JsonQualityEvent = {
     | "selection"
     | "selection-terminal"
     | "format-preview-change"
-    | "format-preview-terminal";
+    | "format-preview-terminal"
+    | "source-excluded"
+    | "directory-excluded";
   path?: string;
   source?: SourceReference;
   reference?: ValueReference;
@@ -215,6 +217,11 @@ export type JsonQualityEvent = {
   changed?: boolean;
   candidateSha256?: string;
   candidateByteLength?: UnsignedIntegerText;
+  pattern?: string;
+  matchedPath?: string;
+  tracked?: boolean;
+  excludedSourceCount?: UnsignedIntegerText;
+  prunedDirectoryCount?: UnsignedIntegerText;
 } & (
   | {
       schemaVersion?: unknown;
@@ -333,6 +340,8 @@ export type JsonQualityEvent = {
       type?: "execution-terminal";
       operationScope?: unknown;
       root?: unknown;
+      excludedSourceCount: UnsignedIntegerText;
+      prunedDirectoryCount: UnsignedIntegerText;
     }
   | {
       schemaVersion?: unknown;
@@ -580,6 +589,23 @@ export type JsonQualityEvent = {
       unicodeVersion: unknown;
       operationScope?: unknown;
     }
+  | {
+      schemaVersion: unknown;
+      requestId: unknown;
+      type: "source-excluded";
+      path: string;
+      pattern: string;
+      matchedPath: string;
+      tracked: boolean;
+    }
+  | {
+      schemaVersion: unknown;
+      requestId: unknown;
+      type: "directory-excluded";
+      path: string;
+      pattern: string;
+      matchedPath: string;
+    }
 );
 /**
  * Canonical unsigned decimal integer, at most UINT64_MAX. Native storage and operation-specific ranges are checked independently.
@@ -621,6 +647,13 @@ export type NfcExemptStringValuePins = [
     };
   }[],
 ];
+/**
+ * Root-relative repository exclusions. Match names and directory ancestors case-sensitively. A wildcard cannot begin a hidden name. Explicit reads still check the source.
+ *
+ * This interface was referenced by `undefined`'s JSON-Schema
+ * via the `definition` "repositoryExclusions".
+ */
+export type RepositoryExclusions = string[];
 /**
  * Native refusal identities carried by the existing v5 write-failure message before any replacement.
  *
