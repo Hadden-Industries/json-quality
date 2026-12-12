@@ -16,13 +16,21 @@ node scripts/bench-orchestration.js --workload format --files 100 --changed 100 
 node scripts/bench-orchestration.js --workload check --files 30 --records 50000 --repetitions 5 --output /absolute/path/census.json
 ```
 
-For paired identity-rule, pin-admission, source-check and fresh-process CLI measurements, use:
+Compare formatting, streaming, policy resolution, the identity rule and fresh CLI processes with a second source tree.
+For versions with embedded components and no required npm dependencies, the baseline can be a plain directory extracted from a Git archive.
+Include `src`, `schemas`, `assets`, `native/prebuilt`, `package.json` and `package-lock.json`.
+Run the driver from the candidate's development environment.
 
 ```sh
-node scripts/bench-hotpaths.js --baseline /absolute/path/to/installed-baseline --output /absolute/path/hotpaths.json --repetitions 5
+node scripts/bench-hotpaths.js --baseline /absolute/path/to/baseline --output /absolute/path/hotpaths.json --repetitions 9
 ```
 
 The runner alternates variant order after one warmup per cohort and asserts matching diagnostics or verdicts.
+Formatting times cover the public writer on the same 300 records with and without whitespace changes, plus a long string missing its final LF.
+Each sample must produce the exact expected text.
+Streaming uses the same 256 KiB string body with 8-byte, 1 KiB and 64 KiB chunks.
+Compare source and diagnostic hashes, native memory peaks and duration across those sizes.
+The pin cases measure source contract admission, policy resolution and source checking separately.
 Identity timings separate rule work from ESLint parsing.
 Source timings include checking and closure in a fresh session, with installed component acquisition warmed separately.
 CLI timings include fresh-process startup, component verification and output delivery.
@@ -31,7 +39,7 @@ The output retains measured source and native artifact identities and refuses so
 Run one benchmark process at a time; timing remains diagnostic.
 
 Use `--baseline /absolute/path/to/plain-baseline-clone` for alternating paired baseline/candidate orchestration runs.
-Install that clone's exact locked dependencies first; its optional native package must resolve inside that installation.
+Use a baseline with its matching verified native components.
 The harness never resets or rewrites either source checkout.
 It writes an owned synthetic temporary repository, then removes it after success or failure.
 An explicit `--output` also writes the selected report file, including failed attempts.
@@ -41,6 +49,30 @@ Git commands use the product's sanitized environment.
 The benchmark stages its tracked fixture in the index without creating a commit.
 The identity includes the lockfile and measurement scripts; each orchestration sample records the loaded native identity, which must remain stable per variant.
 Use one benchmark process at a time and preserve the complete JSON output, including failed attempts.
+
+## Bounded work in the Node runtime
+
+Source capture copies each borrowed view before requesting the next fragment.
+It combines up to 32 nonempty fragments into one body of at most 64 KiB, then waits for the native exchange before reusing the buffer.
+The native store indexes each body once, so small producer chunks require fewer index inserts and lookups.
+Repository and selected-file checks reuse one 64 KiB read buffer across serial physical reads in each execution.
+Each pass still opens the file and verifies its observations and bytes independently.
+
+Policy snapshots and native requests share the same count of escaped JSON string bytes.
+They charge blocks of 4096 UTF-16 code units, finishing a surrogate pair at a block boundary.
+This keeps deadline and quota checks bounded without repeating BigInt accounting for every character.
+The policy snapshot still rejects malformed UTF-16.
+
+For an unchanged document the writer checks whitespace positions against the fixed layout, then requires native presentation and formatting eligibility on the original capture.
+It reserves workspace using the indexed value count and returns the original text.
+This saves the second capture and comparison, so aggregate quotas count fewer captured bytes and transformed sources.
+Repository preflight still checks the full selected policy on the candidate and rechecks filesystem freshness.
+
+For changed text the writer measures output size, reserves space, renders and independently checks the resulting layout, ordered values and exact number lexemes.
+Long strings use bounded byte searches and copies, with escape handling across scheduling boundaries.
+The writer yields on input and output progress, including indentation expansion.
+Formatting launches no child process.
+Prettier remains a development reference for comparing the bytes.
 
 ## Generated admission and indexed selectors
 
@@ -110,10 +142,6 @@ A frozen object is not a schema credential, and a matching root pathname is not 
 
 The shared empty Git-record buffer removes reset allocations; record materialization and split fragments still allocate.
 Directory traversal keeps its current buffer size and explicit handle lifecycle.
-The finite JSON writer measures the output before allocating a buffer and yields during long scans and indentation expansion.
-The native core checks the resulting layout, ordered values and exact number lexemes.
-Formatting launches no child process.
-Prettier remains a development reference for comparing the bytes.
 
 ## Read a benchmark report
 

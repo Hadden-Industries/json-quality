@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Descriptor-only, iterative admission for caller-owned JSON control data.
 import { types } from "node:util";
+import { chargeStringContents } from "./native-control.js";
 
 /** Copy plain JSON data without invoking input code. Bounds describe encoded
  * UTF-8 bytes, container depth and a conservative managed-workspace estimate;
@@ -44,18 +45,7 @@ export function snapshotControl(
       throw new Error("policy-byte-capacity");
     if (!value.isWellFormed()) throw new TypeError("policy-control-string");
     add(2);
-    for (let index = 0; index < value.length; index++) {
-      const code = value.charCodeAt(index);
-      if (code === 34 || code === 92 || [8, 9, 10, 12, 13].includes(code))
-        add(2);
-      else if (code < 32) add(6);
-      else if (code < 128) add(1);
-      else if (code < 2048) add(2);
-      else if (code >= 0xd800 && code <= 0xdbff) {
-        add(4);
-        index++;
-      } else add(3);
-    }
+    chargeStringContents(value, add);
   };
   let result;
   checkpoint();

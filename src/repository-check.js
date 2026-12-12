@@ -150,6 +150,8 @@ export async function* checkRepository(
         isLogicalContainer(definition, path),
       ) ||
       Boolean((contract ?? contractFor(path)).expected?.linkedDocuments);
+    // Physical capture and freshness reads run serially within this execution.
+    const buffer = Buffer.alloc(65536);
     // Retain values only when declared pointer consumers or policy obligations need them.
     // Retention participates in the same native allocation/spill ledger.
     for await (const member of repositoryMembers(session, signal)) {
@@ -161,6 +163,7 @@ export async function* checkRepository(
         member,
         session,
         signal,
+        buffer,
         contract: sourceContract(member.path, contract),
         retainValues: keepValues(member.path, contract),
       });
@@ -222,7 +225,7 @@ export async function* checkRepository(
         }),
       );
       if (member.kind === "physical")
-        await recheckRepositorySource({ root, member, signal });
+        await recheckRepositorySource({ root, member, signal, buffer });
     }
     await recheckNativeAuthorities({ root, session, signal });
     if (policyObservation !== undefined)

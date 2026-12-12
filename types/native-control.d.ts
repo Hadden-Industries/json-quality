@@ -1,3 +1,11 @@
+/** Charge JSON string contents without constructing the escaped string.
+ * Bound the work between quota checks, even for one large value. A valid
+ * surrogate pair always belongs to the same block.
+ */
+export declare function chargeStringContents(
+  /** @type {string} */ value: string,
+  /** @type {(amount: number) => void} */ add: (amount: number) => void,
+): void;
 /** Encode plain control data within the fixed protocol envelope. The caller
  * owns the input objects; this boundary bounds its additional transport copies.
  * Accessors, custom serialization and cyclic data are not a control contract.

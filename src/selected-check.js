@@ -366,6 +366,8 @@ export async function* checkSelectedFiles(
       coreSourceInputsSha256:
         owner.implementationIdentity.coreSourceInputsSha256,
     });
+    // Each selection owns one buffer for its serial reads across all passes.
+    const buffer = Buffer.alloc(65536);
     let completed = 0n,
       qualityPassed = true,
       contractSatisfied = true;
@@ -374,6 +376,7 @@ export async function* checkSelectedFiles(
           root: owner.root,
           member: members[index],
           signal: owner.signal,
+          buffer,
         }),
         contract = owner.contractFor(member.path, member);
       members[index] = member;
@@ -383,6 +386,7 @@ export async function* checkSelectedFiles(
           root: owner.root,
           member,
           signal: owner.signal,
+          buffer,
         }),
         contract,
         {
@@ -405,6 +409,7 @@ export async function* checkSelectedFiles(
         root: owner.root,
         member,
         signal: owner.signal,
+        buffer,
       });
     await owner.recheck();
     terminal = event({

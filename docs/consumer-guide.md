@@ -253,7 +253,8 @@ The pure writers return finite text and never write a file.
 `formatJsonSource(text)` changes only JSON whitespace outside strings.
 It keeps member order, escape spellings and numeric lexemes.
 Nonempty containers use two spaces per level, empty containers stay compact and the document ends in one LF.
-The native core checks the output's presentation and compares it with the original before returning text.
+The native core checks presentation even when the writer returns the original text.
+For changed text it also compares the result with the original.
 `jsonFormatOptions()` returns a copy of the fixed layout settings.
 Formatting observes the execution deadline, cancellation and transform limits.
 The external tool quota applies only when an external process runs.

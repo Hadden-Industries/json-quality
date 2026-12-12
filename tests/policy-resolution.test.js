@@ -161,6 +161,31 @@ test("resolver enforces invocation bytes, nesting, memory and exact UTF-8 cost",
   assert.throws(() => resolveJsonQualityPolicy(deep), /nesting-capacity/u);
 });
 
+test("policy string blocks charge escaped keys and split Unicode pairs exactly", () => {
+  const key = "x".repeat(4095) + "😀",
+    value = '\b\t\n\f\r"\\\u0000é東京😀'.repeat(1024),
+    input = { [key]: value },
+    bytes = Buffer.byteLength(JSON.stringify(input)),
+    memory = bytes * 5 + 2 * 256;
+  assert.equal(
+    snapshotControl(input, { maximumBytes: bytes, maximumManagedBytes: memory })
+      .encodedByteLength,
+    BigInt(bytes),
+  );
+  assert.throws(
+    () => snapshotControl(input, { maximumBytes: bytes - 1 }),
+    /policy-byte-capacity/u,
+  );
+  assert.throws(
+    () => snapshotControl(input, { maximumManagedBytes: memory - 1 }),
+    /policy-managed-memory-capacity/u,
+  );
+  assert.throws(
+    () => snapshotControl("x".repeat(4095) + "\ud800"),
+    /policy-control-string/u,
+  );
+});
+
 test("policy snapshots reserve outstanding siblings before expanding nested containers", () => {
   const inner = Array(100).fill(null),
     outer = Array(100).fill(null),

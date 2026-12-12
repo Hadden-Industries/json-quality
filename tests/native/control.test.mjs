@@ -27,6 +27,17 @@ test("control admission bounds escaped UTF-8 bytes before encoding", () => {
   );
 });
 
+test("control byte charging preserves paired and lone surrogates across blocks", () => {
+  const value = "x".repeat(4095) + "😀" + "é".repeat(4095) + "\ud800\\\udc00";
+  // json-identity-contract: bytes; owner: Control test; reason: Native control transport must reproduce the platform serializer's exact escapes.
+  const expected = Buffer.from(JSON.stringify(value));
+  assert.deepEqual(encodeNativeControl(value, expected.length), expected);
+  assert.throws(
+    () => encodeNativeControl(value, expected.length - 1),
+    /control-envelope-size/u,
+  );
+});
+
 test("control admission refuses executable accessors and custom serializers", () => {
   const getter = Object.defineProperty({}, "value", {
       enumerable: true,

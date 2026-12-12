@@ -2,7 +2,7 @@
 // Finite whitespace transformation over independently verified native captures.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { measureLayout, renderLayout } from "./json-layout.js";
+import { matchesLayout, measureLayout, renderLayout } from "./json-layout.js";
 import { NativeSession } from "./native-session.js";
 import { resolveExecutionResources } from "./execution-resources.js";
 import { createExecutionDeadline } from "./execution-deadline.js";
@@ -30,13 +30,12 @@ async function checked(
     if (event.type === "finding" && event.phase === "presentation")
       wrongLayout = true;
   }
-  if (
-    contract.checkPresentation &&
-    (!terminal?.presentationChecked || wrongLayout)
-  )
+  if (contract.checkPresentation && wrongLayout)
     throw new Error("Formatter produced an invalid JSON layout.");
   if (!terminal?.formatEligible)
     throw new Error("Cannot format invalid or unsafe JSON source.");
+  if (contract.checkPresentation && !terminal.presentationChecked)
+    throw new Error("Formatter produced an invalid JSON layout.");
   return source;
 }
 
@@ -93,16 +92,7 @@ export async function formatSource(
       { began },
     ),
     operationSignal = deadline.signal;
-  const abort = () => core.cancel(),
-    contract = {
-      checkPresentation: false,
-      normalization,
-      allowEmptyKeys,
-      nfcExemptStringValues,
-      allowSourceRewrites,
-      owner,
-      reason,
-    };
+  const abort = () => core.cancel();
   operationSignal.addEventListener("abort", abort, { once: true });
   try {
     operationSignal.throwIfAborted();
@@ -117,16 +107,31 @@ export async function formatSource(
       },
     );
     const bytes = Buffer.from(text),
+      unchanged =
+        (controls.maximumOutputBytes === null ||
+          size <= controls.maximumOutputBytes) &&
+        (await matchesLayout(bytes, deadline)),
+      contract = {
+        checkPresentation: unchanged,
+        normalization,
+        allowEmptyKeys,
+        nfcExemptStringValues,
+        allowSourceRewrites,
+        owner,
+        reason,
+      },
       original = await checked(core, bytes, contract, parentSource),
       facts = (
         await core.command("source-statistics", { source: original.source })
       ).result,
-      length = await measureLayout(
-        bytes,
-        text.length,
-        controls.maximumOutputBytes,
-        deadline,
-      ),
+      length = unchanged
+        ? size
+        : await measureLayout(
+            bytes,
+            text.length,
+            controls.maximumOutputBytes,
+            deadline,
+          ),
       workspace = formatWorkspaceReservation(
         size,
         Number(facts.indexedValues),
@@ -136,7 +141,18 @@ export async function formatSource(
     await core.command("resize-control-state", {
       byteLength: String(BigInt(controlStateBytes) + BigInt(workspace)),
     });
-    operationSignal.throwIfAborted();
+    deadline.remaining();
+    const result = (/** @type {string} */ output, /** @type {*} */ capture) =>
+      executionCore
+        ? retainedTransformResult(output, capture, () =>
+            core.command("resize-control-state", {
+              byteLength: controlStateBytes,
+            }),
+          )
+        : output;
+    // Both layout observers agree. Return the original string and retained
+    // capture, so no derived bytes or second value index need verification.
+    if (unchanged) return result(text, original);
     const formatted = await renderLayout(bytes, length, deadline);
     // The native layout observer is independent of the JS writer. Comparing
     // both captures also verifies ordered membership and exact numeric tokens.
@@ -161,12 +177,7 @@ export async function formatSource(
     deadline.remaining();
     const output = formatted.toString("utf8");
     deadline.remaining();
-    if (executionCore) {
-      return retainedTransformResult(output, derived, () =>
-        core.command("resize-control-state", { byteLength: controlStateBytes }),
-      );
-    }
-    return output;
+    return result(output, derived);
   } finally {
     deadline.dispose();
     operationSignal.removeEventListener("abort", abort);

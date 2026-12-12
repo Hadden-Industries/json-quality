@@ -67,11 +67,11 @@ async function* sourceFragments(
 
 /** Stream one observed source, checking the descriptor/path again at EOF. */
 export async function* repositorySourceFragments(
-  /** @type {*} */ { root, member, signal },
+  /** @type {*} */ { root, member, signal, buffer },
 ) {
   const { descriptor, assertUnchanged } = await openDiscovered(root, member);
   try {
-    yield* sourceFragments(descriptor, signal);
+    yield* sourceFragments(descriptor, signal, buffer);
     await assertUnchanged();
   } finally {
     await descriptor.close();
@@ -82,7 +82,7 @@ export async function* repositorySourceFragments(
  * capture. Both passes must still match the same filesystem observation.
  */
 export async function identifyRepositorySource(
-  /** @type {*} */ { root, member, signal },
+  /** @type {*} */ { root, member, signal, buffer },
 ) {
   const hash = createHash("sha256");
   let length = 0n;
@@ -90,6 +90,7 @@ export async function identifyRepositorySource(
     root,
     member,
     signal,
+    buffer,
   })) {
     hash.update(fragment);
     length += BigInt(fragment.length);
@@ -105,6 +106,7 @@ export async function captureRepositorySource(
     session,
     contract,
     signal,
+    buffer,
     retainValues = false,
     sourceKind = "physical",
     identity,
@@ -113,7 +115,7 @@ export async function captureRepositorySource(
   const { descriptor, assertUnchanged } = await openDiscovered(root, member);
   try {
     const captured = await session.capture(
-      sourceFragments(descriptor, signal),
+      sourceFragments(descriptor, signal, buffer),
       contract,
       {
         includeValueEvents: false,

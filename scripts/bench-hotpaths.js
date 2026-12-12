@@ -2,15 +2,14 @@
 // Alternating local cohorts. Diagnostics/verdicts are asserted; times are data,
 // never a wall-clock test gate. One runner owns each measurement at a time.
 import assert from "node:assert/strict";
-import { spawnSync, execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Linter } from "eslint";
-import { gitReadEnvironment } from "../src/repository-discovery.js";
 
 const project = dirname(dirname(fileURLToPath(import.meta.url)));
 const { values } = parseArgs({
@@ -35,29 +34,22 @@ const variants = [
   { name: "baseline", root: resolve(values.baseline) },
   { name: "candidate", root: project },
 ];
-const sourcePaths = (root) =>
-  execFileSync(
-    "git",
-    [
-      "-C",
-      root,
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "--",
-      "src",
-      "schemas",
-      "assets",
-      "package.json",
-      "package-lock.json",
-    ],
-    { encoding: "utf8", windowsHide: true, env: gitReadEnvironment() },
-  )
-    .split("\0")
-    .filter(Boolean)
-    .sort();
+// A dependency-free runtime snapshot can also be an unpacked git archive.
+function sourcePaths(root) {
+  const paths = ["package.json", "package-lock.json"];
+  function visit(directory) {
+    for (const entry of readdirSync(join(root, directory), {
+      withFileTypes: true,
+    })) {
+      const path = directory + "/" + entry.name;
+      if (entry.isDirectory()) visit(path);
+      else if (entry.isFile()) paths.push(path);
+      else throw new Error("Nonregular benchmark input: " + path);
+    }
+  }
+  for (const directory of ["src", "schemas", "assets"]) visit(directory);
+  return paths.sort();
+}
 const identity = (root) => {
   const hash = createHash("sha256");
   for (const path of sourcePaths(root)) {
@@ -116,6 +108,10 @@ for (const variant of variants) {
     await load("src/source-contract.js")
   ).sourceContract;
   variant.open = (await load("src/sessions.js")).openJsonSourceSession;
+  variant.format = (await load("src/writers.js")).formatJsonSource;
+  variant.resolvePolicy = (
+    await load("src/configuration.js")
+  ).resolveJsonQualityPolicy;
 }
 async function cohort(name, measure) {
   let expected;
@@ -157,6 +153,69 @@ async function cohort(name, measure) {
   );
 }
 try {
+  const records = Array.from({ length: 300 }, (_, id) => ({
+    id,
+    name: "item-" + id,
+    nested: [true, false, null],
+  }));
+  const canonical = JSON.stringify(records, null, 2) + "\n";
+  const longString = '"' + "word".repeat(65536) + '"';
+  for (const [kind, input, expected] of [
+    ["unchanged", canonical, canonical],
+    ["changed", JSON.stringify(records), canonical],
+    ["long-string", longString, longString + "\n"],
+  ]) {
+    await cohort("format-" + kind, async (variant) => {
+      const began = performance.now();
+      const output = await variant.format(input);
+      const durationMs = performance.now() - began;
+      assert.equal(output, expected);
+      return {
+        durationMs,
+        verdict: {
+          outputSha256: createHash("sha256").update(output).digest("hex"),
+        },
+      };
+    });
+  }
+  const payload = Buffer.from(longString + "\n");
+  const payloadSha256 = createHash("sha256").update(payload).digest("hex");
+  for (const chunkSize of [65536, 1024, 8]) {
+    const source = {
+      async *open() {
+        for (let offset = 0; offset < payload.length; offset += chunkSize)
+          yield payload.subarray(offset, offset + chunkSize);
+      },
+    };
+    await cohort("check-chunks-" + chunkSize, async (variant) => {
+      const session = await variant.open();
+      const began = performance.now();
+      let terminal;
+      try {
+        for await (const event of session.check(
+          source,
+          {},
+          { retainValues: false },
+        ))
+          if (event.type === "terminal") terminal = event;
+      } finally {
+        await session.close();
+      }
+      const durationMs = performance.now() - began;
+      assert.equal(terminal?.contractSatisfied, true);
+      assert.equal(terminal.sourceSha256, payloadSha256);
+      return {
+        durationMs,
+        managedPeakBytes: terminal.managedPeakBytes,
+        scratchPeakBytes: terminal.scratchPeakBytes,
+        verdict: {
+          sourceSha256: terminal.sourceSha256,
+          diagnosticSha256: terminal.diagnosticSha256,
+          findings: terminal.findingCount,
+        },
+      };
+    });
+  }
   for (const size of [1000, 4000])
     for (const kind of ["no-serializer", "contracts", "destructuring"]) {
       const code =
@@ -220,6 +279,16 @@ try {
       const admitted = variant.sourceContract(contract);
       const durationMs = performance.now() - began;
       assert.deepEqual(admitted, contract);
+      return { durationMs, verdict: { pinCount: size } };
+    });
+    const configuration = {
+      exceptions: [{ paths: ["pins.json"], ...contract }],
+    };
+    await cohort(`policy-pins-${size}`, (variant) => {
+      const began = performance.now();
+      const policy = variant.resolvePolicy(configuration);
+      const durationMs = performance.now() - began;
+      assert.deepEqual(policy.exceptions, configuration.exceptions);
       return { durationMs, verdict: { pinCount: size } };
     });
     const bytes = Buffer.from(

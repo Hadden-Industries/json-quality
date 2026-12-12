@@ -85,9 +85,9 @@ Its declared `immutable-git-json` scope does not qualify mutable working bytes.
 ## Explicit effects
 
 `writers.js` admits finite producer/source transformations before acquisition or body copies.
-On admitted input, `json-layout.js` measures and writes UTF-8 bytes with fixed whitespace outside strings.
-The execution reserves space for the measured expansion before allocation.
-The native presentation observer and source comparison verify layout, member order, values and number spellings.
+When `json-layout.js` finds the required whitespace, the native checker verifies presentation and eligibility on the original bytes before the writer returns them.
+For changes, the writer measures the UTF-8 layout on admitted input and reserves space for the expansion before allocation.
+The native presentation observer and source comparison verify the new layout, member order, values and number spellings.
 NFC repair uses native string/key facts and collision preflight.
 Producer-owned materialized values have their own declared serialization capability.
 

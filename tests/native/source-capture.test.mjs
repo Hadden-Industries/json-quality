@@ -2,8 +2,14 @@
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
 import test from "node:test";
-import { createHash } from "node:crypto";
-import { NativeSession } from "./client.mjs";
+import { createHash, randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { NativeSession as CoreSession } from "../../src/native-session.js";
+import {
+  NativeSession,
+  verifiedComponent,
+  nativeTemporaryRoot,
+} from "./client.mjs";
 
 const contract = { formatContract: "producer-json-compact-body" };
 async function finish(session) {
@@ -55,6 +61,56 @@ test("bounded transport batches freeze reused producer views across tiny fragmen
 function readSource(session, source, byteOffset = "0", maximumBytes = "65536") {
   return session.command("read-source", { source, byteOffset, maximumBytes });
 }
+
+test("capture coalesces short views within count and byte bounds, including split UTF-8", async () => {
+  const binding = verifiedComponent.binding,
+    frames = [],
+    session = new CoreSession(
+      {
+        ...verifiedComponent,
+        binding: {
+          create: binding.create,
+          hello: binding.hello,
+          cancel: binding.cancel,
+          release: binding.release,
+          exchange(handle, bytes) {
+            for (let offset = 0; offset < bytes.length;) {
+              const kind = String.fromCharCode(bytes[offset]),
+                size = bytes.readUInt32LE(offset + 1);
+              if (kind === "B" || kind === "F") frames.push([kind, size]);
+              offset += 5 + size;
+            }
+            return binding.exchange(handle, bytes);
+          },
+        },
+      },
+      join(nativeTemporaryRoot, "capture-batches-" + randomUUID()),
+    );
+  const expected = Buffer.from('"' + "x".repeat(32 + 65533) + '😀"');
+  function* input() {
+    for (let i = 0; i < 32; i++) yield expected.subarray(i, i + 1);
+    assert.deepEqual(frames, [["B", 32]]);
+    yield new DataView(expected.buffer, expected.byteOffset + 32, 1);
+    yield expected.subarray(33);
+  }
+  try {
+    await session.configure();
+    const captured = await session.capture(input(), contract);
+    assert.deepEqual(frames, [
+      ["B", 32],
+      ["B", 65536],
+      ["B", 3],
+      ["F", 0],
+    ]);
+    assert.equal(
+      captured.sha256,
+      createHash("sha256").update(expected).digest("hex"),
+    );
+    assert.equal((await finish(session)).contractSatisfied, true);
+  } finally {
+    await session.close();
+  }
+});
 
 test("raw source bytes are frozen before grammar and survive subsequent sources", async () => {
   const session = new NativeSession();

@@ -14,7 +14,11 @@ import {
   jsonFormatOptions,
 } from "../src/index.js";
 import { createExecutionDeadline } from "../src/execution-deadline.js";
-import { measureLayout, renderLayout } from "../src/json-layout.js";
+import {
+  matchesLayout,
+  measureLayout,
+  renderLayout,
+} from "../src/json-layout.js";
 import { checkFixture } from "./source-fixture.js";
 
 test("a changed document formats in process under an external tool deadline", async () => {
@@ -106,6 +110,58 @@ test("long escape runs and whitespace preserve string state across scheduling bo
   assert.equal(await formatJsonSource(formatted), formatted);
 });
 
+test("long strings preserve split UTF-8, escaped quotes and exact output limits", async () => {
+  const token =
+    '"' +
+    "a".repeat(65533) +
+    "😀" +
+    "b".repeat(65529) +
+    '\\" ] , : ' +
+    "終".repeat(256) +
+    '"';
+  const input = "[" + token + ",true]\n",
+    expected = "[\n  " + token + ",\n  true\n]\n",
+    maximumOutputBytes = Buffer.byteLength(expected);
+  assert.equal(
+    await formatJsonSource(input, {
+      transformControls: { maximumOutputBytes },
+    }),
+    expected,
+  );
+  assert.equal(await formatJsonSource(expected), expected);
+  await assert.rejects(
+    formatJsonSource(input, {
+      transformControls: { maximumOutputBytes: 65537 },
+    }),
+    /transform-output-capacity/u,
+  );
+});
+
+test("layout matching distinguishes equal-sized whitespace and preserves string bytes", async (t) => {
+  const deadline = createExecutionDeadline(null);
+  t.after(() => deadline.dispose());
+  const text = '{\n  "a": [\n    "😀 \\" ,:{}[]",\n    {}\n  ]\n}\n';
+  assert.equal(await matchesLayout(Buffer.from(text), deadline), true);
+  const literal = text.replace("{}", "{ }");
+  assert.equal(await matchesLayout(Buffer.from(literal), deadline), true);
+  assert.equal(await formatJsonSource(literal), literal);
+  for (const changed of [
+    " " + text,
+    text.replace("\n  ", "   "),
+    text.replace("\n  ", "\n \t"),
+    text.replace(": ", ":\n"),
+    text.replace(": ", ":  "),
+    text.replace("{}\n", "{ }\n"),
+    text.replace("\n}", " }"),
+    text.replace("\n", "\r\n"),
+    text.slice(0, -1),
+    text + "\n",
+  ]) {
+    assert.equal(await matchesLayout(Buffer.from(changed), deadline), false);
+    assert.equal(await formatJsonSource(changed), text);
+  }
+});
+
 test("indentation expansion is rejected while measuring and both passes can be interrupted", async (t) => {
   const deadline = createExecutionDeadline(null);
   t.after(() => deadline.dispose());
@@ -115,16 +171,18 @@ test("indentation expansion is rejected while measuring and both passes can be i
     /transform-output-capacity/u,
   );
   const bytes = Buffer.from(" ".repeat(131072) + "true");
-  for (const phase of ["measure", "render"]) {
+  for (const phase of ["match", "measure", "render"]) {
     const controller = new AbortController();
     const active = createExecutionDeadline(null, [controller.signal]);
     t.after(() => active.dispose());
     const input = Buffer.from("[".repeat(320) + "0" + "]".repeat(320));
     const length = await measureLayout(input, input.length, null, deadline);
     const pending =
-      phase === "measure"
-        ? measureLayout(bytes, bytes.length, null, active)
-        : renderLayout(input, length, active);
+      phase === "match"
+        ? matchesLayout(Buffer.from('"' + "x".repeat(131072) + '"\n'), active)
+        : phase === "measure"
+          ? measureLayout(bytes, bytes.length, null, active)
+          : renderLayout(input, length, active);
     controller.abort();
     await assert.rejects(pending, { name: "AbortError" });
   }
