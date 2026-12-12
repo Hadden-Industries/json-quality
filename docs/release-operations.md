@@ -32,7 +32,7 @@ Only an explicit release dispatch starts a release phase.
 ## Package family and version selection
 
 The designated tarball is `@hadden-industries/json-quality`.
-It contains both Windows x64 and Linux x64 glibc component trees with their respective standalone executables, Node addons, notices and production evidence.
+It contains both Windows x64 and Linux x64 glibc component trees with their respective standalone executables, Node addons, private engines, notices and production evidence.
 Require at most 10,000,000 compressed and 20,000,000 unpacked bytes for the whole archive.
 
 The production install including JavaScript dependencies has a 25,000,000-byte optimization target.
@@ -59,7 +59,7 @@ Qualify and publish that final coordinate through the existing `pilot` route, th
 Do not qualify an RC and relabel its metadata to produce different final-version bytes.
 Once publication consumes a version, a pilot defect requires a new version and fresh qualification; published archives cannot be replaced.
 
-Its contracts use cohort 7, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
+Its contracts use cohort 8, events 5, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
 The historical `1.0.0-rc.1` release uses configuration/event/native cohort 2.
 Zero-configuration policy resolution remains supported; preparing source does not publish it or select it in consumers.
 Matching new native artifacts and candidate qualification remain required before claiming installed or release acceptance.
@@ -74,10 +74,12 @@ Keep only reusable inputs between batches, export verified results and confirm `
 Protected release jobs independently authenticate the native originals.
 
 Linux production requires GNU binutils.
-The producer uses `objcopy --only-keep-debug` before `strip --strip-unneeded` on each release binding.
+The producer uses `objcopy --only-keep-debug` before `strip --strip-unneeded` on the engine and both release clients.
+It hashes the finished engine before compiling the addon and executable.
+Any subsequent change to engine bytes requires a new build of both clients.
 It records the tool digests and each symbol file's size and digest under `linuxSymbols` in `build-evidence.json`.
 Keep the separate `symbols-linux-x64-` workflow artifact with the corresponding build records.
-Verify both digests before using the symbol files and retain them beyond the 30-day workflow window if needed for diagnosis.
+Verify all three symbol digests before using the files and retain them beyond the 30-day workflow window if needed for diagnosis.
 Only the runtime files and their evidence belong in the staged native tree.
 Sanitizer builds keep their symbols for local diagnostics.
 

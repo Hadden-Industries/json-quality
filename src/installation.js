@@ -19,6 +19,7 @@ import { assertRegularSource } from "./paths.js";
 import { assertComponentManifest } from "./native-component.js";
 import {
   distribution,
+  nativeArtifactNames,
   nativePlatforms,
   resolveNativeComponent,
   validateNativePlatforms,
@@ -224,14 +225,7 @@ export async function verifyJsonQualityInstallation({
       commonSource ??= component.sourceInputsSha256;
       if (component.sourceInputsSha256 !== commonSource)
         throw new Error("Native components came from different source inputs.");
-      const required = ["json-quality.node", spec.executable];
-      if (
-        !isDeepStrictEqual(
-          Object.keys(component.artifacts).sort(),
-          required.sort(),
-        )
-      )
-        throw new Error("Unexpected native artifact set.");
+      const required = nativeArtifactNames(spec);
       for (const name of required)
         verifyIdentity(members.get(prefix + name), component.artifacts[name]);
       for (const name of [

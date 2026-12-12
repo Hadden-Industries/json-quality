@@ -65,6 +65,8 @@ Git dependencies do not guarantee a portable packed-archive digest and cannot su
 `assertJsonQualityInstallationRoot(toolingRoot)` prevents a tooling bridge from silently resolving a parent installation.
 One registry archive contains both platform trees, including their manifests and notices.
 Normal startup selects the local directory using the [native platform map](native-protocol.md#verify-the-executable-and-cohort).
+Each tree contains the addon, a standalone executable and their private engine library.
+Keep the complete tree together when caching or relocating an installation.
 Full installation verification checks both trees against the same registry integrity, including the inactive platform.
 Read `native.selectedPlatform` and use that key in `native.components` for the local record.
 There is no environment override, PATH search, runtime compiler or acquisition fallback.

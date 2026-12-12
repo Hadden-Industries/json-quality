@@ -7,11 +7,16 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { sha256, regularBytes } from "./release-records.js";
-import { nativePlatforms } from "../src/native-packages.js";
+import { assertComponentManifest } from "../src/native-component.js";
+import {
+  nativeArtifactNames,
+  nativePlatforms,
+} from "../src/native-packages.js";
 
 /** Same owned source census as native/build.py; additions must not escape reuse checks. */
 export function nativeSourceInputs(root) {
   const paths = [
+    "assets/native-packages.json",
     "native/CMakeLists.txt",
     "native/dependencies.json",
     "native/icu-windows.props.in",
@@ -109,12 +114,15 @@ export function reconcileNativeDistribution(
       );
   }
   if (subject.directory) {
+    assertComponentManifest(component, platform);
     if (platform === "linux-x64") {
       const { files: symbols, tools } = build.linuxSymbols;
-      assert.deepEqual(Object.keys(symbols).sort(), [
-        "json-quality-native.debug",
-        "json-quality.node.debug",
-      ]);
+      assert.deepEqual(
+        Object.keys(symbols).sort(),
+        nativeArtifactNames(nativePlatforms[platform])
+          .map((name) => name + ".debug")
+          .sort(),
+      );
       assert.deepEqual(Object.keys(tools).sort(), ["objcopy", "strip"]);
       for (const hash of Object.values(tools))
         assert.match(hash, /^[a-f0-9]{64}$/u);
@@ -127,10 +135,6 @@ export function reconcileNativeDistribution(
     assert.deepEqual(
       [...files.keys()].sort(),
       ["build-evidence.json", ...Object.keys(build.artifactFiles)].sort(),
-    );
-    assert.deepEqual(
-      Object.keys(component.artifacts).sort(),
-      ["json-quality.node", nativePlatforms[platform].executable].sort(),
     );
   }
   for (const [path, expected] of Object.entries(build.artifactFiles))
@@ -292,10 +296,9 @@ export function verifyDistributionInventory(release) {
     assert.equal(record.platform, subject.platform);
     if (embedded) {
       assert.equal(record.directory, subject.directory);
-      const artifacts = [
-        "json-quality.node",
-        nativePlatforms[subject.platform].executable,
-      ].sort();
+      const artifacts = nativeArtifactNames(
+        nativePlatforms[subject.platform],
+      ).sort();
       assert.deepEqual(Object.keys(record.artifacts).sort(), artifacts);
       assert.deepEqual(
         subject.archive.files.map((file) => file.path).sort(),

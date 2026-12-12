@@ -77,8 +77,8 @@ async function installation(
     version: "1.2.3",
     type: "module",
     jsonQuality: {
-      layout: "embedded-v1",
-      cohortVersion: 7,
+      layout: "embedded-v2",
+      cohortVersion: 8,
       platforms: "assets/native-packages.json",
     },
     exports: { "./native-platforms": "./assets/native-packages.json" },
@@ -186,7 +186,7 @@ async function installation(
 test("native packed fixture validates cached bytes independently of installed files", async (t) => {
   const context = await installation(t);
   const result = await verifyJsonQualityInstallation(context);
-  assert.equal(result.fileCount, 33);
+  assert.equal(result.fileCount, 35);
   writeFileSync(
     join(context.installedRoot, "index.js"),
     "export const approved = false;\n",
@@ -213,7 +213,7 @@ test("verification quotas can be removed individually and together without weake
         verificationControls: { maximumArchiveBytes: null },
       })
     ).fileCount,
-    33,
+    35,
   );
   assert.equal(
     (
@@ -223,7 +223,7 @@ test("verification quotas can be removed individually and together without weake
         verificationControls: false,
       })
     ).fileCount,
-    33,
+    35,
   );
   writeFileSync(join(context.installedRoot, "index.js"), "changed\n");
   await assert.rejects(
@@ -253,7 +253,7 @@ test("unlimited verification reads metadata past the former fixed allocation", a
         verificationControls: false,
       })
     ).fileCount,
-    33,
+    35,
   );
 });
 
@@ -269,19 +269,25 @@ test("one SRI covers both the selected and inactive component", async (t) => {
   for (const [key, spec] of Object.entries(nativePlatforms)) {
     const component = native.components[key];
     assert.equal(component.directory, spec.directory);
-    assert.equal(component.fileCount, 13);
-    const file = join(context.installedRoot, spec.directory, spec.executable);
-    const bytes = readFileSync(file);
-    assert.equal(
-      component.artifacts[spec.executable].sha256,
-      createHash("sha256").update(bytes).digest("hex"),
+    assert.equal(component.fileCount, 14);
+    assert.deepEqual(
+      Object.keys(component.artifacts).sort(),
+      ["json-quality.node", spec.engine, spec.executable].sort(),
     );
-    writeFileSync(file, "changed native payload");
-    await assert.rejects(
-      verifyJsonQualityInstallation(context),
-      /payload differs/u,
-    );
-    writeFileSync(file, bytes);
+    for (const name of [spec.executable, spec.engine]) {
+      const file = join(context.installedRoot, spec.directory, name);
+      const bytes = readFileSync(file);
+      assert.equal(
+        component.artifacts[name].sha256,
+        createHash("sha256").update(bytes).digest("hex"),
+      );
+      writeFileSync(file, "changed native payload");
+      await assert.rejects(
+        verifyJsonQualityInstallation(context),
+        /payload differs/u,
+      );
+      writeFileSync(file, bytes);
+    }
   }
 });
 
@@ -370,7 +376,7 @@ test("a real native binary member is streamed under package transport quotas", a
         installationControls: { maximumPackageFamilyBytes: null },
       })
     ).fileCount,
-    34,
+    36,
   );
   const binary = join(context.installedRoot, "native-component.node");
   const bytes = readFileSync(binary);
@@ -424,7 +430,7 @@ test("family quotas count both embedded trees once", async (t) => {
       0,
     );
   for (const installationControls of [
-    { maximumPackageFamilyFiles: 33, maximumPackageFamilyBytes: bytes },
+    { maximumPackageFamilyFiles: 35, maximumPackageFamilyBytes: bytes },
     { maximumPackageFamilyFiles: null, maximumPackageFamilyBytes: bytes },
     true,
     false,
@@ -436,10 +442,10 @@ test("family quotas count both embedded trees once", async (t) => {
           installationControls,
         })
       ).fileCount,
-      33,
+      35,
     );
   for (const installationControls of [
-    { maximumPackageFamilyFiles: 32 },
+    { maximumPackageFamilyFiles: 34 },
     { maximumPackageFamilyBytes: bytes - 1 },
   ])
     await assert.rejects(
@@ -507,7 +513,7 @@ test("default verification uses the selected npm CLI's native cache configuratio
           toolingRoot: context.toolingRoot,
         })
       ).fileCount,
-      33,
+      35,
     );
   } finally {
     if (previous === undefined) delete process.env.npm_config_cache;
@@ -570,7 +576,7 @@ test("payload bounds can be raised or bypassed without waiving file identity", a
         installationControls: { maximumPackageFamilyFiles: 40 },
       })
     ).fileCount,
-    33,
+    35,
   );
   assert.equal(
     (
@@ -579,7 +585,7 @@ test("payload bounds can be raised or bypassed without waiving file identity", a
         installationControls: false,
       })
     ).fileCount,
-    33,
+    35,
   );
   writeFileSync(join(context.installedRoot, "unexpected.js"), "unexpected\n");
   await assert.rejects(

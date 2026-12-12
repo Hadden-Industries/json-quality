@@ -160,6 +160,9 @@ test("native npm 12 pack reporting admits exactly one package and rejects legacy
     for (const required of [
       "component.json",
       "json-quality.node",
+      key === "linux-x64"
+        ? "json-quality-engine.so"
+        : "json-quality-engine.dll",
       key === "linux-x64" ? "json-quality-native" : "json-quality-native.exe",
     ])
       assert.ok(

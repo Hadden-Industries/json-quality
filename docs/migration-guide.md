@@ -53,8 +53,12 @@ Reject a mismatched archive or component before running any binary.
 The old npm-installed `json-quality-native` command and the companions’ `./executable` exports are retired.
 Read the [platform map](native-protocol.md#verify-the-executable-and-cohort) in the verified installation.
 For example, the Linux executable is `native/prebuilt/linux-x64/json-quality-native`.
+The `embedded-v2` layout adds an `engine` filename to each platform entry.
+Require component schema 5 and verify the executable, addon and engine as a single set.
+Copying just the executable or addon will fail.
+Restore the complete matching tree when upgrading or rolling back.
 Preserve the framed protocol, session supervision and the single absolute scratch-directory argument.
-Upgrade strict HISEW readers before switching their stored installation to cohort 7.
+Upgrade strict HISEW readers before switching their stored installation to cohort 8.
 To downgrade, restore the previous exact dependency, lockfile, compatible reader and original cohort-6 installation.
 Historical core and companion versions stay available.
 

@@ -35,6 +35,12 @@ test("one npm subject binds both independently produced platform trees", (t) => 
     (record) => (record.distribution.native[1].archiveSha256 = "0".repeat(64)),
     (record) =>
       (record.distribution.native[0].artifacts["json-quality.node"].bytes += 1),
+    (record) => {
+      const entry = record.distribution.native.find(
+        (n) => n.platform === "linux-x64",
+      );
+      delete entry.artifacts["json-quality-engine.so"];
+    },
     (record) => record.distribution.native[0].notices.pop(),
     (record) => (record.archive.size = 10_000_001),
     (record) => (record.archive.files[0].size = 20_000_001),

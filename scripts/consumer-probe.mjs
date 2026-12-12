@@ -26,6 +26,12 @@ assert.equal(
   platforms[process.platform + "-" + process.arch].directory,
   "native/prebuilt/" + process.platform + "-" + process.arch,
 );
+for (const [platform, engine] of [
+  ["linux-x64", "json-quality-engine.so"],
+  ["win32-x64", "json-quality-engine.dll"],
+])
+  assert.equal(platforms[platform].engine, engine);
+assert.equal(cohort.componentSchemaVersion, 5);
 const root = process.argv[2],
   policyPath = join(root, ".json-quality.json"),
   original = readFileSync(policyPath),

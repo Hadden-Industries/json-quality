@@ -57,6 +57,7 @@ def input_identities():
     ]
     paths += sorted((ROOT / "core").glob("*.hpp"))
     paths += sorted((ROOT / "bindings").glob("*.cpp"))
+    paths.append(REPO / "assets/native-packages.json")
     paths += [
         REPO / "schemas" / name
         for name in (
@@ -497,7 +498,7 @@ def separate_linux_symbols(binaries, output, logs):
             raise RuntimeError(f"Linux production requires binutils {name}")
         tools[name] = Path(path).resolve(strict=True)
     symbols = output.parent / "symbols"
-    symbols.mkdir()
+    symbols.mkdir(exist_ok=True)
     files = {}
     for name in binaries:
         binary = output / name
@@ -521,6 +522,19 @@ def separate_linux_symbols(binaries, output, logs):
         "tools": {name: digest(path) for name, path in tools.items()},
         "files": files,
     }
+
+
+def component_names(host):
+    """The platform map cannot choose a path or substitute a different file."""
+    spec = json.loads(
+        (REPO / "assets/native-packages.json").read_text(encoding="utf-8")
+    )[host]
+    windows = host == "win32-x64"
+    executable = "json-quality-native" + (".exe" if windows else "")
+    engine = "json-quality-engine" + (".dll" if windows else ".so")
+    if spec["executable"] != executable or spec["engine"] != engine:
+        raise ValueError("Unexpected native platform filenames")
+    return ["json-quality.node", executable, engine]
 
 
 def main():
@@ -647,10 +661,37 @@ def main():
         "--parallel",
         str(args.jobs),
     ]
-    if host == "win32-x64":
-        compile_args += ["--", "/nodeReuse:false"]
-    CONTEXT["stage"] = "compile"
-    command(compile_args, ROOT, logs, "compile", timeout=1800)
+
+    def compile_target(target):
+        CONTEXT["stage"] = target
+        args = compile_args + ["--target", target]
+        if host == "win32-x64":
+            args += ["--", "/nodeReuse:false"]
+        command(args, ROOT, logs, target, timeout=1800)
+
+    binaries = component_names(host)
+    addon, executable, engine = binaries
+    compile_target("json_quality_engine")
+    shutil.copyfile(build / "engine" / engine, output / engine)
+    if host == "linux-x64":
+        (output / engine).chmod(0o644)
+    symbols = None
+    # Instrumented checks keep their local symbols and never publish payloads.
+    if host == "linux-x64" and not any(
+        "-fsanitize=" in os.environ.get(key, "")
+        for key in ("CFLAGS", "CXXFLAGS", "LDFLAGS")
+    ):
+        symbols = separate_linux_symbols([engine], output, logs)
+    engine_digest = digest(output / engine)
+    (generated / "engine_identity.hpp").write_text(
+        "// Generated from the final engine bytes by native/build.py.\n"
+        f'inline constexpr char engineFileName[] = "{engine}";\n'
+        f'inline constexpr char engineSha256[] = "{engine_digest}";\n'
+        f"inline constexpr unsigned long long engineByteLength = {(output / engine).stat().st_size}ULL;\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    compile_target("json_quality_clients")
     CONTEXT["stage"] = "verify-build-source-integrity"
     for name, destination in roots.items():
         extract(
@@ -690,18 +731,14 @@ def main():
                 "CMake auxiliary toolchain; identity fields may be unavailable"
             )
         compilers.append(identity)
-    binaries = [
-        "json-quality.node",
-        "json-quality-native" + (".exe" if host == "win32-x64" else ""),
-    ]
-    symbols = None
-    # Instrumented checks need symbolized diagnostics and never publish payloads.
-    if host == "linux-x64" and not any(
-        "-fsanitize=" in os.environ.get(key, "")
-        for key in ("CFLAGS", "CXXFLAGS", "LDFLAGS")
-    ):
+    if symbols is not None:
         CONTEXT["stage"] = "separate-linux-symbols"
-        symbols = separate_linux_symbols(binaries, output, logs)
+        clients = separate_linux_symbols([addon, executable], output, logs)
+        if clients["tools"] != symbols["tools"]:
+            raise ValueError("Linux symbol tools changed during the build")
+        symbols["files"].update(clients["files"])
+    if digest(output / engine) != engine_digest:
+        raise ValueError("Engine changed after client binding")
     artifacts = {
         name: {"sha256": digest(output / name), "bytes": (output / name).stat().st_size}
         for name in binaries

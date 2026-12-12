@@ -72,6 +72,8 @@ def main():
     platform = manifest["platform"]
     if platform not in ("win32-x64", "linux-x64"):
         raise ValueError("Unsupported component platform")
+    if set(manifest["artifacts"]) != set(build.component_names(platform)):
+        raise ValueError("Expected the engine, addon and standalone host")
     members = {}
     total = 0
     for path in sorted(source.rglob("*")):

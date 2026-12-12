@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { verifiedComponent } from "./client.mjs";
@@ -17,6 +17,9 @@ const archiveSha256 =
 
 for (const name of [
   "json-quality.node",
+  process.platform === "win32"
+    ? "json-quality-engine.dll"
+    : "json-quality-engine.so",
   process.platform === "win32"
     ? "json-quality-native.exe"
     : "json-quality-native",
@@ -53,7 +56,23 @@ if (process.platform === "linux") {
       assert.equal(build.linuxSymbols, undefined);
       return;
     }
-    for (const name of ["json-quality.node", "json-quality-native"]) {
+    const engine = join(directory, "json-quality-engine.so");
+    assert.equal((await stat(engine)).mode & 0o133, 0);
+    const exported = execFileSync("nm", ["-D", "--defined-only", engine], {
+      encoding: "utf8",
+    });
+    assert.deepEqual(
+      exported
+        .trim()
+        .split("\n")
+        .map((line) => line.trim().split(/\s+/u).at(-1)),
+      ["json_quality_engine_v1"],
+    );
+    for (const name of [
+      "json-quality.node",
+      "json-quality-native",
+      "json-quality-engine.so",
+    ]) {
       const file = build.linuxSymbols.files[name + ".debug"];
       assert.ok(file.bytes > 0);
       assert.match(file.sha256, /^[a-f0-9]{64}$/u);

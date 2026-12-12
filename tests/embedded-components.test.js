@@ -21,6 +21,12 @@ test("the inactive map entry cannot redirect a direct native host", () => {
       map["win32-x64"].executable = "../other.exe";
     },
     (map) => {
+      map["linux-x64"].engine = "../outside.so";
+    },
+    (map) => {
+      delete map["win32-x64"].engine;
+    },
+    (map) => {
       delete map["linux-x64"].libc;
     },
     (map) => {
@@ -62,7 +68,8 @@ test("the public platform map locates the active executable without npm resoluti
     "json-quality",
     "json-quality-qualify-git",
   ]);
-  assert.equal(manifest.jsonQuality.cohortVersion, 7);
+  assert.equal(manifest.jsonQuality.layout, "embedded-v2");
+  assert.equal(manifest.jsonQuality.cohortVersion, 8);
   const map = JSON.parse(
     readFileSync(join(root, manifest.exports["./native-platforms"])),
   );
@@ -71,6 +78,12 @@ test("the public platform map locates the active executable without npm resoluti
   assert.equal(platform, process.platform + "-x64");
   assert.equal(directory, join(root, "native", "prebuilt", platform));
   assert.equal(spec.directory, map[platform].directory);
+  assert.equal(
+    spec.engine,
+    process.platform === "win32"
+      ? "json-quality-engine.dll"
+      : "json-quality-engine.so",
+  );
   assert.equal(
     spec.executable,
     process.platform === "win32"

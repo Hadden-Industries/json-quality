@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publint } from "publint";
+import { assertComponentManifest } from "../src/native-component.js";
 import {
   distribution,
+  nativeArtifactNames,
   nativePlatforms,
   validateNativePlatforms,
 } from "../src/native-packages.js";
@@ -88,9 +90,12 @@ export async function checkPackage(
     "Published package must have no lifecycle/tooling scripts",
   );
   const nativeMembers = new Set();
-  for (const { directory: prefix, executable } of Object.values(
-    nativePlatforms,
-  )) {
+  for (const [platform, spec] of Object.entries(nativePlatforms)) {
+    const prefix = spec.directory;
+    const manifest = JSON.parse(
+      readFileSync(join(directory, prefix, "component.json")),
+    );
+    assertComponentManifest(manifest, platform);
     const evidence = JSON.parse(
       readFileSync(join(directory, prefix, "build-evidence.json")),
     );
@@ -101,8 +106,7 @@ export async function checkPackage(
       "component.json",
       "notice-inventory.json",
       "THIRD-PARTY-NOTICES.txt",
-      "json-quality.node",
-      executable,
+      ...nativeArtifactNames(spec),
       ...notices.originalFiles.map(({ path }) => "notices/" + path),
     ];
     assert.deepEqual(

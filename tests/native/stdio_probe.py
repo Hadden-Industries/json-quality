@@ -490,8 +490,9 @@ def ordinary(executable, parent, manifest):
 def metadata(executable, parent, manifest):
     """One real census record crosses the former path and metadata cell bounds."""
     schema = json.loads(
-        (Path(__file__).resolve().parents[2] / "schemas/configuration.schema.json")
-        .read_text(encoding="utf-8")
+        (
+            Path(__file__).resolve().parents[2] / "schemas/configuration.schema.json"
+        ).read_text(encoding="utf-8")
     )
     controls = {
         name: None
@@ -513,13 +514,13 @@ def metadata(executable, parent, manifest):
         # Cleanup remains available when the consumer deliberately stops pulling.
         host.sequence += 1
         body = json.dumps(
-            dict(
-                command="census-get",
-                path=path,
-                protocolVersion=host.protocol_version,
-                owner=host.owner,
-                requestId=str(host.sequence),
-            ),
+            {
+                "command": "census-get",
+                "path": path,
+                "protocolVersion": host.protocol_version,
+                "owner": host.owner,
+                "requestId": str(host.sequence),
+            },
             separators=(",", ":"),
         ).encode()
         for offset in range(0, len(body), 65536):
@@ -540,13 +541,13 @@ def metadata(executable, parent, manifest):
         invalid.settle(2)
     except BaseException as error:  # noqa: BLE001 - Preserve malformed transport evidence and settle the process.
         invalid.fail(error, "unexpected reply read")
-    return dict(
-        pathBytes=len(path.encode()),
-        observationBytes=len(observation.encode()),
-        fragments=fragments,
-        partialReplyClosed=True,
-        unexpectedReadRefused=True,
-    )
+    return {
+        "pathBytes": len(path.encode()),
+        "observationBytes": len(observation.encode()),
+        "fragments": fragments,
+        "partialReplyClosed": True,
+        "unexpectedReadRefused": True,
+    }
 
 
 def main():
@@ -555,17 +556,25 @@ def main():
         "An intermediate host process escaped measurement"
     )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    identity = manifest["artifacts"][executable.name]
-    with executable.open("rb") as source:
-        digest = hashlib.file_digest(source, "sha256").hexdigest()
-    assert digest == identity["sha256"]
-    assert executable.stat().st_size == identity["bytes"]
+    engine = "json-quality-engine.dll" if os.name == "nt" else "json-quality-engine.so"
+    assert set(manifest["artifacts"]) == {executable.name, "json-quality.node", engine}
+    for name, identity in manifest["artifacts"].items():
+        member = executable.parent / name
+        assert member.is_file() and not member.is_symlink()
+        with member.open("rb") as source:
+            assert (
+                hashlib.file_digest(source, "sha256").hexdigest() == identity["sha256"]
+            )
+        assert member.stat().st_size == identity["bytes"]
+    digest = manifest["artifacts"][executable.name]["sha256"]
+    engine_digest = manifest["artifacts"][engine]["sha256"]
     if len(sys.argv) == 6 and sys.argv[5] == "metadata":
         print(
             json.dumps(
                 {
                     "metadata": metadata(executable, parent, manifest),
                     "executableSha256": digest,
+                    "engineSha256": engine_digest,
                     "sourceInputsSha256": manifest["sourceInputsSha256"],
                 }
             )
@@ -577,6 +586,7 @@ def main():
                 {
                     "ordinary": ordinary(executable, parent, manifest),
                     "executableSha256": digest,
+                    "engineSha256": engine_digest,
                     "sourceInputsSha256": manifest["sourceInputsSha256"],
                 }
             )
@@ -608,6 +618,7 @@ def main():
             {
                 "sourceInputsSha256": manifest["sourceInputsSha256"],
                 "executableSha256": digest,
+                "engineSha256": engine_digest,
                 "scalars": scalars,
                 "faults": faults,
                 "pythonExecutable": sys.executable,

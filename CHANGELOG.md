@@ -5,6 +5,9 @@ Configuration, event and native protocol versions advance as a [contract cohort]
 
 ## 2.0.0
 
+- Share one native checker library between the Node addon and standalone executable on each platform.
+  The `embedded-v2` platform map names the required engine.
+  Keep all three verified files together.
 - Remove all required npm runtime dependencies.
   The in-process JSON writer preserves token spellings and verifies layout and meaning with the native core.
   `jsonFormatOptions()` now describes the fixed layout without `parser` or `printWidth`.
@@ -15,7 +18,7 @@ Configuration, event and native protocol versions advance as a [contract cohort]
   A scripts-disabled install with optional dependencies omitted includes both native trees.
 - Link ICU common with the upstream empty data library.
   Keep ICU 79.1, Unicode 18.0, protocol 5, Node-API 9 and the existing JSON and JSONL checking rules.
-- Move to cohort 7.
+- Move to cohort 8 and component schema 5.
   Direct hosts use the [platform map](docs/native-protocol.md#verify-the-executable-and-cohort) instead of the npm-installed `json-quality-native` command.
   Installation verification now reports one registry integrity and two embedded components.
   See the [migration guide](docs/migration-guide.md) for the return type and downgrade procedure.

@@ -1,25 +1,30 @@
-# Native protocol 5, contract cohort 7
+# Native protocol 5, contract cohort 8
 
 Use the framed executable to check original JSON bytes from a non-Node host.
 Verify the packaged binary, exchange frames on stdin and stdout, and consume the terminal and close acknowledgement before claiming completion.
 
 ## Verify the executable and cohort
 
-The current contract vector uses cohort 7, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
+The current contract vector uses cohort 8, events 5, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
 Protocol 5 adds pull-based JSON reply fragments; protocol-4 binaries fail cohort admission and must be rebuilt through the native owner.
 
 Read `assets/native-packages.json` in the verified package root, also exported as `./native-platforms`.
-Confirm the `jsonQuality` declaration has layout `embedded-v1`, cohort 7 and that exact map path.
+Confirm the `jsonQuality` declaration has layout `embedded-v2`, cohort 8 and that exact map path.
 Only the following platform entries are supported.
 
-| Platform             | Directory                   | Executable                |
-| -------------------- | --------------------------- | ------------------------- |
-| Windows x64          | `native/prebuilt/win32-x64` | `json-quality-native.exe` |
-| Linux x64 with glibc | `native/prebuilt/linux-x64` | `json-quality-native`     |
+| Platform             | Directory                   | Executable                | Private engine            |
+| -------------------- | --------------------------- | ------------------------- | ------------------------- |
+| Windows x64          | `native/prebuilt/win32-x64` | `json-quality-native.exe` | `json-quality-engine.dll` |
+| Linux x64 with glibc | `native/prebuilt/linux-x64` | `json-quality-native`     | `json-quality-engine.so`  |
 
 Resolve the directory under the verified root through regular ancestors.
 Refuse links, redirects, missing files, unrecognized platforms and a Linux executable without execute permission.
-Read the adjacent `component.json`, then verify the executable and `json-quality.node` against their recorded lengths and SHA-256 digests.
+Read the adjacent `component.json` and require exactly three artifacts.
+Verify the executable, `json-quality.node` and the platform map's `engine` against their recorded lengths and SHA-256 digests.
+Keep the three files together and immutable for the lifetime of the installation.
+The executable and addon independently verify the adjacent engine against the digest embedded at build time.
+Linux clients require access to their own `/proc/self` entries to locate the executable and load the verified file descriptor.
+An unavailable or mismatched engine prevents startup before the hello frame.
 Launch the verified absolute executable directly without searching PATH.
 
 A non-Node host needs the matching verified platform payload and its own process supervision; it does not need Node, a compiler, global ICU or an additional JSON parser for source data.

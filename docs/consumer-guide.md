@@ -3,7 +3,7 @@
 # JSON Quality consumer guide
 
 Use this guide to [read a value from its original bytes](#stream-a-source-and-read-lossless-values), [check a complete repository](#complete-repository-checks-and-trusted-adapters), or [apply a guarded repair](#explicit-transformations-and-replacements).
-The examples use JSON Quality 2.0.0 and the Node.js ESM API from contract cohort 7.
+The examples use JSON Quality 2.0.0 and the Node.js ESM API from contract cohort 8.
 For individual signatures and return types, see the [API reference](api.md).
 For an existing installation, follow the [upgrade from 1.0.2](migration-guide.md#from-102-to-200).
 
@@ -67,6 +67,8 @@ Git dependencies do not guarantee a portable packed-archive digest and cannot su
 `assertJsonQualityInstallationRoot(toolingRoot)` prevents a tooling bridge from silently resolving a parent installation.
 One registry archive contains both platform trees, including their manifests and notices.
 Normal startup selects the local directory using the [native platform map](native-protocol.md#verify-the-executable-and-cohort).
+Each tree contains the addon, a standalone executable and their private engine library.
+Keep the complete tree together when caching or relocating an installation.
 Full installation verification checks both trees against the same registry integrity, including the inactive platform.
 Read `native.selectedPlatform` and use that key in `native.components` for the local record.
 There is no environment override, PATH search, runtime compiler or acquisition fallback.
@@ -321,7 +323,7 @@ Raw source checking cannot replace trusted repository obligations.
 ### Upgrade an existing integration
 
 Upgrade the root package and remove explicit companion pins or overrides for this installation.
-The `contract-cohort` export identifies cohort 7, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
+The `contract-cohort` export identifies cohort 8, events 5, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
 Historical artifacts retain their original versions.
 Use cohort-matched evidence for qualification and [migrate retired policy fields](configuration.md#provenance-and-migration).
 

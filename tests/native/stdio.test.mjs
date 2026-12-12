@@ -81,6 +81,14 @@ test("direct Python ordinary reads admit unlimited quotas and depth beyond 4096"
         : "json-quality-native"
     ].sha256,
   );
+  const engine =
+    process.platform === "win32"
+      ? "json-quality-engine.dll"
+      : "json-quality-engine.so";
+  assert.equal(
+    report.engineSha256,
+    component.manifest.artifacts[engine].sha256,
+  );
   assert.equal(report.ordinary.depth, 4097);
   assert.equal(report.ordinary.contractSatisfied, true);
   assert.equal(report.ordinary.returncode, 0);

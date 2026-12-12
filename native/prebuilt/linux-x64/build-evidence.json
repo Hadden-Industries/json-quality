@@ -2,15 +2,17 @@
   "schemaVersion": 1,
   "status": "pending installed, rights and final review qualification",
   "sourceInputs": {
-    "native/CMakeLists.txt": "680b03665aa921ddd481c760c939f7398a07467dbd1517bc19e0044e332b75f4",
+    "native/CMakeLists.txt": "34a139679a0f63003ff4290bb85b50db4f6478ed345ba75f654ed33c085567ed",
     "native/dependencies.json": "c8e92261b39280531e08d09a4c7d5a0ce2ba41666cde1c9479f4235490df0d3b",
     "native/icu-windows.props.in": "e82fbda22ab86278e259841fa2eb6fb51398bee1fc4e38bc5aa034354c097b89",
-    "native/build.py": "94b67b7a056f6193fe3031dae49f283e8a1ebd22623a6e7d67c8bdcaaae7ca59",
+    "native/build.py": "8d9b7bcd6059a9d66576ecd95c01edcd0d506a63563c9a7572b146f8bd4da28c",
     "native/core/adaptive_store.hpp": "a198f383a5f3fa58834c9a1c8f336bb95176deeefa20ead5e724911085248d7d",
     "native/core/allocation_ledger.hpp": "acc407e4980abed2248e527369c44083747a2300e105fc6c811705edb5ed58e1",
     "native/core/control_memory.hpp": "9ac5346e5819cde4421d5ae73c8d5a8b80eb045995fa4def7b5e1aaf7194e25f",
     "native/core/decimal_admission.hpp": "836c95a5858e1aacdd149c2f7f719c2a6b64333b732229c9f7bbd6fd26273cca",
     "native/core/document_check.hpp": "27838f71b3638bdb18c78d2b9ea2ed1c6f81d53f330231b04f1a916a996fe2df",
+    "native/core/engine_api.hpp": "89627fdd5d823c53f97bd01086b8a75680fe5695a703eddf0daaf897728abdd6",
+    "native/core/engine_library.hpp": "8f2013c427d9e12c918e7619ac58c60cc28a3472bbbda47107aa1ae0eb7de48b",
     "native/core/event_log.hpp": "b97478753d71368dbc8a7481ad96d1a1c343f587e89735f40a12377a8f12ffc0",
     "native/core/failure.hpp": "4b605bd22807c5af9cd5c42cc9a6449f3310841c1093a4085a987e5e11918420",
     "native/core/index_digest.hpp": "a871710bd0db412f6501ac9ff14866725bbcada6dbb7daf23d679d69e0526fcb",
@@ -35,14 +37,16 @@
     "native/core/value_index.hpp": "6ac4f9c810cbf1bfaba4164dcb43941c919d46860b135f9fd43750fe69957ad8",
     "native/core/value_pointer.hpp": "6f57715f111850900c1bd77bfdad0fdfc75158c762b591f071e720de27849979",
     "native/core/wire_integer.hpp": "8040ee6b11266c12127fc6d64f4013fb1c631c9e50749b83b95bc6128f037415",
-    "native/bindings/framed_stdio.cpp": "90889acde29c39026eeda75ca60869d91a14bb2cf12968d7fd422fac13343c68",
-    "native/bindings/node_api.cpp": "297c853c61a5ca773efb3d6ea996cb10bbc543a6880fcf6a1cdc50712a9d19d2",
+    "native/bindings/engine.cpp": "c09c16d7aeb0100cd12661793c6abf1c091f19d1499c22df6c75359b9e0824fb",
+    "native/bindings/framed_stdio.cpp": "73b4225510973d7db8a75267dbeb26d36a40029e54b35c2de73f0099ba3e36ea",
+    "native/bindings/node_api.cpp": "97f8accfd8b87012fbd297d5e7b863e39ca8c61a157fe62521e90e1a3f0d4f26",
     "native/bindings/rewrite_access.cpp": "45aeefcb12bb7c9ba7d72410268c65515067edb31f7a9c4d0dab1a8ebe0885cf",
+    "assets/native-packages.json": "613a5746a8ee525a7e526ae5f0b9bb515898acca9d9dd83dcfecc0e6623cb352",
     "schemas/configuration.schema.json": "6f8ebded630f7a3b0b9f95ee2c43646006aefe3c8fd59a2156446543c89107c4",
     "schemas/source-contract.schema.json": "53af09247162d3eb8edf5a434936f575ef0307c7a35426812dab8193b4fcda2a",
-    "schemas/contract-cohort.json": "def6a68013a31ef651873007dfc2b9c28abd43bcc3b7eb18d369c074bce24c1a"
+    "schemas/contract-cohort.json": "ebaad330a07a72e4e813848cc3ac8a9914700290321d97673ba415d6ff7a6058"
   },
-  "sourceInputsSha256": "7569ffa9dddf5844e6a17ac0874605e3aa14156c1996debb69f3751abaaa5dd9",
+  "sourceInputsSha256": "279b9bb74527a7956e0983f82913dcdf5d7a5a828e3e31588d882542f84847ca",
   "platform": "linux-x64",
   "dependencies": [
     {
@@ -103,15 +107,17 @@
     }
   ],
   "generatedFiles": {
-    "contract_cohort.hpp": "09decfef0b120b5c1c70f9f5e47c2f591cfb1666913211a056120f8274b031bb",
+    "contract_cohort.hpp": "2abb0e94401beaa5192a6921103838ecaa25821680d16172a9a1a649e044a0b7",
+    "engine_identity.hpp": "673abb35d531cc6f5f20eeff93b603334c8f37ca1e1f96f90d7503fa4e47a47c",
     "resource_defaults.hpp": "6f8f259c2d2d4ccbef977f9eaa59ca03c759937215e8bcffdd9fa8ea865ac300",
     "source_contract_enums.hpp": "95948dde3b0b965d984e50ae652514324352c4cc19d4f64ea11021449af9c7bc"
   },
   "artifactFiles": {
     "THIRD-PARTY-NOTICES.txt": "0eb3cbd86a354cfee4d3c031ec1f4cd8f3195313ecf3eca41d835030dc20af5d",
-    "component.json": "09255f5da3a1cd56a1b239f29c3fd1ef35183f9b6ad5e0a7741033803f0189ba",
-    "json-quality-native": "b09c1d8ae4fd2709cbe0d18e5ab6bd0a740cb241003c5931a61fa8151dbd7350",
-    "json-quality.node": "27c7a5120e20f137062ed246014355c83e0864c66a4eeab4b289135d8927763b",
+    "component.json": "3e42816e92fe8e0dda7f9ccd8d031cfd206a15be327fa11549ddfbe3432792b1",
+    "json-quality-engine.so": "7ec0fb2f343e2cc1a04300dbc2baa452823192dfe06bcf12954d753a160669cb",
+    "json-quality-native": "512606139cb8be2582779436595e8b01b6fdeb5f9fda440b8d19678e6592ce1f",
+    "json-quality.node": "e324c0306ea8df5f701dc9ba6bbf93838c0795d08352be37b1da33243e7878e7",
     "notice-inventory.json": "7186b1c9eb3741cadadd53219dd4ad4d5e485fdba0ce479c0627fd140d6743fb",
     "notices/boost/LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "notices/doubleConversion/AUTHORS": "02f8e5babc63a87d460219a74b97e15046d198ed3bab061e3d46b4f44ea77a9d",
@@ -127,13 +133,17 @@
       "strip": "2f8f43e520d44975358c233ef925fc54fc9fdf5349032c51cc4ec77f0ce85237"
     },
     "files": {
+      "json-quality-engine.so.debug": {
+        "sha256": "9d02364ebbd8df52cd39941445f317faff47cfe8d51e93a4624a9cb328185983",
+        "bytes": 1209424
+      },
       "json-quality.node.debug": {
-        "sha256": "a0cfccc203d646c7eba8390ee261b2f4dc8e8142a5711600722c634af2869b28",
-        "bytes": 1218584
+        "sha256": "87f4cd13350dd49a30851a90bbfec86b08b54c5986509a089e5087f587c55dd6",
+        "bytes": 29136
       },
       "json-quality-native.debug": {
-        "sha256": "4d151e6cc2389fa237cba64e4476600db5a2e10f8d09202955abf1c13d663ade",
-        "bytes": 1207952
+        "sha256": "ab57987e67958c258aad5702261e75a56e1dacbf8ad38f82bb3b0c1a2f13d79f",
+        "bytes": 13464
       }
     }
   }

@@ -15,8 +15,9 @@ For changes to installation verification and direct executable discovery since 1
 Use Node.js on **Windows x64** or **Linux x64 with glibc**.
 [Supported Node and npm versions](docs/node-runtime-compatibility.md)
 
-From an existing Git repository, install version 2.0.0 (contract cohort 7).
+From an existing Git repository, install version 2.0.0 (contract cohort 8).
 The package includes both native components, has no required runtime npm dependencies and supports installation with `--ignore-scripts --omit=optional`.
+On each platform the Node addon and standalone executable use one bundled checker library.
 ESLint is an optional peer for the ESLint integration.
 
 ```sh

@@ -4,7 +4,11 @@ One C++20 core checks strict JSON and JSONL for both the Node.js API and the sta
 Node callers send bytes through Node-API.
 Other hosts use binary frames.
 Both paths reach the same grammar and Unicode checks, and the same store retains values in memory or spills them to disk.
-Installed resolution verifies a fixed platform artifact for every source size.
+Installed resolution verifies the platform's addon, executable and engine for every source size.
+The two clients load one private checker library per platform from their own directory.
+The addon retains its engine for the Node environment and each live binding.
+The executable works without Node.
+Separate processes keep their own sessions, quotas and scratch files.
 
 [![Node-API and the framed executable converge on one native checking core and managed value store.](diagrams/checking-paths.svg)](diagrams/checking-paths.svg)
 
@@ -19,6 +23,8 @@ Open the diagram for a full-size view.
 `native-session.js` supplies serialized bounded exchanges.
 Raw native IDs, backend selection and event projection are not public capability-minting interfaces.
 
+The private interface in `native/core/engine_api.hpp` transfers opaque sessions and bounded bytes.
+The library owns its allocations and contains C++ exceptions.
 `native/core/session.hpp` owns configure, immutable capture, parser/rule progress, value access, census and cleanup.
 Boost 1.92 is the strict syntax authority.
 ICU 79.1/Unicode 18 owns Unicode operations.

@@ -22,6 +22,7 @@ For vulnerability reports and support expectations, see the [security policy](..
 
 The `v{{release.previousVersion}}` Git tag defines the source baseline.
 The [changelog](../CHANGELOG.md#{{release.versionAnchor}}) records the packaging and API changes.
+The addon and standalone program share one private engine per platform.
 Native ICU common retains the required Unicode tables without linking the full data archive.
 The one npm subject still requires two independently verified production records.
 

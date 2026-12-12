@@ -225,6 +225,20 @@ case "$VERIFICATION_PROFILE" in full|cli-community|resource-controls) ;; *) echo
       `${message}: unknown resource test ${name}`,
     );
   assert.equal(producer.jobs.sanitizers.if, fullCondition, message);
+  const instrumentation = producer.jobs.sanitizers.steps.find(
+    (step) => step.env?.ASAN_OPTIONS,
+  );
+  assert.ok(
+    instrumentation?.run.includes(
+      "engine = artifacts / 'json-quality-engine.so'",
+    ),
+    message,
+  );
+  assert.ok(
+    instrumentation.run.includes("for binary in (executable, engine):"),
+    message,
+  );
+  assert.ok(build.run.includes("'json-quality-engine.so.debug'"), message);
   const payload = steps.find((step) => step.id === "payload");
   assert.equal(payload.uses, "./.github/actions/upload-evidence", message);
   assert.equal(payload.if, "success()", message);

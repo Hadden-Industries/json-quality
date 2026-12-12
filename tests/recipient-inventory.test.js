@@ -66,7 +66,7 @@ test("real packed native payloads conserve build evidence, linked components and
     const origin = origins.platforms[platform];
     if (platform === "linux-x64") {
       const changed = structuredClone(build);
-      delete changed.linuxSymbols.files["json-quality.node.debug"];
+      delete changed.linuxSymbols.files["json-quality-engine.so.debug"];
       const contents = new Map(inventory.contents);
       contents.set("build-evidence.json", Buffer.from(JSON.stringify(changed)));
       assert.throws(
@@ -78,7 +78,7 @@ test("real packed native payloads conserve build evidence, linked components and
             dependencies,
             { origin, files: {} },
           ),
-        /json-quality\.node\.debug/u,
+        /json-quality-engine\.so\.debug/u,
       );
     }
     // This offline fixture uses the staged local build evidence. Release
@@ -109,6 +109,9 @@ test("real packed native payloads conserve build evidence, linked components and
     );
     for (const removed of [
       "json-quality.node",
+      platform === "linux-x64"
+        ? "json-quality-engine.so"
+        : "json-quality-engine.dll",
       "notices/sqlite-dedication.txt",
     ])
       assert.throws(() =>

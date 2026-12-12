@@ -31,7 +31,8 @@ The final transported dependency graph and applicable source/notice delivery mus
 The shared native component incorporates Boost 1.92.0 (Boost Software License 1.0), ICU 79.1 and its Unicode 18 data (the upstream ICU/Unicode license and included third-party notices), SQLite 3.54.1 (public-domain dedication), and double-conversion 3.4.0 (BSD-style license).
 
 Node-API headers/import-library inputs retain the pinned Node.js license and upstream notices; the host Node runtime remains separately acquired.
-The build statically links the selected core libraries into the Node-API module and framed executable; it does not select global ICU or SQLite at runtime.
+The build statically links these libraries into one private engine per platform.
+Both the Node-API addon and framed executable load that engine with its bundled ICU and SQLite.
 
 `native/dependencies.json` records exact source URLs, SHA-256 pins, roles and acquisition bounds.
 Each staged platform payload retains its dependency notices, component manifest and build evidence.

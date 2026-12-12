@@ -85,7 +85,7 @@ jobs:
                   symbols = artifacts.parent / 'symbols'
                   evidence = json.loads((artifacts / 'build-evidence.json').read_text(encoding='utf-8'))
                   files = evidence['linuxSymbols']['files']
-                  assert set(files) == {'json-quality.node.debug', 'json-quality-native.debug'}
+                  assert set(files) == {'json-quality.node.debug', 'json-quality-native.debug', 'json-quality-engine.so.debug'}
                   assert set(files) == {path.name for path in symbols.iterdir()}
                   for name, identity in files.items():
                       data = (symbols / name).read_bytes()
@@ -228,9 +228,11 @@ jobs:
           assert artifacts.name == 'artifacts' and artifacts.parent.parent == root / 'json-quality-sanitizers'
           assert re.fullmatch(r'producer-[a-f0-9]{32}', artifacts.parent.name)
           executable = artifacts / 'json-quality-native'
-          dynamic = subprocess.run(['readelf', '--dynamic', str(executable)], check=True, capture_output=True, text=True, timeout=10).stdout
-          assert 'libasan.so' in dynamic and 'libubsan.so' in dynamic
-          (root / 'native-sanitizer-dynamic.txt').write_text(dynamic, encoding='utf-8')
+          engine = artifacts / 'json-quality-engine.so'
+          for binary in (executable, engine):
+              dynamic = subprocess.run(['readelf', '--dynamic', str(binary)], check=True, capture_output=True, text=True, timeout=10).stdout
+              assert 'libasan.so' in dynamic and 'libubsan.so' in dynamic
+              (root / f'native-sanitizer-{binary.name}-dynamic.txt').write_text(dynamic, encoding='utf-8')
           sys.path.insert(0, str(Path('tests/native').resolve()))
           from stdio_probe import Host
           manifest = json.loads((artifacts / 'component.json').read_text(encoding='utf-8'))

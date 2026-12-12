@@ -231,6 +231,7 @@ try {
     direct.ordinary.returncode !== 0 ||
     direct.executableSha256 !==
       manifest.artifacts[selected.spec.executable].sha256 ||
+    direct.engineSha256 !== manifest.artifacts[selected.spec.engine].sha256 ||
     direct.sourceInputsSha256 !== manifest.sourceInputsSha256
   )
     throw new Error("Installed standalone verification failed");

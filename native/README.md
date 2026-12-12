@@ -46,7 +46,8 @@ The focused profiles cover CLI behavior (`cli-community`) or resource controls a
 For source-bound payloads without runtime qualification, use `run_checks: false` with `verification_profile: full`.
 
 A hosted build needs the exact source ref available on GitHub; no entry point silently pushes source, rewrites a manifest or adopts a component.
-Compiler/sanitizer diagnostics remain in native job logs; only component payloads with a staging/package consumer are artifacts.
+Compiler and sanitizer diagnostics remain in the job logs.
+Linux production also retains a separate symbol artifact for the engine and both clients.
 
 ### Stage and qualify the outputs
 
@@ -59,7 +60,7 @@ The release qualification workflow does not automatically adopt a separate nativ
 Qualify the resulting frozen two-platform archive in the required Windows/Linux runtime lanes and root/isolated layouts, following [release operations](../docs/release-operations.md).
 
 Rebuild both platforms when any embedded first-party producer/control input changes.
-The input inventory includes the producer and configuration/source-contract schema bytes, so a dialect/identifier migration requires new binaries even if the C++ source is unchanged.
+The input inventory includes the producer, native platform map and configuration/source-contract schema bytes, so a dialect/identifier migration requires new binaries even if the C++ source is unchanged.
 
 Do not edit hashes in old component manifests to make them appear current.
 When the inputs match, reuse the existing verified component; when they differ, reuse this process and its checked dependencies to produce the new component.
@@ -118,6 +119,18 @@ Source framing follows literal dialect identity, and blank JSONL records retain 
 The exported session API/CLI and strict policy bootstrap compose these owners; external consumer migration and final acceptance evidence remain separate.
 
 ### Transport bindings
+
+`bindings/engine.cpp` links the checker and its private dependencies once per platform.
+`build.py` builds the engine first and separates release symbols on Linux.
+It writes the resulting size and SHA-256 into a generated header for both clients.
+Use the producer for the full build.
+A change to the final library invalidates both clients.
+
+`core/engine_library.hpp` loads the verified sibling under its fixed name without modifying process search paths.
+Windows opens the module by absolute path and checks the loaded file identity.
+Linux loads the verified descriptor through `/proc/self/fd` and keeps it open while the library is in use.
+The private versioned interface in `core/engine_api.hpp` keeps session allocation and destruction in the library.
+Callers must copy any reply bytes they retain before the callback returns.
 
 `bindings/node_api.cpp` transfers bounded byte frames through Node-API 9 asynchronous work.
 `bindings/framed_stdio.cpp` supplies the same service without a Node runtime.

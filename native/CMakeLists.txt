@@ -89,6 +89,22 @@ else()
   find_package(Threads REQUIRED)
 endif()
 
+# One engine owns the checker, its allocators and all third-party state.
+# build.py finishes the engine (including release stripping) and projects
+# its exact byte identity into both clients before compiling them.
+add_library(json_quality_engine SHARED bindings/engine.cpp)
+set_target_properties(json_quality_engine PROPERTIES
+  PREFIX "" OUTPUT_NAME "json-quality-engine"
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/engine"
+  LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/engine")
+add_dependencies(json_quality_engine json_quality_icu)
+target_compile_definitions(json_quality_engine PRIVATE U_STATIC_IMPLEMENTATION
+  BOOST_JSON_NO_LIB BOOST_CONTAINER_NO_LIB)
+target_include_directories(json_quality_engine SYSTEM PRIVATE "${JSON_QUALITY_BOOST_ROOT}"
+  "${JSON_QUALITY_SQLITE_ROOT}" "${JSON_QUALITY_ICU_ROOT}/source/common")
+target_link_libraries(json_quality_engine PRIVATE json_quality_sqlite json_quality_double_conversion
+  "${icu_common}" json_quality_icu_stub)
+
 add_executable(json_quality_native bindings/framed_stdio.cpp)
 set_target_properties(json_quality_native PROPERTIES OUTPUT_NAME json-quality-native)
 add_library(json_quality_node MODULE bindings/node_api.cpp bindings/rewrite_access.cpp)
@@ -97,16 +113,11 @@ target_compile_definitions(json_quality_node PRIVATE NAPI_VERSION=9
   NODE_GYP_MODULE_NAME=json_quality BUILDING_NODE_EXTENSION)
 target_include_directories(json_quality_node SYSTEM PRIVATE "${JSON_QUALITY_NODE_HEADERS_ROOT}/include/node")
 
-foreach(target json_quality_native json_quality_node)
-  add_dependencies(${target} json_quality_icu)
-  target_compile_definitions(${target} PRIVATE U_STATIC_IMPLEMENTATION BOOST_JSON_NO_LIB
-    BOOST_CONTAINER_NO_LIB NOMINMAX
+add_custom_target(json_quality_clients DEPENDS json_quality_native json_quality_node)
+foreach(target json_quality_engine json_quality_native json_quality_node)
+  target_compile_definitions(${target} PRIVATE NOMINMAX
     JSON_QUALITY_SOURCE_INPUTS_SHA256="${JSON_QUALITY_SOURCE_INPUTS_SHA256}")
-  target_include_directories(${target} SYSTEM PRIVATE "${JSON_QUALITY_BOOST_ROOT}"
-    "${JSON_QUALITY_SQLITE_ROOT}" "${JSON_QUALITY_ICU_ROOT}/source/common")
   target_include_directories(${target} PRIVATE "${JSON_QUALITY_GENERATED_ROOT}")
-  target_link_libraries(${target} PRIVATE json_quality_sqlite json_quality_double_conversion
-    "${icu_common}" json_quality_icu_stub)
   if(WIN32)
     target_link_libraries(${target} PRIVATE Bcrypt Advapi32 User32)
     target_compile_options(${target} PRIVATE /utf-8 /W4 /WX /external:W0)
@@ -119,8 +130,16 @@ endforeach()
 if(WIN32)
   target_link_libraries(json_quality_node PRIVATE "${JSON_QUALITY_NODE_IMPORT_LIBRARY}")
 else()
-  # Keep bundled SQLite/ICU state independent from Node's own native components.
-  target_link_options(json_quality_node PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:-Bsymbolic")
+  # Keep bundled SQLite/ICU state independent from the host. A core must
+  # unload when its last client goes away, including on GNU toolchains.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(json_quality_engine PRIVATE -fno-gnu-unique)
+  endif()
+  # Hidden visibility alone still exports weak instantiations from system headers.
+  set(exports "${CMAKE_BINARY_DIR}/engine-exports.map")
+  file(WRITE "${exports}" "{ global: json_quality_engine_v1; local: *; };\n")
+  target_link_options(json_quality_engine PRIVATE "LINKER:--exclude-libs,ALL"
+    "LINKER:-Bsymbolic" "LINKER:--version-script=${exports}")
 endif()
 
 install(TARGETS json_quality_native json_quality_node RUNTIME DESTINATION . LIBRARY DESTINATION .)

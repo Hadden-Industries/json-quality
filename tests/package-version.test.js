@@ -149,12 +149,13 @@ test("current documentation follows the repository, Node policy and contract coh
     },
   });
   update("assets/node-support.json", { minimum: "24.0.0" });
+  const nextCohort = metadata.jsonQuality.cohortVersion + 1;
   update("schemas/contract-cohort.json", {
-    cohortVersion: 8,
+    cohortVersion: nextCohort,
     configurationSchemaVersion: 5,
     eventSchemaVersion: 6,
     nativeProtocolVersion: 6,
-    componentSchemaVersion: 5,
+    componentSchemaVersion: 6,
     nodeApiVersion: 10,
   });
   const expected = [...releaseDocuments];
@@ -174,7 +175,7 @@ test("current documentation follows the repository, Node policy and contract coh
   assert.ok(after["docs/migration-guide.md"].includes("Node.js 24.0.0"));
   assert.ok(
     after["docs/consumer-guide.md"].includes(
-      "cohort 8, events 6, configuration/source-contract 5, native protocol 6, component schema 5 and Node-API 10",
+      `cohort ${nextCohort}, events 6, configuration/source-contract 5, native protocol 6, component schema 6 and Node-API 10`,
     ),
   );
   assert.equal(after["package-lock.json"], before["package-lock.json"]);

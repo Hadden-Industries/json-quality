@@ -9,7 +9,7 @@ Release maintainers should follow the [release runbook](release-operations.md).
 ## Compatibility
 
 The two Node CLI names, source checking and configuration remain compatible with 1.0.2.
-This release uses contract cohort 7, event schema 5, configuration/source-contract schema 4, native protocol 5 and Node-API 9.
+This release uses contract cohort 8, event schema 5, configuration/source-contract schema 4, native protocol 5 and Node-API 9.
 The consumer minimum is Node.js 22.13.0.
 The native components support Windows x64 and Linux x64 with glibc.
 
@@ -24,6 +24,7 @@ For vulnerability reports and support expectations, see the [security policy](..
 
 The `v1.0.2` Git tag defines the source baseline.
 The [changelog](../CHANGELOG.md#200) records the packaging and API changes.
+The addon and standalone program share one private engine per platform.
 Native ICU common retains the required Unicode tables without linking the full data archive.
 The one npm subject still requires two independently verified production records.
 
