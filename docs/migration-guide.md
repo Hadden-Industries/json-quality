@@ -20,6 +20,18 @@ Node.js 22.13.0 is the consumer minimum.
 The native platforms remain Windows x64 and Linux x64 with glibc.
 The [runtime compatibility policy](node-runtime-compatibility.md) lists qualified families and separates consumer requirements from contributor tooling.
 
+### Check formatter integrations
+
+Use `jsonFormatOptions()` for the fixed layout settings.
+It returns `tabWidth`, `useTabs`, `endOfLine` and `trailingComma`.
+Remove assumptions about `parser`, `printWidth` or Prettier types.
+The `prettier-json` contract still identifies the same presentation.
+The writer runs in process, so `maxToolTimeMs` no longer limits formatting itself.
+Use the overall execution deadline and transform limits for that work.
+
+Declare Ajv or Prettier directly if your application uses either tool.
+The package no longer installs them for consumers.
+
 ### Update installation verification
 
 Use the single returned `integrity` for the registry archive.

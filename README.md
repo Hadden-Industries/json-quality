@@ -16,7 +16,8 @@ Use Node.js on **Windows x64** or **Linux x64 with glibc**.
 [Supported Node and npm versions](docs/node-runtime-compatibility.md)
 
 From an existing Git repository, install version 2.0.0 (contract cohort 7).
-The package includes both native components and supports installation with `--ignore-scripts --omit=optional`.
+The package includes both native components, has no required runtime npm dependencies and supports installation with `--ignore-scripts --omit=optional`.
+ESLint is an optional peer for the ESLint integration.
 
 ```sh
 npm install --save-dev --save-exact @hadden-industries/json-quality@2.0.0

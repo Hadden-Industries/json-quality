@@ -143,7 +143,7 @@ export function packCandidate(destination) {
     sha256: hash(bytes),
     integrity: packed.integrity,
     lockSha256: hash(readFileSync(resolve(root, "package-lock.json"))),
-    dependencies: manifest.dependencies,
+    dependencies: manifest.dependencies ?? {},
     sizes: verifyPackageSize(bytes.length, packed.files, packed.unpackedSize),
     components: Object.entries(nativePlatforms).map(([platform, spec]) => ({
       platform,

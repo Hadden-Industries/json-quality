@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Typed policy admission and sparse contract resolution. Parsing belongs to the
-// shared reader; Ajv owns the complete closed control schema.
+// shared reader; generated validators enforce the closed control schema.
 import validators from "./generated/configuration.cjs";
 import { assertNfcPreservationSemantics } from "./nfc-preservation.js";
 import packagedDefaults from "../assets/default-json-quality-policy.json" with { type: "json" };
@@ -18,13 +18,16 @@ import {
 } from "./json-paths.js";
 
 // Closed local schema: no remote references, defaults or coercion.
+/** @template T
+ * @typedef {((value: unknown) => value is T) & {errors?: unknown}} Validator
+ */
 const validateConfiguration =
-  /** @type {import('ajv').ValidateFunction<import('./api-types.js').JsonQualityConfiguration>} */ (
-    validators.validateConfiguration
+  /** @type {Validator<import('./api-types.js').JsonQualityConfiguration>} */ (
+    /** @type {unknown} */ (validators.validateConfiguration)
   );
 const validatePolicy =
-  /** @type {import('ajv').ValidateFunction<import('./api-types.js').JsonQualityPolicy>} */ (
-    validators.validatePolicy
+  /** @type {Validator<import('./api-types.js').JsonQualityPolicy>} */ (
+    /** @type {unknown} */ (validators.validatePolicy)
   );
 
 /** Package-owned immutable value, distinct from every resolved caller snapshot. */

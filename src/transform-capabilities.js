@@ -69,23 +69,30 @@ export function transformWorkspaceReservation(
   return reservation;
 }
 
-/** Formatter text/AST/output work and the separately owned debug-check worker
- * share this one reservation. Process runtime/RSS is measured independently.
+/** Retain the established admission envelope for source and indexed values.
+ * Expanded indentation can exceed it. Cover both UTF-8 buffers and the
+ * worst-case two-byte strings before allocating the measured output.
  */
 export function formatWorkspaceReservation(
   /** @type {*} */ sourceBytes,
   indexedValues = 0,
   /** @type {*} */ controls = DEFAULT_JSON_TRANSFORM_LIMITS,
+  outputBytes = 0,
 ) {
   if (
     !Number.isSafeInteger(sourceBytes) ||
     sourceBytes < 0 ||
     exceedsQuota(sourceBytes, controls.maximumSourceBytes) ||
     !Number.isSafeInteger(indexedValues) ||
-    indexedValues < 0
+    indexedValues < 0 ||
+    !Number.isSafeInteger(outputBytes) ||
+    outputBytes < 0
   )
     throw new Error("transform-workspace-capacity");
-  const bytes = sourceBytes * 24 + indexedValues * 4096 + 8388608;
+  const bytes = Math.max(
+    sourceBytes * 24 + indexedValues * 4096 + 8388608,
+    3 * (sourceBytes + outputBytes) + 65536,
+  );
   if (!Number.isSafeInteger(bytes))
     throw new Error("transform-workspace-capacity");
   return bytes;

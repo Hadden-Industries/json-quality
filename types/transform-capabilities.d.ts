@@ -24,13 +24,15 @@ export declare function transformWorkspaceReservation(
   /** @type {*} */ sourceBytes: any,
   /** @type {*} */ controls?: any,
 ): number;
-/** Formatter text/AST/output work and the separately owned debug-check worker
- * share this one reservation. Process runtime/RSS is measured independently.
+/** Retain the established admission envelope for source and indexed values.
+ * Expanded indentation can exceed it. Cover both UTF-8 buffers and the
+ * worst-case two-byte strings before allocating the measured output.
  */
 export declare function formatWorkspaceReservation(
   /** @type {*} */ sourceBytes: any,
   indexedValues?: number,
   /** @type {*} */ controls?: any,
+  outputBytes?: number,
 ): number;
 /** Internal materialized transform lease within an existing execution. The
  * caller retains the working reservation until it has stored/consumed the

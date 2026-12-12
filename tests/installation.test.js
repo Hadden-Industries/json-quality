@@ -340,6 +340,27 @@ test("the verified archive refuses a lock that silently restores companions", as
   );
 });
 
+test("the verified archive refuses undeclared installations and restored runtime dependencies", async (t) => {
+  const context = await installation(t);
+  const entry = context.lock.packages["node_modules/" + name];
+  const lock = join(context.toolingRoot, "package-lock.json");
+  entry.dependencies = { arbitrary: "1.0.0" };
+  writeFileSync(lock, JSON.stringify(context.lock));
+  await assert.rejects(
+    verifyJsonQualityInstallation(context),
+    /distribution differs/u,
+  );
+  delete entry.dependencies;
+  writeFileSync(lock, JSON.stringify(context.lock));
+  mkdirSync(join(context.installedRoot, "node_modules", "arbitrary"), {
+    recursive: true,
+  });
+  await assert.rejects(
+    verifyJsonQualityInstallation(context),
+    /Unexpected installed dependency directory/u,
+  );
+});
+
 test("a real native binary member is streamed under package transport quotas", async (t) => {
   const context = await installation(t, "1.2.3", { nativeBinary: true });
   assert.equal(

@@ -187,10 +187,6 @@
       "optional": true
     }
   },
-  "dependencies": {
-    "ajv": "8.20.0",
-    "prettier": "3.10.1"
-  },
   "overrides": {
     "micromark-extension-math@3.1.0": {
       "katex": "0.19.1"
@@ -222,9 +218,11 @@
     "@hadden-industries/markdown-quality": ">=4.0.0",
     "@humanwhocodes/momoa": ">=3.3.13",
     "@types/node": ">=26.6.6",
+    "ajv": ">=8.20.0",
     "dependency-cruiser": ">=18.8.0",
     "eslint": ">=10.15.0",
     "json-schema-to-typescript": ">=16.0.0",
+    "prettier": ">=3.10.1",
     "publint": ">=0.3.25",
     "typescript": ">=7.0.2",
     "yaml": ">=2.9.1"

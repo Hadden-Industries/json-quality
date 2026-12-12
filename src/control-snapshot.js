@@ -126,8 +126,7 @@ export function snapshotControl(
         throw new Error("policy-managed-memory-capacity");
       pendingValueNodes += BigInt(childCount);
       add(2 + Math.max(0, childCount - 1));
-      // Ordinary owned prototypes keep Ajv's JSON equality implementation
-      // compatible; defineProperty below keeps __proto__ a data member.
+      // Define own data properties so __proto__ stays an ordinary JSON key.
       copy = array ? [] : {};
       ancestors.add(value);
       pending.push({ input: value, depth, parent: null, key: "", exit: true });

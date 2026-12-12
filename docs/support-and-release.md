@@ -13,7 +13,9 @@ This release uses contract cohort 7, event schema 5, configuration/source-contra
 The consumer minimum is Node.js 22.13.0.
 The native components support Windows x64 and Linux x64 with glibc.
 
-One npm archive supplies both platform builds.
+One npm archive supplies both platform builds without required npm dependencies.
+The formatter runs in process and the standalone validators require no runtime schema compiler.
+Check the [formatter integration changes](migration-guide.md#check-formatter-integrations) before upgrading.
 Direct callers select a verified executable using the embedded platform map.
 Use the [runtime compatibility policy](node-runtime-compatibility.md) to distinguish consumer minima, maintained-family qualification and producer tooling.
 For vulnerability reports and support expectations, see the [security policy](../SECURITY.md).

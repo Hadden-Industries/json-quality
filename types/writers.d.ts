@@ -1,5 +1,5 @@
 /** Preserve decoded meaning, member order and exact numeric lexemes while
- * selecting the package's fixed Prettier presentation. This is a finite text
+ * applying the fixed JSON layout. This is a finite text
  * transformation; refusal never invokes a different reader or writes a file.
  * @param {string} text
  * @param {import("./api-types.js").WriterOptions} [options]

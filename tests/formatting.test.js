@@ -3,6 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { tokenize } from "@humanwhocodes/momoa";
 import { execFileSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
+import { format as referenceFormat } from "prettier";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporaryRepository } from "./temporary-repository.js";
@@ -11,7 +13,128 @@ import {
   formatJsonValue,
   jsonFormatOptions,
 } from "../src/index.js";
+import { createExecutionDeadline } from "../src/execution-deadline.js";
+import { measureLayout, renderLayout } from "../src/json-layout.js";
 import { checkFixture } from "./source-fixture.js";
+
+test("a changed document formats in process under an external tool deadline", async () => {
+  const children = [];
+  const observed = channel("child_process.spawn");
+  const record = ({ process }) => children.push(process.spawnfile);
+  observed.subscribe(record);
+  try {
+    assert.equal(
+      await formatJsonSource("[true]", {
+        capacityLimits: { maxToolTimeMs: 1 },
+      }),
+      "[\n  true\n]\n",
+    );
+    assert.deepEqual(children, []);
+  } finally {
+    observed.unsubscribe(record);
+  }
+});
+
+test("the public options describe the fixed JSON layout", async () => {
+  assert.deepEqual(await jsonFormatOptions(), {
+    tabWidth: 2,
+    useTabs: false,
+    endOfLine: "lf",
+    trailingComma: "none",
+  });
+});
+
+test("the writer preserves raw tokens and matches the development reference", async () => {
+  const values = [
+    "[]",
+    "{}",
+    "-0",
+    "1.00e+2",
+    "1.20E-07",
+    "false",
+    "null",
+    '"\\u0061\\/a"',
+    '"\\u000A"',
+    '"\\ud83d\\udc08"',
+    '"東京🐈"',
+    String.raw`"\\\" ,:{}[]"`,
+    '"e\\u0301"',
+    '"\u2028"',
+    '"\uFEFF"',
+  ];
+  for (const [i, value] of values.entries()) {
+    const text = `\r\n{"z": ${value}, "1": [ \t{}, [],${values[(i + 3) % values.length]} ], "0": true}\t`;
+    const expected = await referenceFormat(text, {
+      parser: "json-stringify",
+      tabWidth: 2,
+      endOfLine: "lf",
+    });
+    const result = await formatJsonSource(text);
+    assert.equal(result, expected);
+    assert.equal(await formatJsonSource(result), result);
+    const tokens = (input) =>
+      tokenize(input).map(({ loc }) =>
+        input.slice(loc.start.offset, loc.end.offset),
+      );
+    assert.deepEqual(tokens(result), tokens(text));
+  }
+});
+
+test("output limits count UTF-8 bytes including layout and the final LF", async () => {
+  const input = '["😀"]';
+  const expected = '[\n  "😀"\n]\n';
+  const limit = Buffer.byteLength(expected);
+  assert.equal(
+    await formatJsonSource(input, {
+      transformControls: { maximumOutputBytes: limit },
+    }),
+    expected,
+  );
+  await assert.rejects(
+    formatJsonSource(input, {
+      transformControls: { maximumOutputBytes: limit - 1 },
+    }),
+    /transform-output-capacity/,
+  );
+});
+
+test("long escape runs and whitespace preserve string state across scheduling boundaries", async () => {
+  const token = '"' + "\\\\".repeat(65535) + '\\" }, [ : 😀"';
+  const input = " ".repeat(65536) + "[" + token + ",{}]";
+  const formatted = "[\n  " + token + ",\n  {}\n]\n";
+  assert.equal(await formatJsonSource(input), formatted);
+  assert.equal(await formatJsonSource(formatted), formatted);
+});
+
+test("indentation expansion is rejected while measuring and both passes can be interrupted", async (t) => {
+  const deadline = createExecutionDeadline(null);
+  t.after(() => deadline.dispose());
+  const nested = Buffer.from("[".repeat(8000) + "0" + "]".repeat(8000));
+  await assert.rejects(
+    measureLayout(nested, nested.length, 65536, deadline),
+    /transform-output-capacity/u,
+  );
+  const bytes = Buffer.from(" ".repeat(131072) + "true");
+  for (const phase of ["measure", "render"]) {
+    const controller = new AbortController();
+    const active = createExecutionDeadline(null, [controller.signal]);
+    t.after(() => active.dispose());
+    const input = Buffer.from("[".repeat(320) + "0" + "]".repeat(320));
+    const length = await measureLayout(input, input.length, null, deadline);
+    const pending =
+      phase === "measure"
+        ? measureLayout(bytes, bytes.length, null, active)
+        : renderLayout(input, length, active);
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+  }
+  let now = 0;
+  const timed = createExecutionDeadline(10000, [], { now: () => now });
+  t.after(() => timed.dispose());
+  const pending = measureLayout(bytes, bytes.length, null, timed);
+  now = 10001;
+  await assert.rejects(pending, { name: "TimeoutError" });
+});
 
 test("API formatting and native preservation checking ignore consumer formatter settings", async (t) => {
   const root = temporaryRepository(t, "json-quality-formatter-config-");

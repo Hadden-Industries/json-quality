@@ -372,6 +372,15 @@ export async function recipientEvidence({
   );
   const inventory = await installedInventory(directory, npm);
   verifySbom(bom, lock, directory, inventory);
+  assert.deepEqual(
+    inventory.map((node) => node.location).sort(),
+    ["", "node_modules/" + packageName],
+    "Unexpected package in the production recipient",
+  );
+  assert.deepEqual(
+    inventory.find((node) => node.name === packageName).dependsOn,
+    [],
+  );
   save(join(output, `${layout}-locations.json`), inventory);
   const path = join(output, `${layout}.cdx.json`);
   save(path, bom);
@@ -512,6 +521,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.env.npm_execpath,
     );
     verifySbom(bom, JSON.parse(originalLock), install, inventory);
+    assert.deepEqual(
+      inventory.map((node) => [node.location, node.dependsOn]),
+      [["", []]],
+      "Unexpected production dependency in source inventory",
+    );
     save(join(output, "source-locations.json"), inventory);
     const graph = npmCommand(["ls", "--omit=dev", "--all", "--json"], {
       cwd: install,

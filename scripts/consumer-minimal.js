@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  readdirSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -87,7 +93,11 @@ export function installMinimalConsumer({
   });
   assert.equal(lock.packages[""].dependencies, undefined);
   assert.equal(lock.packages[""].overrides, undefined);
-  assert.equal(Object.hasOwn(lock.packages, "node_modules/eslint"), false);
+  assert.deepEqual(
+    Object.keys(lock.packages).sort(),
+    ["", "node_modules/" + packageName],
+    "Minimal install must resolve only JSON Quality",
+  );
   const entry = lock.packages[`node_modules/${packageName}`];
   assert.ok(entry, `Minimal lock is missing ${packageName}`);
   const observed = {
@@ -119,11 +129,17 @@ export function installMinimalConsumer({
       phase: "minimal-cli-offline-install",
     },
   );
-  assert.ok(
-    !Object.keys(lock.packages).some((key) =>
-      key.includes("node_modules/" + packageName + "-"),
+  const modules = join(root, "node_modules");
+  const parts = packageName.split("/");
+  assert.deepEqual(
+    readdirSync(modules).filter(
+      (name) => name !== ".bin" && name !== ".package-lock.json",
     ),
+    [parts[0]],
   );
+  if (parts.length === 2)
+    assert.deepEqual(readdirSync(join(modules, parts[0])), [parts[1]]);
+  assert.equal(existsSync(join(modules, packageName, "node_modules")), false);
   verifyMinimalInstalledFiles(root, [corePackage]);
   assert.equal(
     digest(

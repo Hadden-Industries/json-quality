@@ -1,17 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Explicit finite Prettier transformation; shared native facts own validation.
+// Finite whitespace transformation over independently verified native captures.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import * as prettier from "prettier";
-import formatOptions from "./json-format-options.json" with { type: "json" };
+import { measureLayout, renderLayout } from "./json-layout.js";
 import { NativeSession } from "./native-session.js";
 import { resolveExecutionResources } from "./execution-resources.js";
-import {
-  createExecutionDeadline,
-  minimumDuration,
-} from "./execution-deadline.js";
-import { runBoundedTool } from "./bounded-process.js";
+import { createExecutionDeadline } from "./execution-deadline.js";
 import {
   admitTransformSource,
   formatWorkspaceReservation,
@@ -29,9 +23,18 @@ async function checked(
     retainValues: true,
     transformOf,
   });
-  let terminal;
-  for await (const event of core.events())
+  let terminal,
+    wrongLayout = false;
+  for await (const event of core.events()) {
     if (event.type === "terminal") terminal = event;
+    if (event.type === "finding" && event.phase === "presentation")
+      wrongLayout = true;
+  }
+  if (
+    contract.checkPresentation &&
+    (!terminal?.presentationChecked || wrongLayout)
+  )
+    throw new Error("Formatter produced an invalid JSON layout.");
   if (!terminal?.formatEligible)
     throw new Error("Cannot format invalid or unsafe JSON source.");
   return source;
@@ -118,48 +121,28 @@ export async function formatSource(
       facts = (
         await core.command("source-statistics", { source: original.source })
       ).result,
+      length = await measureLayout(
+        bytes,
+        text.length,
+        controls.maximumOutputBytes,
+        deadline,
+      ),
       workspace = formatWorkspaceReservation(
         size,
         Number(facts.indexedValues),
         controls,
+        length,
       );
     await core.command("resize-control-state", {
       byteLength: String(BigInt(controlStateBytes) + BigInt(workspace)),
     });
     operationSignal.throwIfAborted();
-    const output = await prettier.format(
-      text,
-      /** @type {import("prettier").Options} */ ({ ...formatOptions }),
-    );
-    operationSignal.throwIfAborted();
-    if (
-      controls.maximumOutputBytes !== null &&
-      Buffer.byteLength(output) > controls.maximumOutputBytes
-    )
-      throw new Error("transform-output-capacity");
-    if (output !== text) {
-      const remaining = deadline.remaining();
-      await runBoundedTool(
-        process.execPath,
-        [
-          fileURLToPath(import.meta.resolve("prettier/bin/prettier.cjs")),
-          "--debug-check",
-          "--config",
-          fileURLToPath(new URL("./json-format-options.json", import.meta.url)),
-          "--no-editorconfig",
-        ],
-        {
-          input: bytes,
-          signal: operationSignal,
-          timeout: minimumDuration(remaining, selected.admission.maxToolTimeMs),
-          maximumOutputBytes: selected.admission.maxToolOutputBytes,
-          terminationGraceMs: selected.runtime.terminationGraceMs,
-        },
-      );
-    }
+    const formatted = await renderLayout(bytes, length, deadline);
+    // The native layout observer is independent of the JS writer. Comparing
+    // both captures also verifies ordered membership and exact numeric tokens.
     const derived = await checked(
         core,
-        Buffer.from(output),
+        formatted,
         {
           ...contract,
           checkPresentation: true,
@@ -175,7 +158,9 @@ export async function formatSource(
       ).result;
     if (!comparison.sameMeaning)
       throw new Error("Formatter changed JSON meaning or number lexemes.");
-    operationSignal.throwIfAborted();
+    deadline.remaining();
+    const output = formatted.toString("utf8");
+    deadline.remaining();
     if (executionCore) {
       return retainedTransformResult(output, derived, () =>
         core.command("resize-control-state", { byteLength: controlStateBytes }),

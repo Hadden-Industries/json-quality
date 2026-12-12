@@ -45,7 +45,7 @@ The managed target excludes separately owned runtime/loader/OS and consumer allo
 
 ## Repository composition
 
-`policy-bootstrap.js` checks policy through the same core, reserves object conversion, validates local closed schemas with Ajv and transfers its frozen object charge into the main execution.
+`policy-bootstrap.js` checks policy through the same core, reserves object conversion, uses generated validators for local closed schemas and transfers its frozen object charge into the main execution.
 Bootstrap and main core lifetimes do not overlap.
 Configuration never selects executable provider code or retrieves schemas.
 
@@ -74,7 +74,9 @@ Its declared `immutable-git-json` scope does not qualify mutable working bytes.
 ## Explicit effects
 
 `writers.js` admits finite producer/source transformations before acquisition or body copies.
-Prettier owns finite formatting; native source statistics and exact meaning comparison verify its candidates.
+On admitted input, `json-layout.js` measures and writes UTF-8 bytes with fixed whitespace outside strings.
+The execution reserves space for the measured expansion before allocation.
+The native presentation observer and source comparison verify layout, member order, values and number spellings.
 NFC repair uses native string/key facts and collision preflight.
 Producer-owned materialized values have their own declared serialization capability.
 

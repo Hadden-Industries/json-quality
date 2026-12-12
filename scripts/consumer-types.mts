@@ -61,7 +61,9 @@ await formatJsonValue(
 );
 await normalizeJsonSource(text);
 const options = await jsonFormatOptions();
-const tabWidth: number | undefined = options.tabWidth;
+const tabWidth: number = options.tabWidth;
+// @ts-expect-error The public layout is independent of the development parser.
+void options.parser;
 const config: Linter.Config = plugin.configs.recommended;
 const session = await openJsonSourceSession({
   capacityLimits: false,

@@ -70,7 +70,8 @@ It validates the complete projection batch before writing; malformed later input
 The [root manifest](https://github.com/Hadden-Industries/json-quality/blob/main/package.json) owns the selected patched `minimatch` overrides for ESLint and `@eslint/config-array`, addressing [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
 The root also owns the override for `readdir-glob`'s matcher and selects a patched `glob` beneath `archiver-utils` for [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4).
 
-These overrides apply to development tooling; product runtime dependencies retain their existing versions and identities.
+These overrides apply to development tooling.
+JSON Quality has no required npm runtime dependencies.
 Markdown Quality is a root development dependency; the root lockfile freezes its published package and platform dependencies.
 
 Remove each override when its parent dependency admits a patched version and the regenerated complete graph passes `npm run audit:dependencies`.

@@ -4,9 +4,44 @@
 "use strict";
 exports.validateConfiguration = validate52;
 const schema19 = {"type":"object","additionalProperties":false,"properties":{"preserveSourcePresentation":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"object","additionalProperties":false,"required":["paths","owner","reason"],"properties":{"paths":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},"owner":{"type":"string","pattern":"\\S"},"reason":{"type":"string","pattern":"\\S"}}}},"capacityLimits":{"description":"Caller-owned admission quotas. False removes all quotas, true selects configured/default quotas, and an object overrides only named fields. Null removes an individual quota. Invocation controls govern bootstrap.","anyOf":[{"type":"boolean"},{"$ref":"#/$defs/capacityLimits"}]},"schemaVersion":{"const":4},"defaults":{"type":"object","additionalProperties":false,"properties":{"formatContract":{"const":"prettier-json"},"allowSourceRewrites":{"const":true},"normalization":{"enum":["NFC","preserve"]}}},"exceptions":{"type":"array","uniqueItems":true,"items":{"type":"object","additionalProperties":false,"required":["paths","owner","reason"],"minProperties":4,"properties":{"paths":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},"owner":{"type":"string","pattern":"\\S"},"reason":{"type":"string","pattern":"\\S"},"excludeUntrackedSources":{"const":true},"allowSourceRewrites":{"const":false},"normalization":{"enum":["NFC","preserve"]},"nfcExemptStringValues":{"$ref":"#/$defs/nfcExemptStringValuePins"},"allowEmptyKeys":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","pattern":"^(?:/(?:[^~/]|~[01])*)*/$"}},"formatContract":{"enum":["prettier-json","producer-json-body","producer-json-indent","producer-json-indent-body","producer-json-compact","producer-json-compact-body","preserved-bytes"]},"expected":{"type":"object","additionalProperties":false,"required":["sha256","byteLength","diagnostics"],"properties":{"linkedDocuments":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"object","additionalProperties":false,"required":["path","pointer","encoding","sha256","byteLength"],"properties":{"path":{"type":"string","minLength":1},"pointer":{"type":"string","pattern":"^(?:/(?:[^~/]|~[01])*)*$"},"encoding":{"enum":["utf8","base64"]},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"byteLength":{"$ref":"#/$defs/unsignedIntegerText"}}}},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"byteLength":{"$ref":"#/$defs/unsignedIntegerText"},"diagnostics":{"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/diagnosticIdentity"}}}}}}},"nativeSources":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","provider","owner","reason"],"properties":{"id":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]*$"},"provider":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]*$"},"owner":{"type":"string","pattern":"\\S"},"reason":{"type":"string","pattern":"\\S"},"parameters":{"type":"object"},"minimumDocuments":{"type":"integer","minimum":0},"formatContract":{"enum":["prettier-json","producer-json-body","producer-json-indent","producer-json-indent-body","producer-json-compact","producer-json-compact-body"]}}}},"runtimeControls":{"anyOf":[{"type":"boolean"},{"$ref":"#/$defs/runtimeControls"}]},"transformControls":{"description":"Caller-owned quotas for this operation. False removes every quota; null removes an individual quota; an object overrides only its named fields.","anyOf":[{"type":"boolean"},{"$ref":"#/$defs/transformControls"}]}},"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4","$defs":{"runtimeControls":{"description":"Caller-selected resource controls. Null disables an individual quota; false selects no package quotas. Numeric controls remain enforceable. Finite streaming buffers are independent of aggregate quotas.","type":"object","additionalProperties":false,"properties":{"maxManagedMemoryBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":33554432},"maxTemporaryBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":2147483648},"maxNestingDepth":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":128},"maxCheckTimeMs":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":120000},"terminationGraceMs":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":1000}}},"nfcExemptStringValuePins":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"object","additionalProperties":false,"required":["pointer","sha256","byteLength"],"properties":{"pointer":{"type":"string","pattern":"^(?:/(?:[^~/]|~[01])*)*$"},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"byteLength":{"$ref":"#/$defs/positiveIntegerText"},"record":{"type":"object","additionalProperties":false,"required":["pointer","value"],"properties":{"pointer":{"type":"string","pattern":"^(?:/(?:[^~/]|~[01])*)*$"},"value":{"type":"string","minLength":1}}}}}},"capacityLimits":{"type":"object","additionalProperties":false,"properties":{"maxPhysicalAndNativeSources":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":50000},"maxSourceBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":33554432},"maxTotalSourceBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":268435456},"maxNativeLogicalAndTransformedSources":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":100000},"maxRecords":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":100000},"maxDiagnostics":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":10000},"maxPolicyBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":1048576},"maxGitOutputBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":67108864},"maxToolOutputBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":67108864},"maxToolTimeMs":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":120000},"maxGitTimeMs":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":120000},"maxRequestIdCodePoints":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":1024},"maxRequestBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":50331648},"maxRequestPathCodePoints":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":32768},"maxHumanPathCodePoints":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":512},"maxHumanPointerCodePoints":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":256}}},"unsignedIntegerText":{"description":"Canonical unsigned decimal integer, at most UINT64_MAX. Native storage and operation-specific ranges are checked independently.","type":"string","pattern":"^(?:0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615)$","maxLength":20},"positiveIntegerText":{"description":"Canonical positive decimal integer, at most UINT64_MAX. Native storage and operation-specific ranges are checked independently.","type":"string","pattern":"^(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615)$","maxLength":20},"diagnosticIdentity":{"type":"object","additionalProperties":false,"required":["phase","ruleId","messageId","line","column","severity","endLine","endColumn"],"properties":{"phase":{"enum":["bytes","syntax","lint","framing"]},"ruleId":{"type":["string","null"]},"messageId":{"type":"string","minLength":1},"line":{"$ref":"#/$defs/positiveIntegerText"},"column":{"$ref":"#/$defs/positiveIntegerText"},"endLine":{"$ref":"#/$defs/positiveIntegerText"},"endColumn":{"$ref":"#/$defs/positiveIntegerText"},"record":{"$ref":"#/$defs/positiveIntegerText"},"severity":{"const":"error"},"codePoint":{"type":"string","pattern":"^U\\+[0-9A-F]{4,6}$"}}},"sourceExpectation":{"type":"object","additionalProperties":false,"required":["sha256","byteLength","diagnostics"],"properties":{"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"byteLength":{"$ref":"#/$defs/unsignedIntegerText"},"diagnostics":{"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/diagnosticIdentity"}}}},"transformControls":{"type":"object","additionalProperties":false,"properties":{"maximumSourceBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":2097152},"maximumOutputBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":2097152},"maximumNormalizationChanges":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":4096},"maximumWritePaths":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":4096}}},"producerControls":{"type":"object","additionalProperties":false,"properties":{"maximumDepth":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":32},"maximumTotalValues":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":65536}}},"verificationControls":{"type":"object","additionalProperties":false,"properties":{"maximumArchiveBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":134217728},"maximumMemberBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":134217728},"maximumExpandedBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":536870912},"maximumMembers":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":8192},"maximumIndexBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":4194304},"maximumMetadataBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":1048576},"maximumArchiveMetadataBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":4096},"maximumPathBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":32768},"maximumDepth":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":64},"maximumVerificationTimeMs":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":120000},"maximumDecompressionRatio":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":128}}},"installationControls":{"type":"object","additionalProperties":false,"properties":{"maximumPackageFamilyFiles":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":50000},"maximumPackageFamilyBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":268435456},"maxCacheLookupTimeMs":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":60000},"maxCacheOutputBytes":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":1048576}}},"acquisitionControls":{"type":"object","additionalProperties":false,"properties":{"maxAcquisitionTimeMs":{"type":["integer","null"],"minimum":1,"maximum":9007199254740991,"default":1200000}}}}};
-const func1 = require("ajv/dist/runtime/ucs2length").default;
-const func0 = require("ajv/dist/runtime/equal").default;
-const func3 = Object.prototype.hasOwnProperty;
+const func1 = (function codePointLength(text) {
+  let count = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (text.codePointAt(index) > 0xffff) index++;
+    count++;
+  }
+  return count;
+});
+const func0 = (function jsonEqual(left, right) {
+  const stack = [];
+  for (;;) {
+    if (left !== right) {
+      if (
+        !left ||
+        !right ||
+        typeof left !== "object" ||
+        typeof right !== "object"
+      )
+        return false;
+      const array = Array.isArray(left);
+      if (array !== Array.isArray(right)) return false;
+      const keys = array ? null : Object.keys(left);
+      const size = array ? left.length : keys.length;
+      if (size !== (array ? right.length : Object.keys(right).length))
+        return false;
+      if (size) stack.push({ left, right, keys, remaining: size });
+    }
+    if (!stack.length) return true;
+    const frame = stack.at(-1);
+    const index = --frame.remaining;
+    const key = frame.keys ? frame.keys[index] : index;
+    if (!Object.hasOwn(frame.right, key)) return false;
+    left = frame.left[key];
+    right = frame.right[key];
+    if (index === 0) stack.pop();
+  }
+});
+const func5 = Object.prototype.hasOwnProperty;
 const pattern3 = new RegExp("\\S", "u");
 const pattern11 = new RegExp("^(?:/(?:[^~/]|~[01])*)*/$", "u");
 const pattern7 = new RegExp("^(?:/(?:[^~/]|~[01])*)*$", "u");
@@ -26,7 +61,7 @@ evaluated0.items = undefined;
 }
 if(data && typeof data == "object" && !Array.isArray(data)){
 for(const key0 in data){
-if(!(func3.call(schema20.properties, key0))){
+if(!(func5.call(schema20.properties, key0))){
 const err0 = {instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"};
 if(vErrors === null){
 vErrors = [err0];
@@ -664,7 +699,7 @@ return errors === 0;
 }
 validate56.evaluated = {"dynamicProps":false,"dynamicItems":false};
 
-const func8 = (function duplicateNfcPin(items) {
+const func10 = (function duplicateNfcPin(items) {
   const seen = new Map();
   let duplicate = null;
   for (let i = 0; i < items.length; i++) {
@@ -923,7 +958,7 @@ vErrors.push(err17);
 errors++;
 }
 }
-const duplicates0 = func8(data);
+const duplicates0 = func10(data);
 if(duplicates0 !== null){
 const err18 = {instancePath,schemaPath:"#/uniqueItems",keyword:"uniqueItems",params:{i: duplicates0[0], j: duplicates0[1]},message:"must NOT have duplicate items (items ## "+duplicates0[1]+" and "+duplicates0[0]+" are identical)"};
 if(vErrors === null){
@@ -1095,7 +1130,7 @@ vErrors.push(err7);
 errors++;
 }
 for(const key0 in data){
-if(!(func3.call(schema24.properties, key0))){
+if(!(func5.call(schema24.properties, key0))){
 const err8 = {instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"};
 if(vErrors === null){
 vErrors = [err8];
@@ -2060,7 +2095,7 @@ vErrors.push(err29);
 errors++;
 }
 for(const key3 in data13){
-if(!(func3.call(schema19.properties.exceptions.items.properties, key3))){
+if(!(func5.call(schema19.properties.exceptions.items.properties, key3))){
 const err30 = {instancePath:instancePath+"/exceptions/" + i4,schemaPath:"#/properties/exceptions/items/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key3},message:"must NOT have additional properties"};
 if(vErrors === null){
 vErrors = [err30];
@@ -3075,7 +3110,7 @@ evaluated0.items = undefined;
 }
 if(data && typeof data == "object" && !Array.isArray(data)){
 for(const key0 in data){
-if(!(func3.call(schema20.properties, key0))){
+if(!(func5.call(schema20.properties, key0))){
 const err0 = {instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"};
 if(vErrors === null){
 vErrors = [err0];
@@ -3895,7 +3930,7 @@ vErrors.push(err17);
 errors++;
 }
 }
-const duplicates0 = func8(data);
+const duplicates0 = func10(data);
 if(duplicates0 !== null){
 const err18 = {instancePath,schemaPath:"#/uniqueItems",keyword:"uniqueItems",params:{i: duplicates0[0], j: duplicates0[1]},message:"must NOT have duplicate items (items ## "+duplicates0[1]+" and "+duplicates0[0]+" are identical)"};
 if(vErrors === null){
@@ -4063,7 +4098,7 @@ vErrors.push(err7);
 errors++;
 }
 for(const key0 in data){
-if(!(func3.call(schema24.properties, key0))){
+if(!(func5.call(schema24.properties, key0))){
 const err8 = {instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"};
 if(vErrors === null){
 vErrors = [err8];
@@ -5086,7 +5121,7 @@ vErrors.push(err35);
 errors++;
 }
 for(const key3 in data13){
-if(!(func3.call(schema27.properties.exceptions.items.properties, key3))){
+if(!(func5.call(schema27.properties.exceptions.items.properties, key3))){
 const err36 = {instancePath:instancePath+"/exceptions/" + i4,schemaPath:"#/properties/exceptions/items/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key3},message:"must NOT have additional properties"};
 if(vErrors === null){
 vErrors = [err36];

@@ -4,8 +4,15 @@
 "use strict";
 exports.validateSourceContract = validate52;
 const schema19 = {"title":"JSON Quality source contract, cohort 4","description":"Selected complete source quality contract. Payload bytes travel separately as a backpressured stream. No compatibility with whole-document requests.","type":"object","additionalProperties":false,"properties":{"path":{"type":"string","minLength":1},"format":{"enum":["json","jsonl"]},"formatContract":{"enum":["prettier-json","producer-json-body","producer-json-indent","producer-json-indent-body","producer-json-compact","producer-json-compact-body","preserved-bytes"]},"normalization":{"enum":["NFC","preserve"]},"allowEmptyKeys":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","pattern":"^(?:/(?:[^~/]|~[01])*)*/$"}},"allowSourceRewrites":{"const":false},"owner":{"type":"string","pattern":"\\S"},"reason":{"type":"string","pattern":"\\S"},"nfcExemptStringValues":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/nfcExemptStringValuePins"},"expected":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/sourceExpectation"}},"allOf":[{"if":{"properties":{"nfcExemptStringValues":true},"required":["nfcExemptStringValues"]},"then":{"properties":{"allowSourceRewrites":true,"owner":true,"reason":true},"required":["allowSourceRewrites","owner","reason"]}}],"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://github.com/Hadden-Industries/json-quality/schema/source-contract/v4"};
-const func1 = Object.prototype.hasOwnProperty;
-const func2 = require("ajv/dist/runtime/ucs2length").default;
+const func3 = Object.prototype.hasOwnProperty;
+const func1 = (function codePointLength(text) {
+  let count = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (text.codePointAt(index) > 0xffff) index++;
+    count++;
+  }
+  return count;
+});
 const pattern3 = new RegExp("^(?:/(?:[^~/]|~[01])*)*/$", "u");
 const pattern4 = new RegExp("\\S", "u");
 const schema22 = {"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"object","additionalProperties":false,"required":["pointer","sha256","byteLength"],"properties":{"pointer":{"type":"string","pattern":"^(?:/(?:[^~/]|~[01])*)*$"},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"byteLength":{"$ref":"#/$defs/positiveIntegerText"},"record":{"type":"object","additionalProperties":false,"required":["pointer","value"],"properties":{"pointer":{"type":"string","pattern":"^(?:/(?:[^~/]|~[01])*)*$"},"value":{"type":"string","minLength":1}}}}}};
@@ -26,7 +33,7 @@ evaluated0.items = undefined;
 }
 if(errors === 0){
 if(typeof data === "string"){
-if(func2(data) > 20){
+if(func1(data) > 20){
 validate57.errors = [{instancePath,schemaPath:"#/maxLength",keyword:"maxLength",params:{limit: 20},message:"must NOT have more than 20 characters"}];
 return false;
 }
@@ -47,7 +54,7 @@ return errors === 0;
 }
 validate57.evaluated = {"dynamicProps":false,"dynamicItems":false};
 
-const func10 = (function duplicateNfcPin(items) {
+const func12 = (function duplicateNfcPin(items) {
   const seen = new Map();
   let duplicate = null;
   for (let i = 0; i < items.length; i++) {
@@ -213,7 +220,7 @@ let data6 = data4.value;
 const _errs14 = errors;
 if(errors === _errs14){
 if(typeof data6 === "string"){
-if(func2(data6) < 1){
+if(func1(data6) < 1){
 validate74.errors = [{instancePath:instancePath+"/" + i0+"/record/value",schemaPath:"#/items/properties/record/properties/value/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }
@@ -259,7 +266,7 @@ break;
 }
 }
 if(valid0){
-const duplicates0 = func10(data);
+const duplicates0 = func12(data);
 if(duplicates0 !== null){
 validate74.errors = [{instancePath,schemaPath:"#/uniqueItems",keyword:"uniqueItems",params:{i: duplicates0[0], j: duplicates0[1]},message:"must NOT have duplicate items (items ## "+duplicates0[1]+" and "+duplicates0[0]+" are identical)"}];
 return false;
@@ -293,7 +300,7 @@ evaluated0.items = undefined;
 }
 if(errors === 0){
 if(typeof data === "string"){
-if(func2(data) > 20){
+if(func1(data) > 20){
 validate60.errors = [{instancePath,schemaPath:"#/maxLength",keyword:"maxLength",params:{limit: 20},message:"must NOT have more than 20 characters"}];
 return false;
 }
@@ -337,7 +344,7 @@ return false;
 else {
 const _errs1 = errors;
 for(const key0 in data){
-if(!(func1.call(schema25.properties, key0))){
+if(!(func3.call(schema25.properties, key0))){
 validate63.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -375,7 +382,7 @@ let data2 = data.messageId;
 const _errs5 = errors;
 if(errors === _errs5){
 if(typeof data2 === "string"){
-if(func2(data2) < 1){
+if(func1(data2) < 1){
 validate63.errors = [{instancePath:instancePath+"/messageId",schemaPath:"#/properties/messageId/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }
@@ -505,7 +512,35 @@ return errors === 0;
 }
 validate63.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
-const func0 = require("ajv/dist/runtime/equal").default;
+const func0 = (function jsonEqual(left, right) {
+  const stack = [];
+  for (;;) {
+    if (left !== right) {
+      if (
+        !left ||
+        !right ||
+        typeof left !== "object" ||
+        typeof right !== "object"
+      )
+        return false;
+      const array = Array.isArray(left);
+      if (array !== Array.isArray(right)) return false;
+      const keys = array ? null : Object.keys(left);
+      const size = array ? left.length : keys.length;
+      if (size !== (array ? right.length : Object.keys(right).length))
+        return false;
+      if (size) stack.push({ left, right, keys, remaining: size });
+    }
+    if (!stack.length) return true;
+    const frame = stack.at(-1);
+    const index = --frame.remaining;
+    const key = frame.keys ? frame.keys[index] : index;
+    if (!Object.hasOwn(frame.right, key)) return false;
+    left = frame.left[key];
+    right = frame.right[key];
+    if (index === 0) stack.pop();
+  }
+});
 
 function validate77(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 let vErrors = null;
@@ -700,7 +735,7 @@ if(errors === 0){
 if(data && typeof data == "object" && !Array.isArray(data)){
 const _errs5 = errors;
 for(const key0 in data){
-if(!(func1.call(schema19.properties, key0))){
+if(!(func3.call(schema19.properties, key0))){
 validate52.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -712,7 +747,7 @@ let data0 = data.path;
 const _errs6 = errors;
 if(errors === _errs6){
 if(typeof data0 === "string"){
-if(func2(data0) < 1){
+if(func1(data0) < 1){
 validate52.errors = [{instancePath:instancePath+"/path",schemaPath:"#/properties/path/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }

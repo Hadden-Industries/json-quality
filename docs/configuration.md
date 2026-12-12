@@ -11,7 +11,9 @@ The package uses defaults when it verifies that the chosen root has no policy fi
 A malformed, inaccessible, linked or changed policy file is an error.
 Policy lookup stops at the chosen root.
 
-Defaults select fixed Prettier JSON presentation, NFC checking and ordinary physical rewrite eligibility.
+Defaults select fixed two-space JSON presentation, NFC checking and ordinary physical rewrite eligibility.
+The `prettier-json` identifier names this layout.
+No external formatter runs.
 Git metadata and installed dependencies have built-in boundaries; tracked JSON under an excluded ancestor remains checked and protected from generic writes.
 
 Root and nested npm lockfiles remain structurally checked and producer-owned, with generic rewrites prohibited.
@@ -80,6 +82,8 @@ There is no interpolation, remote schema retrieval, executable configuration, `e
 ## Public schema registration
 
 All four public document schemas use JSON Schema 2020-12 and compile offline with strict Ajv 2020 validation.
+Install Ajv in your own project to run the example below.
+JSON Quality ships its own precompiled validators.
 
 | Package export            | Logical identifier                                                             |
 | ------------------------- | ------------------------------------------------------------------------------ |

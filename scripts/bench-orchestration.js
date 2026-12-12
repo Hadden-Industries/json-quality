@@ -278,12 +278,10 @@ try {
       }
       const identity = identities.find((entry) => entry.variant === variant),
         counts = Object.fromEntries(
-          ["git-ignore", "git-census", "prettier-debug", "other"].map(
-            (role) => [
-              role,
-              result.children.filter((entry) => entry.role === role).length,
-            ],
-          ),
+          ["git-ignore", "git-census", "other"].map((role) => [
+            role,
+            result.children.filter((entry) => entry.role === role).length,
+          ]),
         );
       if (!result.identity?.coreSourceInputsSha256)
         throw new Error("Missing benchmark native identity.");

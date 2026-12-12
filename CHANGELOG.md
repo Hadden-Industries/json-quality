@@ -5,6 +5,11 @@ Configuration, event and native protocol versions advance as a [contract cohort]
 
 ## 2.0.0
 
+- Remove all required npm runtime dependencies.
+  The in-process JSON writer preserves token spellings and verifies layout and meaning with the native core.
+  `jsonFormatOptions()` now describes the fixed layout without `parser` or `printWidth`.
+  External tool timeouts apply only to external commands.
+- Generate self-contained validators and report ordinary schema errors for malformed entries with shadowed `valueOf` or `toString` properties.
 - Retain Linux symbols separately from the npm archive.
 - Ship the Windows x64 and Linux x64 glibc bindings inside one npm archive.
   A scripts-disabled install with optional dependencies omitted includes both native trees.

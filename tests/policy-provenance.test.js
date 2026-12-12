@@ -336,7 +336,8 @@ test("resolver inventory is canonical sorted local paths and selected dependenci
     inventory.dependencies,
     [...new Set(inventory.dependencies)].sort(),
   );
-  assert.ok(inventory.dependencies.includes("ajv"));
+  assert.deepEqual(inventory.dependencies, []);
+  assert.ok(inventory.files.includes("src/generated/configuration.cjs"));
   assert.ok(!paths.includes("package.json"));
   for (const required of [
     "src/configuration.js",
@@ -360,7 +361,7 @@ test("resolver inventory is canonical sorted local paths and selected dependenci
 });
 
 for (const layout of ["hoisted", "nested"]) {
-  test(`resolver inventory admits ${layout} installed dependencies without importing their bytes`, (t) => {
+  test(`resolver inventory ignores ${layout} development tools without importing their bytes`, (t) => {
     const fixture = temporaryDirectory(t, "json-policy-installed-layout-"),
       modules = join(fixture, "node_modules"),
       directory = join(modules, "@hadden-industries", "json-quality");
@@ -489,11 +490,21 @@ test("unrelated package metadata is fingerprint invariant while selected depende
   };
   writeFileSync(path, JSON.stringify(changed));
   assert.equal(policyResolverFingerprint(directory), initial);
-  const dependency = inventory.dependencies[0];
-  assert.ok(dependency);
-  changed.dependencies = { ...metadata.dependencies, [dependency]: "0.0.1" };
+  changed.devDependencies = { ...metadata.devDependencies, ajv: "0.0.1" };
   writeFileSync(path, JSON.stringify(changed));
-  assert.notEqual(policyResolverFingerprint(directory), initial);
+  assert.equal(policyResolverFingerprint(directory), initial);
+  // A deliberately selected fixture distinguishes runtime metadata from tooling.
+  const dependency = "fixture";
+  writeFileSync(
+    join(directory, policyInputInventoryPath),
+    JSON.stringify({ ...inventory, dependencies: [dependency] }),
+  );
+  changed.dependencies = { [dependency]: "0.0.0" };
+  writeFileSync(path, JSON.stringify(changed));
+  const selected = policyResolverFingerprint(directory);
+  changed.dependencies[dependency] = "0.0.1";
+  writeFileSync(path, JSON.stringify(changed));
+  assert.notEqual(policyResolverFingerprint(directory), selected);
   assert.equal(
     policyResolverFingerprint(directory),
     independentResolverDigest(directory),
@@ -557,7 +568,7 @@ test("policy inventory rejects malformed stale missing and nonregular inputs", (
     },
     {
       ...inventory,
-      dependencies: [...inventory.dependencies, inventory.dependencies[0]],
+      dependencies: ["fixture", "fixture"],
     },
   ]) {
     writeFileSync(path, JSON.stringify(value));

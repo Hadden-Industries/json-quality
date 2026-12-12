@@ -3423,19 +3423,11 @@ test("release regression: source installation retains override context before pr
       ),
     );
   verifySbom(bom, JSON.parse(lock), install, inventory);
-  for (const name of Object.keys(metadata.dependencies))
-    assert.ok(
-      inventory.some((node) => node.name === name),
-      `Missing production dependency ${name}`,
-    );
-  const frozen = JSON.parse(lock);
-  assert.ok(
-    inventory.some(
-      (node) =>
-        node.ref ===
-        `fast-uri@${frozen.packages["node_modules/fast-uri"].version}`,
-    ),
+  assert.deepEqual(
+    inventory.map((node) => [node.name, node.location, node.dependsOn]),
+    [[metadata.name, "", []]],
   );
+  assert.deepEqual(bom.components, []);
 });
 
 test("native source inventory conserves the selected optional platform while the lock records both platforms", async (t) => {

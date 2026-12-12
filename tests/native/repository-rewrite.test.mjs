@@ -66,6 +66,43 @@ async function fixture(documents, run, { prepare, ...executionOptions } = {}) {
   }
 }
 
+test("interrupted format preflight leaves every original in place", async () => {
+  const controller = new AbortController();
+  const documents = {
+    "a.json": "[1,2]",
+    "b.json": '"' + "x".repeat(131072) + '"',
+  };
+  await fixture(
+    documents,
+    async (root, execution) => {
+      let terminal,
+        observed = false;
+      for await (const event of rewriteRepository(
+        execution,
+        { root },
+        "format",
+      )) {
+        terminal = event;
+        if (
+          event.type === "source" &&
+          event.scope === "candidate" &&
+          event.path === "a.json"
+        ) {
+          observed = true;
+          controller.abort();
+        }
+      }
+      assert.ok(observed);
+      assert.equal(terminal.type, "write-failure");
+      assert.equal(terminal.preflightComplete, false);
+      assert.equal(terminal.writtenPathCount, "0");
+      for (const [name, text] of Object.entries(documents))
+        assert.equal(await readFile(join(root, name), "utf8"), text);
+    },
+    { signal: controller.signal },
+  );
+});
+
 test("no-op repository formatting streams multiple ignore batches without per-file children", async () => {
   const documents = Object.fromEntries(
     Array.from({ length: 257 }, (_, index) => [`file-${index}.json`, "{}\n"]),

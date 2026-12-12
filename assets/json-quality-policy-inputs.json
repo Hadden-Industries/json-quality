@@ -17,7 +17,5 @@
     "src/policy-provenance.js",
     "src/resource-profile.js"
   ],
-  "dependencies": [
-    "ajv"
-  ]
+  "dependencies": []
 }

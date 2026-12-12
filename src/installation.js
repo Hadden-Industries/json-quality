@@ -157,8 +157,16 @@ export async function verifyJsonQualityInstallation({
     if (installed.name !== packageName || installed.version !== entry.version)
       throw new Error("Installed JSON quality package metadata differs.");
     if (
-      installed.optionalDependencies !== undefined ||
-      entry.optionalDependencies !== undefined ||
+      [installed, entry].some(
+        (item) =>
+          item.dependencies !== undefined ||
+          item.optionalDependencies !== undefined ||
+          item.bundleDependencies !== undefined ||
+          item.bundledDependencies !== undefined,
+      ) ||
+      Object.keys(lock.packages).some((key) =>
+        key.startsWith("node_modules/" + packageName + "/node_modules/"),
+      ) ||
       !isDeepStrictEqual(installed.jsonQuality, distribution) ||
       installed.exports?.["./native-platforms"] !==
         "./" + distribution.platforms

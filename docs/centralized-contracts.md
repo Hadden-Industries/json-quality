@@ -27,7 +27,8 @@ Independent test expectations and consumer-specific checks have their own owners
   ICU 79.1/Unicode 18 through `unicode_normalization.hpp`.
   Decoded values, collisions, preservation and explicit NFC repair share native facts.
 - **Presentation options.** `src/json-format-options.json`.
-  Native observation, finite Prettier formatting/debug-check and producer oracle tests.
+  The finite writer in `src/json-layout.js` and the independent native observer enforce the fixed layout.
+  Development tests compare the bytes with Prettier.
 - **Six presentation contracts.** `producer_presentation.hpp`.
   Same parser callbacks and bounded serializer primitives; no document-sized comparison DOM.
 - **JSONL dialect/framing selection.** `src/json-paths.js`, native `json_lines.hpp`.
@@ -36,7 +37,7 @@ Independent test expectations and consumer-specific checks have their own owners
 ## Configuration, events and resources
 
 - **Policy and selected controls.** `schemas/configuration.schema.json`, `schemas/source-contract.schema.json`.
-  Local Ajv admission and builder-projected native controls; no downloaded schemas.
+  Standalone validators and builder-projected native controls use the local schemas.
 - **Event shape.** `schemas/event.schema.json`.
   CLI/API delivery and public serialized-event admission; serialization never mints capabilities.
 - **Resource defaults.**

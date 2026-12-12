@@ -241,7 +241,13 @@ Collisions, unpinned values and other shared rules remain checked.
 ## Explicit transformations and replacements
 
 The pure writers return finite text and never write a file.
-`formatJsonSource(text)` preserves decoded values, order and numeric lexemes under fixed package Prettier options.
+`formatJsonSource(text)` changes only JSON whitespace outside strings.
+It keeps member order, escape spellings and numeric lexemes.
+Nonempty containers use two spaces per level, empty containers stay compact and the document ends in one LF.
+The native core checks the output's presentation and compares it with the original before returning text.
+`jsonFormatOptions()` returns a copy of the fixed layout settings.
+Formatting observes the execution deadline, cancellation and transform limits.
+The external tool quota applies only when an external process runs.
 Formatting refuses invalid or unsafe content; ordinary NFC findings may remain because formatting preserves decoded strings.
 
 Explicit decoded-Unicode preservation can be selected through a closed `contract`, for example `{ normalization: "preserve" }`, or sparse repository configuration `{ defaults: { normalization: "preserve" } }`.

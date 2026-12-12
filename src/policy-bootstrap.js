@@ -89,7 +89,7 @@ export async function bootstrapJsonPolicy(
 }
 
 /** Trusted identified policy transport seam. Filesystem and immutable Git data
- * share the same strict parsing, bounded materialization and Ajv admission.
+ * share the same strict parsing, bounded materialization and schema admission.
  * The producer must establish its independent SHA-256 and verify it at EOF.
  */
 export async function bootstrapJsonPolicySource(

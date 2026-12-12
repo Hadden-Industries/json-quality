@@ -385,12 +385,6 @@ export async function verifyPackagePayload(
           const member = await handle.read();
           if (!member) break;
           operationSignal.throwIfAborted();
-          if (
-            directory === installedRoot &&
-            member.name === "node_modules" &&
-            member.isDirectory()
-          )
-            continue;
           const path = join(directory, member.name),
             key = relative(installedRoot, path).split(sep).join("/");
           if (member.isDirectory()) {

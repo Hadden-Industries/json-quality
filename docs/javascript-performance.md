@@ -43,7 +43,10 @@ Use one benchmark process at a time and preserve the complete JSON output, inclu
 
 ## Generated admission and indexed selectors
 
-Runtime admission uses Ajv standalone validators generated from the exported schemas.
+Ajv generates standalone validators from the exported schemas during development.
+The generator embeds code point counting and structural equality for JSON data.
+It refuses new runtime imports.
+The generated files participate in the policy fingerprint wherever the resolver uses them.
 Run `npm run build:validators` after changing a schema or the producer compiler; `npm run check:validators` checks exact output drift.
 The compiler owns files in `src/generated`; they are not hand-formatted.
 Syntax, the identity rule, schema parity tests and the generation check still apply to them.
@@ -105,7 +108,10 @@ A frozen object is not a schema credential, and a matching root pathname is not 
 
 The shared empty Git-record buffer removes reset allocations; record materialization and split fragments still allocate.
 Directory traversal keeps its current buffer size and explicit handle lifecycle.
-Prettier debug verification keeps its per-changed-source isolation and exact native meaning/number-lexeme comparisons.
+The finite JSON writer measures the output before allocating a buffer and yields during long scans and indentation expansion.
+The native core checks the resulting layout, ordered values and exact number lexemes.
+Formatting launches no child process.
+Prettier remains a development reference for comparing the bytes.
 
 ## Read a benchmark report
 

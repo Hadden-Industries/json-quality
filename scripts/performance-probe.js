@@ -22,9 +22,7 @@ const observe = ({ process: child }) => {
         ? "git-ignore"
         : args.includes("ls-files")
           ? "git-census"
-          : args.includes("--debug-check")
-            ? "prettier-debug"
-            : "other";
+          : "other";
     const entry = {
       role,
       startMs: started - began,

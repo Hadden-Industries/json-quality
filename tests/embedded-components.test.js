@@ -50,6 +50,13 @@ test("an embedded component cannot be reached through a redirected ancestor", (t
 test("the public platform map locates the active executable without npm resolution", () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const manifest = JSON.parse(readFileSync(join(root, "package.json")));
+  assert.deepEqual(Object.keys(manifest.dependencies ?? {}), []);
+  const lock = JSON.parse(readFileSync(join(root, "package-lock.json")));
+  assert.deepEqual(Object.keys(lock.packages[""].dependencies ?? {}), []);
+  for (const name of ["ajv", "prettier"]) {
+    assert.ok(manifest.devDependencies[name]);
+    assert.equal(lock.packages["node_modules/" + name].dev, true);
+  }
   assert.equal(manifest.optionalDependencies, undefined);
   assert.deepEqual(Object.keys(manifest.bin).sort(), [
     "json-quality",

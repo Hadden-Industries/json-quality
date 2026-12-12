@@ -4,7 +4,7 @@ import validators from "./generated/events.cjs";
 import schema from "../schemas/event.schema.json" with { type: "json" };
 
 const validate =
-  /** @type {((value: unknown) => value is import("./api-types.js").JsonQualityEvent) & Pick<import("ajv").ValidateFunction, "errors">} */ (
+  /** @type {((value: unknown) => value is import("./api-types.js").JsonQualityEvent) & {errors?: unknown}} */ (
     /** @type {unknown} */ (validators.validateEvent)
   );
 

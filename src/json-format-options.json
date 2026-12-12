@@ -1,8 +1,6 @@
 {
-  "parser": "json-stringify",
   "tabWidth": 2,
   "useTabs": false,
   "endOfLine": "lf",
-  "printWidth": 80,
   "trailingComma": "none"
 }

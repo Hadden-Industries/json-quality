@@ -70,16 +70,19 @@ export async function checkPackage(
   validateNativePlatforms(
     JSON.parse(readFileSync(join(directory, distribution.platforms))),
   );
-  for (const specifier of Object.values(metadata.dependencies))
-    assert.match(
-      specifier,
-      /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u,
-      "Runtime dependency must be exact",
-    );
+  assert.deepEqual(
+    metadata.dependencies ?? {},
+    {},
+    "Unexpected runtime dependency",
+  );
+  assert.equal(metadata.bundledDependencies, undefined);
+  assert.equal(metadata.bundleDependencies, undefined);
   for (const specifier of Object.values(metadata.devDependencies))
     assert.match(specifier, /^>=/u);
-  assert.equal(metadata.peerDependencies.eslint, ">=9");
-  assert.equal(metadata.peerDependenciesMeta.eslint.optional, true);
+  assert.deepEqual(metadata.peerDependencies, { eslint: ">=9" });
+  assert.deepEqual(metadata.peerDependenciesMeta, {
+    eslint: { optional: true },
+  });
   assert.ok(
     !metadata.scripts || Object.keys(metadata.scripts).length === 0,
     "Published package must have no lifecycle/tooling scripts",

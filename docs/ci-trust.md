@@ -35,7 +35,7 @@ Read the final `execution-terminal` for the complete `immutable-git-json` verdic
 Open the diagram for a full-size view.
 
 The producer's installed component and local schemas own admission.
-A bounded native/Ajv bootstrap reads a present trusted `.json-quality.json` from its Git blob, verifies exact bytes and transfers the resolved frozen policy charge into the main core.
+A bounded native reader with generated schema validation reads a present trusted `.json-quality.json` from its Git blob, verifies exact bytes and transfers the resolved frozen policy charge into the main core.
 Verified absence has its own immutable Git origin and still owns the resolved-policy reservation.
 
 Candidate policy is ordinary checked candidate data; it never selects the governing policy or loads code.
