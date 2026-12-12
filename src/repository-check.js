@@ -106,6 +106,7 @@ export async function* checkRepository(
     session,
     capacities,
     contractFor,
+    hasLinkedDocuments = true,
     requiredOutputs,
     decide,
     controlStateBytes,
@@ -149,7 +150,8 @@ export async function* checkRepository(
       logicalProviders.some((/** @type {*} */ { definition }) =>
         isLogicalContainer(definition, path),
       ) ||
-      Boolean((contract ?? contractFor(path)).expected?.linkedDocuments);
+      (hasLinkedDocuments &&
+        Boolean((contract ?? contractFor(path)).expected?.linkedDocuments));
     // Physical capture and freshness reads run serially within this execution.
     const buffer = Buffer.alloc(65536);
     // Retain values only when declared pointer consumers or policy obligations need them.
@@ -216,14 +218,15 @@ export async function* checkRepository(
       }))
         yield { ...event, scope: "source", linkedExpectationsComplete: false };
     for await (const member of repositoryMembers(session, signal)) {
-      await reconcileLinkage(
-        session,
-        member,
-        contractFor(member.path, {
-          tracked: member.provider === "git",
-          identity: member,
-        }),
-      );
+      if (hasLinkedDocuments)
+        await reconcileLinkage(
+          session,
+          member,
+          contractFor(member.path, {
+            tracked: member.provider === "git",
+            identity: member,
+          }),
+        );
       if (member.kind === "physical")
         await recheckRepositorySource({ root, member, signal, buffer });
     }

@@ -12,6 +12,7 @@ npm run benchmark:json-checking
 npm run benchmark:json-formatting
 npm run benchmark:orchestration
 node scripts/bench-orchestration.js --workload format --files 500 --repetitions 20 --assert-batching --output /absolute/path/format.json
+node scripts/bench-orchestration.js --workload format-preview --files 50 --changed 10 --repetitions 5 --assert-batching --output /absolute/path/preview.json
 node scripts/bench-orchestration.js --workload format --files 100 --changed 100 --repetitions 5 --output /absolute/path/changed.json
 node scripts/bench-orchestration.js --workload check --files 30 --records 50000 --repetitions 5 --output /absolute/path/census.json
 ```
@@ -130,17 +131,28 @@ During discovery, JavaScript temporarily reserves the exact tracked file exclusi
 The batch's input, captured output, decoded records and metadata receive a managed control-state reservation before allocation.
 
 Git remains the ignore-rule authority, including nested rules, negation, forced tracked files and local excludes.
-The query uses its documented `--stdin -z --no-index --verbose --non-matching` protocol and receives a complete record for every path.
+The query uses the [Git ignore protocol](https://git-scm.com/docs/git-check-ignore) with `--stdin -z --no-index --verbose --non-matching` and receives a complete record for every path.
 Incomplete, duplicate, unexpected, malformed UTF-8 or inconsistent results fail preflight.
 The existing sanitized Git environment also governs ignore queries.
 
-Immediately before each changed file is replaced, the current policy, source observations, inventory and that file's ignore permission are checked again.
-Per-file freshness queries remain intentional; the startup reduction primarily benefits selection and no-op formatting.
+After the last provisional format preview, the writer rechecks repository freshness and reads the selected candidates again from the native index.
+It checks each candidate's current policy and repeats the bounded Git queries before reporting success.
+This second pass catches changes made while a consumer paused on a preview record.
+An actual replacement still has its own fresh permission query immediately before the write.
 
 Source containment checks at open and EOF and CLI schema validation remain enabled.
 A frozen object is not a schema credential, and a matching root pathname is not a stable filesystem identity.
 
-The shared empty Git-record buffer removes reset allocations; record materialization and split fragments still allocate.
+## Git inventory and linkage
+
+Discovery hashes the raw NUL-delimited index stream in chunks.
+Each Git process owns a strict streaming UTF-8 decoder so even a split code point remains part of its original record.
+The reader checks every record's framing and stage separator before handing JSON paths to the asynchronous census.
+Freshness checks stream and hash the full index again, including non-JSON entries, and reject any digest change.
+All passes retain the Git byte limits, deadline, cancellation and process cleanup.
+
+When the admitted policy contains no linked document expectations, the final pass can skip resolving each source contract again for linkage.
+Physical source rechecks, provider verification and logical inventory closure still run.
 Directory traversal keeps its current buffer size and explicit handle lifecycle.
 
 ## Read a benchmark report
@@ -184,8 +196,9 @@ The probe exercises installed repository sessions; CLI serialization is covered 
 Timing is diagnostic until platform/runtime cohorts have accepted budgets.
 Median, sampled p95 and range are descriptive; a five-sample p95 does not establish a service objective.
 
-The structural gate immediately checks the exact expected ignore-child count for the fixed short-path no-op fixture.
-It does not impose a universal three-child ceiling or remove effect-time freshness queries.
+For the short paths in the fixture, `--assert-batching` expects one Git ignore process per batch of up to 256 eligible files, including the policy.
+A no-op write has one pass and a format preview has two.
+The preview workload also checks selected and changed counts, candidate delivery and the absence of writes.
 
 CI retains separate Windows/Linux runtime-lane reports using the existing runtime matrix and dispatch semantics.
 Performance reports use separate artifacts so archive and release-evidence layouts keep their existing roots.

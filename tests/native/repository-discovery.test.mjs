@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
   discoverRepositorySources as discover,
+  gitRecords,
   recheckRepositoryDiscovery,
 } from "../../src/repository-discovery.js";
 import {
@@ -13,11 +15,69 @@ import {
   recheckRepositorySource,
 } from "../../src/repository-source.js";
 import { NativeSession, nativeTemporaryRoot } from "./client.mjs";
+import { temporaryRepository } from "../temporary-repository.js";
 
 // These fixtures exercise census admission with no configured exclusions.
 async function discoverRepositorySources(options) {
   for await (const event of discover(options)) assert.fail(event.type);
 }
+
+test("Git record decoding preserves raw observations, split Unicode and independent streams", async (t) => {
+  const root = temporaryRepository(t, "repository-git-records-");
+  async function read(input) {
+    // Git's raw blob output gives the real pipe arbitrary record boundaries.
+    const oid = execFileSync(
+      "git",
+      ["-C", root, "hash-object", "-w", "--stdin"],
+      {
+        input,
+        windowsHide: true,
+        encoding: "utf8",
+      },
+    ).trim();
+    const observation = createHash("sha256");
+    const entries = [];
+    for await (const entry of gitRecords(
+      "git",
+      root,
+      ["cat-file", "blob", oid],
+      { maxGitTimeMs: null, maxGitOutputBytes: input.length },
+      undefined,
+      { observation },
+    ))
+      entries.push(entry);
+    assert.equal(
+      observation.digest("hex"),
+      createHash("sha256").update(input).digest("hex"),
+    );
+    return entries;
+  }
+  const entries = [
+    "\uFEFFfirst",
+    "a".repeat(65526) + "🐈",
+    "é東京".repeat(25000),
+    "\uFEFFlast",
+  ];
+  const payload = (records) => Buffer.from(records.join("\0") + "\0");
+  const reverse = [...entries].reverse();
+  assert.deepEqual(
+    await Promise.all([read(payload(entries)), read(payload(reverse))]),
+    [entries, reverse],
+  );
+  await assert.rejects(
+    read(Buffer.from("first\0\0")),
+    /Empty Git path record/u,
+  );
+  await assert.rejects(
+    read(Buffer.from("first\0last")),
+    /Truncated Git path record/u,
+  );
+  await assert.rejects(
+    read(Buffer.from([0x61, 0, 0xf0, 0x9f])),
+    /encoded data/u,
+  );
+  await assert.rejects(read(Buffer.from([0xff, 0])), /encoded data/u);
+});
 
 test("real repository discovery rescues tracked boundaries and includes ignored owned JSON", async () => {
   const root = await mkdtemp(join(nativeTemporaryRoot, "repository-census-"));
@@ -111,7 +171,7 @@ test("real repository discovery rescues tracked boundaries and includes ignored 
   }
 });
 
-for (const change of ["directory", "Git"]) {
+for (const change of ["directory", "Git", "non-JSON Git"]) {
   test(`the ${change} census is rechecked after discovery`, async () => {
     const root = await mkdtemp(
       join(nativeTemporaryRoot, "repository-freshness-"),
@@ -122,6 +182,8 @@ for (const change of ["directory", "Git"]) {
         windowsHide: true,
       });
       await writeFile(join(root, "one.json"), "0");
+      if (change === "non-JSON Git")
+        await writeFile(join(root, "資料.txt"), "unchanged bytes");
       const configured = await session.configure();
       const options = {
         root,
@@ -136,9 +198,13 @@ for (const change of ["directory", "Git"]) {
       if (change === "directory")
         await writeFile(join(root, "extra.json"), "0");
       else
-        execFileSync("git", ["-C", root, "add", "one.json"], {
-          windowsHide: true,
-        });
+        execFileSync(
+          "git",
+          ["-C", root, "add", change === "Git" ? "one.json" : "資料.txt"],
+          {
+            windowsHide: true,
+          },
+        );
       await assert.rejects(
         recheckRepositoryDiscovery(options),
         /changed after discovery/,

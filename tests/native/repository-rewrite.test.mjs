@@ -103,7 +103,7 @@ test("interrupted format preflight leaves every original in place", async () => 
   );
 });
 
-test("no-op repository formatting streams multiple ignore batches without per-file children", async () => {
+async function assertIgnoreBatches(dryRun) {
   const documents = Object.fromEntries(
     Array.from({ length: 257 }, (_, index) => [`file-${index}.json`, "{}\n"]),
   );
@@ -116,6 +116,7 @@ test("no-op repository formatting streams multiple ignore batches without per-fi
       },
     };
     let ignoreChildren = 0,
+      previewChanges = 0,
       terminal;
     const observe = ({ process: child }) =>
       child.once("spawn", () => {
@@ -127,17 +128,35 @@ test("no-op repository formatting streams multiple ignore batches without per-fi
         execution,
         { root },
         "format",
-      ))
+        { dryRun },
+      )) {
+        if (event.type === "format-preview-change") {
+          assert.equal(ignoreChildren, 2);
+          previewChanges++;
+        }
         terminal = event;
-      assert.equal(terminal.type, "write-terminal", terminal.message);
+      }
+      assert.equal(
+        terminal.type,
+        dryRun ? "format-preview-terminal" : "write-terminal",
+        terminal.message,
+      );
       assert.equal(terminal.selectedPathCount, "258");
-      assert.equal(terminal.writtenPathCount, "0");
-      assert.equal(ignoreChildren, 2);
+      assert.equal(previewChanges, dryRun ? 258 : 0);
+      if (dryRun) assert.equal(terminal.changedPathCount, "0");
+      else assert.equal(terminal.writtenPathCount, "0");
+      assert.equal(ignoreChildren, dryRun ? 4 : 2);
     } finally {
       unsubscribe("child_process", observe);
     }
   });
-});
+}
+
+test("no-op repository formatting streams multiple ignore batches without per-file children", () =>
+  assertIgnoreBatches(false));
+
+test("format preview batches ignore checks before and after candidate delivery", () =>
+  assertIgnoreBatches(true));
 
 test("write rechecks apply the same exclusions to new paths without double reporting", async () => {
   for (const included of [false, true]) {
@@ -637,27 +656,38 @@ test("format preview rechecks freshness after provisional candidate delivery", a
 
 test("format preview rechecks ignore protection after provisional candidate delivery", async () => {
   await fixture(
-    { "a.json": '{"a":1}', ".gitignore": "" },
+    { "a.json": '{"a":1}', "b.json": '{"b":2}', ".gitignore": "" },
     async (root, execution) => {
+      const delivered = [];
       let terminal;
       for await (const event of rewriteRepository(
         execution,
         { root },
         "format",
         {
-          files: ["a.json"],
+          files: ["a.json", "b.json"],
           dryRun: true,
         },
       )) {
-        if (event.type === "format-preview-change")
-          await writeFile(join(root, ".gitignore"), "a.json\n");
+        assert.ok(
+          !["written", "write-terminal", "format-preview-terminal"].includes(
+            event.type,
+          ),
+        );
+        if (event.type === "format-preview-change") {
+          delivered.push(event.path);
+          if (delivered.length === 2)
+            await writeFile(join(root, ".gitignore"), "b.json\n");
+        }
         terminal = event;
       }
+      assert.deepEqual(delivered, ["a.json", "b.json"]);
       assert.equal(terminal.type, "write-failure");
       assert.equal(terminal.writtenPathCount, "0");
       assert.equal(terminal.complete, false);
-      assert.match(terminal.message, /Write permission changed/);
+      assert.match(terminal.message, /Write permission changed: b\.json/u);
       assert.equal(await readFile(join(root, "a.json"), "utf8"), '{"a":1}');
+      assert.equal(await readFile(join(root, "b.json"), "utf8"), '{"b":2}');
     },
   );
 });

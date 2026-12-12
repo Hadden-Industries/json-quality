@@ -7,9 +7,8 @@ export declare function gitReadEnvironment(): {
   GIT_OPTIONAL_LOCKS: string;
   GIT_TERMINAL_PROMPT: string;
 };
-/** Read NUL-delimited Git output with bounded fragments and backpressure.
- * Stdout and stderr share the declared Git-output ceiling. Every exit, error,
- * timeout or interrupted consumer settles the owned process before returning.
+/** Decode one pipe chunk at a time. Each process owns its decoder because a
+ * UTF-8 character can span chunks, even when two inventories run concurrently.
  */
 export declare function gitRecords(
   /** @type {*} */ executable: any,
@@ -17,6 +16,14 @@ export declare function gitRecords(
   /** @type {*} */ args: any,
   /** @type {*} */ capacities: any,
   /** @type {*} */ signal: any,
+  /** @type {{ observation?: import("node:crypto").Hash, include?: (entry: string) => boolean }} */
+  {
+    observation,
+    include,
+  }?: {
+    observation?: import("node:crypto").Hash;
+    include?: (entry: string) => boolean;
+  },
 ): AsyncGenerator<string, void, unknown>;
 /** Discover all required physical sources without retaining a JS inventory.
  * The trusted caller supplies policy matching and a configured native session.

@@ -82,13 +82,24 @@ try {
     prunedDirectoryCount: terminal.prunedDirectoryCount,
   };
   if (operation !== "check") {
-    const files = operation === "normalize" ? ["000000.json"] : undefined;
+    const preview = operation === "format-preview";
+    const options = preview
+      ? { dryRun: true }
+      : operation === "normalize"
+        ? { files: ["000000.json"] }
+        : {};
     for await (const event of session.rewrite(
-      operation,
-      files ? { files } : {},
+      preview ? "format" : operation,
+      options,
     ))
       recordEvent(event, "rewrite");
-    if (terminal?.type !== "write-terminal" || !terminal.complete)
+    if (
+      terminal?.type !==
+        (preview ? "format-preview-terminal" : "write-terminal") ||
+      !terminal.complete ||
+      (preview &&
+        (!terminal.preflightComplete || !terminal.sourceObservationsComplete))
+    )
       throw new Error(terminal?.message ?? "Incomplete benchmark rewrite.");
   } else if (!terminal.contractSatisfied)
     throw new Error("Benchmark check failed.");
@@ -110,6 +121,10 @@ try {
         complete: terminal.complete,
         inventoryMemberCount: terminal.inventoryMemberCount,
         writtenPathCount: terminal.writtenPathCount,
+        ...(operation === "format-preview" && {
+          selectedPathCount: terminal.selectedPathCount,
+          changedPathCount: terminal.changedPathCount,
+        }),
       },
     }) + "\n",
   );

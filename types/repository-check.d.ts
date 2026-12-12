@@ -16,6 +16,7 @@ export declare function checkRepository(
     session,
     capacities,
     contractFor,
+    hasLinkedDocuments,
     requiredOutputs,
     decide,
     controlStateBytes,

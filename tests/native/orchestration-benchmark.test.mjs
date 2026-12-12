@@ -93,6 +93,38 @@ test("benchmark isolates inherited Git authority and records rewrite phases/nati
   }
 });
 
+test("preview benchmark verifies both permission passes and changed candidates without writes", async () => {
+  const root = await mkdtemp(join(nativeTemporaryRoot, "benchmark-preview-")),
+    output = join(root, "preview.json");
+  try {
+    const child = benchmark([
+      "--workload",
+      "format-preview",
+      "--files",
+      "3",
+      "--changed",
+      "2",
+      "--assert-batching",
+      "--repetitions",
+      "1",
+      "--output",
+      output,
+    ]);
+    assert.equal(child.status, 0, child.error?.message ?? child.stderr);
+    const {
+      samples: [sample],
+    } = JSON.parse(await readFile(output, "utf8"));
+    assert.equal(sample.terminal.type, "format-preview-terminal");
+    assert.equal(sample.terminal.selectedPathCount, "4");
+    assert.equal(sample.terminal.changedPathCount, "2");
+    assert.equal(sample.counts["git-ignore"], 2);
+    assert.equal(sample.phases.rewrite["format-preview-change"].count, 4);
+    assert.equal(sample.phases.rewrite.written, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("failed benchmark retains the common recipe and available environment", async () => {
   const root = await mkdtemp(join(nativeTemporaryRoot, "benchmark-failure-")),
     output = join(root, "failed.json");

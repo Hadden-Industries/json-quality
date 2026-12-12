@@ -163,21 +163,20 @@ async function withGitIgnoreReservation(
   }
 }
 
-/** Keep only one byte/count-bounded path batch; native state owns the complete
- * candidate inventory. Selection finishes before transformation or file effects.
+/** Selection and final preview each read fresh ignore decisions. Hold only
+ * the current path batch under the reservation, including any split retries.
  */
-async function selectWritablePaths(
+async function checkIgnoreBatches(
   /** @type {*} */ root,
   /** @type {*} */ execution,
-  /** @type {*} */ selected,
   /** @type {*} */ gitExecutable,
-  /** @type {*} */ operation,
+  /** @type {AsyncIterable<string>} */ input,
+  /** @type {(paths: string[], ignored: Set<string>) => Promise<void>} */ apply,
 ) {
   return withGitIgnoreReservation(
     execution,
     async (/** @type {*} */ limits) => {
-      const core = execution.core;
-      let /** @type {any[]} */ paths = [],
+      let /** @type {string[]} */ paths = [],
         bytes = 0;
       const flush = async () => {
         const ignored = await ignoredGitPaths(
@@ -187,72 +186,85 @@ async function selectWritablePaths(
           gitExecutable,
           limits.reservationBytes,
         );
-        for (const path of paths) {
-          if (ignored.has(path)) {
-            if (selected)
-              throw new Error(
-                `Protected or undiscovered write source: ${path}`,
-              );
-          } else {
-            try {
-              await core.command("rewrite-select", { path });
-            } catch (error) {
-              // A physical rewrite selection always retains the checked source.
-              // The native selector also uses this refusal for a parse failure.
-              if (
-                nativeRefusalCode(error) ===
-                "source-not-positive-retained-document"
-              )
-                throw new Error("rewrite-unsafe-source", { cause: error });
-              throw error;
-            }
-          }
-        }
+        await apply(paths, ignored);
         paths = [];
         bytes = 0;
       };
-      async function* members() {
-        if (selected) {
-          for (const path of selected) {
-            const member = (await core.command("census-get", { path })).result
-              .member;
-            if (!member)
-              throw new Error(
-                `Protected or undiscovered write source: ${path}`,
-              );
-            yield member;
-          }
-        } else yield* repositoryMembers(core, execution.signal);
-      }
-      for await (const member of members()) {
-        execution.signal?.throwIfAborted();
-        if (
-          operation === "normalize" &&
-          execution.contractFor(member.path, {
-            tracked: member.provider === "git",
-          }).normalization !== "NFC"
-        )
-          throw new TypeError(
-            `Normalization is forbidden by preservation policy: ${member.path}`,
-          );
-        if (!(await policyAllowsWrite(root, member, execution))) {
-          if (selected)
-            throw new Error(
-              `Protected or undiscovered write source: ${member.path}`,
-            );
-          continue;
-        }
-        const size = Buffer.byteLength(member.path) + 1;
+      for await (const path of input) {
+        const size = Buffer.byteLength(path) + 1;
         if (
           paths.length &&
           (paths.length === limits.maximumPaths ||
             bytes + size > limits.maximumInputBytes)
         )
           await flush();
-        paths.push(member.path);
+        paths.push(path);
         bytes += size;
       }
       if (paths.length) await flush();
+    },
+  );
+}
+
+async function selectWritablePaths(
+  /** @type {*} */ root,
+  /** @type {*} */ execution,
+  /** @type {*} */ selected,
+  /** @type {*} */ gitExecutable,
+  /** @type {*} */ operation,
+) {
+  const core = execution.core;
+  const protectedSource = (/** @type {string} */ path) =>
+    new Error(`Protected or undiscovered write source: ${path}`);
+  async function* members() {
+    if (selected) {
+      for (const path of selected) {
+        const member = (await core.command("census-get", { path })).result
+          .member;
+        if (!member) throw protectedSource(path);
+        yield member;
+      }
+    } else yield* repositoryMembers(core, execution.signal);
+  }
+  async function* eligiblePaths() {
+    for await (const member of members()) {
+      execution.signal?.throwIfAborted();
+      if (
+        operation === "normalize" &&
+        execution.contractFor(member.path, {
+          tracked: member.provider === "git",
+        }).normalization !== "NFC"
+      )
+        throw new TypeError(
+          `Normalization is forbidden by preservation policy: ${member.path}`,
+        );
+      if (await policyAllowsWrite(root, member, execution)) yield member.path;
+      else if (selected) throw protectedSource(member.path);
+    }
+  }
+  await checkIgnoreBatches(
+    root,
+    execution,
+    gitExecutable,
+    eligiblePaths(),
+    async (paths, ignored) => {
+      for (const path of paths) {
+        if (ignored.has(path)) {
+          if (selected) throw protectedSource(path);
+          continue;
+        }
+        try {
+          await core.command("rewrite-select", { path });
+        } catch (error) {
+          // A physical rewrite selection always retains the checked source.
+          // The native selector also uses this refusal for a parse failure.
+          if (
+            nativeRefusalCode(error) === "source-not-positive-retained-document"
+          )
+            throw new Error("rewrite-unsafe-source", { cause: error });
+          throw error;
+        }
+      }
     },
   );
 }
@@ -344,27 +356,40 @@ async function* changedCandidates(
   if (policy) yield policy;
 }
 
-async function assertWritePermission(
+/** A preview may batch the final check. Actual writes supply only the member
+ * whose replacement immediately follows, even when several files changed.
+ */
+async function assertWritePermissions(
   /** @type {*} */ root,
-  /** @type {*} */ member,
+  /** @type {Iterable<any> | AsyncIterable<any>} */ members,
   /** @type {*} */ execution,
   /** @type {*} */ gitExecutable,
 ) {
-  await withGitIgnoreReservation(execution, async (/** @type {*} */ limits) => {
-    if (
-      !(await policyAllowsWrite(root, member, execution)) ||
-      (
-        await ignoredGitPaths(
-          root,
-          [member.path],
-          execution,
-          gitExecutable,
-          limits.reservationBytes,
-        )
-      ).has(member.path)
-    )
-      throw new Error(`Write permission changed: ${member.path}`);
-  });
+  const changed = (/** @type {string} */ path) =>
+    new Error(`Write permission changed: ${path}`);
+  async function* paths() {
+    for await (const member of members) {
+      execution.signal?.throwIfAborted();
+      if (!(await policyAllowsWrite(root, member, execution)))
+        throw changed(member.path);
+      yield member.path;
+    }
+  }
+  await checkIgnoreBatches(
+    root,
+    execution,
+    gitExecutable,
+    paths(),
+    async (batch, ignored) => {
+      for (const path of batch) if (ignored.has(path)) throw changed(path);
+    },
+  );
+}
+
+async function* previewMembers(/** @type {*} */ execution) {
+  const { core, signal } = execution;
+  for await (const { path } of candidates(core, signal))
+    yield (await core.command("census-get", { path })).result.member;
 }
 
 function nativeRefusalCode(/** @type {unknown} */ error) {
@@ -578,12 +603,13 @@ export async function* rewriteRepository(
         // Consumers may pause between provisional records. A preview must
         // still describe fresh repository observations at its final verdict.
         await fresh(root, execution, gitExecutable, false);
-        for await (const candidate of candidates(core, execution.signal)) {
-          const member = (
-            await core.command("census-get", { path: candidate.path })
-          ).result.member;
-          await assertWritePermission(root, member, execution, gitExecutable);
-        }
+        if (admitted.selectedPathCount !== "0")
+          await assertWritePermissions(
+            root,
+            previewMembers(execution),
+            execution,
+            gitExecutable,
+          );
       }
       const status = (await core.command("rewrite-status")).result;
       yield {
@@ -613,7 +639,7 @@ export async function* rewriteRepository(
         await core.command("census-get", { path: candidate.path })
       ).result.member;
       await fresh(root, execution, gitExecutable, afterWrites);
-      await assertWritePermission(root, member, execution, gitExecutable);
+      await assertWritePermissions(root, [member], execution, gitExecutable);
       uncertainPath = member.path;
       const committed = await replaceObservedSource({
         root,

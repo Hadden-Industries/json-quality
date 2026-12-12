@@ -34,7 +34,9 @@ const project = dirname(dirname(fileURLToPath(import.meta.url))),
   maximumDocuments =
     resolveExecutionResources().admission.maxPhysicalAndNativeSources - 1;
 if (
-  !["check", "format", "normalize"].includes(values.workload) ||
+  !["check", "format", "format-preview", "normalize"].includes(
+    values.workload,
+  ) ||
   ![files, changed, records, excluded, pruned, repetitions].every(
     Number.isSafeInteger,
   ) ||
@@ -330,12 +332,21 @@ try {
           counts,
           tree: observation,
         });
+      const preview = values.workload === "format-preview";
+      if (
+        preview &&
+        (result.terminal.selectedPathCount !== String(files + 1) ||
+          result.terminal.changedPathCount !== String(changed) ||
+          result.phases.rewrite["format-preview-change"]?.count !== files + 1 ||
+          result.phases.rewrite.written)
+      )
+        throw new Error("Benchmark preview differs from fixture");
       if (
         values["assert-batching"] &&
         variant === "candidate" &&
-        values.workload === "format" &&
-        changed === 0 &&
-        counts["git-ignore"] !== Math.ceil((files + 1) / 256)
+        (preview || (values.workload === "format" && changed === 0)) &&
+        counts["git-ignore"] !==
+          (preview ? 2 : 1) * Math.ceil((files + 1) / 256)
       )
         throw new Error(
           `Ignore startup regression: ${counts["git-ignore"]} children for ${files + 1} eligible paths.`,

@@ -208,6 +208,11 @@ export async function createRepositoryExecution(
           root,
           session: core,
           contractFor,
+          // Only an exception in the admitted policy can attach linked
+          // document expectations. Provider defaults affect presentation.
+          hasLinkedDocuments: admitted.policy.exceptions.some(
+            (/** @type {*} */ rule) => rule.expected?.linkedDocuments,
+          ),
           decide,
           controlStateBytes: admitted.controlStateReservationBytes,
           capacities: selected.wire.admission,

@@ -26,8 +26,7 @@ import {
   isPathContained,
 } from "./paths.js";
 
-const pathDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }),
-  EMPTY_BUFFER = Buffer.alloc(0);
+const pathDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** Raw Git reads use the selected checkout, without inherited Git directory,
  * replacement, configuration injection or network/lazy-fetch redirection.
@@ -46,11 +45,11 @@ export function gitReadEnvironment() {
   };
 }
 
-/** Read NUL-delimited Git output with bounded fragments and backpressure.
+/** Read raw Git output with bounded fragments and backpressure.
  * Stdout and stderr share the declared Git-output ceiling. Every exit, error,
  * timeout or interrupted consumer settles the owned process before returning.
  */
-export async function* gitRecords(
+async function* gitOutput(
   /** @type {*} */ executable,
   /** @type {*} */ root,
   /** @type {*} */ args,
@@ -72,7 +71,6 @@ export async function* gitRecords(
   let bytes = 0n,
     /** @type {*} */ failure,
     /** @type {Buffer[]} */ stderr = [],
-    pending = EMPTY_BUFFER,
     timer;
   const fail = (/** @type {*} */ error) => {
     failure ??= error;
@@ -88,6 +86,10 @@ export async function* gitRecords(
   };
   const abort = () =>
     fail(signal.reason ?? new Error("Repository discovery cancelled."));
+  const checkpoint = () => {
+    signal?.throwIfAborted();
+    if (failure) throw failure;
+  };
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
   const deadline = capacities.maxGitTimeMs;
@@ -109,24 +111,8 @@ export async function* gitRecords(
   try {
     for await (const chunk of child.stdout) {
       admit(chunk.length);
-      if (failure) throw failure;
-      let offset = 0;
-      while (offset < chunk.length) {
-        const end = chunk.indexOf(0, offset),
-          stop = end < 0 ? chunk.length : end,
-          part = chunk.subarray(offset, stop);
-        const entry = pending.length ? Buffer.concat([pending, part]) : part;
-        if (end < 0) {
-          pending = Buffer.from(entry);
-          break;
-        }
-        pending = EMPTY_BUFFER;
-        if (!entry.length) throw new Error("Empty Git path record.");
-        signal?.throwIfAborted();
-        if (failure) throw failure;
-        yield pathDecoder.decode(entry);
-        offset = stop + 1;
-      }
+      checkpoint();
+      yield { chunk, checkpoint };
     }
     const result = await completed;
     if (failure) throw failure;
@@ -135,13 +121,61 @@ export async function* gitRecords(
       throw new Error(
         `Git discovery failed: ${Buffer.concat(stderr).toString("utf8")}`,
       );
-    if (pending.length) throw new Error("Truncated Git path record.");
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
     if (child.exitCode === null) child.kill();
     await completed;
   }
+}
+
+/** Decode one pipe chunk at a time. Each process owns its decoder because a
+ * UTF-8 character can span chunks, even when two inventories run concurrently.
+ */
+export async function* gitRecords(
+  /** @type {*} */ executable,
+  /** @type {*} */ root,
+  /** @type {*} */ args,
+  /** @type {*} */ capacities,
+  /** @type {*} */ signal,
+  /** @type {{ observation?: import("node:crypto").Hash, include?: (entry: string) => boolean }} */
+  { observation, include } = {},
+) {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  let pending = "";
+  for await (const { chunk, checkpoint } of gitOutput(
+    executable,
+    root,
+    args,
+    capacities,
+    signal,
+  )) {
+    observation?.update(chunk);
+    const text = decoder.decode(chunk, { stream: true });
+    let start = 0;
+    while (start < text.length) {
+      const end = text.indexOf("\0", start);
+      if (end < 0) {
+        pending += text.slice(start);
+        break;
+      }
+      const entry = pending + text.slice(start, end);
+      if (!entry.length) throw new Error("Empty Git path record.");
+      pending = "";
+      checkpoint();
+      if (!include || include(entry)) yield entry;
+      start = end + 1;
+    }
+  }
+  if (decoder.decode() || pending)
+    throw new Error("Truncated Git path record.");
+}
+
+// Check every stage record, but avoid an async iterator handoff for each
+// unrelated file. The raw inventory digest still includes the whole index.
+function jsonStageRecord(/** @type {string} */ entry) {
+  if (!entry.includes("\t")) throw new Error("Invalid Git stage record.");
+  return JSON_SUFFIX.test(entry);
 }
 
 /** Unsupported JSON dialects are obligations that fail admission, not filters. */
@@ -286,12 +320,10 @@ export async function* discoverRepositorySources(
       ["ls-files", "--stage", "-z"],
       capacities,
       signal,
+      { observation: gitHash, include: jsonStageRecord },
     )) {
-      gitHash.update(entry).update("\0");
       const tab = entry.indexOf("\t");
-      if (tab < 0) throw new Error("Invalid Git stage record.");
       const path = entry.slice(tab + 1);
-      if (!JSON_SUFFIX.test(path)) continue;
       assertRepositoryPath(path);
       const header = entry
         .slice(0, tab)
@@ -319,7 +351,9 @@ export async function* discoverRepositorySources(
             });
             reserved = next;
           }
-          excludedFiles.add(observed);
+          // A retained substring could otherwise pin the whole decoded chunk
+          // beyond its byte reservation. Keep just the well-formed path.
+          excludedFiles.add(Buffer.from(observed).toString("utf8"));
         }
         yield omissions.source(path, match, true);
         continue;
@@ -463,14 +497,16 @@ async function recheckGitInventory(
   /** @type {*} */ signal,
 ) {
   const hash = createHash("sha256");
-  for await (const entry of gitRecords(
+  // The initial pass admitted every NUL record and its UTF-8. Rehash every
+  // byte (including non-JSON entries) and reject any difference at EOF.
+  for await (const { chunk } of gitOutput(
     gitExecutable ?? "git",
     root,
     ["ls-files", "--stage", "-z"],
     capacities,
     signal,
   ))
-    hash.update(entry).update("\0");
+    hash.update(chunk);
   const before = (
     await session.command("census-provider-observation", { provider: "git" })
   ).result.observation;
