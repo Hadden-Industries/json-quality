@@ -6,7 +6,9 @@ import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { resourceDefaults } from "./resource-profile.js";
 
 const frameBytes = 65536,
-  headerBytes = 5;
+  headerBytes = 5,
+  exchangeBytes = 2 * (frameBytes + headerBytes),
+  replyDecoder = new TextDecoder("utf-8", { fatal: true });
 
 function writeHeader(
   /** @type {Buffer} */ target,
@@ -36,30 +38,67 @@ export function decodeNativeFrames(
   /** @type {*} */ bytes,
   fragmentedJson = false,
 ) {
-  if (!Buffer.isBuffer(bytes) || bytes.length > 131082)
+  if (!Buffer.isBuffer(bytes) || bytes.length > exchangeBytes)
     throw new Error("native-response-capacity");
   const /** @type {any[]} */ result = [];
   for (let offset = 0; offset < bytes.length;) {
-    if (result.length >= 2 || offset + 5 > bytes.length)
+    if (result.length >= 2 || offset + headerBytes > bytes.length)
       throw new Error("native-response-boundary");
     const kind = String.fromCharCode(bytes[offset]),
       length = bytes.readUInt32LE(offset + 1);
     if (
       !["J", "j", "D"].includes(kind) ||
-      length > 65536 ||
-      offset + 5 + length > bytes.length
+      length > frameBytes ||
+      offset + headerBytes + length > bytes.length
     )
       throw new Error("native-response-boundary");
-    const body = bytes.subarray(offset + 5, offset + 5 + length);
+    const body = bytes.subarray(
+      offset + headerBytes,
+      offset + headerBytes + length,
+    );
     result.push({
       kind,
       value:
         kind === "J" && !fragmentedJson
-          ? JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body))
+          ? JSON.parse(replyDecoder.decode(body))
           : body,
     });
-    offset += 5 + length;
+    offset += headerBytes + length;
   }
+  return result;
+}
+
+// Pack a finite writer input in protocol order. The worker applies each
+// frame separately, including the normal request, source and reply quotas.
+function captureBatch(/** @type {Buffer} */ body, /** @type {Buffer} */ input) {
+  const size = body.length + input.length + 3 * headerBytes;
+  if (
+    input.length > frameBytes ||
+    body.length > frameBytes ||
+    size > exchangeBytes
+  )
+    return undefined;
+  const batch = Buffer.allocUnsafe(size);
+  writeHeader(batch, 0, "c", body.length);
+  body.copy(batch, headerBytes);
+  const offset = headerBytes + body.length;
+  writeHeader(batch, offset, "B", input.length);
+  input.copy(batch, offset + headerBytes);
+  writeHeader(batch, size - headerBytes, "F", 0);
+  return batch;
+}
+
+function capturedSource(/** @type {*} */ ready, /** @type {*} */ frame) {
+  const result = frame?.value;
+  if (
+    ready?.type !== "source-ready" ||
+    typeof ready.source !== "string" ||
+    frame?.kind !== "J" ||
+    result?.type !== "source-captured" ||
+    result.source !== ready.source ||
+    result.requestId !== ready.requestId
+  )
+    throw new Error("native-source-capture-response");
   return result;
 }
 
@@ -119,7 +158,7 @@ export class NativeSession {
       if (this.#pending === pending) this.#pending = undefined;
     });
   }
-  async #command(/** @type {*} */ command, /** @type {*} */ fields) {
+  #request(/** @type {*} */ command, /** @type {*} */ fields) {
     for (const key of ["protocolVersion", "owner", "requestId", "command"])
       if (Object.hasOwn(fields, key))
         throw new TypeError("reserved-native-envelope-field");
@@ -134,14 +173,19 @@ export class NativeSession {
         },
         this.#maximumControlBytes,
       );
+    return { requestId, body };
+  }
+  async #command(
+    /** @type {{requestId: string, body: Buffer}} */ { requestId, body },
+  ) {
     let frames;
-    for (let offset = 0; offset < body.length; offset += 65536)
+    for (let offset = 0; offset < body.length; offset += frameBytes)
       frames = decodeNativeFrames(
         await this.#binding.exchange(
           this.#handle,
           nativeFrame(
-            offset + 65536 < body.length ? "C" : "c",
-            body.subarray(offset, offset + 65536),
+            offset + frameBytes < body.length ? "C" : "c",
+            body.subarray(offset, offset + frameBytes),
           ),
         ),
       );
@@ -171,9 +215,7 @@ export class NativeSession {
         );
       }
       const value = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(
-          Buffer.concat(parts, length),
-        ),
+        replyDecoder.decode(Buffer.concat(parts, length)),
       );
       frames = [{ kind: "J", value }];
     }
@@ -188,7 +230,7 @@ export class NativeSession {
     return { result, data: frames.find(({ kind }) => kind === "D")?.value };
   }
   command(/** @type {*} */ command, /** @type {*} */ fields = {}) {
-    return this.#exclusive(() => this.#command(command, fields));
+    return this.#exclusive(() => this.#command(this.#request(command, fields)));
   }
   async configure(/** @type {*} */ resources = {}) {
     const configured = await this.command("configure", resources);
@@ -215,7 +257,7 @@ export class NativeSession {
     } = {},
   ) {
     return this.#exclusive(async () => {
-      const { result: ready } = await this.#command(
+      const request = this.#request(
         transformOf === undefined ? "begin-source" : "begin-source-transform",
         {
           parentSource: transformOf,
@@ -226,6 +268,24 @@ export class NativeSession {
           sourceKind,
         },
       );
+      // Only a writer-owned Buffer is already in hand. Never pull a stream
+      // until the native service has admitted its contract and identity.
+      if (Buffer.isBuffer(input)) {
+        const batch = captureBatch(request.body, input);
+        if (batch) {
+          const [start, finish] = decodeNativeFrames(
+            await this.#binding.exchange(this.#handle, batch),
+          );
+          if (
+            start?.kind !== "J" ||
+            start.value?.requestId !== request.requestId
+          )
+            throw new Error("native-response-request");
+          return capturedSource(start.value, finish);
+        }
+        input = [input];
+      }
+      const { result: ready } = await this.#command(request);
       // One native stream-index entry per body. Freeze producer views into
       // the frame before advancing, and reuse it only after exchange settles.
       // Leave space for EOF so a short source still needs just one exchange.
@@ -275,17 +335,10 @@ export class NativeSession {
             await flush();
         }
       }
-      const frames = decodeNativeFrames(await flush(true)),
-        result = frames[0]?.value;
-      if (
-        frames.length !== 1 ||
-        frames[0].kind !== "J" ||
-        result.type !== "source-captured" ||
-        result.source !== ready.source ||
-        result.requestId !== ready.requestId
-      )
+      const frames = decodeNativeFrames(await flush(true));
+      if (frames.length !== 1)
         throw new Error("native-source-capture-response");
-      return result;
+      return capturedSource(ready, frames[0]);
     });
   }
   async *events() {
@@ -329,7 +382,7 @@ export class NativeSession {
       }
       this.#closed = true;
       try {
-        await this.#command("close", {});
+        await this.#command(this.#request("close", {}));
         this.#binding.release(this.#handle);
         this.#released = true;
       } finally {

@@ -484,7 +484,7 @@ export async function* rewriteRepository(
           byteLength: String(postReservation),
         });
       const captured = await core.capture(
-        [Buffer.from(transformed.text)],
+        Buffer.from(transformed.text),
         { ...contract, path: member.path, format: "json" },
         { retainValues: true, transformOf: transformed.capture.source },
       );

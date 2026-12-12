@@ -28,6 +28,8 @@ node scripts/bench-hotpaths.js --baseline /absolute/path/to/baseline --output /a
 
 The runner alternates variant order after one warmup per cohort and asserts matching diagnostics or verdicts.
 Formatting times cover the public writer on the same 300 records with and without whitespace changes, plus a long string missing its final LF.
+The value cases pass the same records and long string as JavaScript data.
+The normalization cases compare 512 short strings that need NFC repair with their already normalized equivalents.
 Each sample must produce the exact expected text.
 Streaming uses the same 256 KiB string body with 8-byte, 1 KiB and 64 KiB chunks.
 Compare source and diagnostic hashes, native memory peaks and duration across those sizes.
@@ -58,6 +60,10 @@ Use one benchmark process at a time and preserve the complete JSON output, inclu
 Source capture copies each borrowed view before requesting the next fragment.
 It combines up to 32 nonempty fragments into one body of at most 64 KiB, then waits for the native exchange before reusing the buffer.
 The native store indexes each body once, so small producer chunks require fewer index inserts and lookups.
+For a complete writer-owned buffer, the Node binding can send the request, body and EOF in one exchange when all three frames fit.
+The worker still applies the frame limits in order, and the host correlates both the admission and capture replies.
+Larger buffers and control requests keep the fragmented transport.
+Lazy producers still wait for admission before supplying the first byte.
 Repository and selected-file checks reuse one 64 KiB read buffer across serial physical reads in each execution.
 Each pass still opens the file and verifies its observations and bytes independently.
 
@@ -76,6 +82,18 @@ Long strings use bounded byte searches and copies, with escape handling across s
 The writer yields on input and output progress, including indentation expansion.
 Formatting launches no child process.
 Prettier remains a development reference for comparing the bytes.
+
+For `formatJsonValue`, producer admission counts compact UTF-8 bytes and the extra whitespace separately.
+If the formatted text including the final LF fits in 64 KiB and both transform byte limits, the platform serializer emits the fixed indentation directly.
+The writer checks that text against the expected byte length, layout and native rules before returning it.
+This path needs one capture and keeps the compact byte count for workspace accounting.
+Larger values and tighter source limits use compact serialization followed by the ordinary text writer.
+
+For NFC repair, a normalized value of at most 64 KiB fits in one native range.
+The writer checks the offset and length, encodes the replacement and consumes the range before the next read.
+Larger values retain the separate materialization reservation and release.
+The decoder preserves a leading U+FEFF inside string values.
+Whole-file BOM admission, key rules, collision checks and the native check of the complete repaired document still apply.
 
 ## Generated admission and indexed selectors
 

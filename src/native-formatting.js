@@ -19,7 +19,7 @@ async function checked(
   /** @type {*} */ contract,
   /** @type {*} */ transformOf,
 ) {
-  const source = await core.capture([bytes], contract, {
+  const source = await core.capture(bytes, contract, {
     retainValues: true,
     transformOf,
   });
@@ -70,11 +70,15 @@ export async function formatSource(
     signal,
     core: executionCore,
     parentSource,
+    producerSourceBytes,
     controlStateBytes = "0",
   } = {},
 ) {
   const controls = transformResources(undefined, transformControls),
     size = admitTransformSource(text, controls),
+    // Keep the original compact producer charge for direct serialization.
+    // The full output length and native indexed value count still apply.
+    sourceBytes = producerSourceBytes ?? size,
     began = performance.now(),
     selected = resolveExecutionResources(
       {},
@@ -102,7 +106,7 @@ export async function formatSource(
       {
         byteLength: String(
           BigInt(controlStateBytes) +
-            BigInt(formatWorkspaceReservation(size, 0, controls)),
+            BigInt(formatWorkspaceReservation(sourceBytes, 0, controls)),
         ),
       },
     );
@@ -133,7 +137,7 @@ export async function formatSource(
             deadline,
           ),
       workspace = formatWorkspaceReservation(
-        size,
+        sourceBytes,
         Number(facts.indexedValues),
         controls,
         length,

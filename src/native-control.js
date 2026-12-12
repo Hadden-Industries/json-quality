@@ -36,11 +36,10 @@ export function chargeStringContents(
   }
 }
 
-/** Encode plain control data within the fixed protocol envelope. The caller
- * owns the input objects; this boundary bounds its additional transport copies.
- * Accessors, custom serialization and cyclic data are not a control contract.
+/** Count compact JSON bytes before choosing a serialization layout. Accessors,
+ * custom serialization and cyclic data are not a control contract.
  */
-export function encodeNativeControl(
+export function measureNativeControl(
   /** @type {*} */ input,
   /** @type {number | null} */ maximum = null,
 ) {
@@ -111,6 +110,17 @@ export function encodeNativeControl(
     ancestors.delete(value);
   };
   visit(input, 0);
+  return bytes;
+}
+
+/** Encode plain control data within the fixed protocol envelope. The caller
+ * owns the input objects; this boundary bounds its additional transport copies.
+ */
+export function encodeNativeControl(
+  /** @type {*} */ input,
+  /** @type {number | null} */ maximum = null,
+) {
+  const bytes = measureNativeControl(input, maximum);
   const encoded = Buffer.from(JSON.stringify(input));
   if (encoded.length !== bytes) throw new Error("native-control-serialization");
   return encoded;

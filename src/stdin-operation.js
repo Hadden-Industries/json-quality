@@ -339,7 +339,7 @@ export async function executeStdinOperation(
         });
         const output = Buffer.from(transformed.text);
         let checked;
-        for await (const event of view.check([output], contract, {
+        for await (const event of view.check(output, contract, {
           retainValues: false,
           signal: owner.signal,
           transformOf: originalSource,

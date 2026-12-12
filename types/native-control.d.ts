@@ -6,9 +6,15 @@ export declare function chargeStringContents(
   /** @type {string} */ value: string,
   /** @type {(amount: number) => void} */ add: (amount: number) => void,
 ): void;
+/** Count compact JSON bytes before choosing a serialization layout. Accessors,
+ * custom serialization and cyclic data are not a control contract.
+ */
+export declare function measureNativeControl(
+  /** @type {*} */ input: any,
+  /** @type {number | null} */ maximum?: number | null,
+): number;
 /** Encode plain control data within the fixed protocol envelope. The caller
  * owns the input objects; this boundary bounds its additional transport copies.
- * Accessors, custom serialization and cyclic data are not a control contract.
  */
 export declare function encodeNativeControl(
   /** @type {*} */ input: any,

@@ -3,7 +3,7 @@
 import { tmpdir } from "node:os";
 import { isAbsolute } from "node:path";
 import { installedNativeComponent } from "./installed-component.js";
-import { serializeProducerJson } from "./producer-json.js";
+import { prepareProducerSource } from "./producer-json.js";
 import {
   admitTransformSource,
   transformResources,
@@ -114,7 +114,7 @@ export async function formatJsonSource(text, options) {
  */
 export async function formatJsonValue(value, options) {
   const selected = writerOptions(options),
-    text = serializeProducerJson(
+    { text, compactBytes } = prepareProducerSource(
       value,
       selected.producerControls,
       selected.transformControls,
@@ -122,6 +122,7 @@ export async function formatJsonValue(value, options) {
   const { formatSource } = await import("./native-formatting.js");
   return formatSource(text, {
     ...selected,
+    producerSourceBytes: compactBytes,
     component: await installedNativeComponent(),
   });
 }

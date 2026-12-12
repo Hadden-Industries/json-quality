@@ -108,7 +108,10 @@ for (const variant of variants) {
     await load("src/source-contract.js")
   ).sourceContract;
   variant.open = (await load("src/sessions.js")).openJsonSourceSession;
-  variant.format = (await load("src/writers.js")).formatJsonSource;
+  const writers = await load("src/writers.js");
+  variant.format = writers.formatJsonSource;
+  variant.formatValue = writers.formatJsonValue;
+  variant.normalize = writers.normalizeJsonSource;
   const configuration = await load("src/configuration.js");
   variant.resolvePolicy = configuration.resolveJsonQualityPolicy;
   variant.resolveContract = configuration.resolveJsonSourceContract;
@@ -216,14 +219,27 @@ try {
   }));
   const canonical = JSON.stringify(records, null, 2) + "\n";
   const longString = '"' + "word".repeat(65536) + '"';
-  for (const [kind, input, expected] of [
-    ["unchanged", canonical, canonical],
-    ["changed", JSON.stringify(records), canonical],
-    ["long-string", longString, longString + "\n"],
+  const repairs = JSON.stringify(
+    Array.from({ length: 512 }, (_, i) => "cafe\u0301-" + i),
+  );
+  const composed = repairs.normalize("NFC");
+  for (const [kind, method, input, expected] of [
+    ["format-unchanged", "format", canonical, canonical],
+    ["format-changed", "format", JSON.stringify(records), canonical],
+    ["format-long-string", "format", longString, longString + "\n"],
+    ["format-value", "formatValue", records, canonical],
+    [
+      "format-value-long-string",
+      "formatValue",
+      longString.slice(1, -1),
+      longString + "\n",
+    ],
+    ["normalize-unchanged", "normalize", composed, composed],
+    ["normalize-512", "normalize", repairs, composed],
   ]) {
-    await cohort("format-" + kind, async (variant) => {
+    await cohort(kind, async (variant) => {
       const began = performance.now();
-      const output = await variant.format(input);
+      const output = await variant[method](input);
       const durationMs = performance.now() - began;
       assert.equal(output, expected);
       return {
