@@ -54,7 +54,7 @@ return errors === 0;
 }
 validate57.evaluated = {"dynamicProps":false,"dynamicItems":false};
 
-const func13 = (function duplicateNfcPin(items) {
+const func14 = (function duplicateNfcPin(items) {
   const seen = new Map();
   let duplicate = null;
   for (let i = 0; i < items.length; i++) {
@@ -266,7 +266,7 @@ break;
 }
 }
 if(valid0){
-const duplicates0 = func13(data);
+const duplicates0 = func14(data);
 if(duplicates0 !== null){
 validate76.errors = [{instancePath,schemaPath:"#/uniqueItems",keyword:"uniqueItems",params:{i: duplicates0[0], j: duplicates0[1]},message:"must NOT have duplicate items (items ## "+duplicates0[1]+" and "+duplicates0[0]+" are identical)"}];
 return false;

@@ -183,6 +183,35 @@ function assertPolicyPatterns(/** @type {*} */ patterns) {
       throw new Error(`Unsafe JSON exception pattern: ${pattern}`);
 }
 
+// Node can normalize repeated separators and dot segments. Keep those
+// spellings, extended glob syntax and oversized patterns on its full path.
+const normalizedByGlob = /(?:^|\/)\.{1,2}(?:\/|$)|\/\/|\\/u;
+
+function matchesException(
+  /** @type {string} */ path,
+  /** @type {string} */ pattern,
+  /** @type {string | null} */ literalPath,
+) {
+  if (
+    literalPath !== null &&
+    typeof pattern === "string" &&
+    pattern.length <= 4096 &&
+    /^[a-zA-Z0-9_.*/-]+$/u.test(pattern) &&
+    !normalizedByGlob.test(pattern)
+  ) {
+    // Only reject definite misses. A wildcard can change case matching
+    // within its own segment, so stop at the preceding directory boundary.
+    const star = pattern.indexOf("*");
+    if (star === -1) {
+      if (literalPath !== pattern && !pattern.endsWith("/")) return false;
+    } else {
+      const slash = pattern.lastIndexOf("/", star);
+      if (slash > 0 && !path.startsWith(pattern.slice(0, slash))) return false;
+    }
+  }
+  return posix.matchesGlob(path, pattern);
+}
+
 /** Sparse exceptions amend mandatory defaults; contradictory overlaps fail closed.
  * @param {string} path
  * @param {import("./api-types.js").ReadonlyJsonQualityPolicy} policy
@@ -230,10 +259,17 @@ export function resolveJsonSourceContract(
     });
   }
   const explicit = new Map();
+  // Node also matches a literal directory name against its trailing slash.
+  const literalPath =
+    typeof path !== "string" || normalizedByGlob.test(path)
+      ? null
+      : path.endsWith("/")
+        ? path.slice(0, -1)
+        : path;
   for (const rule of policy.exceptions) {
     if (
       !rule.paths.some((/** @type {*} */ pattern) =>
-        posix.matchesGlob(path, pattern),
+        matchesException(path, pattern, literalPath),
       )
     )
       continue;

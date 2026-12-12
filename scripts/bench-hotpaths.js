@@ -109,9 +109,9 @@ for (const variant of variants) {
   ).sourceContract;
   variant.open = (await load("src/sessions.js")).openJsonSourceSession;
   variant.format = (await load("src/writers.js")).formatJsonSource;
-  variant.resolvePolicy = (
-    await load("src/configuration.js")
-  ).resolveJsonQualityPolicy;
+  const configuration = await load("src/configuration.js");
+  variant.resolvePolicy = configuration.resolveJsonQualityPolicy;
+  variant.resolveContract = configuration.resolveJsonSourceContract;
 }
 async function cohort(name, measure) {
   let expected;
@@ -153,6 +153,62 @@ async function cohort(name, measure) {
   );
 }
 try {
+  for (const size of [128, 1024]) {
+    const exceptions = Array.from({ length: size }, (_, i) => ({
+      paths: [`data/owned/${i}.json`],
+      owner: "Producer",
+      reason: "Generated file",
+      allowSourceRewrites: false,
+    }));
+    await cohort(`policy-exceptions-${size}`, (variant) => {
+      const began = performance.now();
+      const policy = variant.resolvePolicy({ exceptions });
+      const durationMs = performance.now() - began;
+      assert.deepEqual(policy.exceptions, exceptions);
+      return { durationMs, verdict: { rules: policy.exceptions.length } };
+    });
+  }
+  // Measure matching separately from loading. Use literal hits, overlapping
+  // globs and unrelated files, with no dependence on local consumer content.
+  const rules = Array.from({ length: 128 }, (_, i) => ({
+    paths: [i < 96 ? `data/owned/${i}.json` : `vendor/${i}/**`],
+    owner: String(i),
+    reason: "Producer",
+    allowSourceRewrites: false,
+  }));
+  rules.push({ ...rules[0], paths: ["data/**/*.json"], owner: "data" });
+  const paths = Array.from({ length: 2048 }, (_, i) =>
+    i < 96
+      ? `data/owned/${i}.json`
+      : i < 128
+        ? `vendor/${i}/nested/output.json`
+        : `src/module-${i}.js`,
+  );
+  const policies = new Map(
+    variants.map((variant) => [
+      variant,
+      variant.resolvePolicy({ exceptions: rules }),
+    ]),
+  );
+  await cohort("resolve-paths-2048", (variant) => {
+    const policy = policies.get(variant);
+    const began = performance.now();
+    const contracts = paths.map((path) =>
+      variant.resolveContract(path, policy),
+    );
+    const durationMs = performance.now() - began;
+    for (const [i, contract] of contracts.entries()) {
+      assert.equal(contract.allowSourceRewrites, i >= 128);
+      assert.deepEqual(
+        contract.exceptions.map(({ owner }) => owner),
+        i < 96 ? [String(i), "data"] : i < 128 ? [String(i)] : [],
+      );
+    }
+    return {
+      durationMs,
+      verdict: { paths: contracts.length, protectedPaths: 128 },
+    };
+  });
   const records = Array.from({ length: 300 }, (_, id) => ({
     id,
     name: "item-" + id,

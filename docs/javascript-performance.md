@@ -32,6 +32,8 @@ Each sample must produce the exact expected text.
 Streaming uses the same 256 KiB string body with 8-byte, 1 KiB and 64 KiB chunks.
 Compare source and diagnostic hashes, native memory peaks and duration across those sizes.
 The pin cases measure source contract admission, policy resolution and source checking separately.
+The exception cases load policies with 128 and 1,024 distinct literal paths.
+The path case resolves 2,048 names against an already loaded policy and checks the matched owners in order, including overlapping rules.
 Identity timings separate rule work from ESLint parsing.
 Source timings include checking and closure in a fresh session, with installed component acquisition warmed separately.
 CLI timings include fresh-process startup, component verification and output delivery.
@@ -86,6 +88,17 @@ The compiler owns files in `src/generated`; they are not hand-formatted.
 Syntax, the identity rule, schema parity tests and the generation check still apply to them.
 Event validation dispatches on its required, unique type tag; Ajv verifies that the schema branches are disjoint during generation.
 The exported JSON Schema remains unchanged and independent differential tests use its ordinary `oneOf` meaning.
+
+For exceptions and source presentation rules, the generated validator groups entries by their first path.
+For linked documents it uses the document path.
+It stores a previous index per item and a map of the latest index per group for the duration of the check.
+Distinct paths need no pairwise comparisons.
+Within each group it still compares complete JSON values in the same reverse order as Ajv, preserving duplicate positions and diagnostics.
+Rules sharing the same first path can still require quadratic work.
+
+During contract resolution, simple literal paths and the fixed directory before a wildcard can rule out a match early.
+Every remaining candidate goes through Node's POSIX glob matcher, including extended patterns and paths with dot segments or repeated separators.
+The filter keeps rule order, overlap diagnostics and the separate root exclusion grammar intact.
 
 NFC pin uniqueness uses the closed pin fields with length-delimited keys, preserving object-key-order independence and duplicate positions.
 Native document-pin lookup compiles decoded pointers into a SQLite trie under the existing allocation and spill ledger.

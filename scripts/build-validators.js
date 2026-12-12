@@ -51,6 +51,28 @@ export function jsonEqual(left, right) {
   }
 }
 
+// Equal path rules must have the same first selector. A shared selector alone
+// proves nothing, so compare the entire JSON values within each group. Store
+// one-based links to visit pairs in Ajv's descending i, then descending j order.
+export function duplicatePathRule(items, equal) {
+  if (items.length < 2) return null;
+  const latest = new Map();
+  const previous = new Uint32Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const path = item?.paths?.[0] ?? item?.path;
+    // allErrors also checks uniqueness for malformed items. Keep non-string
+    // keys together so object identity cannot hide a structural duplicate.
+    const key = typeof path === "string" ? path : undefined;
+    previous[i] = latest.get(key) ?? 0;
+    latest.set(key, i + 1);
+  }
+  for (let i = items.length - 1; i > 0; i--)
+    for (let j = previous[i] - 1; j >= 0; j = previous[j] - 1)
+      if (equal(items[i], items[j])) return [i, j];
+  return null;
+}
+
 // Only the closed, typed NFC pin schema uses this specialised uniqueness
 // implementation. Length-delimited scalar fields preserve object-key-order
 // independence and distinguish an absent record from a present selector.
@@ -112,14 +134,25 @@ export function validatorCompiler(
   ajv.addKeyword({
     ...original,
     code(context) {
-      if (!selected.has(context.parentSchema)) return original.code(context);
+      const { items } = context.parentSchema;
+      const pin = selected.has(context.parentSchema);
+      const pathRule =
+        items?.type === "object" &&
+        (items.properties?.paths || items.properties?.path);
+      if (!pin && !pathRule) return original.code(context);
       if (!context.schema) return;
       const { gen, data } = context;
+      const implementation = pin ? duplicateNfcPin : duplicatePathRule;
       const helper = gen.scopeValue("func", {
-        ref: duplicateNfcPin,
-        code: new _Code("(" + duplicateNfcPin.toString() + ")"),
+        ref: implementation,
+        code: new _Code("(" + implementation.toString() + ")"),
       });
-      const indices = gen.const("duplicates", _`${helper}(${data})`);
+      const indices = gen.const(
+        "duplicates",
+        pin
+          ? _`${helper}(${data})`
+          : _`${helper}(${data}, ${gen.scopeValue("func", { ref: equal.default })})`,
+      );
       context.setParams({ i: _`${indices}[0]`, j: _`${indices}[1]` });
       context.fail(_`${indices} !== null`);
     },
