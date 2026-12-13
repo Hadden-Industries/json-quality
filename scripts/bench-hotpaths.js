@@ -155,6 +155,41 @@ async function cohort(name, measure) {
     }),
   );
 }
+async function identityCase(name, code, expectedIds) {
+  await cohort("identity-" + name, (variant) => {
+    const linter = new Linter();
+    const began = performance.now();
+    const { messages } = linter.verifyAndFix(
+      code,
+      [
+        {
+          plugins: { jq: { rules: { identity: variant.rule } } },
+          rules: { "jq/identity": "error" },
+        },
+      ],
+      { filename: "fixture.js", fix: false, stats: true },
+    );
+    const wallMs = performance.now() - began;
+    assert.ok(!messages.some((m) => m.fatal));
+    assert.deepEqual(
+      messages.map((m) => m.messageId),
+      expectedIds,
+      name,
+    );
+    const times = linter.getTimes().passes[0];
+    return {
+      durationMs: times.rules["jq/identity"].total,
+      wallMs,
+      parseMs: times.parse.total,
+      verdict: messages.map((m) => ({
+        messageId: m.messageId,
+        line: m.line,
+        column: m.column,
+      })),
+    };
+  });
+}
+
 try {
   for (const size of [128, 1024]) {
     const exceptions = Array.from({ length: size }, (_, i) => ({
@@ -306,33 +341,30 @@ try {
               Array.from({ length: size }, (_, i) => `a${i}==='literal';`).join(
                 "\n",
               );
-      await cohort(`identity-${kind}-${size}`, (variant) => {
-        const linter = new Linter();
-        const began = performance.now();
-        const { messages } = linter.verifyAndFix(
-          code,
-          [
-            {
-              plugins: { jq: { rules: { identity: variant.rule } } },
-              rules: { "jq/identity": "error" },
-            },
-          ],
-          { filename: "fixture.js", fix: false, stats: true },
-        );
-        assert.ok(!messages.some((m) => m.fatal));
-        const times = linter.getTimes().passes[0];
-        return {
-          durationMs: times.rules["jq/identity"].total,
-          wallMs: performance.now() - began,
-          parseMs: times.parse.total,
-          verdict: messages.map((m) => ({
-            messageId: m.messageId,
-            line: m.line,
-            column: m.column,
-          })),
-        };
-      });
+      await identityCase(
+        `${kind}-${size}`,
+        code,
+        kind === "destructuring" ? ["identity"] : [],
+      );
     }
+  // Hold the read count constant to separate alias depth from file size.
+  for (const depth of [8, 40]) {
+    const code = [
+      "const v0 = JSON.stringify(input);",
+      ...Array.from({ length: depth }, (_, i) => `const v${i + 1} = v${i};`),
+      `v${depth} === expected;\n`.repeat(1000),
+    ].join("\n");
+    await identityCase(`aliases-${depth}`, code, ["identity"]);
+  }
+  const branching = [
+    "const v0 = JSON.stringify(input);",
+    ...Array.from({ length: 19 }, (_, i) => `const v${i + 1} = v${i} + v${i};`),
+    "v19 === expected;",
+  ].join("\n");
+  await identityCase("branching-limit", branching, [
+    "analysisLimit",
+    "identity",
+  ]);
   for (const size of [128, 512]) {
     const text = "e\u0301";
     const contract = {

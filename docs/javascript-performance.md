@@ -36,7 +36,10 @@ Compare source and diagnostic hashes, native memory peaks and duration across th
 The pin cases measure source contract admission, policy resolution and source checking separately.
 The exception cases load policies with 128 and 1,024 distinct literal paths.
 The path case resolves 2,048 names against an already loaded policy and checks the matched owners in order, including overlapping rules.
-Identity timings separate rule work from ESLint parsing.
+Identity timings report ESLint rule time, parsing and total elapsed time separately.
+Two fixtures read a serialized value 1,000 times through chains of eight and 40 aliases.
+Both must report the original serializer exactly once.
+A branching fixture must also report analysis exhaustion under the default limits.
 Source timings include checking and closure in a fresh session, with installed component acquisition warmed separately.
 CLI timings include fresh-process startup, component verification and output delivery.
 Use the same locked dependencies and native compiler configuration in both checkouts.
@@ -127,8 +130,13 @@ Closed source and policy schemas admit pin shapes once; a separate semantic owne
 The raw source CLI loads neither repository execution nor transform owners.
 
 The identity rule indexes contract attachment lines, destructuring paths and static object properties once per file.
-Only direct AST facts are cached; recursive alias results retain the caller's cycle guard and analysis allowance.
-Index construction consumes the same analysis-step budget, and exhaustion remains a diagnostic.
+Each walk keeps a set of active ancestors and removes a node when its visit ends.
+This avoids copying all ancestors at every step and allows sibling paths to revisit a shared binding.
+The rule reports each serializer as it finds it, preserving traversal order without building intermediate lists of origins.
+Only direct syntax and binding facts are cached.
+Simple declarations incur the same first-visit charge as a one-node destructuring pattern.
+An exhausted step budget stops further sink inspection, while the frame limit applies to the current path.
+Exhaustion and unused contracts still produce diagnostics.
 
 ## Rewrite freshness work
 
