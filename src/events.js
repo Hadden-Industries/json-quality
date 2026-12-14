@@ -66,11 +66,7 @@ export function validateJsonQualityEvent(event) {
       event.selectedSourceCount !== event.completedSourceCount
     )
       return false;
-    if (
-      event.type === "selection-terminal" &&
-      (event.contractSatisfied || event.qualityPassed) &&
-      !event.diagnosticsComplete
-    )
+    if (event.type === "selection-terminal" && !event.diagnosticsComplete)
       return false;
   }
   const scoped = event.operationScope;

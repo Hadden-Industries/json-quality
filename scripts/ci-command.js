@@ -24,10 +24,14 @@ import { resolveQualificationMatrix, nodeSupport } from "./node-matrix.js";
 import { hostIdentity } from "./ci-host.js";
 import { budgets } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
-import { policyInputInventoryPath } from "../src/policy-inputs.js";
+import {
+  parsePolicyInputInventory,
+  policyInputInventoryPath,
+} from "../src/policy-inputs.js";
 import {
   absencePolicyInputsSha256,
   compactConsumers,
+  installedReportVersions,
   policyControlPaths,
   requiredLayouts,
 } from "./consumer-layouts.js";
@@ -68,7 +72,8 @@ export function gitSnapshot(directory = process.cwd()) {
   const defaultPolicySha256 = digest(blob(defaultPolicyPath));
   const cohortBytes = blob(cohortPath);
   const inventoryBytes = blob(policyInputInventoryPath);
-  const inventory = JSON.parse(inventoryBytes);
+  const inventory = parsePolicyInputInventory(inventoryBytes);
+  const { cohortVersion } = installedReportVersions(cohortBytes);
   const policyControlsSha256 = {
     [policyInputInventoryPath]: digest(inventoryBytes),
     [cohortPath]: digest(cohortBytes),
@@ -79,7 +84,7 @@ export function gitSnapshot(directory = process.cwd()) {
   ]);
   const policyInputsSha256 = absencePolicyInputsSha256({
     inventory,
-    cohortVersion: JSON.parse(cohortBytes).cohortVersion,
+    cohortVersion,
     dependencies: inventory.dependencies.length
       ? JSON.parse(blob("package.json")).dependencies
       : undefined,

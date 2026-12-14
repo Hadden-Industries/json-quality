@@ -30,6 +30,76 @@ function run(
   return result;
 }
 
+test("policy-aware editor formatting respects the bootstrap ceiling before and after repair", (t) => {
+  const root = temporaryDirectory(t, "editor-policy-capacity-");
+  const path = ".json-quality.json";
+  writeFileSync(join(root, path), "{}\n");
+  const paths = Array.from({ length: 390 }, (_, i) => '"' + i + '.json"');
+  const input = '{"exclude":[' + paths.join(",") + "]}\n";
+  const expected =
+    '{\n  "exclude": [\n    ' + paths.join(",\n    ") + "\n  ]\n}\n";
+  assert.equal(Buffer.byteLength(input), 4194);
+  assert.equal(Buffer.byteLength(expected), 6152);
+  const format = (name, bytes, ceiling, extra = []) =>
+    run(
+      [
+        "format",
+        "--stdin",
+        "--stdin-filepath",
+        name,
+        "--max-policy-bytes",
+        ceiling,
+        ...extra,
+      ],
+      bytes,
+      root,
+    );
+  const oversizedCandidate = format(path, input, "5000");
+  assert.equal(oversizedCandidate.status, 2, oversizedCandidate.stderr);
+  assert.equal(oversizedCandidate.stdout, "");
+  assert.match(oversizedCandidate.stderr, /maxPolicyBytes/u);
+  const oversizedOriginal = format(path, " ".repeat(5000) + "{}\n", "5000");
+  assert.equal(oversizedOriginal.status, 2, oversizedOriginal.stderr);
+  assert.equal(oversizedOriginal.stdout, "");
+  assert.match(oversizedOriginal.stderr, /maxPolicyBytes/u);
+  for (const result of [
+    format(path, input, "6152"),
+    format("ordinary.json", input, "5000"),
+    format(path, input, "5000", ["--raw"]),
+  ]) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, expected);
+  }
+  assert.equal(readFileSync(join(root, path), "utf8"), "{}\n");
+});
+
+test("policy-aware editor normalization refuses changes to policy identities", (t) => {
+  const root = temporaryDirectory(t, "editor-policy-identity-");
+  const policy = ".json-quality.json";
+  const input = '{"exclude":["e\\u0301.json"]}\n';
+  const expected = '{"exclude":["é.json"]}\n';
+  writeFileSync(join(root, policy), "{}\n");
+  const normalize = (name, bytes, extra = []) =>
+    run(
+      ["normalize", "--stdin", "--stdin-filepath", name, ...extra],
+      bytes,
+      root,
+    );
+  const refused = normalize(policy, input);
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.equal(refused.stdout, "");
+  assert.match(refused.stderr, /Cannot change effective policy/u);
+  for (const result of [
+    normalize(policy, expected),
+    normalize("ordinary.json", input),
+    normalize(policy, input, ["--raw"]),
+  ]) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, expected);
+  }
+  assert.equal(readFileSync(join(root, policy), "utf8"), "{}\n");
+});
+
 test("policy-aware editor output cannot bypass unresolved native or logical ownership", (t) => {
   const root = temporaryDirectory(t, "editor-owner-");
   const input = '{"embedded":"e\u0301"}';

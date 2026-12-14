@@ -71,6 +71,7 @@ test("minimal CLI evidence rejects missing, duplicate, stale and substituted obs
     status: "passed",
     packageVersion: "1.2.3",
     cohortVersion: contractCohort.cohortVersion,
+    eventSchemaVersion: contractCohort.eventSchemaVersion,
     policy: "package-defaults",
     defaultPolicySha256: "a".repeat(64),
     command: "npm exec -- json-quality",
@@ -90,6 +91,7 @@ test("minimal CLI evidence rejects missing, duplicate, stale and substituted obs
     "a".repeat(64),
     corePackage,
     nativeComponent,
+    contractCohort,
   );
   for (const change of [
     (value) => value.cases.pop(),
@@ -98,6 +100,7 @@ test("minimal CLI evidence rejects missing, duplicate, stale and substituted obs
     (value) => value.commands[0].argv.push("--json"),
     (value) => (value.commands[0].exitCode = 1),
     (value) => (value.cohortVersion = 4),
+    (value) => (value.eventSchemaVersion = 6),
     (value) => (value.routing = "anonymous-registry"),
     (value) => (value.defaultPolicySha256 = "f".repeat(64)),
     (value) => delete value.corePackage,
@@ -118,6 +121,7 @@ test("minimal CLI evidence rejects missing, duplicate, stale and substituted obs
         "a".repeat(64),
         corePackage,
         nativeComponent,
+        contractCohort,
       ),
     );
   }

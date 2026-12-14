@@ -108,13 +108,12 @@ async function metadata(/** @type {*} */ owner, /** @type {string[]} */ files) {
       cwd: root,
       env: gitReadEnvironment(),
       captureOutput: true,
+      discardStderr: true,
       signal,
       timeout: admission.maxGitTimeMs,
       terminationGraceMs: runtime.terminationGraceMs,
-      maximumOutputBytes: Math.min(
-        admission.maxGitOutputBytes ?? maximum,
-        maximum,
-      ),
+      maximumOutputBytes: admission.maxGitOutputBytes,
+      maximumStdoutBytes: maximum,
     });
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       stdout,

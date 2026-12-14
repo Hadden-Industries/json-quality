@@ -2,6 +2,46 @@
 // Write permission is stricter than explicit read permission.
 import { isJsonLinesPath } from "./json-paths.js";
 
+/** A policy repair must be readable under the same bootstrap byte ceiling. */
+export function requirePolicyRewriteBytes(
+  /** @type {string} */ path,
+  /** @type {number|string} */ byteLength,
+  /** @type {number|null} */ maximumBytes,
+  /** @type {"input"|"candidate"} */ stage,
+) {
+  if (
+    path === ".json-quality.json" &&
+    maximumBytes !== null &&
+    BigInt(byteLength) > BigInt(maximumBytes)
+  )
+    throw Object.assign(
+      new Error(
+        "The policy " + stage + " exceeds maxPolicyBytes for bootstrap.",
+      ),
+      { code: "rewrite-capacity" },
+    );
+}
+
+/** Formatting preserves parsed policy. Changing its decoded identities needs
+ * a deliberate edit rather than a normalization repair. */
+export function requirePolicyRewriteCandidate(
+  /** @type {string} */ path,
+  /** @type {string} */ operation,
+  /** @type {string} */ original,
+  /** @type {string} */ candidate,
+  /** @type {number|null} */ maximumBytes,
+) {
+  if (path !== ".json-quality.json") return;
+  requirePolicyRewriteBytes(
+    path,
+    Buffer.byteLength(candidate),
+    maximumBytes,
+    "candidate",
+  );
+  if (operation === "normalize" && candidate !== original)
+    throw new Error("Cannot change effective policy during a rewrite.");
+}
+
 /** A path may be protected by the owning container's policy, even when the
  * document's own contract appears writable. */
 export function requireIndependentTargets(

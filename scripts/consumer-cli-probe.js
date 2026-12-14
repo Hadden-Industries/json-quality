@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Dependency-only installed CLI proof: this module never imports the package SDK.
 import assert from "node:assert/strict";
-import contractCohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -185,6 +184,7 @@ export function qualifyMinimalCli({
   env,
   timeout,
   packageVersion,
+  versions,
 }) {
   const metadata = JSON.parse(readFileSync(join(root, "package.json"))),
     installed = join(root, "node_modules", ...name.split("/")),
@@ -338,7 +338,7 @@ export function qualifyMinimalCli({
         .split("\n")
         .map(JSON.parse)
         .at(-1);
-      assert.equal(terminal.schemaVersion, 7);
+      assert.equal(terminal.schemaVersion, versions.eventSchemaVersion);
       assert.equal(terminal.type, "selection-terminal");
       assert.equal(terminal.operationScope.kind, "selected-files");
       assert.equal(terminal.operationScope.completeRepositoryCheck, false);
@@ -412,7 +412,7 @@ export function qualifyMinimalCli({
       .split("\n")
       .map(JSON.parse)
       .at(-1);
-    assert.equal(virtual.schemaVersion, 7);
+    assert.equal(virtual.schemaVersion, versions.eventSchemaVersion);
     assert.equal(virtual.type, "selection-terminal");
     assert.equal(virtual.operationScope.kind, "stdin");
     assert.equal(virtual.operationScope.completeRepositoryCheck, false);
@@ -512,7 +512,11 @@ export function qualifyMinimalCli({
       .stdout.trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.ok(events.every((event) => event.schemaVersion === 7));
+    assert.ok(
+      events.every(
+        (event) => event.schemaVersion === versions.eventSchemaVersion,
+      ),
+    );
     assert.equal(events.at(-1).type, "execution-terminal");
     assert.equal(events.at(-1).excludedSourceCount, "0");
     assert.equal(events.at(-1).prunedDirectoryCount, "0");
@@ -542,11 +546,13 @@ export function qualifyMinimalCli({
     const cohort = JSON.parse(
       readFileSync(join(installed, "schemas", "contract-cohort.json")),
     );
-    assert.deepEqual(cohort, contractCohort);
+    assert.equal(cohort.cohortVersion, versions.cohortVersion);
+    assert.equal(cohort.eventSchemaVersion, versions.eventSchemaVersion);
     return {
       status: "passed",
       packageVersion,
       cohortVersion: cohort.cohortVersion,
+      eventSchemaVersion: execution.schemaVersion,
       policy: "package-defaults",
       defaultPolicySha256,
       policyInputsSha256: execution.policyInputsSha256,

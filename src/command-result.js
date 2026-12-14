@@ -5,7 +5,10 @@ import {
   physicalIdentity,
 } from "./source-observation.js";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { assertJsonQualityEvent, isRewriteQualityRefusal } from "./events.js";
+import { transformResources } from "./transform-capabilities.js";
+import { exceedsQuota } from "./resource-profile.js";
 
 /** Only final command records have an exit status. Intermediate source
  * terminals and repository preflights are interpreted by the stream owner. */
@@ -34,6 +37,28 @@ const fingerprint = (/** @type {string} */ text) => {
     throw new TypeError("Ill-formed evidence identity.");
   return createHash("sha256").update(text).digest();
 };
+
+// Match the stable expectation fields, excluding ephemeral value handles.
+function diagnosticIdentity(/** @type {*} */ finding) {
+  const identity = Object.fromEntries(
+    [
+      "severity",
+      "phase",
+      "ruleId",
+      "messageId",
+      "line",
+      "column",
+      "endLine",
+      "endColumn",
+      "record",
+    ]
+      .filter((field) => Object.hasOwn(finding, field))
+      .map((field) => [field, finding[field]]),
+  );
+  if (finding.arguments?.codePoint !== undefined)
+    identity.codePoint = finding.arguments.codePoint;
+  return identity;
+}
 
 /** Recovery can stop after any acknowledged prefix. Store two fixed digests
  * per changed physical candidate in writer order, never whole paths or bodies.
@@ -88,6 +113,8 @@ export function commandEvidence(
     dryRun,
     files,
     stdinPath,
+    stdinExpected,
+    transformControls,
     hasLogicalProviders = true,
     qualification,
   },
@@ -98,10 +125,6 @@ export function commandEvidence(
     first = full ? "execution" : raw ? "source" : "selection",
     count =
       kind === "stdin" ? "1" : files?.length ? String(files.length) : undefined,
-    targets =
-      repair && files?.length
-        ? new Map(files.map((/** @type {string} */ name) => [name, {}]))
-        : undefined,
     preview =
       operation === "normalize"
         ? "normalization-preview-terminal"
@@ -117,6 +140,7 @@ export function commandEvidence(
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
+    /** @type {Map<string,any>|undefined} */ targets,
     repositoryDone = false,
     finished = false,
     /** @type {any} */ source,
@@ -182,7 +206,15 @@ export function commandEvidence(
   };
   // The native admission decision can reject an unrepaired peer only after
   // every selected and dependent candidate has been assessed and bound.
-  const completedPeerRefusal = (/** @type {*} */ event) => {
+  const completedRefusal = (/** @type {*} */ event) => {
+    if (event.code === "rewrite-unsafe-source") {
+      if (preflight || lastCandidate || physical !== 0n) invalid();
+      return;
+    }
+    if (event.code === "rewrite-candidate-not-accepted") {
+      if (preflight || !lastCandidate || eligible) invalid();
+      return;
+    }
     if (event.code !== "rewrite-peer-preflight-failed") return;
     closeSequence();
     if (
@@ -212,6 +244,12 @@ export function commandEvidence(
   };
   const recovery = (/** @type {*} */ event) => {
     const path = event.uncertainPath;
+    if (
+      preflight &&
+      !dryRun &&
+      (event.writtenPathCount === undefined || path === undefined)
+    )
+      invalid();
     if (
       event.writtenPathCount !== undefined &&
       (!repair || event.writtenPathCount !== String(written))
@@ -284,6 +322,7 @@ export function commandEvidence(
     }
     if (!candidate && target) {
       if (target.original) invalid();
+      target.physical = !full || event.inputKind === "physical";
       target.original = event.source.sha256;
       target.originalLength = event.source.byteLength;
     }
@@ -302,7 +341,7 @@ export function commandEvidence(
         );
         if (
           targets &&
-          (!target ||
+          (!target?.physical ||
             target.candidate ||
             target.original !== event.sourceSha256 ||
             target.originalLength !== event.sourceByteLength)
@@ -357,6 +396,11 @@ export function commandEvidence(
       sha256: event.source.sha256,
       length: event.source.byteLength,
       findings: 0n,
+      qualityFindings: 0n,
+      presentation: false,
+      mismatch: false,
+      expectedIndex: 0,
+      diagnosticsMatch: true,
     };
   }
   function endSource(/** @type {*} */ event) {
@@ -374,9 +418,23 @@ export function commandEvidence(
       source.scope !== (event.scope ?? "source") ||
       !event.rulesComplete ||
       !event.diagnosticsComplete ||
+      event.qualityPassed !==
+        (event.parserComplete && source.qualityFindings === 0n) ||
+      (event.expectedMatched === false) !== source.mismatch ||
+      (event.expectedMatched === true &&
+        event.contractSatisfied === source.presentation) ||
       String(source.findings) !== event.findingCount
     )
       invalid();
+    if (raw) {
+      const expectedMatch = stdinExpected
+        ? source.diagnosticsMatch &&
+          source.expectedIndex === stdinExpected.diagnostics.length &&
+          source.sha256 === stdinExpected.sha256 &&
+          source.length === stdinExpected.byteLength
+        : null;
+      if (event.expectedMatched !== expectedMatch) invalid();
+    }
     if (repair) {
       const failures = event.qualityPassed ? 0n : 1n;
       const key = fingerprint(source.path).toString("hex");
@@ -463,6 +521,7 @@ export function commandEvidence(
     assertJsonQualityEvent(event);
     if (finished || terminal || event.requestId !== requestId) invalid();
     if (event.type === "failure") {
+      if (opened && event.operation === undefined) invalid();
       if (event.operation !== undefined) checkScope(event);
       recovery(event);
       terminal = event;
@@ -475,6 +534,15 @@ export function commandEvidence(
       trustedPolicyBlob = event.qualification?.trustedPolicyBlobId;
       if (first === "selection" && event.selectedSourceCount !== count)
         invalid();
+      // The selected owner has already admitted the batch. Repository mode
+      // charges the target index before exposing this opening to the reader.
+      if (repair && files?.length) {
+        targets = new Map();
+        for (const path of files) {
+          if (targets.has(path)) invalid();
+          targets.set(path, {});
+        }
+      }
       opened = true;
     } else if (event.type === "execution" || event.type === "selection")
       invalid();
@@ -524,7 +592,27 @@ export function commandEvidence(
           source.path !== event.path
         )
           invalid();
-        if (event.type === "finding") source.findings++;
+        if (event.type === "finding") {
+          if (source.mismatch) invalid();
+          source.findings++;
+          if (
+            event.phase === "expectation" &&
+            event.messageId === "expected-bytes-or-diagnostics-mismatch"
+          ) {
+            source.mismatch = true;
+          } else {
+            source.qualityFindings++;
+            if (event.phase === "presentation") source.presentation = true;
+            else if (raw && stdinExpected) {
+              const expected =
+                stdinExpected.diagnostics[source.expectedIndex++];
+              source.diagnosticsMatch &&= isDeepStrictEqual(
+                expected,
+                diagnosticIdentity(event),
+              );
+            }
+          }
+        }
         return;
       case "source-excluded":
       case "directory-excluded":
@@ -538,6 +626,7 @@ export function commandEvidence(
         if (
           source ||
           repositoryDone ||
+          !event.diagnosticsComplete ||
           event.type !== (full ? "execution-terminal" : "selection-terminal") ||
           event.qualityPassed !== quality ||
           event.contractSatisfied !== satisfied
@@ -570,7 +659,7 @@ export function commandEvidence(
               (!full && String(sources) !== count)))
         )
           invalid();
-        completedPeerRefusal(event);
+        completedRefusal(event);
         recovery(event);
         terminal = event;
         return;
@@ -682,7 +771,7 @@ export function commandEvidence(
     }
     if (event.type !== (dryRun ? preview : "write-terminal")) invalid();
     checkScope(event);
-    completedPeerRefusal(event);
+    completedRefusal(event);
     if (event.preflightComplete) {
       if (
         !preflight ||
@@ -711,7 +800,26 @@ export function commandEvidence(
     // The CLI repository owner reserves these bytes before yielding each
     // original terminal. Only provider executions retain a full link index.
     // A selected operation charges its finite request up front instead.
-    reservationGrowth(/** @type {*} */ event) {
+    reservationGrowth(
+      /** @type {*} */ event,
+      /** @type {*} */ policyControls = undefined,
+    ) {
+      if (repair && full && event.type === "execution" && files?.length) {
+        if (
+          exceedsQuota(
+            files.length,
+            transformResources(policyControls, transformControls)
+              .maximumWritePaths,
+          )
+        )
+          throw Object.assign(
+            new Error("Explicit write-path quota exceeded."),
+            { code: "rewrite-capacity" },
+          );
+        // The CLI already owns the literal strings. Charge the index and
+        // retained originals independently from the later rewrite snapshot.
+        return 4096n + 1024n * BigInt(files.length);
+      }
       if (!repair || !full || event.type !== "terminal") return 0n;
       let growth = linkedInputs
         ? 2048n

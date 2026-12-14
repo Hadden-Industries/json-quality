@@ -264,6 +264,7 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
                 status: "passed",
                 packageVersion: "1.0.0-rc.1",
                 cohortVersion: contractCohort.cohortVersion,
+                eventSchemaVersion: contractCohort.eventSchemaVersion,
                 policy: "package-defaults",
                 defaultPolicySha256: snapshot.defaultPolicySha256,
                 policyInputsSha256: snapshot.policyInputsSha256,

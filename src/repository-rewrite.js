@@ -31,7 +31,11 @@ import {
   transformWorkspaceReservation,
 } from "./transform-capabilities.js";
 import { jsonSourceFormat } from "./json-paths.js";
-import { localProtection } from "./rewrite-eligibility.js";
+import {
+  localProtection,
+  requirePolicyRewriteBytes,
+  requirePolicyRewriteCandidate,
+} from "./rewrite-eligibility.js";
 import { crossesGitBoundary } from "./selected-authority.js";
 import { sourceBytes, sourceText } from "./retained-transform-source.js";
 import { exceedsQuota, isCapacityCode } from "./resource-profile.js";
@@ -644,6 +648,12 @@ export async function* rewritePhysicalSources(
           tracked: member.provider === "git",
         }),
         capacityLimits = execution.numericResources.admission;
+      requirePolicyRewriteBytes(
+        member.path,
+        member.byteLength,
+        execution.bootstrapPolicyBytes,
+        "input",
+      );
       let /** @type {string | undefined} */ text = await sourceText(
           execution,
           member,
@@ -666,27 +676,13 @@ export async function* rewritePhysicalSources(
               preview: options.dryRun === true,
             },
           );
-      // Whitespace-only formatting preserves the parsed policy, including all
-      // pins. A normalization that changes policy bytes needs a deliberate edit.
-      if (
-        member.path === ".json-quality.json" &&
-        exceedsQuota(
-          Buffer.byteLength(transformed.text),
-          execution.bootstrapPolicyBytes,
-        )
-      )
-        throw Object.assign(
-          new Error(
-            "The formatted policy exceeds maxPolicyBytes for the next bootstrap.",
-          ),
-          { code: "rewrite-capacity" },
-        );
-      if (
-        member.path === ".json-quality.json" &&
-        operation === "normalize" &&
-        transformed.text !== text
-      )
-        throw new Error("Cannot change effective policy during a rewrite.");
+      requirePolicyRewriteCandidate(
+        member.path,
+        operation,
+        text,
+        transformed.text,
+        execution.bootstrapPolicyBytes,
+      );
       // Selected complete policy applies again after transformation. Preflight
       // writer parsing never substitutes for this final source obligation.
       const postReservation =

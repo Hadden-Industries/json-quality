@@ -12,7 +12,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, parse, toNamespacedPath } from "node:path";
-import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { commandEvidence } from "../src/command-result.js";
 import {
   dataRootOperand,
@@ -55,6 +54,7 @@ export function qualifyStandaloneCli({
   npmCliPath,
   env,
   timeout,
+  versions,
   identity,
 }) {
   const standalone = join(directory, "standalone-data");
@@ -210,7 +210,7 @@ export function qualifyStandaloneCli({
     });
     assert.deepEqual(observed.replacements, [standaloneTarget]);
     for (const event of events) {
-      assert.equal(event.schemaVersion, cohort.eventSchemaVersion);
+      assert.equal(event.schemaVersion, versions.eventSchemaVersion);
       assert.equal(event.requestId, events[0].requestId);
       assert.notEqual(event.type, "execution-terminal");
       assert.notEqual(event.type, "failure");
@@ -325,12 +325,12 @@ export function qualifyStandaloneCli({
   const proof = {
     ...envelope,
     schemaVersion: 1,
-    cohortVersion: cohort.cohortVersion,
-    eventSchemaVersion: cohort.eventSchemaVersion,
+    cohortVersion: versions.cohortVersion,
+    eventSchemaVersion: versions.eventSchemaVersion,
     entry: { path: "src/cli.js", sha256: entrySha256 },
     coreSourceInputsSha256: component.sourceInputsSha256,
     observations,
   };
-  validateStandaloneCli(proof, identity);
+  validateStandaloneCli(proof, identity, versions);
   return proof;
 }

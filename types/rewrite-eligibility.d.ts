@@ -1,3 +1,19 @@
+/** A policy repair must be readable under the same bootstrap byte ceiling. */
+export declare function requirePolicyRewriteBytes(
+  /** @type {string} */ path: string,
+  /** @type {number|string} */ byteLength: number | string,
+  /** @type {number|null} */ maximumBytes: number | null,
+  /** @type {"input"|"candidate"} */ stage: "input" | "candidate",
+): void;
+/** Formatting preserves parsed policy. Changing its decoded identities needs
+ * a deliberate edit rather than a normalization repair. */
+export declare function requirePolicyRewriteCandidate(
+  /** @type {string} */ path: string,
+  /** @type {string} */ operation: string,
+  /** @type {string} */ original: string,
+  /** @type {string} */ candidate: string,
+  /** @type {number|null} */ maximumBytes: number | null,
+): void;
 /** A path may be protected by the owning container's policy, even when the
  * document's own contract appears writable. */
 export declare function requireIndependentTargets(

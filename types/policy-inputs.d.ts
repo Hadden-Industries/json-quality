@@ -8,9 +8,14 @@ export type PolicyInputInventory = {
   dependencies: string[];
 };
 /** @typedef {{schemaVersion: 1, files: string[], dependencies: string[]}} PolicyInputInventory */
-/** Validate the shipped inventory without executing a module or a build tool.
+/** Validate in-memory inventory bytes without executing package code.
+ * @param {string | Buffer} contents
  * @returns {PolicyInputInventory}
  */
+export declare function parsePolicyInputInventory(
+  contents: string | Buffer,
+): PolicyInputInventory;
+/** Read the shipped inventory from an admitted package path. */
 export declare function readPolicyInputInventory(
   directory?: string,
 ): PolicyInputInventory;

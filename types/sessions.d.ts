@@ -17,6 +17,6 @@ export declare function openJsonRepositorySession(
 /** Internal CLI admission hook. It is not a caller-owned session option. */
 export declare function openCommandRepositorySession(
   /** @type {import("./api-types.js").RepositoryOptions} */ options: import("./api-types.js").RepositoryOptions,
-  /** @type {((event:any)=>bigint)|undefined} */ evidenceGrowth?:
-    ((event: any) => bigint) | undefined,
+  /** @type {((event:any,policyControls?:any)=>bigint)|undefined} */ evidenceGrowth?:
+    ((event: any, policyControls?: any) => bigint) | undefined,
 ): Promise<import("./api-types.js").JsonRepositorySession>;

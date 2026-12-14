@@ -29,7 +29,7 @@ export async function openJsonRepositorySession(options) {
 /** Internal CLI admission hook. It is not a caller-owned session option. */
 export async function openCommandRepositorySession(
   /** @type {import("./api-types.js").RepositoryOptions} */ options,
-  /** @type {((event:any)=>bigint)|undefined} */ evidenceGrowth = undefined,
+  /** @type {((event:any,policyControls?:any)=>bigint)|undefined} */ evidenceGrowth = undefined,
 ) {
   return /** @type {import("./api-types.js").JsonRepositorySession} */ (
     await createRepositorySession(

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
 export const standaloneTarget = "authored.json";
 export const standalonePeer = "malformed-peer.json";
@@ -33,11 +32,19 @@ export const standaloneScope = Object.freeze({
 });
 
 /** Admit the observations only for the enclosing installed layout and frozen lane. */
-export function validateStandaloneCli(proof, identity) {
+export function validateStandaloneCli(proof, identity, versions) {
   assert.ok(proof, "Missing standalone CLI proof");
   assert.equal(proof.schemaVersion, 1, "Unsupported standalone CLI proof");
-  assert.equal(proof.cohortVersion, cohort.cohortVersion);
-  assert.equal(proof.eventSchemaVersion, cohort.eventSchemaVersion);
+  assert.equal(
+    proof.cohortVersion,
+    versions.cohortVersion,
+    "Standalone CLI reported cohort differs from frozen package",
+  );
+  assert.equal(
+    proof.eventSchemaVersion,
+    versions.eventSchemaVersion,
+    "Standalone CLI reported event version differs from frozen package",
+  );
   for (const key of [
     "layout",
     "sourceCommit",

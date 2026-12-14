@@ -6,10 +6,12 @@ export declare function runBoundedTool(
     signal,
     timeout,
     maximumOutputBytes,
+    maximumStdoutBytes,
     terminationGraceMs,
     acceptedExitCodes,
     cwd,
     captureOutput,
+    discardStderr,
     env,
   }: any,
 ): Promise<any>;

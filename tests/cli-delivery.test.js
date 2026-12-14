@@ -391,6 +391,9 @@ test("the stream reader reconciles selected membership, individual verdicts and 
   writeFileSync(join(root, "two.json"), "{");
   const bad = check();
   assert.equal(settle(bad, 1).contractSatisfied, false);
+  const truncated = structuredClone(bad);
+  truncated.at(-1).diagnosticsComplete = false;
+  assert.throws(() => settle(truncated, 1));
   assert.ok(bad.some((item) => item.type === "finding"));
   assert.throws(() =>
     settle(
@@ -573,6 +576,29 @@ test("bulk write failures require the actual acknowledged prefix and pending des
   };
   replay(request, records);
   replay(request, [...prefix, written, failure], 2);
+  const cleanup = {
+    requestId: "bind",
+    schemaVersion: 7,
+    type: "failure",
+    code: "cleanup-failed",
+    stage: "cleanup",
+    operation: "format",
+    selectionBasis: "all",
+    operationScope: failure.operationScope,
+    truncated: false,
+    message: "Unconfirmed effects",
+  };
+  assert.throws(() => replay(request, [...prefix, written, cleanup], 2));
+  assert.throws(() => replay(request, [...prefix, cleanup], 2));
+  replay(
+    request,
+    [
+      ...prefix,
+      written,
+      { ...cleanup, writtenPathCount: "1", uncertainPath: null },
+    ],
+    2,
+  );
   for (const stage of ["candidate", "preflight", undefined]) {
     const changed = { ...failure, stage };
     if (stage === undefined) delete changed.stage;
@@ -820,6 +846,14 @@ test("a complete repair cannot leave a failed contract on an unselected peer", (
   };
   replay(request, list);
   const peer = list.find((e) => e.type === "terminal" && e.path === "b.json");
+  const plainRequest = { ...request, hasLogicalProviders: false };
+  replay(plainRequest, list);
+  const nonphysical = structuredClone(list);
+  delete nonphysical.find(
+    (e) =>
+      e.type === "source" && e.path === "a.json" && e.scope !== "candidate",
+  ).inputKind;
+  assert.throws(() => replay(plainRequest, nonphysical));
   peer.contractSatisfied = false;
   list.find((e) => e.type === "execution-terminal").contractSatisfied = false;
   assert.throws(() => replay(request, list));
@@ -839,6 +873,50 @@ test("a malformed raw source cannot pass unpinned quality, its contract or repai
     policy: "explicit-contract",
   };
   assert.equal(replay(request, list, 1).parserComplete, false);
+  const invented = structuredClone(list);
+  Object.assign(invented.at(-1), {
+    expectedMatched: true,
+    contractSatisfied: true,
+  });
+  assert.throws(() => replay(request, invented));
+  const {
+    severity,
+    phase,
+    ruleId,
+    messageId,
+    line,
+    column,
+    endLine,
+    endColumn,
+  } = list.find((event) => event.type === "finding");
+  const stdinExpected = {
+    sha256: list[0].source.sha256,
+    byteLength: "1",
+    diagnostics: [
+      { severity, phase, ruleId, messageId, line, column, endLine, endColumn },
+    ],
+  };
+  const pinned = stream(
+    root,
+    [
+      "check",
+      "--stdin",
+      "--raw",
+      "--contract",
+      JSON.stringify({ allowSourceRewrites: false, expected: stdinExpected }),
+    ],
+    "{",
+  );
+  assert.equal(
+    replay({ ...request, stdinExpected }, pinned).qualityPassed,
+    false,
+  );
+  assert.throws(() =>
+    replay(
+      { ...request, stdinExpected: { ...stdinExpected, diagnostics: [] } },
+      pinned,
+    ),
+  );
   for (const prop of [
     "qualityPassed",
     "contractSatisfied",
@@ -937,9 +1015,10 @@ test("a named repair reserves replacement pages only for targets and no index fo
     ),
     0,
   );
+  const namedIndex = 4096n + 1024n;
   assert.deepEqual(charged, [
-    ["a.json", 0n],
-    ["b.json", 4608n],
+    ["a.json", namedIndex],
+    ["b.json", namedIndex + 4608n],
   ]);
 });
 
@@ -987,6 +1066,91 @@ test("repair evidence is reserved alongside the native census before replacement
   assert.equal(await run(), 0);
   assert.ok(charged);
   assert.equal(readFileSync(path, "utf8"), "1\n");
+});
+
+test("a typed candidate refusal cannot stand for missing or eligible candidates", (t) => {
+  const root = temporaryDirectory(t, "command-refusal-");
+  writeFileSync(join(root, "a.json"), "1");
+  const list = stream(root, ["format", "--dry-run", "a.json"]);
+  const request = {
+    operation: "format",
+    kind: "selected-files",
+    files: ["a.json"],
+    selectionBasis: "named",
+    dryRun: true,
+  };
+  const refused = {
+    ...list.at(-1),
+    preflightComplete: false,
+    code: "rewrite-candidate-not-accepted",
+    message: "rejected",
+  };
+  for (const name of [
+    "changedPathCount",
+    "selectedPathCount",
+    "qualityPassed",
+    "findingCount",
+  ])
+    delete refused[name];
+  assert.ok(validateJsonQualityEvent(refused));
+  for (const limit of [
+    list.findIndex((e) => e.scope === "candidate"),
+    list.findIndex((e) => e.type === "write-preflight"),
+  ])
+    assert.throws(() => replay(request, [...list.slice(0, limit), refused], 1));
+});
+
+test("request ID capacity has the same typed result for raw, virtual, selected and repository checks", (t) => {
+  const root = temporaryRepository(t, "request-id-quota-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  for (const selector of [
+    [],
+    ["--stdin"],
+    ["--stdin", "--stdin-filepath", "a.json"],
+    ["a.json"],
+  ]) {
+    const result = run(
+      root,
+      [
+        "check",
+        "--ndjson",
+        "--request-id",
+        "long",
+        "--max-request-id-code-points",
+        "1",
+        ...selector,
+      ],
+      "1\n",
+    );
+    assert.equal(result.status, 2);
+    assert.equal(JSON.parse(result.stdout).code, "request-id-capacity");
+  }
+});
+
+test("evidence reserves the named map before examining target entries", () => {
+  let reads = 0;
+  const files = ["one.json", "two.json"];
+  Object.defineProperty(files, 0, {
+    get() {
+      reads++;
+      return "one.json";
+    },
+  });
+  const receiver = commandEvidence({
+    operation: "format",
+    requestId: "bind",
+    kind: "repository",
+    policy: "repository",
+    files,
+    dryRun: true,
+    selectionBasis: "named",
+    transformControls: { maximumWritePaths: 1 },
+  });
+  assert.equal(reads, 0);
+  assert.throws(() => receiver.reservationGrowth({ type: "execution" }), {
+    code: "rewrite-capacity",
+  });
+  assert.equal(reads, 0);
 });
 
 test("bulk evidence binds physical identities, candidate eligibility and skipped counts", async (t) => {

@@ -13,11 +13,16 @@ export declare function commandEvidence(
     dryRun,
     files,
     stdinPath,
+    stdinExpected,
+    transformControls,
     hasLogicalProviders,
     qualification,
   }: any,
 ): {
-  reservationGrowth(/** @type {*} */ event: any): bigint;
+  reservationGrowth(
+    /** @type {*} */ event: any,
+    /** @type {*} */ policyControls?: any,
+  ): bigint;
   accept(/** @type {unknown} */ event: unknown): void;
   finish(
     /** @type {{status:number|null,complete:boolean}} */ {

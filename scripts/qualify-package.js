@@ -25,7 +25,7 @@ import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
 import { validateJsonQualityEvent } from "../src/events.js";
 import {
   archivePolicyControls,
-  frozenAbsencePolicyInputsSha256,
+  readFrozenInstalledPolicy,
   frozenDefaultPolicyDigest,
 } from "./consumer-layouts.js";
 import { installMinimalConsumer } from "./consumer-minimal.js";
@@ -126,10 +126,7 @@ try {
   ]);
   const coreFiles = inventory.files;
   const policyControls = archivePolicyControls(inventory);
-  const policyInputsSha256 = frozenAbsencePolicyInputsSha256(
-    coreFiles,
-    policyControls,
-  );
+  const versions = readFrozenInstalledPolicy(coreFiles, policyControls);
   const sizes = verifyPackageSize(bytes.length, coreFiles);
   if (
     provenance.schemaVersion !== 2 ||
@@ -354,10 +351,11 @@ try {
     env: isolatedNpmEnvironment(directory),
     timeout: budgets.read,
     packageVersion: provenance.version,
+    versions,
   });
   assert.equal(
     minimalCli.policyInputsSha256,
-    policyInputsSha256,
+    versions.policyInputsSha256,
     "Installed CLI policy inputs differ from frozen absence policy",
   );
   const standaloneCli = qualifyStandaloneCli({
@@ -371,6 +369,7 @@ try {
     npmCliPath: npm,
     env: isolatedNpmEnvironment(directory),
     timeout: budgets.read,
+    versions,
     identity: {
       layout: values.layout,
       sourceCommit: provenance.sourceCommit,

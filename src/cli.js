@@ -375,6 +375,8 @@ export async function runJsonQualityCli(
         dryRun: Boolean(values["dry-run"]),
         files,
         hasLogicalProviders: Boolean(adapter.logicalProviders?.length),
+        transformControls,
+        stdinExpected: route === "raw" ? contract?.expected : undefined,
         stdinPath: route === "raw" ? contract?.path : values["stdin-filepath"],
       });
     stage = operation === "check" ? "check" : "preflight";

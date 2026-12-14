@@ -5,6 +5,7 @@ import {
   restoreSelectionHooks,
 } from "./selection-observer.mjs";
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   readFileSync,
@@ -14,6 +15,7 @@ import {
   readdirSync,
   statSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { temporaryDirectory } from "./temporary-directory.js";
@@ -23,9 +25,89 @@ import {
   validateJsonQualityEvent,
 } from "../src/index.js";
 import { rewriteSelectedFiles } from "../src/selected-rewrite.js";
+import { selectedAuthority } from "../src/selected-authority.js";
 import { NativeSession } from "../src/native-session.js";
 
 after(restoreSelectionHooks);
+
+test("selected Git membership bounds stdout independently of diagnostic output", async (t) => {
+  const root = temporaryRepository(t, "membership-output-");
+  const files = ["a.json"];
+  writeFileSync(join(root, files[0]), "1\n");
+  childProcess.execFileSync("git", [
+    "-C",
+    root,
+    "-c",
+    "core.autocrlf=false",
+    "add",
+    "--",
+    ...files,
+  ]);
+  const membership = childProcess.execFileSync("git", [
+    "-C",
+    root,
+    "ls-files",
+    "--stage",
+    "-z",
+    "--",
+    ...files,
+  ]);
+  const observe = (maxGitOutputBytes) =>
+    selectedAuthority(
+      {
+        root,
+        numericResources: {
+          admission: { maxGitTimeMs: 10000, maxGitOutputBytes },
+          runtime: { terminationGraceMs: 1000 },
+        },
+      },
+      files,
+    );
+  assert.equal((await observe(8192)).tracked(files[0]), true);
+
+  const spawn = childProcess.spawn,
+    diagnosticBytes = 5120;
+  let stdout = membership;
+  const fixture = t.mock.method(
+    childProcess,
+    "spawn",
+    (tool, args, options) => {
+      if (tool !== "git" || args[2] !== "ls-files")
+        return spawn(tool, args, options);
+      return spawn(
+        process.execPath,
+        [
+          "-e",
+          "process.stdout.write(Buffer.from(process.argv[1], 'base64')); process.stderr.write('x'.repeat(Number(process.argv[2])));",
+          stdout.toString("base64"),
+          String(diagnosticBytes),
+        ],
+        options,
+      );
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    for (const limit of [diagnosticBytes + membership.length, null]) {
+      const authority = await observe(limit);
+      assert.equal(authority.tracked(files[0]), true);
+      await authority.recheck();
+    }
+    await assert.rejects(observe(diagnosticBytes), {
+      code: "native-tool-output-capacity",
+    });
+    await assert.rejects(observe(diagnosticBytes + membership.length - 1), {
+      code: "native-tool-output-capacity",
+    });
+    stdout = Buffer.alloc(4096, 0x61);
+    await assert.rejects(observe(null), {
+      code: "native-tool-output-capacity",
+    });
+  } finally {
+    fixture.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test("full preflight cannot admit a target inside another worktree", async (t) => {
   const root = temporaryRepository(t, "outer-repair-");

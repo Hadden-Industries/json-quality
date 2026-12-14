@@ -222,7 +222,7 @@ export async function createRepositoryExecution(
             (/** @type {*} */ rule) => rule.expected?.linkedDocuments,
           ),
           decide,
-          controlStateBytes: admitted.controlStateReservationBytes,
+          controlStateBytes: this.controlStateBytes,
           capacities: selected.wire.admission,
           nativeProviders: supplied,
           logicalProviders,

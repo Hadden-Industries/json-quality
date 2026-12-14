@@ -353,6 +353,168 @@ test("current release refuses to replace omitted report policy descriptors with 
   );
 });
 
+function replaceFrozenDescriptor({ root, release }, path, mutate) {
+  const descriptor = JSON.parse(
+    Buffer.from(root.policyControls[path], "base64"),
+  );
+  mutate(descriptor);
+  const bytes = Buffer.from(JSON.stringify(descriptor));
+  const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+  const member = (name) =>
+    release.archive.files.find((entry) => entry.path === name);
+  Object.assign(member(path), { sha256: sha256(bytes), size: bytes.length });
+  root.policyControls[path] = bytes.toString("base64");
+  const inventory = JSON.parse(
+    Buffer.from(
+      root.policyControls["assets/json-quality-policy-inputs.json"],
+      "base64",
+    ),
+  );
+  const cohort = JSON.parse(
+    Buffer.from(root.policyControls["schemas/contract-cohort.json"], "base64"),
+  );
+  const resolver = sha256(
+    JSON.stringify([
+      "json-quality-policy-resolver-inputs-v2",
+      inventory.files.map((name) => [name, member(name).sha256]),
+      [],
+    ]),
+  );
+  const digest = sha256(
+    JSON.stringify([
+      "json-quality-policy-inputs-v1",
+      String(cohort.cohortVersion),
+      member("assets/default-json-quality-policy.json").sha256,
+      resolver,
+      "repository-absence",
+      ".json-quality.json",
+      null,
+      null,
+      null,
+      null,
+    ]),
+  );
+  root.minimalCli.policyInputsSha256 = digest;
+  root.standaloneCli.policyInputsSha256 = digest;
+}
+
+test("embedded release versions are taken from the authenticated archived cohort", () => {
+  const input = laneInput();
+  const { root, release, record } = input;
+  replaceFrozenDescriptor(input, "schemas/contract-cohort.json", (cohort) => {
+    cohort.cohortVersion = 9;
+  });
+  const verify = () =>
+    verifyReport(root, release, record.lane, "transported archive", "root", {
+      historical: true,
+    });
+  assert.throws(verify, /reported cohort differs from frozen package/u);
+  root.standaloneCli.cohortVersion = 9;
+  assert.throws(verify, /reported cohort differs from frozen package/u);
+  root.minimalCli.cohortVersion = 9;
+  verify();
+});
+
+test("release rejects an authenticated inventory the runtime would refuse", () => {
+  const input = laneInput();
+  const { root, release, record } = input;
+  replaceFrozenDescriptor(
+    input,
+    "assets/json-quality-policy-inputs.json",
+    (inventory) => {
+      inventory.files = ["assets/default-json-quality-policy.json"];
+    },
+  );
+  assert.throws(
+    () =>
+      verifyReport(root, release, record.lane, "transported archive", "root"),
+    /Incomplete policy input inventory/u,
+  );
+});
+
+test("embedded release rejects mismatched event observations and invalid version vectors", () => {
+  const match = laneInput();
+  const verify = ({ root, release, record }) =>
+    verifyReport(root, release, record.lane, "transported archive", "root");
+  match.root.minimalCli.eventSchemaVersion = 6;
+  assert.throws(
+    () => verify(match),
+    /Minimal CLI reported event version differs/u,
+  );
+  match.root.minimalCli.eventSchemaVersion = 7;
+  match.root.standaloneCli.eventSchemaVersion = 6;
+  assert.throws(
+    () => verify(match),
+    /Standalone CLI reported event version differs/u,
+  );
+  for (const [edit, reason] of [
+    [
+      (cohort) => {
+        cohort.eventSchemaVersion = 8;
+      },
+      /Unsupported installed report event schema version/u,
+    ],
+    [
+      (cohort) => {
+        cohort.cohortVersion = 0;
+      },
+      /Invalid installed cohort descriptor versions/u,
+    ],
+    [
+      (cohort) => {
+        cohort.extra = 1;
+      },
+      /Invalid installed cohort descriptor fields/u,
+    ],
+  ]) {
+    const input = laneInput();
+    const path = "schemas/contract-cohort.json";
+    replaceFrozenDescriptor(input, path, edit);
+    const { cohortVersion, eventSchemaVersion } = JSON.parse(
+      Buffer.from(input.root.policyControls[path], "base64"),
+    );
+    for (const proof of [input.root.minimalCli, input.root.standaloneCli])
+      Object.assign(proof, { cohortVersion, eventSchemaVersion });
+    assert.throws(() => verify(input), reason);
+  }
+});
+
+test("CI refuses a malformed resolver inventory even if reports match its synthetic snapshot", async () => {
+  const input = laneInput();
+  const { fixture, root } = input;
+  const path = "assets/json-quality-policy-inputs.json";
+  replaceFrozenDescriptor(input, path, (inventory) => {
+    inventory.files = ["assets/default-json-quality-policy.json"];
+  });
+  const sha256 = input.release.archive.files.find(
+    (member) => member.path === path,
+  ).sha256;
+  fixture.ctx.snapshot.policyControlsSha256[path] = sha256;
+  fixture.ctx.snapshot.policyInputsSha256 =
+    root.standaloneCli.policyInputsSha256;
+  for (const record of fixture.records) {
+    for (const consumer of Object.values(record.consumers)) {
+      consumer.policyControls[path] = root.policyControls[path];
+      consumer.minimalCli.policyInputsSha256 =
+        root.minimalCli.policyInputsSha256;
+      consumer.standaloneCli.policyInputsSha256 =
+        root.standaloneCli.policyInputsSha256;
+    }
+  }
+  await assert.rejects(
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    }),
+    /Incomplete policy input inventory/u,
+  );
+});
+
 test("release refuses a successful report that omitted standalone installed proof", () => {
   const { record, root, release } = laneInput();
   delete root.standaloneCli;

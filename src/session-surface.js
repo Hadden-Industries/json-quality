@@ -3,7 +3,7 @@
 // installed component themselves; callers cannot select a checker backend.
 import { randomUUID } from "node:crypto";
 import { types } from "node:util";
-import { exceedsQuota } from "./resource-profile.js";
+import { capacityError, exceedsQuota } from "./resource-profile.js";
 import { transformResources } from "./transform-capabilities.js";
 import { realpath, lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -94,7 +94,7 @@ function correlate(requestId = randomUUID(), /** @type {*} */ resources) {
     for (const point of requestId) {
       void point;
       if (++characters > Number(maximum))
-        throw new Error("request-id-capacity");
+        throw capacityError("request-id-capacity");
     }
   }
   return requestId;
@@ -372,7 +372,7 @@ export async function createSourceSession(
 export async function createRepositorySession(
   /** @type {*} */ component,
   /** @type {*} */ options = {},
-  /** @type {((event:any)=>bigint)|undefined} */ evidenceGrowth = undefined,
+  /** @type {((event:any,policyControls?:any)=>bigint)|undefined} */ evidenceGrowth = undefined,
 ) {
   admitOptions(options, repositoryOptions);
   const root = await realpath(resolve(options.root ?? process.cwd())),
@@ -407,10 +407,10 @@ export async function createRepositorySession(
     return surface(values, component, context, {
       events: async function* () {
         for await (const event of execution.events()) {
-          // Discovery has released its temporary controls before the first
-          // source. Keep admitted CLI evidence in the base reservation across
-          // every subsequent transform resize, through session close.
-          const growth = evidenceGrowth?.(event) ?? 0n;
+          // Keep the admitted named index through discovery, then charge
+          // original assessments and effects alongside it through close.
+          const growth =
+            evidenceGrowth?.(event, execution.policyTransformControls) ?? 0n;
           if (growth > 0n) {
             const byteLength = String(
               BigInt(execution.controlStateBytes) + growth,

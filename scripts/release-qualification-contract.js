@@ -11,7 +11,7 @@ import {
 import {
   validateMinimalCli,
   frozenDefaultPolicyDigest,
-  frozenAbsencePolicyInputsSha256,
+  readFrozenInstalledPolicy,
 } from "./consumer-layouts.js";
 import { isHistorical102 } from "./historical-cli-1-0-2.js";
 import { validateStandaloneCli } from "./standalone-cli-contract.js";
@@ -76,6 +76,9 @@ export function verifyReport(
         version: release.version,
         integrity: expected.archive.integrity,
       };
+  const archived = embedded
+    ? readFrozenInstalledPolicy(release.archive.files, report.policyControls)
+    : undefined;
   if (embedded) {
     assert.equal(report.nativePackage, undefined);
     const entry = release.archive.files.find(
@@ -91,20 +94,21 @@ export function verifyReport(
       "A single matching native source is required",
     );
     assert.match(native[0].sourceInputsSha256, /^[a-f0-9]{64}$/u);
-    validateStandaloneCli(report.standaloneCli, {
-      ...report,
-      layout,
-      nativeComponent: identity,
-      defaultPolicySha256: frozenDefaultPolicyDigest(release.archive.files),
-      policyInputsSha256: report.minimalCli?.policyInputsSha256,
-      frozenPolicyInputsSha256: frozenAbsencePolicyInputsSha256(
-        release.archive.files,
-        report.policyControls,
-      ),
-      entrySha256: entry.sha256,
-      coreSourceInputsSha256: native[0].sourceInputsSha256,
-      generatedLockSha256: report.minimalCli.generatedLockSha256,
-    });
+    validateStandaloneCli(
+      report.standaloneCli,
+      {
+        ...report,
+        layout,
+        nativeComponent: identity,
+        defaultPolicySha256: frozenDefaultPolicyDigest(release.archive.files),
+        policyInputsSha256: report.minimalCli?.policyInputsSha256,
+        frozenPolicyInputsSha256: archived.policyInputsSha256,
+        entrySha256: entry.sha256,
+        coreSourceInputsSha256: native[0].sourceInputsSha256,
+        generatedLockSha256: report.minimalCli.generatedLockSha256,
+      },
+      archived,
+    );
   }
   assert.deepEqual(
     embedded ? report.nativeComponent : report.nativePackage,
@@ -129,6 +133,7 @@ export function verifyReport(
         sha256: release.archive.sha256,
       },
       identity,
+      archived,
     );
 }
 

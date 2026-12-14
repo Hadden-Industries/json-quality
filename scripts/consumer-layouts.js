@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import contractCohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { encodeNativeControl } from "../src/native-control.js";
-import { policyInputInventoryPath } from "../src/policy-inputs.js";
+import {
+  parsePolicyInputInventory,
+  policyInputInventoryPath,
+} from "../src/policy-inputs.js";
 import {
   historical102Cases,
   historical102Commands,
@@ -101,23 +103,35 @@ export function validateConsumers(
   assert.match(value.nativeComponent.manifestSha256, /^[a-f0-9]{64}$/u);
   assert.match(policyInputsSha256, /^[a-f0-9]{64}$/u);
   const readPolicyControl = reportPolicyControlReader(value.policyControls);
-  for (const path of policyControlPaths) {
-    assert.match(policyControlsSha256?.[path], /^[a-f0-9]{64}$/u);
-    assert.equal(
-      sha256(readPolicyControl(path)),
-      policyControlsSha256[path],
-      "Report policy control differs from committed source: " + path,
-    );
-  }
+  const policyControls = new Map(
+    policyControlPaths.map((path) => {
+      const bytes = readPolicyControl(path);
+      assert.match(policyControlsSha256?.[path], /^[a-f0-9]{64}$/u);
+      assert.equal(
+        sha256(bytes),
+        policyControlsSha256[path],
+        "Report policy control differs from committed source: " + path,
+      );
+      return [path, bytes];
+    }),
+  );
+  reportPolicyInventory(policyControls.get(policyInputInventoryPath));
+  const versions = installedReportVersions(
+    policyControls.get(cohortPolicyPath),
+  );
   for (const [layout, consumer] of Object.entries(consumers)) {
-    validateStandaloneCli(consumer.standaloneCli, {
-      ...consumer,
-      layout,
-      defaultPolicySha256,
-      policyInputsSha256: consumer.minimalCli?.policyInputsSha256,
-      frozenPolicyInputsSha256: policyInputsSha256,
-      generatedLockSha256: consumer.minimalCli?.generatedLockSha256,
-    });
+    validateStandaloneCli(
+      consumer.standaloneCli,
+      {
+        ...consumer,
+        layout,
+        defaultPolicySha256,
+        policyInputsSha256: consumer.minimalCli?.policyInputsSha256,
+        frozenPolicyInputsSha256: policyInputsSha256,
+        generatedLockSha256: consumer.minimalCli?.generatedLockSha256,
+      },
+      versions,
+    );
     validateMinimalCli(
       consumer.minimalCli,
       value.packageVersion,
@@ -129,6 +143,7 @@ export function validateConsumers(
         sha256: value.archiveSha256,
       },
       value.nativeComponent,
+      versions,
     );
   }
   assert.deepEqual(
@@ -158,21 +173,31 @@ export function validateMinimalCli(
   expectedDefaultPolicySha256,
   expectedCorePackage,
   expectedNativePackage,
+  versions,
 ) {
   assert.equal(value.status, "passed");
   assert.equal(value.packageVersion, packageVersion);
-  assert.equal(
-    value.cohortVersion,
-    expectedNativePackage?.platform ? contractCohort.cohortVersion : 6,
-  );
   assert.equal(value.policy, "package-defaults");
   assert.equal(value.command, "npm exec -- json-quality");
   assert.equal(value.packageName, packageName);
   const embedded = expectedNativePackage?.platform !== undefined;
   if (embedded) {
+    assert.equal(
+      value.cohortVersion,
+      versions.cohortVersion,
+      "Minimal CLI reported cohort differs from frozen package",
+    );
+    assert.equal(
+      value.eventSchemaVersion,
+      versions.eventSchemaVersion,
+      "Minimal CLI reported event version differs from frozen package",
+    );
     assert.equal(value.nativePackage, undefined);
     assert.deepEqual(value.nativeComponent, expectedNativePackage);
-  } else assert.deepEqual(value.nativePackage, expectedNativePackage);
+  } else {
+    assert.equal(value.cohortVersion, 6);
+    assert.deepEqual(value.nativePackage, expectedNativePackage);
+  }
   assert.match(value.corePackage.integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/u);
   assert.deepEqual(
     value.corePackage,
@@ -271,6 +296,52 @@ function reportPolicyControlReader(controls) {
   };
 }
 
+const cohortKeys = Object.freeze([
+  "cohortVersion",
+  "componentSchemaVersion",
+  "configurationSchemaVersion",
+  "eventSchemaVersion",
+  "nativeProtocolVersion",
+  "nodeApiVersion",
+]);
+
+/** Report v1 interprets the selected-write event contract introduced in v7. */
+export function installedReportVersions(bytes) {
+  const descriptor = JSON.parse(bytes);
+  assert.ok(
+    descriptor && typeof descriptor === "object" && !Array.isArray(descriptor),
+    "Invalid installed cohort descriptor",
+  );
+  assert.deepEqual(
+    Object.keys(descriptor).sort(),
+    cohortKeys,
+    "Invalid installed cohort descriptor fields",
+  );
+  assert.ok(
+    cohortKeys.every(
+      (key) => Number.isSafeInteger(descriptor[key]) && descriptor[key] > 0,
+    ),
+    "Invalid installed cohort descriptor versions",
+  );
+  const { cohortVersion, eventSchemaVersion } = descriptor;
+  assert.equal(
+    eventSchemaVersion,
+    7,
+    "Unsupported installed report event schema version",
+  );
+  return { cohortVersion, eventSchemaVersion };
+}
+
+function reportPolicyInventory(bytes) {
+  const inventory = parsePolicyInputInventory(bytes);
+  assert.deepEqual(
+    inventory.dependencies,
+    [],
+    "Report policy controls do not yet support resolver runtime dependencies",
+  );
+  return inventory;
+}
+
 const defaultPolicyPath = "assets/default-json-quality-policy.json";
 
 export function frozenDefaultPolicyDigest(files) {
@@ -327,7 +398,7 @@ export function absencePolicyInputsSha256({
 }
 
 /** Authenticate each report-carried archive descriptor before parsing it. */
-export function frozenAbsencePolicyInputsSha256(files, controls) {
+export function readFrozenInstalledPolicy(files, controls) {
   const readPolicyControl = reportPolicyControlReader(controls);
   const readFrozen = (path) => {
     const bytes = readPolicyControl(path);
@@ -336,18 +407,16 @@ export function frozenAbsencePolicyInputsSha256(files, controls) {
       frozenMemberDigest(files, path),
       `Policy control differs from frozen archive: ${path}`,
     );
-    return JSON.parse(bytes);
+    return bytes;
   };
-  const inventory = readFrozen(policyInputInventoryPath);
-  const { cohortVersion } = readFrozen(cohortPolicyPath);
-  assert.deepEqual(
-    inventory.dependencies,
-    [],
-    "Report policy controls do not yet support resolver runtime dependencies",
-  );
-  return absencePolicyInputsSha256({
-    inventory,
-    cohortVersion,
-    memberDigest: (path) => frozenMemberDigest(files, path),
-  });
+  const inventory = reportPolicyInventory(readFrozen(policyInputInventoryPath));
+  const versions = installedReportVersions(readFrozen(cohortPolicyPath));
+  return {
+    ...versions,
+    policyInputsSha256: absencePolicyInputsSha256({
+      inventory,
+      cohortVersion: versions.cohortVersion,
+      memberDigest: (path) => frozenMemberDigest(files, path),
+    }),
+  };
 }

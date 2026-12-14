@@ -13,8 +13,8 @@ export declare function createSourceSession(
 export declare function createRepositorySession(
   /** @type {*} */ component: any,
   /** @type {*} */ options?: any,
-  /** @type {((event:any)=>bigint)|undefined} */ evidenceGrowth?:
-    ((event: any) => bigint) | undefined,
+  /** @type {((event:any,policyControls?:any)=>bigint)|undefined} */ evidenceGrowth?:
+    ((event: any, policyControls?: any) => bigint) | undefined,
 ): Promise<
   Readonly<{
     [k: string]: any;

@@ -25,17 +25,12 @@ export const policyResolverResources = Object.freeze([
 
 /** @typedef {{schemaVersion: 1, files: string[], dependencies: string[]}} PolicyInputInventory */
 
-/** Validate the shipped inventory without executing a module or a build tool.
+/** Validate in-memory inventory bytes without executing package code.
+ * @param {string | Buffer} contents
  * @returns {PolicyInputInventory}
  */
-export function readPolicyInputInventory(directory = root) {
-  assertRegularDirectory(directory, "");
-  const inventory = JSON.parse(
-    readFileSync(
-      assertRegularSource(directory, policyInputInventoryPath),
-      "utf8",
-    ),
-  );
+export function parsePolicyInputInventory(contents) {
+  const inventory = JSON.parse(contents.toString());
   if (
     !inventory ||
     typeof inventory !== "object" ||
@@ -69,6 +64,14 @@ export function readPolicyInputInventory(directory = root) {
     )
       throw new TypeError("Invalid or unordered policy dependency.");
   return inventory;
+}
+
+/** Read the shipped inventory from an admitted package path. */
+export function readPolicyInputInventory(directory = root) {
+  assertRegularDirectory(directory, "");
+  return parsePolicyInputInventory(
+    readFileSync(assertRegularSource(directory, policyInputInventoryPath)),
+  );
 }
 
 function inputDigest(

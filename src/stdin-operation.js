@@ -21,6 +21,8 @@ export { stdinContract } from "./stdin-contract.js";
 import {
   localProtection,
   requireIndependentTargets,
+  requirePolicyRewriteBytes,
+  requirePolicyRewriteCandidate,
 } from "./rewrite-eligibility.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { assertRepositoryPath } from "./paths.js";
@@ -159,6 +161,22 @@ function scoped(
   });
 }
 
+/** Enforce the virtual policy file's bootstrap limit as its bytes arrive. */
+async function* policyRewriteInput(
+  /** @type {AsyncIterable<Uint8Array>} */ input,
+  /** @type {string} */ path,
+  /** @type {number} */ maximumBytes,
+) {
+  let length = 0;
+  for await (const fragment of input) {
+    if (ArrayBuffer.isView(fragment)) {
+      length += fragment.byteLength;
+      requirePolicyRewriteBytes(path, length, maximumBytes, "input");
+    }
+    yield fragment;
+  }
+}
+
 /** Internal CLI source operation. It returns source bytes only after cleanup. */
 export async function executeStdinOperation(
   /** @type {*} */ options,
@@ -271,7 +289,14 @@ export async function executeStdinOperation(
       operation === "check"
         ? contract
         : { ...contract, checkPresentation: false };
-    for await (const event of view.check(source, originalContract, {
+    const input =
+      policyAware &&
+      operation !== "check" &&
+      path === ".json-quality.json" &&
+      owner.bootstrapPolicyBytes !== null
+        ? policyRewriteInput(source, path, owner.bootstrapPolicyBytes)
+        : source;
+    for await (const event of view.check(input, originalContract, {
       retainValues: operation !== "check",
       signal: owner.signal,
     })) {
@@ -343,6 +368,14 @@ export async function executeStdinOperation(
           owner: contract.owner,
           reason: contract.reason,
         });
+        if (policyAware)
+          requirePolicyRewriteCandidate(
+            path,
+            operation,
+            text,
+            transformed.text,
+            owner.bootstrapPolicyBytes,
+          );
         const output = Buffer.from(transformed.text);
         let checked;
         for await (const event of view.check(output, contract, {
