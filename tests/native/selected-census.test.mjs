@@ -2,7 +2,9 @@
 // Prove the existing physical census can admit one closed selection without Git.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import { opendir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { formatSource } from "../../src/native-formatting.js";
@@ -32,6 +34,28 @@ import { verifiedComponent } from "./client.mjs";
 const original = '{"n":1.00}',
   expected = '{\n  "n": 1.00\n}\n';
 const digest = (text) => createHash("sha256").update(text).digest("hex");
+
+test("selection observer detects alternate Node input, traversal and child paths", async (t) => {
+  const root = temporaryDirectory(t, "selected-calibration-");
+  const path = join(root, "peer.json");
+  await writeFile(path, "{");
+  const observer = observeSelection(root);
+  try {
+    assert.equal(readFileSync(path, "utf8"), "{");
+    assert.ok(observer.opened.includes("peer.json"));
+    assert.deepEqual(readdirSync(root), ["peer.json"]);
+    assert.ok(observer.directories.splice(0).includes(""));
+    for await (const entry of await opendir(root))
+      assert.equal(entry.name, "peer.json");
+    assert.ok(observer.directories.includes(""));
+    execFileSync("git", ["--version"], { windowsHide: true });
+    assert.ok(
+      observer.processes.some((child) => child.spawnargs.includes("--version")),
+    );
+  } finally {
+    observer.restore();
+  }
+});
 
 test("full preflight sees the unrelated body and agrees on the eligible candidate", async (t) => {
   const root = temporaryRepository(t, "selected-control-");
