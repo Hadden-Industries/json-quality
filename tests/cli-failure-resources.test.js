@@ -2,11 +2,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { failureCliResources } from "../src/cli-discovery.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
 import { validateJsonQualityEvent } from "../src/events.js";
 import { renderHumanEvent } from "../src/cli-messages.js";
+import { temporaryDirectory } from "./temporary-directory.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -30,6 +33,68 @@ function run(args, overrides = {}, status = 2) {
   assert.equal(result.status, status, result.stdout + result.stderr);
   return result;
 }
+
+test("a native logical source quota classifies a selected preview failure", (t) => {
+  const fixture = temporaryDirectory(t, "rewrite-quota-");
+  writeFileSync(join(fixture, "a.json"), '{"n":1}');
+  const preview = (limit, status) =>
+    run(
+      [
+        "src/cli.js",
+        "format",
+        "--root",
+        fixture,
+        "--dry-run",
+        "--ndjson",
+        "--max-native-logical-and-transformed-sources",
+        String(limit),
+        "--",
+        "a.json",
+      ],
+      {},
+      status,
+    );
+  const admitted = JSON.parse(preview(8, 0).stdout.trim().split("\n").at(-1));
+  assert.equal(admitted.type, "format-preview-terminal");
+  assert.equal(admitted.changedPathCount, "1");
+  const refused = JSON.parse(preview(1, 2).stdout.trim().split("\n").at(-1));
+  assert.ok(validateJsonQualityEvent(refused));
+  assert.equal(refused.type, "write-failure");
+  assert.equal(refused.code, "rewrite-capacity");
+  assert.equal(refused.writtenPathCount, "0");
+});
+
+test("quota advice relies on typed resource owner codes", () => {
+  const event = {
+    schemaVersion: cohort.eventSchemaVersion,
+    requestId: "source-quota",
+    type: "failure",
+    message: "temporary-quota",
+    truncated: false,
+  };
+  const advice = /review the applicable resource control/;
+  for (const code of [
+    "source-byte-capacity",
+    "logical-count-capacity",
+    "temporary-quota",
+    "temporary-reservation",
+    "control-memory-target",
+    "managed-target",
+    "materialization-budget",
+    "materialization-capacity",
+  ])
+    assert.match(
+      renderHumanEvent({ ...event, code, message: "refused" }),
+      advice,
+    );
+  for (const code of [
+    "rewrite-failed",
+    "source-capacity.json",
+    "source-length-unexpected",
+    "frame-buffer-capacity",
+  ])
+    assert.doesNotMatch(renderHumanEvent({ ...event, code }), advice);
+});
 
 test("malformed failure controls retain explicit re-enablement over disabled environment defaults", () => {
   const disabled = {

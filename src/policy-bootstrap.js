@@ -100,7 +100,7 @@ export async function bootstrapPolicyCandidate(
     byteLength: String(output.length),
     sha256: createHash("sha256").update(output).digest("hex"),
   };
-  await bootstrapJsonPolicySource({
+  return bootstrapJsonPolicySource({
     ...options,
     candidateOwnedBytes: BigInt(retainedPolicyBytes) + BigInt(output.length),
     source: () => ({

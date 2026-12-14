@@ -1283,6 +1283,101 @@ test("selection openings bind repository presence to the actual configuration ev
   }
 });
 
+test("a repository check cannot replace a checked physical path with a duplicate", (t) => {
+  const root = temporaryRepository(t, "physical-order-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  writeFileSync(join(root, "b.json"), "2\n");
+  const records = stream(root, ["check"]);
+  const request = { operation: "check", kind: "repository" };
+  replay(request, records);
+  for (const name of ["a.json", "0.json"]) {
+    const changed = structuredClone(records);
+    for (const event of changed) if (event.path === "b.json") event.path = name;
+    assert.throws(() => replay(request, changed));
+  }
+});
+
+test("policy absence cannot grant an expected negative or reattribute a diagnostic", (t) => {
+  const root = temporaryDirectory(t, "absent-expected-");
+  writeFileSync(join(root, "a.json"), "{");
+  for (const virtual of [false, true]) {
+    const options = virtual
+      ? ["--stdin", "--stdin-filepath", "a.json"]
+      : ["a.json"];
+    const result = run(
+      root,
+      ["check", "--ndjson", "--request-id", "bind", ...options],
+      "{",
+    );
+    const list = result.stdout.trim().split("\n").map(JSON.parse);
+    const request = {
+      operation: "check",
+      kind: virtual ? "stdin" : "selected-files",
+      ...(virtual ? { stdinPath: "a.json" } : { files: ["a.json"] }),
+    };
+    assert.equal(list[0].configurationOrigin.kind, "repository-absence");
+    replay(request, list, 1);
+    for (const changes of [
+      { scope: "candidate" },
+      { sha256: "a".repeat(64) },
+      { byteLength: "9" },
+    ]) {
+      const copy = structuredClone(list);
+      const finding = copy.find((e) => e.type === "finding");
+      if (changes.scope) finding.scope = changes.scope;
+      else Object.assign(finding.source, changes);
+      assert.throws(() => replay(request, copy, 1));
+    }
+    const terminal = list.find((e) => e.type === "terminal");
+    Object.assign(terminal, { expectedMatched: true, contractSatisfied: true });
+    list.at(-1).contractSatisfied = true;
+    assert.throws(() => replay(request, list, 0));
+  }
+});
+
+test("bulk refusal distinguishes skipped streams from unsafe originals and respects the remaining suffix", (t) => {
+  const root = temporaryRepository(t, "bulk-refusal-suffix-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  writeFileSync(join(root, "b.json"), "2\n");
+  writeFileSync(join(root, "bad.jsonl"), "{");
+  const result = run(root, [
+    "format",
+    "--all",
+    "--dry-run",
+    "--request-id",
+    "bind",
+    "--ndjson",
+  ]);
+  const records = result.stdout.trim().split("\n").map(JSON.parse);
+  const request = {
+    operation: "format",
+    kind: "repository",
+    dryRun: true,
+    selectionBasis: "all",
+    hasLogicalProviders: false,
+  };
+  assert.equal(
+    replay(request, records, 1).code,
+    "rewrite-peer-preflight-failed",
+  );
+  const originals = records.slice(
+    0,
+    records.findIndex((event) => event.scope === "candidate"),
+  );
+  const unsafe = { ...records.at(-1), code: "rewrite-unsafe-source" };
+  assert.throws(() => replay(request, [...originals, unsafe], 1));
+  const rejected = {
+    ...records.at(-1),
+    code: "rewrite-candidate-not-accepted",
+  };
+  const last = records.filter(
+    (event) => event.scope === "candidate" && event.path === "b.json",
+  );
+  assert.equal(last.at(-1).type, "terminal");
+  last.at(-1).formatEligible = false;
+  assert.throws(() => replay(request, [...originals, ...last, rejected], 1));
+});
+
 test("bulk evidence binds physical identities, candidate eligibility and skipped counts", async (t) => {
   const { commandEvidence } = await import("../src/command-result.js");
   const root = temporaryRepository(t, "bulk-stream-");
@@ -1312,6 +1407,22 @@ test("bulk evidence binds physical identities, candidate eligibility and skipped
     return observer.finish({ status: 0, complete: true });
   };
   assert.equal(settle(records).selectedPathCount, "1");
+  for (const name of ["a.json", "0.json"]) {
+    const copy = structuredClone(records);
+    for (const entry of copy)
+      if (entry.path === "package-lock.json") entry.path = name;
+    const hash = createHash("sha256");
+    for (const entry of copy)
+      if (entry.type === "source" && entry.inputKind === "physical")
+        hash.update(
+          [entry.path, entry.source.sha256, entry.source.byteLength, ""].join(
+            "\0",
+          ),
+        );
+    copy.find((e) => e.type === "write-preflight").checkedPhysicalSha256 =
+      hash.digest("hex");
+    assert.throws(() => settle(copy));
+  }
   for (const mutate of [
     (list) => {
       const candidate = list.find(

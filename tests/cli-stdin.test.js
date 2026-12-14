@@ -141,6 +141,28 @@ test(
     const raw = invoke("normalize", nfc, ["--raw"]);
     assert.equal(raw.status, 0, raw.stderr);
     assert.equal(raw.stdout, '{"exclude":["é.json"]}\n');
+    for (const protectedName of [alias, ".json-quality.json"]) {
+      writeFileSync(
+        join(root, alias),
+        JSON.stringify({
+          exceptions: [
+            {
+              paths: [protectedName],
+              owner: "Editor",
+              reason: "Keep this policy",
+              allowSourceRewrites: false,
+            },
+          ],
+        }),
+      );
+      const protectedEdit = invoke("format", "{}");
+      assert.equal(
+        protectedEdit.status,
+        2,
+        protectedEdit.stdout + protectedEdit.stderr,
+      );
+      assert.equal(protectedEdit.stdout, "");
+    }
   },
 );
 

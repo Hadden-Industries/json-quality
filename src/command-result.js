@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { assertJsonQualityEvent, isRewriteQualityRefusal } from "./events.js";
 import { transformResources } from "./transform-capabilities.js";
 import { exceedsQuota } from "./resource-profile.js";
+import { isJsonLinesPath } from "./json-paths.js";
 
 /** Only final command records have an exit status. Intermediate source
  * terminals and repository preflights are interpreted by the stream owner. */
@@ -71,14 +72,15 @@ function checkedInventory() {
   return {
     checked: createHash("sha256"),
     selected: createHash("sha256"),
-    observe(/** @type {string} */ identity) {
+    remaining: () => BigInt(count - next),
+    needsPage: () => count % 128 === 0,
+    admit(/** @type {string} */ identity) {
       if (count % 128 === 0) pages.push(Buffer.alloc(4096));
       fingerprint(identity).copy(
         pages[Math.floor(count / 128)],
         (count % 128) * 32,
       );
       count++;
-      this.checked.update(identity);
     },
     select(/** @type {string} */ identity) {
       const expected = fingerprint(identity);
@@ -176,6 +178,7 @@ export function commandEvidence(
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
+    defaultPolicyOnly = false,
     /** @type {Map<string,any>|undefined} */ targets,
     repositoryDone = false,
     finished = false,
@@ -188,6 +191,9 @@ export function commandEvidence(
     /** @type {string|undefined} */ previousPreview,
     sources = 0n,
     physicalInputs = 0n,
+    streamInputs = 0n,
+    /** @type {string|undefined} */ previousPhysical,
+    physicalClosed = false,
     remainingFindings = 0n,
     remainingFailures = 0n,
     outstandingContracts = 0n,
@@ -247,7 +253,11 @@ export function commandEvidence(
     if (!isRewriteQualityRefusal(event.code)) return;
     if (inventory) {
       const skips = event.skippedPathCounts;
-      if (!skips || sources - physicalInputs !== BigInt(skips.nonphysical))
+      if (
+        !skips ||
+        sources - physicalInputs !== BigInt(skips.nonphysical) ||
+        streamInputs !== BigInt(skips.stream)
+      )
         invalid();
       const selected =
         sources -
@@ -258,7 +268,9 @@ export function commandEvidence(
       if (
         event.code === "rewrite-peer-preflight-failed"
           ? selected !== physical
-          : selected < physical || selected === 0n
+          : selected < physical ||
+            selected === 0n ||
+            selected - physical > inventory.remaining()
       )
         invalid();
     }
@@ -352,10 +364,22 @@ export function commandEvidence(
     )
       invalid();
     const target = targets?.get(event.path);
+    if (!candidate && full) {
+      if (event.inputKind === "physical" || kind === "immutable-git-json") {
+        if (
+          physicalClosed ||
+          !event.path ||
+          !ordered(previousPhysical, event.path)
+        )
+          invalid();
+        previousPhysical = event.path;
+        if (isJsonLinesPath(event.path)) streamInputs++;
+      } else physicalClosed = true;
+    }
     if (inventory && !candidate && event.inputKind === "physical") {
       if (!event.source.sha256 || event.source.byteLength === undefined)
         invalid();
-      inventory.observe(
+      inventory.checked.update(
         physicalIdentity(
           event.path,
           event.source.sha256,
@@ -375,7 +399,11 @@ export function commandEvidence(
       if (event.candidateKind === "logical") {
         if (!full || target) invalid();
       } else {
-        if (!ordered(lastCandidate?.path, event.path)) invalid();
+        if (
+          isJsonLinesPath(event.path) ||
+          !ordered(lastCandidate?.path, event.path)
+        )
+          invalid();
         inventory?.select(
           physicalIdentity(
             event.path,
@@ -453,6 +481,7 @@ export function commandEvidence(
     else if (event.operationScope) invalid();
     if (
       !source ||
+      (defaultPolicyOnly && event.expectedMatched !== null) ||
       source.id !== event.source.referenceId ||
       source.sha256 !== event.sourceSha256 ||
       (event.source.sha256 !== undefined &&
@@ -547,9 +576,22 @@ export function commandEvidence(
       remainingFailures += failures;
     }
     if (source.scope !== "candidate") {
+      // Streams and byte-pinned documents belong to the checked digest but
+      // cannot explain any selected candidate, including an unseen suffix.
+      if (
+        inventory &&
+        source.physical &&
+        !isJsonLinesPath(source.path) &&
+        event.expectedMatched === null
+      )
+        inventory.admit(
+          physicalIdentity(source.path, source.sha256, source.length),
+        );
       if (
         repair &&
         source.physical &&
+        !isJsonLinesPath(source.path) &&
+        event.expectedMatched === null &&
         (!targets || targets.has(source.path)) &&
         (!event.parserComplete || !source.repairable)
       )
@@ -596,6 +638,9 @@ export function commandEvidence(
       if (event.type !== first) invalid();
       checkScope(event);
       implementation = event.coreSourceInputsSha256;
+      defaultPolicyOnly =
+        event.configurationOrigin?.kind === "repository-absence" ||
+        event.configurationOrigin?.kind === "git-absence";
       trustedPolicyBlob = event.qualification?.trustedPolicyBlobId;
       if (first === "selection" && event.selectedSourceCount !== count)
         invalid();
@@ -654,6 +699,11 @@ export function commandEvidence(
         if (
           !source ||
           source.id !== event.source.referenceId ||
+          source.scope !== (event.scope ?? "source") ||
+          (event.source.sha256 !== undefined &&
+            event.source.sha256 !== source.sha256) ||
+          (event.source.byteLength !== undefined &&
+            event.source.byteLength !== source.length) ||
           source.path !== event.path
         )
           invalid();
@@ -757,6 +807,7 @@ export function commandEvidence(
         if (
           sources !== physical + skipped ||
           sources - physicalInputs !== BigInt(skips.nonphysical) ||
+          streamInputs !== BigInt(skips.stream) ||
           inventory.checked.digest("hex") !== event.checkedPhysicalSha256 ||
           inventory.selected.digest("hex") !== event.selectedPhysicalSha256
         )
@@ -890,13 +941,6 @@ export function commandEvidence(
         // retained originals independently from the later rewrite snapshot.
         return 4096n + 1024n * BigInt(files.length);
       }
-      if (
-        inventory &&
-        event.type === "source" &&
-        event.inputKind === "physical" &&
-        physicalInputs % 128n === 0n
-      )
-        return 4608n;
       if (!repair || !full || event.type !== "terminal") return 0n;
       let growth = linkedInputs
         ? 2048n
@@ -905,9 +949,14 @@ export function commandEvidence(
             event.findingCount !== "0"
           ? 1024n
           : 0n;
+      const possible =
+        source?.physical &&
+        event.expectedMatched === null &&
+        !isJsonLinesPath(source.path);
+      if (inventory && possible && inventory.needsPage()) growth += 4608n;
       if (
         !dryRun &&
-        source?.physical &&
+        possible &&
         (!targets || targets.has(source.path)) &&
         reservedPhysical++ % 64n === 0n
       )

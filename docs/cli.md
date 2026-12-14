@@ -132,8 +132,10 @@ An editor repair also refuses a virtual path pinned as a linked document by anot
 When the policy declares native providers or protects logical document presentation, use the owning adapter for repair.
 The editor route cannot certify that changing the virtual file would leave those obligations intact.
 For a policy-aware edit of `.json-quality.json`, the CLI also checks the proposed bytes as a configuration, including the effective policy after applying defaults.
+It verifies that a new session can adopt the candidate with the same invocation overrides and request ID.
 If the next policy load would exceed the caller’s limits, no editor bytes are returned.
 Normalization cannot change the active policy’s string identities.
+Where a Windows filename aliases the policy, both the literal name and the canonical policy name must permit the repair.
 
 Checks accept strict JSON and supported JSONL/NDJSON framing.
 Transforms accept one strict JSON document.

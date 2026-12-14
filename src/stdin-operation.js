@@ -250,11 +250,12 @@ export async function executeStdinOperation(
       if (operation === "check") assertVirtualSourcePath(owner.root, path);
       else {
         targetPath = virtualRepairPath(owner.root, path);
-        requireIncluded(owner.decide, targetPath, "Stdin transform");
+        for (const name of new Set([path, targetPath]))
+          requireIncluded(owner.decide, name, "Stdin transform");
       }
     }
     const contract = policyAware
-      ? owner.contractFor(targetPath, undefined, true)
+      ? owner.contractFor(path, undefined, true)
       : stdinContract(declared, path);
     if (contract.expected?.linkedDocuments !== undefined)
       throw new TypeError(
@@ -271,16 +272,25 @@ export async function executeStdinOperation(
     });
     const execution = { ...owner, controlStateBytes: String(baseBytes) };
     if (operation !== "check") {
-      const policy = owner.policy;
-      if (policyAware) requireIndependentTargets(policy, new Set([targetPath]));
-      const prohibited = policyAware
-        ? localProtection(
-            targetPath,
-            contract,
+      // The literal editor name and the canonical policy can be aliases.
+      // Neither spelling may grant a permission denied by the other.
+      let prohibited;
+      if (policyAware) {
+        const policy = owner.policy;
+        const names = new Set([path, targetPath]);
+        requireIndependentTargets(policy, names);
+        for (const name of names) {
+          prohibited = localProtection(
+            name,
+            name === path ? contract : owner.contractFor(name, undefined, true),
             (directory) => resolveJsonSourceContract(directory, policy),
             operation,
-          )
-        : contract.format === "jsonl" ||
+          );
+          if (prohibited) break;
+        }
+      } else
+        prohibited =
+          contract.format === "jsonl" ||
           (operation === "normalize" &&
             (contract.normalization === "preserve" ||
               contract.nfcExemptStringValues?.length));

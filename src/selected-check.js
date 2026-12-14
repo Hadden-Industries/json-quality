@@ -138,6 +138,32 @@ function selectionSize(/** @type {*} */ files, /** @type {*} */ admission) {
   return reservation;
 }
 
+/** Admit the policy snapshot and request ID on a newly configured core. Both
+ * real selected sessions and editor policy proofs must pass this boundary. */
+async function admitSelectedControl(
+  /** @type {NativeSession} */ core,
+  /** @type {ReturnType<typeof resolveExecutionResources>} */ selected,
+  /** @type {string} */ controlStateBytes,
+  /** @type {string} */ requestId,
+  /** @type {number|null} */ remaining,
+  /** @type {AbortSignal} */ signal,
+) {
+  signal.throwIfAborted();
+  await core.configure({
+    ...selected.native,
+    maxCheckTimeMs: remaining === null ? null : String(remaining),
+  });
+  await core.command("adopt-control-state", { byteLength: controlStateBytes });
+  let points = 0;
+  for (const point of requestId) {
+    void point;
+    if (exceedsQuota(++points, selected.admission.maxRequestIdCodePoints))
+      throw capacityError("request-id-capacity");
+  }
+  encodeNativeControl({ requestId }, selected.admission.maxRequestBytes);
+  signal.throwIfAborted();
+}
+
 /** Private verified-component seam shared with policy-aware virtual input.
  * No source bodies or complete repository inventories are opened here.
  * @returns {Promise<any>}
@@ -207,21 +233,14 @@ export async function openSelectedExecution(
     return attempt;
   };
   try {
-    signal.throwIfAborted();
-    await core.configure({
-      ...selected.native,
-      maxCheckTimeMs: remaining === null ? null : String(remaining),
-    });
-    await core.command("adopt-control-state", {
-      byteLength: admitted.controlStateReservationBytes,
-    });
-    let points = 0;
-    for (const point of requestId) {
-      void point;
-      if (exceedsQuota(++points, selected.admission.maxRequestIdCodePoints))
-        throw capacityError("request-id-capacity");
-    }
-    encodeNativeControl({ requestId }, selected.admission.maxRequestBytes);
+    await admitSelectedControl(
+      core,
+      selected,
+      admitted.controlStateReservationBytes,
+      requestId,
+      remaining,
+      signal,
+    );
     const contractFor = (
       /** @type {*} */ path,
       /** @type {*} */ identity = undefined,
@@ -279,9 +298,9 @@ export async function openSelectedExecution(
       async bootstrapEditedPolicy(/** @type {Buffer} */ output) {
         if (!closed)
           throw new Error("Close selected assessment before policy proof.");
-        const remaining = minimumDuration(
-          bootstrap.runtime.maxCheckTimeMs,
+        const proofDeadline = createExecutionDeadline(
           remainingDuration(selected.runtime.maxCheckTimeMs, began),
+          [signal],
         );
         const memory = minimumQuota(
           bootstrap.runtime.maxManagedMemoryBytes,
@@ -291,20 +310,94 @@ export async function openSelectedExecution(
           bootstrap.runtime.maxTemporaryBytes,
           selected.runtime.maxTemporaryBytes,
         );
-        const proofDeadline = createExecutionDeadline(remaining, [signal]);
         try {
-          await bootstrapPolicyCandidate(output, {
+          const candidateBegan = performance.now();
+          const bootstrapTime = minimumDuration(
+            bootstrap.runtime.maxCheckTimeMs,
+            proofDeadline.remaining(),
+          );
+          const candidate = await bootstrapPolicyCandidate(output, {
             component,
             temporaryDirectory,
             retainedPolicyBytes: admitted.controlStateReservationBytes,
             resources: {
               ...bootstrap.native,
-              maxCheckTimeMs: remaining === null ? null : String(remaining),
+              maxCheckTimeMs:
+                bootstrapTime === null ? null : String(bootstrapTime),
               maxManagedMemoryBytes: memory === null ? null : String(memory),
               maxTemporaryBytes: scratch === null ? null : String(scratch),
             },
             signal: proofDeadline.signal,
           });
+          const prospective = resolveExecutionResources(
+            candidate.policy,
+            invocation,
+          );
+          const admissionTime = minimumDuration(
+            remainingDuration(
+              prospective.runtime.maxCheckTimeMs,
+              candidateBegan,
+            ),
+            proofDeadline.remaining(),
+          );
+          // Keep the remaining old policy and editor bytes on the current
+          // command's budget, independently of the prospective session's cap.
+          const carried =
+            BigInt(admitted.controlStateReservationBytes) +
+            BigInt(output.length);
+          const currentMemory = selected.runtime.maxManagedMemoryBytes;
+          const available =
+            currentMemory === null
+              ? null
+              : Number(BigInt(currentMemory) - carried);
+          if (available !== null && available <= 0)
+            throw capacityError("control-state-budget");
+          const admissionMemory = minimumQuota(
+            prospective.runtime.maxManagedMemoryBytes,
+            available,
+          );
+          const admissionScratch = minimumQuota(
+            prospective.runtime.maxTemporaryBytes,
+            selected.runtime.maxTemporaryBytes,
+          );
+          const proofResources = {
+            ...prospective,
+            native: {
+              ...prospective.native,
+              maxManagedMemoryBytes:
+                admissionMemory === null ? null : String(admissionMemory),
+              maxTemporaryBytes:
+                admissionScratch === null ? null : String(admissionScratch),
+            },
+          };
+          const probe = new NativeSession(
+            component,
+            join(
+              temporaryDirectory,
+              "json-quality-policy-admission-" + randomUUID(),
+            ),
+          );
+          const admission = createExecutionDeadline(admissionTime, [
+            proofDeadline.signal,
+          ]);
+          const cancelProbe = () => probe.cancel();
+          admission.signal.addEventListener("abort", cancelProbe, {
+            once: true,
+          });
+          try {
+            await admitSelectedControl(
+              probe,
+              proofResources,
+              candidate.controlStateReservationBytes,
+              requestId,
+              admissionTime,
+              admission.signal,
+            );
+          } finally {
+            admission.signal.removeEventListener("abort", cancelProbe);
+            admission.dispose();
+            await closeOwnedSession(probe);
+          }
           await recheckPolicyObservation({
             root,
             member: admitted.observation,

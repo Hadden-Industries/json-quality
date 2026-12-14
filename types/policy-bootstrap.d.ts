@@ -36,7 +36,21 @@ export declare function bootstrapJsonPolicy(
 export declare function bootstrapPolicyCandidate(
   /** @type {Buffer} */ output: Buffer,
   /** @type {*} */ { retainedPolicyBytes, ...options }: any,
-): Promise<void>;
+): Promise<{
+  policy: any;
+  controlStateReservationBytes: string;
+  observation: any;
+  provenance:
+    | Readonly<{
+        configurationOrigin: any;
+        defaultPolicySha256: string;
+        policyResolverInputsSha256: string;
+        configurationByteLength?: any;
+        configurationBytesSha256?: any;
+        policyInputsSha256: string;
+      }>
+    | undefined;
+}>;
 /** Trusted identified policy transport seam. Filesystem and immutable Git data
  * share the same strict parsing, bounded materialization and schema admission.
  * The producer must establish its independent SHA-256 and verify it at EOF.

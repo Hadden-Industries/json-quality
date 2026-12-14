@@ -7,6 +7,16 @@ export const fullFiles = new Set([
   "src/native-component.js", // Admission binds binary and generated-control bytes.
 ]);
 export const relations = [
+  ...["cli-stdin", "edited-policy", "cli-failure-resources"].map((name) => ({
+    dependency: "src/cli.js",
+    consumer: "tests/" + name + ".test.js",
+    kind: "node-process",
+  })),
+  {
+    dependency: "src/qualification-cli.js",
+    consumer: "tests/cli-failure-resources.test.js",
+    kind: "node-process",
+  },
   {
     dependency: "src/cli.js",
     consumer: "tests/selection-workload.test.js",
