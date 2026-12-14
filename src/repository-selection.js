@@ -5,6 +5,19 @@ import { assertRepositoryPath } from "./paths.js";
 
 const policyFile = ".json-quality.json";
 
+/** Discovery and the CLI can hold distinct reservations across an omission
+ * event. Preserve any other owner's live charge on both growth and release. */
+export async function adjustDiscoveryReservation(
+  /** @type {*} */ session,
+  /** @type {bigint} */ delta,
+) {
+  const { controlStateReservationBytes } = (await session.command("metrics"))
+    .result;
+  await session.command("resize-control-state", {
+    byteLength: String(BigInt(controlStateReservationBytes) + delta),
+  });
+}
+
 /** Validate only the new profile. Legacy exception selectors keep their own
  * grammar. Reserve the compiled segments before building an operation's index.
  * @param {readonly string[]} patterns

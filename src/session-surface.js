@@ -19,6 +19,7 @@ import { readControlOptions, snapshotControl } from "./control-snapshot.js";
 import { encodeNativeControl } from "./native-control.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { assertJsonQualityEvent } from "./events.js";
+import { adjustDiscoveryReservation } from "./repository-selection.js";
 
 const sourceOptions = [
     "capacityLimits",
@@ -411,13 +412,19 @@ export async function createRepositorySession(
           // original assessments and effects alongside it through close.
           const growth =
             evidenceGrowth?.(event, execution.policyTransformControls) ?? 0n;
-          if (growth > 0n) {
+          if (growth !== 0n) {
             const byteLength = String(
               BigInt(execution.controlStateBytes) + growth,
             );
-            await execution.core.command("resize-control-state", {
-              byteLength,
-            });
+            if (
+              event.type === "source-excluded" ||
+              event.type === "directory-excluded"
+            )
+              await adjustDiscoveryReservation(execution.core, growth);
+            else
+              await execution.core.command("resize-control-state", {
+                byteLength,
+              });
             execution.controlStateBytes = byteLength;
           }
           if (event.type === "execution-terminal") checked = true;

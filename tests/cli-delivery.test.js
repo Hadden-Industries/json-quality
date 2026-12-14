@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Consume real process streams and mutate only one piece of evidence at a time.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { validateJsonQualityEvent } from "../src/events.js";
 import { commandEvidence } from "../src/command-result.js";
 import { policyInputsDigest } from "../src/policy-inputs.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
-import { writeFileSync, readFileSync } from "node:fs";
+import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -1609,6 +1609,129 @@ test("oversized literal selections retain the request-byte quota identity", (t) 
     const good = invoke("4096");
     assert.equal(good.status, 0, good.stdout);
   }
+});
+
+test("full evidence must contain the observed physical policy and each omission only once", (t) => {
+  const root = temporaryRepository(t, "physical-policy-");
+  const policy = ".json-quality.json";
+  writeFileSync(
+    join(root, policy),
+    JSON.stringify({ exclude: ["excluded.json", "pruned/**"] }, null, 2) + "\n",
+  );
+  writeFileSync(join(root, "member.json"), "1\n");
+  writeFileSync(join(root, "excluded.json"), "2\n");
+  mkdirSync(join(root, "pruned"));
+  const result = run(root, ["check", "--ndjson", "--request-id", "bind"]);
+  const list = result.stdout.trim().split("\n").map(JSON.parse);
+  const request = { operation: "check", kind: "repository", root };
+  assert.equal(replay(request, list, result.status).inventoryMemberCount, "2");
+  for (const [type, field] of [
+    ["source-excluded", "excludedSourceCount"],
+    ["directory-excluded", "prunedDirectoryCount"],
+  ]) {
+    const copy = structuredClone(list);
+    const omission = copy.find((e) => e.type === type);
+    assert.ok(omission);
+    copy.splice(1, 0, structuredClone(omission));
+    copy.at(-1)[field] = "2";
+    assert.throws(() => replay(request, copy, result.status));
+  }
+  const one = list.filter((e) => e.path !== policy);
+  const terminal = one.at(-1);
+  const member = one.find((e) => e.type === "terminal");
+  Object.assign(terminal, {
+    qualityPassed: member.qualityPassed,
+    contractSatisfied: member.contractSatisfied,
+    inventoryMemberCount: "1",
+  });
+  assert.throws(() => replay(request, one, member.contractSatisfied ? 0 : 1));
+});
+
+test("a clean document cannot be relabelled as format ineligible", (t) => {
+  const root = temporaryDirectory(t, "checked-format-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  const list = stream(root, ["format", "--dry-run", "a.json"]);
+  const request = {
+    root,
+    operation: "format",
+    kind: "selected-files",
+    files: ["a.json"],
+    selectionBasis: "named",
+    dryRun: true,
+  };
+  replay(request, list);
+  for (const event of list)
+    if (event.type === "terminal") event.formatEligible = false;
+  const refused = {
+    ...list.at(-1),
+    preflightComplete: false,
+    code: "rewrite-candidate-not-accepted",
+    message: "rejected",
+  };
+  for (const field of [
+    "changedPathCount",
+    "selectedPathCount",
+    "qualityPassed",
+    "findingCount",
+  ])
+    delete refused[field];
+  assert.throws(() =>
+    replay(
+      request,
+      [
+        ...list.slice(
+          0,
+          list.findIndex((e) => e.type === "write-preflight"),
+        ),
+        refused,
+      ],
+      1,
+    ),
+  );
+});
+
+test("the CLI charges omitted identities alongside discovery and releases both before assessment", async (t) => {
+  const { NativeSession } = await import("../src/native-session.js");
+  const { runJsonQualityCli } = await import("../src/cli.js");
+  const root = temporaryRepository(t, "omission-budget-");
+  const names = Array.from({ length: 18 }, (_, i) => "skip" + i + ".json");
+  for (const name of names) writeFileSync(join(root, name), "{");
+  writeFileSync(join(root, "member.json"), "1\n");
+  writeFileSync(
+    join(root, ".json-quality.json"),
+    JSON.stringify({ exclude: ["skip*.json"] }, null, 2) + "\n",
+  );
+  execFileSync("git", ["-C", root, "add", "--", ...names], {
+    windowsHide: true,
+  });
+  const command = NativeSession.prototype.command;
+  const charges = [];
+  let base, beforeFirstBind;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      if (name === "adopt-control-state") base = BigInt(args.byteLength);
+      if (name === "resize-control-state" && base !== undefined)
+        charges.push(BigInt(args.byteLength) - base);
+      if (name === "census-bind" && beforeFirstBind === undefined)
+        beforeFirstBind =
+          BigInt(
+            (await command.call(this, "metrics")).result
+              .controlStateReservationBytes,
+          ) - base;
+      return command.call(this, name, args);
+    },
+  );
+  assert.equal(
+    await runJsonQualityCli(["check", "--quiet", "--root", root]),
+    0,
+  );
+  assert.ok(
+    charges.some((charge) => charge > 8192n),
+    charges.map(String).join(","),
+  );
+  assert.equal(beforeFirstBind, 0n);
 });
 
 test("checked sources cannot be reported as exclusions or pruned under absent policy", (t) => {

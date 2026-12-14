@@ -2,6 +2,7 @@
 // Stream Git and owned-tree discovery into the execution's adaptive census.
 import { capacityError } from "./resource-profile.js";
 import { runBoundedTool } from "./bounded-process.js";
+import { adjustDiscoveryReservation } from "./repository-selection.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
@@ -386,7 +387,6 @@ export async function* discoverRepositorySources(
     requiredOutputs = [],
     decide,
     omissions,
-    controlStateBytes,
     signal,
   },
 ) {
@@ -429,9 +429,7 @@ export async function* discoverRepositorySources(
           charge += 256n + 2n * BigInt(observed.length);
           if (charge > reserved) {
             const next = charge + 4096n;
-            await command("resize-control-state", {
-              byteLength: String(BigInt(controlStateBytes) + next),
-            });
+            await adjustDiscoveryReservation(session, next - reserved);
             reserved = next;
           }
           // A retained substring could otherwise pin the whole decoded chunk
@@ -519,9 +517,7 @@ export async function* discoverRepositorySources(
   } finally {
     excludedFiles.clear();
     if (reserved && !signal?.aborted)
-      await session.command("resize-control-state", {
-        byteLength: controlStateBytes,
-      });
+      await adjustDiscoveryReservation(session, -reserved);
   }
   // Required patterns are bounded caller control data. Iterate the indexed
   // census for each obligation rather than materializing the file inventory.

@@ -110,7 +110,6 @@ export async function* checkRepository(
     hasLinkedDocuments = true,
     requiredOutputs,
     decide,
-    controlStateBytes,
     gitExecutable,
     nativeProviders = [],
     logicalProviders = [],
@@ -133,7 +132,6 @@ export async function* checkRepository(
     const omissions = new ExclusionReport();
     yield* discoverRepositorySources({
       decide,
-      controlStateBytes,
       omissions,
       root,
       session,

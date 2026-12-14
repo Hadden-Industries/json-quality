@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -10,6 +10,97 @@ import { temporaryDirectory } from "./temporary-directory.js";
 import { temporaryRepository } from "./temporary-repository.js";
 
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+
+test("editor policy bootstrap retries a refused close without restoring success", (t) => {
+  const root = temporaryDirectory(t, "edited-policy-close-");
+  const scratch = temporaryDirectory(t, "edited-policy-close-scratch-");
+  const native = new URL("../src/native-session.js", import.meta.url).href;
+  const entry = new URL("../src/cli.js", import.meta.url).href;
+  const program = `
+    import { NativeSession } from ${JSON.stringify(native)};
+    import { runJsonQualityCli } from ${JSON.stringify(entry)};
+    const inject = process.argv[1] === "inject";
+    const capture = NativeSession.prototype.capture;
+    const close = NativeSession.prototype.close;
+    let candidate, attempts = 0, refusedWhileLive = false, settled = false;
+    NativeSession.prototype.capture = async function (input, contract, options) {
+      const captured = await capture.call(this, input, contract, options);
+      if (contract?.path === ".json-quality.json" &&
+          contract.formatContract === "preserved-bytes" &&
+          contract.expected &&
+          options?.identity?.sha256 === contract.expected.sha256)
+        candidate = this;
+      return captured;
+    };
+    NativeSession.prototype.close = async function () {
+      if (this === candidate && ++attempts === 1 && inject) {
+        await this.command("metrics");
+        refusedWhileLive = true;
+        throw new Error("fixture candidate close refused");
+      }
+      await close.call(this);
+      if (this === candidate) settled = true;
+    };
+    try {
+      process.exitCode = await runJsonQualityCli(
+        ["format", "--stdin", "--stdin-filepath", ".json-quality.json"],
+      );
+      console.error("policy-close " + JSON.stringify({
+        found: candidate !== undefined, attempts, refusedWhileLive, settled,
+      }));
+    } finally {
+      // RED must preserve the evidence without leaving its live native handle.
+      if (candidate && !settled) await close.call(candidate);
+    }
+  `;
+  const input = '{"exclude":["build/**"]}\n';
+  for (const [mode, bytes] of [
+    ["control", input],
+    ["inject", input],
+    ["inject", '{"exclude":false}\n'],
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", program, mode],
+      {
+        cwd: root,
+        input: bytes,
+        encoding: "utf8",
+        timeout: 30000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          NODE_OPTIONS: "",
+          NODE_PATH: "",
+          TEMP: scratch,
+          TMP: scratch,
+          TMPDIR: scratch,
+        },
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    const trace = result.stderr
+      .split(/\r?\n/u)
+      .find((line) => line.startsWith("policy-close "));
+    assert.ok(trace, result.stderr);
+    const fault = mode === "inject";
+    assert.equal(result.status, fault ? 2 : 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      fault ? "" : '{\n  "exclude": [\n    "build/**"\n  ]\n}\n',
+    );
+    assert.deepEqual(JSON.parse(trace.slice("policy-close ".length)), {
+      found: true,
+      attempts: fault ? 2 : 1,
+      refusedWhileLive: fault,
+      settled: true,
+    });
+    if (fault) assert.match(result.stderr, /cleanup-failed/u);
+    assert.deepEqual(readdirSync(scratch), []);
+    assert.deepEqual(readdirSync(root), []);
+  }
+});
 
 function run(
   /** @type {string} */ cwd,

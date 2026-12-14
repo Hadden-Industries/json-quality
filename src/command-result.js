@@ -206,6 +206,7 @@ export function commandEvidence(
     inventory = selectionBasis === "all" ? checkedInventory() : undefined,
     effects = repair && !dryRun ? effectOrder() : undefined,
     /** @type {Set<string>} */ omissions = new Set(),
+    /** @type {Set<string>} */ omittedPaths = new Set(),
     assessments = new Map(),
     linkedInputs =
       full && repair && hasLogicalProviders ? new Map() : undefined,
@@ -217,6 +218,8 @@ export function commandEvidence(
     /** @type {string|undefined} */ configurationHash,
     /** @type {string|undefined} */ configurationLength,
     defaultPolicyOnly = false,
+    policyAssessed = false,
+    /** @type {string|undefined} */ previousGitOmission,
     /** @type {Map<string,any>|undefined} */ targets,
     repositoryDone = false,
     finished = false,
@@ -424,6 +427,7 @@ export function commandEvidence(
       invalid();
     const target = targets?.get(event.path);
     if (!candidate && full) {
+      omittedPaths.clear();
       // Discovery closes before the ordered census is delivered. A reported
       // exclusion rule cannot also admit a checked path or its descendant.
       if (omissions.size) {
@@ -578,7 +582,8 @@ export function commandEvidence(
       source.scope !== (event.scope ?? "source") ||
       !event.rulesComplete ||
       !event.diagnosticsComplete ||
-      (event.formatEligible && !source.onlyOrdinaryNfc) ||
+      event.formatEligible !==
+        (event.parserComplete && source.onlyOrdinaryNfc) ||
       (event.normalizeEligible && !source.onlyPresentation) ||
       event.qualityPassed !==
         (event.parserComplete && source.qualityFindings === 0n) ||
@@ -722,6 +727,17 @@ export function commandEvidence(
       remainingFailures += failures;
     }
     if (source.scope !== "candidate") {
+      if (
+        kind === "repository" &&
+        source.physical &&
+        configurationHash &&
+        (source.path === ".json-quality.json" ||
+          (process.platform === "win32" &&
+            source.path.toLowerCase() === ".json-quality.json")) &&
+        source.sha256 === configurationHash &&
+        source.length === configurationLength
+      )
+        policyAssessed = true;
       if (
         kind === "repository" &&
         !source.physical &&
@@ -940,6 +956,20 @@ export function commandEvidence(
           defaultPolicyOnly
         )
           invalid();
+        if (kind === "immutable-git-json") {
+          // A frozen Git tree emits only tracked omissions in byte order.
+          if (
+            event.type !== "source-excluded" ||
+            !event.tracked ||
+            !ordered(previousGitOmission, event.path)
+          )
+            invalid();
+          previousGitOmission = event.path;
+        } else {
+          const identity = fingerprint(event.path).toString("hex");
+          if (omittedPaths.has(identity)) invalid();
+          omittedPaths.add(identity);
+        }
         omissions.add(event.pattern);
         if (event.type === "source-excluded") excluded++;
         else pruned++;
@@ -958,6 +988,8 @@ export function commandEvidence(
           invalid();
         if (full) {
           if (
+            (kind === "repository" && configurationHash && !policyAssessed) ||
+            (policyAssessed && sources === 1n && excluded !== 0n) ||
             sources === 0n ||
             event.inventoryMemberCount !== String(sources) ||
             event.excludedSourceCount !== String(excluded) ||
@@ -1129,6 +1161,20 @@ export function commandEvidence(
       /** @type {*} */ event,
       /** @type {*} */ policyControls = undefined,
     ) {
+      if (kind === "repository") {
+        // Reserve a block of 16 fixed-width omission keys before insertion.
+        // All exclusions precede the first checked source.
+        if (
+          event.type === "source-excluded" ||
+          event.type === "directory-excluded"
+        )
+          return omittedPaths.size % 16 === 0 ? 4096n : 0n;
+        if (event.type === "source" && omittedPaths.size) {
+          const pages = BigInt(Math.ceil(omittedPaths.size / 16));
+          omittedPaths.clear();
+          return -4096n * pages;
+        }
+      }
       if (repair && full && event.type === "execution" && files?.length) {
         if (
           exceedsQuota(

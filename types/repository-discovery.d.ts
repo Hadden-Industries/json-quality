@@ -62,7 +62,6 @@ export declare function discoverRepositorySources(
     requiredOutputs,
     decide,
     omissions,
-    controlStateBytes,
     signal,
   }: any,
 ): AsyncGenerator<any, void, unknown>;

@@ -1,3 +1,9 @@
+/** Discovery and the CLI can hold distinct reservations across an omission
+ * event. Preserve any other owner's live charge on both growth and release. */
+export declare function adjustDiscoveryReservation(
+  /** @type {*} */ session: any,
+  /** @type {bigint} */ delta: bigint,
+): Promise<void>;
 /** Validate only the new profile. Legacy exception selectors keep their own
  * grammar. Reserve the compiled segments before building an operation's index.
  * @param {readonly string[]} patterns

@@ -20,7 +20,6 @@ export declare function checkRepository(
     hasLinkedDocuments,
     requiredOutputs,
     decide,
-    controlStateBytes,
     gitExecutable,
     nativeProviders,
     logicalProviders,

@@ -11,7 +11,7 @@ import {
 import { assertRegularDirectory } from "./paths.js";
 import { policyProvenance } from "./policy-provenance.js";
 import { NativeSession } from "./native-session.js";
-import { createValueSession } from "./value-session.js";
+import { closeOwnedSession, createValueSession } from "./value-session.js";
 import { createExecutionDeadline } from "./execution-deadline.js";
 import {
   observeRepositorySource,
@@ -127,18 +127,19 @@ export async function bootstrapJsonPolicySource(
     candidateOwnedBytes = null,
   },
 ) {
-  const core = new NativeSession(
-      component,
-      join(temporaryDirectory, "json-quality-policy-" + randomUUID()),
-    ),
-    session = createValueSession(core);
   const carried = BigInt(candidateOwnedBytes ?? 0);
+  const core = new NativeSession(
+    component,
+    join(temporaryDirectory, "json-quality-policy-" + randomUUID()),
+  );
   const resizeControl = (/** @type {bigint|number|string} */ bytes) =>
     core.command("resize-control-state", {
       byteLength: String(carried + BigInt(bytes)),
     });
   let /** @type {ReturnType<typeof createExecutionDeadline> | undefined} */ deadline;
+  let /** @type {ReturnType<typeof createValueSession> | undefined} */ session;
   try {
+    session = createValueSession(core);
     const configured = (await core.configure(resources)).result.resources;
     deadline = createExecutionDeadline(configured.runtime.maxCheckTimeMs, [
       signal,
@@ -250,6 +251,6 @@ export async function bootstrapJsonPolicySource(
     };
   } finally {
     deadline?.dispose();
-    await session.close();
+    await closeOwnedSession(session ?? core);
   }
 }

@@ -84,6 +84,8 @@ Patterns still consume policy and managed memory.
 Git metadata, elapsed time and emitted NDJSON still use their usual budgets.
 Directory pruning avoids child traversal.
 For an excluded tracked file that can also appear in the directory walk, discovery reserves space for its exact identity and releases that space after reconciliation.
+The CLI also reserves temporary digest blocks for distinct file and directory omissions and releases them as checked source delivery begins.
+Immutable Git qualification uses the ordered tree to detect duplicate omissions.
 If a quota prevents complete accounting, the operation fails without a successful terminal.
 
 ### Repair evidence
