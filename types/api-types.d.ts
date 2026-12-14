@@ -37,8 +37,8 @@
  * @typedef {JsonValueSession & {check: (source: JsonSource, contract?: JsonSourceContract, options?: SourceCheckOptions) => AsyncIterable<JsonQualityEvent>}} JsonSourceSession
  * @typedef {SessionOptions & {root: string, nativeProviders?: Record<string, NativeProvider>, logicalProviders?: LogicalProvider[], requiredOutputs?: string[], gitExecutable?: string, retainValues?: boolean, requestId?: string}} RepositoryOptions
  * @typedef {SessionOptions & {root: string, files: string[], requestId?: string}} FileCheckOptions
- * @typedef {{files?: string[], transformControls?: TransformControls, dryRun?: boolean}} RepositoryRewriteOptions
- * @typedef {JsonValueSession & {check: () => AsyncIterable<JsonQualityEvent>, rewrite: (operation: "format" | "normalize", options?: RepositoryRewriteOptions) => AsyncIterable<JsonQualityEvent>}} JsonRepositorySession
+ * @typedef {({files: [string, ...string[]], all?: never} | {all: true, files?: never}) & {transformControls?: TransformControls, dryRun?: boolean}} RepositoryRewriteOptions
+ * @typedef {JsonValueSession & {check: () => AsyncIterable<JsonQualityEvent>, rewrite: (operation: "format" | "normalize", options: RepositoryRewriteOptions) => AsyncIterable<JsonQualityEvent>}} JsonRepositorySession
  * @typedef {Partial<Pick<RepositoryOptions, "root" | "nativeProviders" | "logicalProviders" | "requiredOutputs">>} CliContext
  * @typedef {SessionOptions & {transformControls?: TransformControls, producerControls?: ProducerControls, contract?: Pick<JsonSourceContract, "normalization" | "allowEmptyKeys" | "nfcExemptStringValues" | "allowSourceRewrites" | "owner" | "reason">}} WriterOptions
  * @typedef {null | boolean | number | string | JsonValue[] | {[key: string]: JsonValue}} JsonValue
@@ -288,8 +288,16 @@ export type FileCheckOptions = SessionOptions & {
   files: string[];
   requestId?: string;
 };
-export type RepositoryRewriteOptions = {
-  files?: string[];
+export type RepositoryRewriteOptions = (
+  | {
+      files: [string, ...string[]];
+      all?: never;
+    }
+  | {
+      all: true;
+      files?: never;
+    }
+) & {
   transformControls?: TransformControls;
   dryRun?: boolean;
 };
@@ -297,7 +305,7 @@ export type JsonRepositorySession = JsonValueSession & {
   check: () => AsyncIterable<JsonQualityEvent>;
   rewrite: (
     operation: "format" | "normalize",
-    options?: RepositoryRewriteOptions,
+    options: RepositoryRewriteOptions,
   ) => AsyncIterable<JsonQualityEvent>;
 };
 export type CliContext = Partial<

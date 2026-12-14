@@ -191,7 +191,7 @@ for (const [name, mutate] of [
     writeFileSync(join(f.root, "authored.json"), '{"x":1}');
     const before = readFileSync(join(f.root, "authored.json"));
     mutate(f);
-    await assert.rejects(repositoryEvents(f.options, "format"));
+    await assert.rejects(repositoryEvents(f.options, "format", { all: true }));
     assert.deepEqual(readFileSync(join(f.root, "authored.json")), before);
   });
 
@@ -354,10 +354,12 @@ test("native JSON authorities are protected before formatting and explicit norma
   writeFileSync(join(f.root, pin.path), bytes);
   f.supplied.authorities.push(pin);
   writeFileSync(join(f.root, "authored.json"), '{"x":1}');
-  const events = await repositoryEvents(f.options, "format");
+  const events = await repositoryEvents(f.options, "format", { all: true });
   assert.equal(events.at(-1).type, "write-failure");
   assert.equal(events.at(-1).writtenPathCount, "0");
-  const normalized = await repositoryEvents(f.options, "normalize", [pin.path]);
+  const normalized = await repositoryEvents(f.options, "normalize", {
+    files: [pin.path],
+  });
   assert.equal(normalized.at(-1).type, "write-failure");
   assert.match(normalized.at(-1).message, /Protected/u);
   assert.deepEqual(readFileSync(join(f.root, pin.path)), bytes);
@@ -386,9 +388,9 @@ test(
       bytes = Buffer.from('{"authority":"e\\u0301"}\n');
     writeFileSync(join(f.root, "manifest.json"), bytes);
     f.supplied.authorities.push(identity("MANIFEST.json", bytes));
-    const events = await repositoryEvents(f.options, "normalize", [
-      "manifest.json",
-    ]);
+    const events = await repositoryEvents(f.options, "normalize", {
+      files: ["manifest.json"],
+    });
     assert.equal(events.at(-1).type, "write-failure");
     assert.equal(events.at(-1).message, "rewrite-native-authority-protected");
     assert.deepEqual(readFileSync(join(f.root, "manifest.json")), bytes);
@@ -418,7 +420,9 @@ test(
       f.policy.nativeSources[0].formatContract = "producer-json-compact";
       f.savePolicy();
       f.supplied.authorities.push(identity(alias, bytes));
-      const events = await repositoryEvents(f.options, "normalize", [name]);
+      const events = await repositoryEvents(f.options, "normalize", {
+        files: [name],
+      });
       assert.equal(events.at(-1).type, "write-failure");
       assert.match(events.at(-1).message, /protected/iu);
       assert.equal(events.at(-1).writtenPathCount, "0");

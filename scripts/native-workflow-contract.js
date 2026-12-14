@@ -18,6 +18,8 @@ const focusedFiles = [
   "tests/cli-stdin.test.js",
   "tests/selected-check.test.js",
   "tests/cli-flexibility.test.js",
+  "tests/selected-rewrite.test.js",
+  "tests/selected-effects.test.js",
   "tests/native/repository-rewrite.test.mjs",
   "tests/native/cli-events.test.mjs",
 ];

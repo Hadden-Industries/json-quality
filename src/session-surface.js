@@ -12,6 +12,7 @@ import { createExecutionDeadline } from "./execution-deadline.js";
 import { requireAsyncStream } from "./source-streams.js";
 import { isPathContained } from "./paths.js";
 import { sourceContract } from "./source-contract.js";
+import { readControlOptions, snapshotControl } from "./control-snapshot.js";
 import { encodeNativeControl } from "./native-control.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { assertJsonQualityEvent } from "./events.js";
@@ -425,14 +426,50 @@ export async function createRepositorySession(
           throw new Error("repository-check-required-before-rewrite");
         if (options.retainValues === false)
           throw new Error("repository-rewrite-needs-retained-values");
+        // Freeze caller data at the public call boundary. In particular a
+        // new all selector must not replace a named selection during import.
+        const requested = readControlOptions(rewriteOptions, [
+          "files",
+          "all",
+          "dryRun",
+          "transformControls",
+        ]);
+        if (
+          Object.hasOwn(requested, "files") ===
+            Object.hasOwn(requested, "all") ||
+          (Object.hasOwn(requested, "all") && requested.all !== true)
+        )
+          throw new TypeError("Choose nonempty files or all: true.");
+        const snapshot = snapshotControl(
+          Object.fromEntries(
+            Object.entries(requested).filter(
+              ([, value]) => value !== undefined,
+            ),
+          ),
+          {
+            maximumBytes: execution.numericResources.admission.maxRequestBytes,
+            maximumManagedBytes:
+              execution.numericResources.runtime.maxManagedMemoryBytes,
+            retainedManagedBytes: BigInt(execution.controlStateBytes),
+          },
+        );
         return (async function* () {
           const { rewritePhysicalSources } =
             await import("./repository-rewrite.js");
+          // Keep the copied selection charged alongside the policy for the
+          // entire one-shot rewrite, including every workspace resize.
+          const controlStateBytes = String(
+            BigInt(execution.controlStateBytes) +
+              snapshot.managedReservationBytes,
+          );
+          await execution.core.command("resize-control-state", {
+            byteLength: controlStateBytes,
+          });
           yield* rewritePhysicalSources(
-            execution,
+            { ...execution, controlStateBytes },
             { root, gitExecutable: options.gitExecutable },
             operation,
-            rewriteOptions,
+            snapshot.value,
           );
         })();
       },

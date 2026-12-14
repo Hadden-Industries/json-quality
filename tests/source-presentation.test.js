@@ -103,7 +103,7 @@ test("source retention checks semantics and blocks every repair write", async (t
   const f = await fixture(t, Buffer.from('{"n":9007199254740992}\r\n'));
   writeFileSync(join(f.root, "authored.json"), '{"x":1}');
   const before = readFileSync(join(f.root, "authored.json")),
-    events = await repositoryEvents(f.options, "format");
+    events = await repositoryEvents(f.options, "format", { all: true });
   assert.equal(events.at(-1).type, "write-failure");
   assert.equal(events.at(-1).writtenPathCount, "0");
   assert.ok(

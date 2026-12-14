@@ -523,7 +523,7 @@ test(
         prefix + "/item.json",
       ]);
       await assert.rejects(
-        repositoryEvents({ root }, "format"),
+        repositoryEvents({ root }, "format", { all: true }),
         /Conflicting repository exclusion/u,
       );
       assert.equal(readFileSync(join(root, "data/item.json"), "utf8"), "[1]");

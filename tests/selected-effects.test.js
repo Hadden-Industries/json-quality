@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Observe physical effects independently from the writer's terminal.
+import { observeSelection } from "./selection-observer.mjs";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  unlinkSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { temporaryDirectory } from "./temporary-directory.js";
+import { temporaryRepository } from "./temporary-repository.js";
+import {
+  openJsonRepositorySession,
+  validateJsonQualityEvent,
+} from "../src/index.js";
+import { rewriteSelectedFiles } from "../src/selected-rewrite.js";
+import { NativeSession } from "../src/native-session.js";
+
+test("full preflight cannot admit a target inside another worktree", async (t) => {
+  const root = temporaryRepository(t, "outer-repair-");
+  const nested = join(root, "inner");
+  mkdirSync(nested);
+  const { execFileSync } = await import("node:child_process");
+  execFileSync("git", ["init", "--quiet", nested], { windowsHide: true });
+  writeFileSync(join(nested, "data.json"), "1");
+  writeFileSync(join(root, "control.json"), "1\n");
+  const session = await openJsonRepositorySession({ root, retainValues: true });
+  try {
+    await Array.fromAsync(session.check());
+    const last = (
+      await Array.fromAsync(
+        session.rewrite("format", { files: ["inner/data.json"] }),
+      )
+    ).at(-1);
+    assert.equal(last.type, "write-failure");
+    assert.equal(last.writtenPathCount, "0");
+    assert.equal(readFileSync(join(nested, "data.json"), "utf8"), "1");
+  } finally {
+    await session.close();
+  }
+});
+test("a paused no-op write cannot report stale permissions", async (t) => {
+  const root = temporaryRepository(t, "noop-recheck-");
+  mkdirSync(join(root, ".git", "info"), { recursive: true });
+  const path = join(root, "a.json");
+  writeFileSync(path, "1\n");
+  const { terminal, observed } = await repair(
+    root,
+    "format",
+    ["a.json"],
+    false,
+    (event) => {
+      if (event.type === "write-preflight")
+        writeFileSync(join(root, ".git", "info", "exclude"), "a.json\n");
+    },
+  );
+  assert.equal(terminal.type, "write-failure");
+  assert.equal(terminal.writtenPathCount, "0");
+  assert.deepEqual(observed.replacements, []);
+});
+
+const digest = (text) => createHash("sha256").update(text).digest("hex");
+const cases = [
+  ["format", '{"n":1.00}', '{\n  "n": 1.00\n}\n'],
+  ["normalize", '{"e\\u0301":"e\\u0301","n":1.00}', '{"é":"é","n":1.00}'],
+];
+
+/** Observe one whole request, including admission, cleanup and repeated no-op. */
+async function repair(
+  root,
+  operation,
+  files,
+  dryRun = false,
+  afterEvent = undefined,
+) {
+  const observed = observeSelection(root),
+    events = [];
+  try {
+    for await (const event of rewriteSelectedFiles({
+      root,
+      operation,
+      files,
+      dryRun,
+      requestId: "guarded",
+    })) {
+      assert.equal(
+        validateJsonQualityEvent(event),
+        true,
+        JSON.stringify(event),
+      );
+      assert.equal(event.requestId, "guarded");
+      events.push(event);
+      await afterEvent?.(event);
+    }
+  } finally {
+    observed.restore();
+  }
+  assert.equal(observed.workers, 0);
+  assert.ok(!observed.opened.includes("peer.json"));
+  assert.deepEqual(observed.directories, []);
+  return { observed, events, terminal: events.at(-1) };
+}
+
+for (const [operation, before, after] of cases)
+  for (const standalone of [true, false]) {
+    test(
+      operation +
+        " checks all candidates and writes only changed members " +
+        (standalone ? "outside Git" : "inside Git"),
+      async (t) => {
+        const root = (standalone ? temporaryDirectory : temporaryRepository)(
+            t,
+            "repair-batch-",
+          ),
+          file = join(root, "a.json"),
+          peer = join(root, "peer.json"),
+          files = ["a.json", "z.json"];
+        writeFileSync(file, before);
+        writeFileSync(peer, "{");
+        writeFileSync(join(root, "z.json"), "{}\n");
+        const original = statSync(file, { bigint: true });
+        const preview = await repair(root, operation, files, true);
+        assert.equal(preview.terminal.changedPathCount, "1");
+        assert.equal(preview.terminal.selectedPathCount, "2");
+        assert.equal(preview.terminal.selectionBasis, "named");
+        assert.equal(preview.terminal.operationScope.kind, "selected-files");
+        assert.deepEqual(preview.observed.replacements, []);
+        assert.equal(readFileSync(file, "utf8"), before);
+        const candidate = preview.events.find(
+          (item) =>
+            item.scope === "candidate" &&
+            item.type === "source" &&
+            item.path === "a.json",
+        );
+        assert.equal(candidate.source.sha256, digest(after));
+        assert.equal(
+          candidate.source.byteLength,
+          String(Buffer.byteLength(after)),
+        );
+        const write = await repair(root, operation, files);
+        assert.equal(
+          write.terminal.type,
+          "write-terminal",
+          write.terminal.message,
+        );
+        assert.equal(write.terminal.writtenPathCount, "1");
+        assert.equal(write.terminal.changedPathCount, "1");
+        assert.deepEqual(write.observed.replacements, ["a.json"]);
+        assert.equal(
+          write.events.find((event) => event.type === "written").sha256,
+          digest(after),
+        );
+        assert.equal(readFileSync(file, "utf8"), after);
+        const replaced = statSync(file, { bigint: true });
+        assert.notEqual(replaced.ino, original.ino);
+        const repeated = await repair(root, operation, files);
+        assert.equal(repeated.terminal.writtenPathCount, "0");
+        assert.equal(repeated.terminal.changedPathCount, "0");
+        assert.deepEqual(repeated.observed.replacements, []);
+        assert.equal(statSync(file, { bigint: true }).ino, replaced.ino);
+        assert.equal(readFileSync(peer, "utf8"), "{");
+        if (standalone)
+          for (const result of [preview, write, repeated])
+            assert.equal(result.observed.processes.length, 0);
+        if (operation === "normalize") {
+          assert.equal(JSON.parse(before)["é"], "é");
+          assert.equal(JSON.parse(after)["é"], undefined);
+          assert.equal(JSON.parse(after)["é"], "é");
+        }
+      },
+    );
+  }
+test("a collision in the last eligible document blocks normalization and leaves the protected inventory unchanged", async (t) => {
+  const root = temporaryRepository(t, "bulk-nfc-");
+  const decomposed = '"e\\u0301"\n';
+  const data = {
+    "a.json": decomposed,
+    "preserve.json": decomposed,
+    "package-lock.json": "{}\n",
+    "z.json": '{"é":1,"e\\u0301":2}\n',
+  };
+  for (const [name, text] of Object.entries(data))
+    writeFileSync(join(root, name), text);
+  const policy = {
+    exceptions: [
+      {
+        paths: ["preserve.json"],
+        normalization: "preserve",
+        owner: "fixture",
+        reason: "Keep exact keys.",
+      },
+    ],
+  };
+  writeFileSync(
+    join(root, ".json-quality.json"),
+    JSON.stringify(policy, null, 2) + "\n",
+  );
+  async function bulk(dryRun) {
+    const session = await openJsonRepositorySession({
+      root,
+      retainValues: true,
+    });
+    try {
+      await Array.fromAsync(session.check());
+      return (
+        await Array.fromAsync(
+          session.rewrite("normalize", { all: true, dryRun }),
+        )
+      ).at(-1);
+    } finally {
+      await session.close();
+    }
+  }
+  const refusal = await bulk(false);
+  assert.equal(refusal.type, "write-failure");
+  assert.equal(refusal.code, "rewrite-unsafe-source");
+  assert.equal(refusal.writtenPathCount, "0");
+  for (const [name, text] of Object.entries(data))
+    assert.equal(readFileSync(join(root, name), "utf8"), text);
+  writeFileSync(join(root, "z.json"), "{}\n");
+  const preview = await bulk(true);
+  assert.equal(preview.changedPathCount, "1", preview.message);
+  assert.equal(preview.skippedPathCounts.preserved, "1");
+  assert.equal(preview.skippedPathCounts.protected, "1");
+  assert.equal((await bulk(false)).writtenPathCount, "1");
+  assert.equal(readFileSync(join(root, "a.json"), "utf8"), '"é"\n');
+  assert.equal(readFileSync(join(root, "preserve.json"), "utf8"), decomposed);
+  assert.equal((await bulk(false)).writtenPathCount, "0");
+});
+
+test("a lost acknowledgement identifies the uncertain destination and retains the confirmed prefix", async (t) => {
+  const root = temporaryDirectory(t, "repair-ack-"),
+    files = ["a.json", "b.json", "c.json"];
+  for (const file of files) writeFileSync(join(root, file), "1");
+  const original = NativeSession.prototype.command;
+  let attempts = 0;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      if (name === "rewrite-written" && ++attempts === 2)
+        throw new Error("lost acknowledgement");
+      return original.call(this, name, args);
+    },
+  );
+  const { terminal, events, observed } = await repair(root, "format", files);
+  assert.equal(terminal.type, "write-failure");
+  assert.equal(terminal.uncertainPath, "b.json");
+  assert.equal(terminal.writtenPathCount, "1");
+  assert.deepEqual(
+    events.filter((e) => e.type === "written").map((e) => e.path),
+    ["a.json"],
+  );
+  assert.deepEqual(observed.replacements, ["a.json", "b.json"]);
+  assert.deepEqual(readdirSync(root).sort(), files);
+  assert.deepEqual(
+    files.map((name) => readFileSync(join(root, name), "utf8")),
+    ["1\n", "1\n", "1"],
+  );
+});
+
+test("a new worktree boundary after batch preflight prevents the first rename", async (t) => {
+  const root = temporaryDirectory(t, "repair-root-change-"),
+    path = join(root, "value.json");
+  writeFileSync(path, "1");
+  const { terminal, observed } = await repair(
+    root,
+    "format",
+    ["value.json"],
+    false,
+    (event) => {
+      if (event.type === "write-preflight") mkdirSync(join(root, ".git"));
+    },
+  );
+  assert.equal(terminal.type, "write-failure");
+  assert.equal(terminal.writtenPathCount, "0");
+  assert.deepEqual(observed.replacements, []);
+  assert.equal(readFileSync(path, "utf8"), "1");
+});
+
+test("a policy change in the same process governs fresh SDK sessions", async (t) => {
+  const root = temporaryRepository(t, "fresh-session-"),
+    config = join(root, ".json-quality.json"),
+    a = join(root, "a.json");
+  writeFileSync(a, "1");
+  for (const protectedNow of [false, true, false]) {
+    if (protectedNow)
+      writeFileSync(
+        config,
+        JSON.stringify(
+          {
+            exceptions: [
+              {
+                paths: ["a.json"],
+                allowSourceRewrites: false,
+                owner: "fixture",
+                reason: "External producer",
+              },
+            ],
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+    else if (readFileSync(a, "utf8") === "1\n") unlinkSync(config);
+    const session = await openJsonRepositorySession({
+      root,
+      retainValues: true,
+    });
+    try {
+      await Array.fromAsync(session.check());
+      const last = (
+        await Array.fromAsync(session.rewrite("format", { files: ["a.json"] }))
+      ).at(-1);
+      assert.equal(
+        last.type,
+        protectedNow ? "write-failure" : "write-terminal",
+        last.message,
+      );
+      assert.equal(readFileSync(a, "utf8"), "1\n");
+    } finally {
+      await session.close();
+    }
+  }
+});
+
+test("a policy appearing during staging blocks the rename and leaves no private stage", async (t) => {
+  const root = temporaryDirectory(t, "stage-policy-");
+  writeFileSync(join(root, "a.json"), "1");
+  const original = NativeSession.prototype.command;
+  let intervened = false,
+    admitted = false;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      if (name === "read-source" && !intervened && admitted) {
+        writeFileSync(join(root, ".json-quality.json"), "{}\n");
+        intervened = true;
+      }
+      return original.call(this, name, args);
+    },
+  );
+  const { terminal, observed } = await repair(
+    root,
+    "format",
+    ["a.json"],
+    false,
+    (event) => {
+      if (event.type === "write-preflight") admitted = true;
+    },
+  );
+  assert.equal(intervened, true);
+  assert.equal(terminal.type, "write-failure");
+  assert.equal(terminal.writtenPathCount, "0");
+  assert.equal(terminal.uncertainPath, null);
+  assert.equal(readFileSync(join(root, "a.json"), "utf8"), "1");
+  assert.deepEqual(readdirSync(root).sort(), [".json-quality.json", "a.json"]);
+  assert.deepEqual(observed.replacements, []);
+});
+test("an explicitly empty eligible set is a counted no-op for both repository transforms", async (t) => {
+  const root = temporaryRepository(t, "bulk-empty-");
+  const lock = join(root, "package-lock.json");
+  writeFileSync(lock, "{}\n");
+  const before = statSync(lock, { bigint: true });
+  for (const operation of ["format", "normalize"])
+    for (const dryRun of [false, true]) {
+      const session = await openJsonRepositorySession({
+        root,
+        retainValues: true,
+      });
+      try {
+        await Array.fromAsync(session.check());
+        const last = (
+          await Array.fromAsync(
+            session.rewrite(operation, { all: true, dryRun }),
+          )
+        ).at(-1);
+        assert.equal(last.complete, true, last.message);
+        assert.equal(last.skippedPathCounts.protected, "1");
+        assert.equal(last.selectedPathCount, "0");
+        assert.equal(last.changedPathCount, "0");
+        if (!dryRun) assert.equal(last.writtenPathCount, "0");
+      } finally {
+        await session.close();
+      }
+    }
+  assert.equal(statSync(lock, { bigint: true }).ino, before.ino);
+});
+test("the public session snapshots names before the caller can replace the selection", async (t) => {
+  const root = temporaryRepository(t, "sdk-snapshot-");
+  const a = join(root, "a.json"),
+    b = join(root, "b.json");
+  writeFileSync(a, "1");
+  writeFileSync(b, "{}\n");
+  const session = await openJsonRepositorySession({ root, retainValues: true });
+  try {
+    await Array.fromAsync(session.check());
+    const options = { files: ["a.json"] };
+    const result = session.rewrite("format", options);
+    options.files[0] = "b.json";
+    const events = await Array.fromAsync(result);
+    assert.equal(events.at(-1).type, "write-terminal", events.at(-1).message);
+    assert.deepEqual(
+      events.filter((e) => e.type === "written").map((e) => e.path),
+      ["a.json"],
+    );
+    assert.equal(readFileSync(a, "utf8"), "1\n");
+  } finally {
+    await session.close();
+  }
+});

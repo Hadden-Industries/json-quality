@@ -4,7 +4,7 @@ import { requireIncluded } from "./repository-selection.js";
 import { assertRepositoryPath, assertRegularSource } from "./paths.js";
 import { realpath, lstat } from "node:fs/promises";
 import { relative, sep } from "node:path";
-import { encodeNativeControl } from "./native-control.js";
+
 import { repositoryMembers } from "./repository-check.js";
 import { recheckRepositorySource } from "./repository-source.js";
 import { recheckPolicyObservation } from "./policy-bootstrap.js";
@@ -26,10 +26,13 @@ import {
 } from "./transform-capabilities.js";
 import { jsonSourceFormat } from "./json-paths.js";
 import { localProtection } from "./rewrite-eligibility.js";
+import { crossesGitBoundary } from "./selected-authority.js";
 import { sourceBytes, sourceText } from "./retained-transform-source.js";
 import { exceedsQuota } from "./resource-profile.js";
 import { isRewriteQualityRefusal } from "./events.js";
 
+/** Resolve an explicit named or all-file selection before candidate work.
+ * The public session has already snapshotted caller-owned options. */
 function selection(
   /** @type {*} */ operation,
   /** @type {*} */ options,
@@ -41,32 +44,25 @@ function selection(
     typeof options !== "object" ||
     Array.isArray(options) ||
     Object.keys(options).some(
-      (key) => !["files", "transformControls", "dryRun"].includes(key),
-    )
+      (key) => !["all", "files", "transformControls", "dryRun"].includes(key),
+    ) ||
+    Object.hasOwn(options, "all") === Object.hasOwn(options, "files") ||
+    (Object.hasOwn(options, "all") && options.all !== true) ||
+    (Object.hasOwn(options, "files") &&
+      (!Array.isArray(options.files) || !options.files.length))
   )
     throw new TypeError(
-      "Expected an explicit format/normalize operation and optional files.",
+      "Choose exactly one rewrite selection: nonempty files or all: true.",
     );
   if (options.dryRun !== undefined && typeof options.dryRun !== "boolean")
     throw new TypeError("Expected dryRun boolean.");
-  if (
-    operation === "normalize" &&
-    (!Array.isArray(options.files) || !options.files.length)
-  )
-    throw new TypeError(
-      "Normalization requires explicit physical source paths.",
-    );
-  if (options.files === undefined) return null;
-  if (
-    !Array.isArray(options.files) ||
-    exceedsQuota(options.files.length, controls.maximumWritePaths)
-  )
-    throw new TypeError("Explicit write-path quota exceeded.");
-  const files = JSON.parse(
-      encodeNativeControl({ files: options.files }).toString(),
-    ).files,
-    selected = new Set();
-  for (const path of files) {
+  if (options.all === true) return null;
+  if (exceedsQuota(options.files.length, controls.maximumWritePaths))
+    throw Object.assign(new TypeError("Explicit write-path quota exceeded."), {
+      code: "rewrite-capacity",
+    });
+  const selected = new Set();
+  for (const path of options.files) {
     assertRepositoryPath(path);
     if (selected.has(path))
       throw new TypeError("Duplicate explicit write path.");
@@ -92,6 +88,8 @@ async function rewriteProtection(
     operation,
   );
   if (protection) return protection;
+  if (!execution.selectedAuthority && crossesGitBoundary(root, member.path))
+    return "protected";
   if ((await lstat(assertRegularSource(root, member.path))).nlink !== 1)
     return "protected";
   // Windows Git/index spelling can differ from the actual directory entry.
@@ -427,7 +425,7 @@ export async function assertNotIgnored(
 }
 
 /** A preview may batch the final check. Actual writes supply only the member
- * whose replacement immediately follows, even when several files changed.
+ * about to be replaced after verifying the batch before the first stage.
  */
 async function assertWritePermissions(
   /** @type {*} */ root,
@@ -449,7 +447,7 @@ async function assertWritePermissions(
   await assertNotIgnored(root, execution, paths(), gitExecutable, changed);
 }
 
-async function* previewMembers(/** @type {*} */ execution) {
+async function* candidateMembers(/** @type {*} */ execution) {
   const { core, signal } = execution;
   for await (const { path } of candidates(core, signal))
     yield (await core.command("census-get", { path })).result.member;
@@ -668,7 +666,7 @@ export async function* rewritePhysicalSources(
     // the index. Replay bulk selection to detect a newly eligible name even
     // when the original candidate set was empty.
     const recheckTargets = async () => {
-      if (!selected && skipped.ignored !== "0") {
+      if (!selected) {
         const current = await selectWritablePaths(
           root,
           execution,
@@ -686,7 +684,7 @@ export async function* rewritePhysicalSources(
       } else if (admitted.selectedPathCount !== "0")
         await assertWritePermissions(
           root,
-          previewMembers(execution),
+          candidateMembers(execution),
           execution,
           gitExecutable,
           operation,
@@ -752,20 +750,33 @@ export async function* rewritePhysicalSources(
       const member = (
         await core.command("census-get", { path: candidate.path })
       ).result.member;
-      await fresh(root, execution, gitExecutable, afterWrites);
-      await assertWritePermissions(
-        root,
-        [member],
-        execution,
-        gitExecutable,
-        operation,
-      );
-      uncertainPath = member.path;
+      // A caller can pause at write-preflight. Revalidate the complete target
+      // set before the first stage, then verify every dependent effect again
+      // against the final live state at the rename boundary.
+      if (!afterWrites) {
+        await fresh(root, execution, gitExecutable, false);
+        await recheckTargets();
+      }
       const committed = await replaceObservedSource({
         root,
         member,
         candidate,
         chunks: sourceBytes(core, candidate.source, execution.signal),
+        beforeRename: async () => {
+          // The verified private stage has changed the directory timestamp.
+          // Reconcile directory entries as for a prior owned replacement.
+          await fresh(root, execution, gitExecutable, true);
+          await assertWritePermissions(
+            root,
+            [member],
+            execution,
+            gitExecutable,
+            operation,
+          );
+        },
+        onRenameAttempt: () => {
+          uncertainPath = member.path;
+        },
         signal: execution.signal,
         transformControls: controls,
         binding: execution.rewriteBinding,
@@ -786,7 +797,7 @@ export async function* rewritePhysicalSources(
       };
     }
     await fresh(root, execution, gitExecutable, afterWrites);
-    if (!selected && skipped.ignored !== "0") await recheckTargets();
+    await recheckTargets();
     const status = (await core.command("rewrite-status")).result;
     if (!status.writesComplete)
       throw new Error("Incomplete repository replacement.");

@@ -461,7 +461,10 @@ test("bulk preview rechecks ignored paths even with no selected candidates", asy
   try {
     await Array.fromAsync(session.check());
     let terminal;
-    for await (const event of session.rewrite("format", { dryRun: true })) {
+    for await (const event of session.rewrite("format", {
+      all: true,
+      dryRun: true,
+    })) {
       if (event.type === "write-preflight") {
         assert.equal(event.selectedPathCount, "0");
         assert.equal(event.skippedPathCounts.ignored, "1");
@@ -474,4 +477,79 @@ test("bulk preview rechecks ignored paths even with no selected candidates", asy
   } finally {
     await session.close();
   }
+});
+
+for (const [operation, source, after] of [
+  ["format", input, expected],
+  ["normalize", '{"e\\u0301":1.00}', '{"é":1.00}'],
+]) {
+  test(
+    "public " +
+      operation +
+      " writer accepts only a complete named batch and is idempotent without Git",
+    (t) => {
+      const root = temporaryDirectory(t, "write-batch-"),
+        a = join(root, "a.json"),
+        b = join(root, "b.json");
+      writeFileSync(a, source);
+      writeFileSync(b, operation === "format" ? "{" : '{"é":1,"e\\u0301":2}');
+      const args = [operation, "--write", "--", "a.json"];
+      const refused = invoke(root, [...args, "b.json"], 1, true);
+      assert.equal(refused.at(-1).type, "write-failure");
+      assert.equal(refused.at(-1).writtenPathCount, "0");
+      assert.equal(readFileSync(a, "utf8"), source);
+      const preview = invoke(
+        root,
+        [operation, "--dry-run", "--", "a.json"],
+        0,
+        true,
+      );
+      const proposed = preview.find(
+        (event) => event.type === "source" && event.scope === "candidate",
+      );
+      const written = invoke(root, args, 0, true);
+      assert.equal(written.at(-1).operationScope.kind, "selected-files");
+      assert.equal(written.at(-1).writtenPathCount, "1");
+      assert.equal(
+        written.find((event) => event.type === "written").sha256,
+        proposed.source.sha256,
+      );
+      assert.equal(readFileSync(a, "utf8"), after);
+      assert.equal(invoke(root, args, 0, true).at(-1).writtenPathCount, "0");
+      writeFileSync(a, source);
+      writeFileSync(join(root, "package-lock.json"), "{}\n");
+      const protectedPeer = invoke(
+        root,
+        [...args, "package-lock.json"],
+        2,
+        true,
+      );
+      assert.ok(!protectedPeer.some((event) => event.type === "written"));
+      assert.equal(readFileSync(a, "utf8"), source);
+    },
+  );
+}
+test("policy repair refuses non-NFC bootstrap input and permits presentation-only changes to valid policy", (t) => {
+  const root = temporaryDirectory(t, "repair-policy-");
+  const name = ".json-quality.json",
+    file = join(root, name);
+  const policy = '{"exclude":["e\\u0301.json"]}';
+  writeFileSync(file, policy);
+  invoke(root, ["normalize", "--write", "--", name], 2, true);
+  assert.equal(readFileSync(file, "utf8"), policy);
+  // A bootstrap rejection cannot be used to authorize its own repair.
+  writeFileSync(file, '{"exclude":["é.json"]}');
+  const preview = invoke(root, ["format", "--dry-run", "--", name], 0, true);
+  const outcome = invoke(root, ["format", "--write", "--", name], 0, true).at(
+    -1,
+  );
+  assert.equal(outcome.writtenPathCount, "1");
+  assert.equal(
+    digest(readFileSync(file)),
+    preview.find((item) => item.type === "format-preview-change")
+      .candidateSha256,
+  );
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), {
+    exclude: ["é.json"],
+  });
 });

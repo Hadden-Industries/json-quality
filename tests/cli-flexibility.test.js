@@ -437,12 +437,16 @@ test("selected formatting retains invalid-peer preflight and changes only select
   const root = fixture(t);
   writeFileSync(join(root, "selected.json"), '{"n":1.00}');
   writeFileSync(join(root, "peer.json"), '{"bad":');
-  let events = await repositoryEvents({ root }, "format", ["selected.json"]);
+  let events = await repositoryEvents({ root }, "format", {
+    files: ["selected.json"],
+  });
   assert.equal(events.at(-1).type, "write-failure");
   assert.equal(events.at(-1).writtenPathCount, "0");
   assert.equal(readFileSync(join(root, "selected.json"), "utf8"), '{"n":1.00}');
   writeFileSync(join(root, "peer.json"), "{}\n");
-  events = await repositoryEvents({ root }, "format", ["selected.json"]);
+  events = await repositoryEvents({ root }, "format", {
+    files: ["selected.json"],
+  });
   assert.equal(events.at(-1).type, "write-terminal");
   assert.equal(events.at(-1).writtenPathCount, "1");
   assert.match(readFileSync(join(root, "selected.json"), "utf8"), /1\.00/u);
@@ -453,10 +457,12 @@ test("literal write selection rejects duplicate/escaping paths and undiscovered 
   writeFileSync(join(root, "source.json"), "{}\n");
   for (const files of [["source.json", "source.json"], ["../outside.json"]])
     await assert.rejects(
-      repositoryEvents({ root }, "format", files),
+      repositoryEvents({ root }, "format", { files }),
       /Duplicate|relative/u,
     );
-  const events = await repositoryEvents({ root }, "format", ["absent.json"]);
+  const events = await repositoryEvents({ root }, "format", {
+    files: ["absent.json"],
+  });
   assert.equal(events.at(-1).type, "write-failure");
   assert.equal(events.at(-1).writtenPathCount, "0");
 });
@@ -476,7 +482,9 @@ test("pure source formatting preserves exact number tokens and never acquires ch
 test("JSONL producer framing never grants generic format write permission", async (t) => {
   const root = fixture(t);
   writeFileSync(join(root, "records.jsonl"), "{}\n");
-  const events = await repositoryEvents({ root }, "format", ["records.jsonl"]);
+  const events = await repositoryEvents({ root }, "format", {
+    files: ["records.jsonl"],
+  });
   assert.equal(events.at(-1).type, "write-failure");
   assert.match(events.at(-1).message, /Protected/u);
 });

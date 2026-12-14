@@ -165,6 +165,18 @@ for await (const event of repository.rewrite("normalize", {
   dryRun: true,
 }))
   void event;
+void repository.rewrite("format", { all: true });
+void repository.rewrite("normalize", { all: true, dryRun: true });
+// @ts-expect-error Neither operation has an implicit repository selection.
+repository.rewrite("format");
+// @ts-expect-error Preview mode cannot substitute for a selector.
+repository.rewrite("format", { dryRun: true });
+// @ts-expect-error A named selection must contain at least one path.
+repository.rewrite("normalize", { files: [] });
+// @ts-expect-error A request must choose named files or all.
+repository.rewrite("format", { files: ["a.json"], all: true });
+// @ts-expect-error Explicit all requires true.
+repository.rewrite("normalize", { all: false });
 const components: {
   readonly icu: string;
   readonly unicode: string;

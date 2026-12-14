@@ -55,6 +55,8 @@ export async function replaceObservedSource(
     signal,
     transformControls,
     binding,
+    beforeRename,
+    onRenameAttempt,
   },
 ) {
   const controls = transformResources(undefined, transformControls);
@@ -142,6 +144,7 @@ export async function replaceObservedSource(
       throw new Error(
         "Actual staged bytes differ from the admitted replacement.",
       );
+    await beforeRename?.();
     await recheckRepositorySource({ root, member, signal });
     if (sourceObservation(observeRegularFile(stage)) !== staged.observation)
       throw new Error("Replacement stage changed before rename.");
@@ -157,6 +160,8 @@ export async function replaceObservedSource(
       ...nativeIdentity(before),
       access,
     );
+    signal?.throwIfAborted();
+    onRenameAttempt?.();
     await rename(stage, destination);
     renamed = true;
     binding.verifyRewriteAccess(

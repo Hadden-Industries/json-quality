@@ -84,10 +84,10 @@ try {
   if (operation !== "check") {
     const preview = operation === "format-preview";
     const options = preview
-      ? { dryRun: true }
+      ? { all: true, dryRun: true }
       : operation === "normalize"
         ? { files: ["000000.json"] }
-        : {};
+        : { all: true };
     for await (const event of session.rewrite(
       preview ? "format" : operation,
       options,

@@ -16,6 +16,8 @@ export declare function replaceObservedSource(
     signal,
     transformControls,
     binding,
+    beforeRename,
+    onRenameAttempt,
   }: any,
 ): Promise<{
   path: any;

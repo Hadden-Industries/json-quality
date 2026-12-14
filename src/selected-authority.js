@@ -36,6 +36,20 @@ function administrative(/** @type {string} */ directory) {
   );
 }
 
+/** A nested worktree or administration directory owns its own write policy,
+ * even when a wider repository inventory happened to find the file. */
+export function crossesGitBoundary(
+  /** @type {string} */ root,
+  /** @type {string} */ path,
+) {
+  let directory = root;
+  for (const part of path.split("/").slice(0, -1)) {
+    directory = join(directory, part);
+    if (marker(directory) || administrative(directory)) return true;
+  }
+  return false;
+}
+
 /** Follow real ancestry for boundary detection only. Never look for parent policy. */
 function classify(/** @type {string} */ root, /** @type {string[]} */ files) {
   for (const name of [
@@ -66,16 +80,11 @@ function classify(/** @type {string} */ root, /** @type {string[]} */ files) {
       );
     if (parent === dirname(parent) || own) break;
   }
-  for (const path of files) {
-    let directory = actual;
-    for (const part of path.split("/").slice(0, -1)) {
-      directory = join(directory, part);
-      if (marker(directory) || administrative(directory))
-        throw new Error(
-          "Intervening Git boundary. Select the nested worktree root explicitly.",
-        );
-    }
-  }
+  for (const path of files)
+    if (crossesGitBoundary(actual, path))
+      throw new Error(
+        "Intervening Git boundary. Select the nested worktree root explicitly.",
+      );
   return { actual, own };
 }
 

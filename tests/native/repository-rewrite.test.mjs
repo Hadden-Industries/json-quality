@@ -81,6 +81,7 @@ test("interrupted format preflight leaves every original in place", async () => 
         execution,
         { root },
         "format",
+        { all: true },
       )) {
         terminal = event;
         if (
@@ -128,7 +129,7 @@ async function assertIgnoreBatches(dryRun) {
         execution,
         { root },
         "format",
-        { dryRun },
+        { all: true, dryRun },
       )) {
         if (event.type === "format-preview-change") {
           assert.equal(ignoreChildren, 2);
@@ -145,7 +146,9 @@ async function assertIgnoreBatches(dryRun) {
       assert.equal(previewChanges, dryRun ? 258 : 0);
       if (dryRun) assert.equal(terminal.changedPathCount, "0");
       else assert.equal(terminal.writtenPathCount, "0");
-      assert.equal(ignoreChildren, dryRun ? 4 : 2);
+      // Either mode may pause at preflight. Revalidate each bounded batch
+      // once after resuming, including a write with no changed targets.
+      assert.equal(ignoreChildren, 4);
     } finally {
       unsubscribe("child_process", observe);
     }
@@ -174,6 +177,7 @@ test("write rechecks apply the same exclusions to new paths without double repor
           execution,
           { root },
           "format",
+          { all: true },
         )) {
           // The fixture already consumed discovery. No omission is repeated.
           assert.ok(!event.type.endsWith("-excluded"));
@@ -208,6 +212,7 @@ test("unsupported access metadata refuses the entire write before its first rena
           execution,
           { root },
           "format",
+          { all: true },
         ))
           terminal = event;
         assert.equal(terminal.type, "write-failure");
@@ -273,6 +278,7 @@ test("no-change effects avoid duplicate candidate traversal and retain final fre
         execution,
         { root },
         "format",
+        { all: true },
       ))
         terminal = event;
       assert.equal(terminal.type, "write-terminal", terminal.message);
@@ -367,6 +373,7 @@ test("one effect traversal still replaces changed policy last", async () => {
         execution,
         { root },
         "format",
+        { all: true },
       )) {
         if (event.type === "written") written.push(event.path);
         terminal = event;
@@ -386,6 +393,7 @@ test("repository formatting admits all peers before replacing multiple sources",
         execution,
         { root },
         "format",
+        { all: true },
       ))
         events.push(event);
       assert.equal(events.at(-1).type, "write-terminal", events.at(-1).message);
@@ -432,6 +440,42 @@ test("advanced facade delivers versioned candidate and write completion events",
       assert.throws(() => session.rewrite("format"), /already-consumed/);
     } finally {
       await session.close();
+    }
+  });
+});
+
+test("repository rewrites reject missing empty and conflicting selectors before effects", async () => {
+  const path = "value.json",
+    original = '{"label":"e\u0301","n":1.00}';
+  await fixture({ [path]: original }, async (root) => {
+    const destination = join(root, path);
+    const before = await stat(destination, { bigint: true });
+    for (const [operation, options] of [
+      ["format", undefined],
+      ["format", {}],
+      ["format", { files: [] }],
+      ["format", { all: true, files: [path] }],
+      ["normalize", { all: false }],
+      ["normalize", { all: false, files: [path] }],
+      ["normalize", { all: true, files: [] }],
+    ]) {
+      const session = await createRepositorySession(verifiedComponent, {
+        root,
+        temporaryDirectory: nativeTemporaryRoot,
+      });
+      try {
+        for await (const event of session.check()) void event;
+        await assert.rejects(async () => {
+          for await (const event of session.rewrite(operation, options))
+            assert.fail("Invalid selector delivered " + event.type);
+        }, TypeError);
+        assert.equal(await readFile(destination, "utf8"), original);
+        const after = await stat(destination, { bigint: true });
+        assert.equal(after.ino, before.ino);
+        assert.equal(after.mtimeNs, before.mtimeNs);
+      } finally {
+        await session.close();
+      }
     }
   });
 });
@@ -571,7 +615,7 @@ test("format preview preserves source observations and matches a fresh writer's 
   });
 });
 
-test("format preview without a selection reports every eligible unchanged candidate", async () => {
+test("format preview with all targets reports every eligible unchanged candidate", async () => {
   await fixture({ "a.json": "{}\n" }, async (root, execution) => {
     const events = [];
     for await (const event of rewritePhysicalSources(
@@ -579,6 +623,7 @@ test("format preview without a selection reports every eligible unchanged candid
       { root },
       "format",
       {
+        all: true,
         dryRun: true,
       },
     ))
@@ -836,6 +881,7 @@ test("late peer mutation yields truthful partial completion", async () => {
       execution,
       { root },
       "format",
+      { all: true },
     )) {
       if (event.type === "written" && event.path === "a.json")
         await writeFile(join(root, "b.json"), "2");
@@ -856,6 +902,7 @@ test("new JSON membership after an owned rename cannot hide behind changed direc
       execution,
       { root },
       "format",
+      { all: true },
     )) {
       if (event.type === "written" && event.path === "a.json") {
         await mkdir(join(root, "new"));

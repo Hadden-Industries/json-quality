@@ -156,8 +156,11 @@ export async function* rewriteSelectedFiles(
     ...input
   },
 ) {
-  if (operation !== "format" || dryRun !== true)
-    throw new TypeError("Expected a selected format preview.");
+  if (
+    !["format", "normalize"].includes(operation) ||
+    typeof dryRun !== "boolean"
+  )
+    throw new TypeError("Expected an explicit selected transform and mode.");
   const owner = await openSelectedExecution(input);
   let terminal;
   try {

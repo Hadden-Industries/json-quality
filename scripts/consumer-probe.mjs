@@ -49,7 +49,7 @@ const root = process.argv[2],
 async function* stream(...items) {
   yield* items;
 }
-async function repository(options = {}, operation, files) {
+async function repository(options = {}, operation, rewriteOptions) {
   const session = await api.openJsonRepositorySession({ root, ...options }),
     events = [];
   try {
@@ -58,10 +58,7 @@ async function repository(options = {}, operation, files) {
       events.push(event);
     }
     if (operation)
-      for await (const event of session.rewrite(
-        operation,
-        files === undefined ? {} : { files },
-      )) {
+      for await (const event of session.rewrite(operation, rewriteOptions)) {
         assert.equal(api.validateJsonQualityEvent(event), true);
         events.push(event);
       }
@@ -168,10 +165,9 @@ try {
       { windowsHide: true, timeout: 15000 },
     );
     assert.equal(selected.status, 1);
-    const refusal = await repository({}, "format", [
-      "source.json",
-      "generated/invalid.json",
-    ]);
+    const refusal = await repository({}, "format", {
+      files: ["source.json", "generated/invalid.json"],
+    });
     assert.equal(refusal.at(-1).writtenPathCount, "0");
     assert.equal(readFileSync(excluded, "utf8"), "{");
     writeFileSync(
@@ -291,19 +287,28 @@ try {
   writeFileSync(join(root, "source.json"), numeric);
   assert.equal((await repository()).at(-1).contractSatisfied, false);
   assert.equal(readFileSync(join(root, "source.json"), "utf8"), numeric);
-  assert.equal((await repository({}, "format")).at(-1).type, "write-terminal");
+  assert.equal(
+    (await repository({}, "format", { all: true })).at(-1).type,
+    "write-terminal",
+  );
   assert.match(readFileSync(join(root, "source.json"), "utf8"), /1\.00e\+2/u);
   writeFileSync(
     join(root, "source.json"),
     '{\n  "x": 1.00e+2,\n  "label": "e\\u0301"\n}\n',
   );
+  const normalize = (await repository({}, "normalize", { all: true })).at(-1);
+  assert.equal(normalize.type, "write-terminal", normalize.message);
+  assert.equal(normalize.selectionBasis, "all");
+  assert.equal(normalize.writtenPathCount, "1");
   assert.equal(
-    (await repository({}, "normalize", ["source.json"])).at(-1).type,
-    "write-terminal",
+    readFileSync(join(root, "source.json"), "utf8"),
+    '{\n  "x": 1.00e+2,\n  "label": "é"\n}\n',
   );
-  assert.match(readFileSync(join(root, "source.json"), "utf8"), /é/u);
   assert.equal((await repository()).at(-1).contractSatisfied, true);
-  assert.equal((await repository({}, "format")).at(-1).writtenPathCount, "0");
+  assert.equal(
+    (await repository({}, "format", { all: true })).at(-1).writtenPathCount,
+    "0",
+  );
   const normalized = readFileSync(join(root, "source.json"));
   assert.equal((await repository()).at(-1).contractSatisfied, true);
   assert.deepEqual(readFileSync(join(root, "source.json")), normalized);
@@ -318,7 +323,9 @@ try {
   mkdirSync(join(root, "protected"));
   const protectedBytes = Buffer.from('{"x":1}');
   writeFileSync(join(root, "protected", "data.json"), protectedBytes);
-  const protectedEvents = await repository({}, "format");
+  const protectedEvents = await repository({}, "format", {
+    files: ["protected/data.json"],
+  });
   assert.equal(protectedEvents.at(-1).type, "write-failure");
   assert.equal(protectedEvents.at(-1).writtenPathCount, "0");
   assert.deepEqual(
@@ -330,7 +337,7 @@ try {
   writeFileSync(policyPath, original);
   const collision = Buffer.from('{"é":1,"e\\u0301":2}');
   writeFileSync(join(root, "source.json"), collision);
-  const refused = await repository({}, "normalize", ["source.json"]);
+  const refused = await repository({}, "normalize", { files: ["source.json"] });
   assert.equal(refused.at(-1).type, "write-failure");
   assert.equal(refused.at(-1).writtenPathCount, "0");
   assert.deepEqual(readFileSync(join(root, "source.json")), collision);

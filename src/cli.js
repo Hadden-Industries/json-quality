@@ -262,17 +262,6 @@ export async function runJsonQualityCli(
       throw new TypeError(
         "Selected or raw input cannot replace a trusted repository adapter's obligations.",
       );
-    // Refuse pending transform routes until their independent selection and
-    // effect checks are available. Never widen them to repository work.
-    if (
-      operation !== "check" &&
-      ((route === "selected" &&
-        (operation !== "format" || !values["dry-run"])) ||
-        (operation === "normalize" && values.all))
-    )
-      throw new TypeError(
-        "This transform selection is not available in this development build.",
-      );
     if (operation === "check" && route === "raw") {
       const { openJsonSourceSession } = await import("./sessions.js");
       operationPath = contract?.path;
@@ -388,7 +377,9 @@ export async function runJsonQualityCli(
       }
       if (operation !== "check")
         for await (const event of session.rewrite(operation, {
-          files: files.length ? files : undefined,
+          ...(values.all
+            ? { all: true }
+            : { files: /** @type {[string,...string[]]} */ (files) }),
           transformControls,
           dryRun: values["dry-run"],
         })) {
