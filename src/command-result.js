@@ -10,6 +10,8 @@ import { assertJsonQualityEvent, isRewriteQualityRefusal } from "./events.js";
 import { transformResources } from "./transform-capabilities.js";
 import { exceedsQuota } from "./resource-profile.js";
 import { isJsonLinesPath } from "./json-paths.js";
+import { policyInputsDigest } from "./policy-inputs.js";
+import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
 /** Only final command records have an exit status. Intermediate source
  * terminals and repository preflights are interpreted by the stream owner. */
@@ -147,6 +149,8 @@ function effectOrder() {
 export function commandEvidence(
   /** @type {*} */ {
     operation,
+    root,
+    cohortVersion = cohort.cohortVersion,
     requestId,
     kind,
     policy,
@@ -179,6 +183,9 @@ export function commandEvidence(
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
+    observedRoot = root,
+    /** @type {string|undefined} */ configurationHash,
+    /** @type {string|undefined} */ configurationLength,
     defaultPolicyOnly = false,
     /** @type {Map<string,any>|undefined} */ targets,
     repositoryDone = false,
@@ -223,11 +230,19 @@ export function commandEvidence(
   };
   const checkScope = (/** @type {*} */ event) => {
     const scope = event.operationScope;
+    if (event.root !== undefined && event.root !== observedRoot) invalid();
     if (
       event.operation !== operation ||
       scope?.kind !== kind ||
       scope?.policy !== policy ||
       event.selectionBasis !== selectionBasis
+    )
+      invalid();
+  };
+  const checkSkips = (/** @type {*} */ event) => {
+    if (!inventory || !preflight) return;
+    if (
+      !isDeepStrictEqual(event.skippedPathCounts, preflight.skippedPathCounts)
     )
       invalid();
   };
@@ -359,6 +374,16 @@ export function commandEvidence(
       if (event.path !== stdinPath) invalid();
     } else if (event.operationScope) invalid();
     if (
+      !candidate &&
+      (kind === "selected-files" ||
+        (kind === "repository" && event.inputKind === "physical")) &&
+      event.path === ".json-quality.json" &&
+      (!configurationHash ||
+        configurationHash !== event.source.sha256 ||
+        configurationLength !== event.source.byteLength)
+    )
+      invalid();
+    if (
       kind === "selected-files" &&
       !candidate &&
       event.path !== files[Number(sources)]
@@ -476,6 +501,8 @@ export function commandEvidence(
       presentation: false,
       mismatch: false,
       repairable: true,
+      onlyOrdinaryNfc: true,
+      onlyPresentation: true,
       expectedIndex: 0,
       diagnosticsMatch: true,
     };
@@ -496,6 +523,8 @@ export function commandEvidence(
       source.scope !== (event.scope ?? "source") ||
       !event.rulesComplete ||
       !event.diagnosticsComplete ||
+      (event.formatEligible && !source.onlyOrdinaryNfc) ||
+      (event.normalizeEligible && !source.onlyPresentation) ||
       event.qualityPassed !==
         (event.parserComplete && source.qualityFindings === 0n) ||
       (event.expectedMatched === false) !== source.mismatch ||
@@ -660,6 +689,16 @@ export function commandEvidence(
     }
     if (!opened) {
       if (event.type !== first) invalid();
+      if (!raw) {
+        observedRoot ??= event.root;
+        if (
+          event.root !== observedRoot ||
+          policyInputsDigest(cohortVersion, event) !== event.policyInputsSha256
+        )
+          invalid();
+        configurationHash = event.configurationBytesSha256;
+        configurationLength = event.configurationByteLength;
+      }
       checkScope(event);
       implementation = event.coreSourceInputsSha256;
       defaultPolicyOnly =
@@ -734,11 +773,14 @@ export function commandEvidence(
         if (event.type === "finding") {
           if (source.mismatch) invalid();
           source.findings++;
-          source.repairable &&=
-            event.phase === "presentation" ||
-            (event.phase === "lint" &&
-              event.ruleId === "json-quality/nfc-strings" &&
-              event.messageId === "unnormalized");
+          const presentation = event.phase === "presentation";
+          const ordinaryNfc =
+            event.phase === "lint" &&
+            event.ruleId === "json-quality/nfc-strings" &&
+            event.messageId === "unnormalized";
+          source.repairable &&= presentation || ordinaryNfc;
+          source.onlyOrdinaryNfc &&= ordinaryNfc;
+          source.onlyPresentation &&= presentation;
           if (
             event.phase === "expectation" &&
             event.messageId === "expected-bytes-or-diagnostics-mismatch"
@@ -795,6 +837,7 @@ export function commandEvidence(
         return;
       case "write-failure":
         checkScope(event);
+        checkSkips(event);
         if (
           !repair ||
           (isRewriteQualityRefusal(event.code) &&
@@ -926,10 +969,7 @@ export function commandEvidence(
         preflight.changedPathCount !== event.changedPathCount
       )
         invalid();
-      if (selectionBasis === "all") {
-        for (const [name, value] of Object.entries(preflight.skippedPathCounts))
-          if (event.skippedPathCounts?.[name] !== value) invalid();
-      }
+      checkSkips(event);
       if (dryRun) {
         if (
           changes !== changed ||

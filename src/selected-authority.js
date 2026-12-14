@@ -188,7 +188,7 @@ async function metadata(
       const tab = entry.indexOf("\t"),
         path = entry.slice(tab + 1),
         stage = tab < 0 ? "" : entry.slice(0, tab);
-      if (tab >= 0) trackedJsonEntry(entry);
+      if (tab >= 0) trackedJsonEntry(entry, boundaryError);
       if (!expected.delete(path))
         throw boundaryError(
           "Ambiguous, nonregular or unmerged Git membership. Check the exact file and index spelling.",

@@ -221,18 +221,24 @@ function jsonStageRecord(/** @type {string} */ entry) {
 }
 
 /** Decode one complete NUL-delimited index record. Both inventory extents
- * reject merge stages and non-file modes before touching the named body. */
-export function trackedJsonEntry(/** @type {string} */ entry) {
+ * reject merge stages and non-file modes before touching the named body.
+ * Only a well-formed record can invalidate a prior membership observation. */
+export function trackedJsonEntry(
+  /** @type {string} */ entry,
+  /** @type {(message: string) => Error} */ invalidMembership = (message) =>
+    new Error(message),
+) {
   const tab = entry.indexOf("\t");
   const path = entry.slice(tab + 1);
   assertRepositoryPath(path);
   const header = entry
     .slice(0, tab)
     .match(/^([0-7]{6}) ((?:[a-f0-9]{40}|[a-f0-9]{64})) ([0-3])$/u);
-  if (!header || header[3] !== "0")
-    throw new Error(`Unmerged JSON entry: ${path}`);
+  if (!header) throw new Error(`Unmerged JSON entry: ${path}`);
+  if (header[3] !== "0")
+    throw invalidMembership(`Unmerged JSON entry: ${path}`);
   if (!["100644", "100755"].includes(header[1]))
-    throw new Error(`Nonregular Git JSON entry: ${path}`);
+    throw invalidMembership(`Nonregular Git JSON entry: ${path}`);
   return { path, mode: header[1] };
 }
 

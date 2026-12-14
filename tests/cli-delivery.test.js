@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { validateJsonQualityEvent } from "../src/events.js";
 import { commandEvidence } from "../src/command-result.js";
+import { policyInputsDigest } from "../src/policy-inputs.js";
+import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -577,6 +579,9 @@ test("bulk write failures require the actual acknowledged prefix and pending des
   };
   replay(request, records);
   replay(request, [...prefix, written, failure], 2);
+  const swappedSkips = structuredClone(failure);
+  swappedSkips.skippedPathCounts.stream = "20";
+  assert.throws(() => replay(request, [...prefix, written, swappedSkips], 2));
   const cleanup = {
     requestId: "bind",
     schemaVersion: 7,
@@ -1426,6 +1431,100 @@ test("bulk refusal distinguishes skipped streams from unsafe originals and respe
   assert.equal(last.at(-1).type, "terminal");
   last.at(-1).formatEligible = false;
   assert.throws(() => replay(request, [...originals, ...last, rejected], 1));
+});
+
+test("the invocation root, policy identity and declared physical bytes must agree", (t) => {
+  const root = temporaryRepository(t, "command-roots-");
+  const path = ".json-quality.json";
+  writeFileSync(join(root, path), "{}\n");
+  for (const [kind, args] of [
+    ["selected-files", [path]],
+    ["repository", ["--all"]],
+    ["stdin", ["--stdin", "--stdin-filepath", path]],
+  ]) {
+    const records = stream(
+      root,
+      ["check", ...args],
+      kind === "stdin" ? "1\n" : "",
+    );
+    const request = {
+      root,
+      operation: "check",
+      kind,
+      ...(kind === "stdin"
+        ? { stdinPath: path }
+        : kind === "selected-files"
+          ? { files: [path] }
+          : {}),
+    };
+    replay(request, records);
+    for (const index of [0, records.length - 1]) {
+      const copy = structuredClone(records);
+      copy[index].root = join(root, "different");
+      assert.throws(() => replay(request, copy));
+    }
+    if (kind === "stdin") continue;
+    for (const field of [
+      "configurationBytesSha256",
+      "configurationByteLength",
+      "policyInputsSha256",
+    ]) {
+      const copy = structuredClone(records);
+      copy[0][field] =
+        field === "configurationByteLength" ? "0" : "0".repeat(64);
+      assert.throws(() => replay(request, copy));
+      if (field !== "policyInputsSha256") {
+        copy[0].policyInputsSha256 = policyInputsDigest(
+          cohort.cohortVersion,
+          copy[0],
+        );
+        assert.throws(() => replay(request, copy));
+      }
+    }
+    const absent = structuredClone(records);
+    absent[0].configurationOrigin.kind = "repository-absence";
+    delete absent[0].configurationBytesSha256;
+    delete absent[0].configurationByteLength;
+    absent[0].policyInputsSha256 = policyInputsDigest(
+      cohort.cohortVersion,
+      absent[0],
+    );
+    assert.throws(() => replay(request, absent));
+  }
+});
+
+test("candidate eligibility must match the delivered diagnostic classes", (t) => {
+  const root = temporaryDirectory(t, "command-candidate-findings-");
+  writeFileSync(join(root, "a.json"), '{"a":"e\u0301"}');
+  for (const operation of ["format", "normalize"]) {
+    const records = stream(root, [operation, "--dry-run", "a.json"]);
+    const request = {
+      operation,
+      kind: "selected-files",
+      files: ["a.json"],
+      dryRun: true,
+      selectionBasis: "named",
+    };
+    replay(request, records);
+    const finding = records.find(
+      (e) => e.type === "finding" && e.scope === "candidate",
+    );
+    const other = records.find(
+      (e) =>
+        e.type === "finding" &&
+        e.scope !== "candidate" &&
+        e.phase !== finding.phase,
+    );
+    assert.ok(other);
+    const swapped = { ...other, source: finding.source, scope: finding.scope };
+    assert.ok(validateJsonQualityEvent(swapped));
+    assert.throws(() =>
+      replay(
+        request,
+        records.map((e) => (e === finding ? swapped : e)),
+      ),
+    );
+  }
 });
 
 test("bulk evidence binds physical identities, candidate eligibility and skipped counts", async (t) => {

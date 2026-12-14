@@ -491,6 +491,79 @@ test("a suspended preview rechecks the policy, selected bytes, directory boundar
   }
 });
 
+test("an admitted preview reports stale when its index entry becomes unmerged or nonregular", async (t) => {
+  const { rewriteSelectedFiles } = await import("../src/selected-rewrite.js");
+  for (const change of ["unmerged", "symlink"]) {
+    const root = temporaryRepository(t, "preview-index-"),
+      path = join(root, "a.json");
+    writeFileSync(path, input);
+    writeFileSync(join(root, "b.json"), input);
+    const blob = execFileSync(
+      "git",
+      ["-C", root, "hash-object", "-w", "--", "a.json"],
+      { encoding: "utf8", windowsHide: true },
+    ).trim();
+    git(root, "update-index", "--add", "--cacheinfo", `100644,${blob},a.json`);
+    const args = ["format", "--dry-run", "--"];
+    assert.equal(
+      invoke(root, [...args, "a.json"], 0).at(-1).type,
+      "format-preview-terminal",
+    );
+
+    let changes = 0,
+      terminal;
+    for await (const event of rewriteSelectedFiles({
+      root,
+      files: ["a.json"],
+      operation: "format",
+      dryRun: true,
+    })) {
+      if (event.type === "format-preview-change") {
+        changes++;
+        if (change === "unmerged") {
+          execFileSync("git", ["-C", root, "update-index", "--index-info"], {
+            input: `0 ${"0".repeat(blob.length)}\ta.json\n100644 ${blob} 1\ta.json\n100644 ${blob} 2\ta.json\n`,
+            windowsHide: true,
+          });
+        } else
+          git(
+            root,
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            `120000,${blob},a.json`,
+          );
+      }
+      terminal = event;
+    }
+    assert.equal(changes, 1, change);
+    assert.equal(terminal.type, "write-failure", change);
+    assert.equal(terminal.code, "rewrite-stale", change);
+    assert.equal(terminal.writtenPathCount, "0", change);
+    assert.equal(readFileSync(path, "utf8"), input);
+
+    const initiallyInvalid = invoke(root, [...args, "a.json"], 2).at(-1);
+    assert.equal(initiallyInvalid.type, "failure", change);
+    assert.equal(initiallyInvalid.code, "operation-failed", change);
+    assert.match(initiallyInvalid.message, /^(Unmerged|Nonregular)/);
+    assert.equal(
+      invoke(root, [...args, "b.json"], 0).at(-1).type,
+      "format-preview-terminal",
+    );
+  }
+});
+
+test("malformed Git index frames preserve their parse failure during rechecks", async () => {
+  const { trackedJsonEntry } = await import("../src/repository-discovery.js");
+  assert.throws(
+    () =>
+      trackedJsonEntry("100644 invalid-object-id 2\ta.json", () => {
+        assert.fail("A malformed index frame cannot prove changed membership.");
+      }),
+    /^Error: Unmerged JSON entry: a\.json$/u,
+  );
+});
+
 test("selected preview respects only applicable path and writer ceilings", (t) => {
   const root = temporaryDirectory(t, "preview-quotas-");
   writeFileSync(join(root, "a.json"), input);

@@ -6,6 +6,8 @@ export declare function outcomeExit(/** @type {*} */ event: any): 0 | 1 | 2;
 export declare function commandEvidence(
   /** @type {*} */ {
     operation,
+    root,
+    cohortVersion,
     requestId,
     kind,
     policy,

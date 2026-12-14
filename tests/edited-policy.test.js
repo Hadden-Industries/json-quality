@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { temporaryDirectory } from "./temporary-directory.js";
+import { temporaryRepository } from "./temporary-repository.js";
 
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 
@@ -86,4 +88,87 @@ for (const [capacity, limit, flag, override, reason] of [
       assert.equal(existsSync(path), false);
     },
   );
+}
+
+const pin = (/** @type {string} */ text) => ({
+  sha256: createHash("sha256").update(text).digest("hex"),
+  byteLength: String(Buffer.byteLength(text)),
+});
+
+for (const linked of [false, true]) {
+  const obligation = linked ? "linked document" : "protected source";
+  test("editor policy proof refuses an excluded " + obligation, (t) => {
+    const repository = temporaryRepository(t, "edited-policy-use-");
+    const editorRoot = temporaryDirectory(t, "edited-policy-standalone-");
+    const policy = ".json-quality.json";
+    const policyPath = join(repository, policy);
+    const path = linked ? "container.json" : "pinned.json";
+    const source = linked ? '{\n  "data": "0\\n"\n}\n' : "0\n";
+    const excluded = linked ? "derived" : "pinned.json";
+    const reason = linked
+      ? /Linked document is excluded: derived\/pinned\.json/u
+      : /Protected source is excluded: pinned\.json/u;
+    const expected = {
+      ...pin(source),
+      diagnostics: [],
+      ...(linked
+        ? {
+            linkedDocuments: [
+              {
+                path: "derived/pinned.json",
+                pointer: "/data",
+                encoding: "utf8",
+                ...pin("0\n"),
+              },
+            ],
+          }
+        : {}),
+    };
+    const fixture = {
+      exclude: [excluded],
+      exceptions: [
+        {
+          paths: [path],
+          owner: "Fixture",
+          reason: "Exact bytes",
+          allowSourceRewrites: false,
+          expected,
+        },
+      ],
+    };
+    writeFileSync(join(repository, path), source);
+    writeFileSync(join(repository, "ordinary.json"), "{}\n");
+    writeFileSync(policyPath, JSON.stringify(fixture, null, 2) + "\n");
+    const unsupported = run(repository, ["check"]);
+    assert.equal(unsupported.status, 2, unsupported.stderr);
+    assert.match(unsupported.stderr, reason);
+    const readable = run(repository, [
+      "check",
+      "--",
+      linked ? "ordinary.json" : path,
+    ]);
+    assert.equal(readable.status, 0, readable.stderr);
+
+    const format = ["format", "--stdin", "--stdin-filepath", policy];
+    const control = { ...fixture, exclude: ["unrelated"] };
+    const allowed = run(editorRoot, format, JSON.stringify(control));
+    assert.equal(allowed.status, 0, allowed.stderr);
+    assert.deepEqual(JSON.parse(allowed.stdout), control);
+    writeFileSync(policyPath, allowed.stdout);
+    const reopened = run(repository, ["check"]);
+    if (linked) {
+      assert.equal(reopened.status, 2, reopened.stderr);
+      assert.match(reopened.stderr, /Missing required logical document/u);
+    } else assert.equal(reopened.status, 0, reopened.stderr);
+
+    const refused = run(editorRoot, format, JSON.stringify(fixture));
+    assert.equal(
+      refused.status,
+      2,
+      "unexpected editor output bytes " + Buffer.byteLength(refused.stdout),
+    );
+    assert.equal(refused.stdout, "");
+    assert.match(refused.stderr, reason);
+    assert.equal(existsSync(join(editorRoot, policy)), false);
+  });
 }

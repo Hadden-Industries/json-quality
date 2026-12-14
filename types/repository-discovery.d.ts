@@ -35,8 +35,14 @@ export declare function gitRecords(
   },
 ): AsyncGenerator<string, void, unknown>;
 /** Decode one complete NUL-delimited index record. Both inventory extents
- * reject merge stages and non-file modes before touching the named body. */
-export declare function trackedJsonEntry(/** @type {string} */ entry: string): {
+ * reject merge stages and non-file modes before touching the named body.
+ * Only a well-formed record can invalidate a prior membership observation. */
+export declare function trackedJsonEntry(
+  /** @type {string} */ entry: string,
+  /** @type {(message: string) => Error} */ invalidMembership?: (
+    message: string,
+  ) => Error,
+): {
   path: string;
   mode: string;
 };

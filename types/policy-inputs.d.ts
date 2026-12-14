@@ -1,5 +1,17 @@
 export declare const policyInputInventoryPath =
   "assets/json-quality-policy-inputs.json";
+/** Reconstruct the public policy identity using only its supplied evidence.
+ * The caller determines the applicable cohort and authority. */
+export declare function policyInputsDigest(
+  /** @type {number} */ cohortVersion: number,
+  /** @type {*} */ {
+    defaultPolicySha256,
+    policyResolverInputsSha256,
+    configurationOrigin,
+    configurationByteLength,
+    configurationBytesSha256,
+  }: any,
+): string;
 export declare const policyResolverEntryPoints: readonly string[];
 export declare const policyResolverResources: readonly string[];
 export type PolicyInputInventory = {

@@ -196,6 +196,8 @@ export function qualifyStandaloneCli({
     const events = parseLines(result.stdout);
     const stream = commandEvidence({
       operation: "format",
+      root: dataRoot,
+      cohortVersion: versions.cohortVersion,
       kind: "selected-files",
       policy: "repository",
       requestId: events[0].requestId,

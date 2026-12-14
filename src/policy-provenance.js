@@ -3,9 +3,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
-import { encodeNativeControl } from "./native-control.js";
 import { readControlOptions } from "./control-snapshot.js";
-import { policyResolverFingerprint } from "./policy-inputs.js";
+import {
+  policyInputsDigest,
+  policyResolverFingerprint,
+} from "./policy-inputs.js";
 
 const sha256 = (/** @type {*} */ bytes) =>
   createHash("sha256").update(bytes).digest("hex");
@@ -65,19 +67,7 @@ export function policyProvenance(
     configurationOrigin.blobId !== member.oid
   )
     throw new TypeError("Trusted configuration blob identity mismatch.");
-  const tuple = [
-    "json-quality-policy-inputs-v1",
-    String(cohort.cohortVersion),
-    defaultPolicySha256,
-    policyResolverInputsSha256,
-    configurationOrigin.kind,
-    configurationOrigin.path,
-    configurationOrigin.commitId ?? null,
-    configurationOrigin.blobId ?? null,
-    member?.byteLength ?? null,
-    member?.sha256 ?? null,
-  ];
-  return Object.freeze({
+  const inputs = {
     configurationOrigin: Object.freeze(configurationOrigin),
     defaultPolicySha256,
     policyResolverInputsSha256,
@@ -87,6 +77,9 @@ export function policyProvenance(
           configurationBytesSha256: member.sha256,
         }
       : {}),
-    policyInputsSha256: sha256(encodeNativeControl(tuple)),
+  };
+  return Object.freeze({
+    ...inputs,
+    policyInputsSha256: policyInputsDigest(cohort.cohortVersion, inputs),
   });
 }

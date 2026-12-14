@@ -13,6 +13,33 @@ import { encodeNativeControl } from "./native-control.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const policyInputInventoryPath =
   "assets/json-quality-policy-inputs.json";
+
+/** Reconstruct the public policy identity using only its supplied evidence.
+ * The caller determines the applicable cohort and authority. */
+export function policyInputsDigest(
+  /** @type {number} */ cohortVersion,
+  /** @type {*} */ {
+    defaultPolicySha256,
+    policyResolverInputsSha256,
+    configurationOrigin,
+    configurationByteLength,
+    configurationBytesSha256,
+  },
+) {
+  const tuple = [
+    "json-quality-policy-inputs-v1",
+    String(cohortVersion),
+    defaultPolicySha256,
+    policyResolverInputsSha256,
+    configurationOrigin.kind,
+    configurationOrigin.path,
+    configurationOrigin.commitId ?? null,
+    configurationOrigin.blobId ?? null,
+    configurationByteLength ?? null,
+    configurationBytesSha256 ?? null,
+  ];
+  return createHash("sha256").update(encodeNativeControl(tuple)).digest("hex");
+}
 export const policyResolverEntryPoints = Object.freeze([
   "src/configuration.js",
   "src/policy-provenance.js",

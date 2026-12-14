@@ -368,9 +368,19 @@ export async function runJsonQualityCli(
         ),
         { code: "trusted-scope-required" },
       );
+    if (route !== "raw") {
+      operationRoot = resolve(adapter.root ?? values.root ?? process.cwd());
+      if (
+        adapter.root !== undefined &&
+        values.root !== undefined &&
+        resolve(values.root) !== operationRoot
+      )
+        throw new TypeError("The trusted repository adapter fixes the root.");
+    }
     if (operation === "check" || !values.stdin)
       evidence = commandEvidence({
         operation,
+        root: operationRoot,
         requestId,
         kind,
         policy,
@@ -410,9 +420,7 @@ export async function runJsonQualityCli(
           operation,
           source: input(),
           path: values["stdin-filepath"],
-          ...(route === "virtual"
-            ? { root: resolve(values.root ?? process.cwd()) }
-            : {}),
+          ...(route === "virtual" ? { root: operationRoot } : {}),
           contract,
           ...controls,
           transformControls,
@@ -448,7 +456,7 @@ export async function runJsonQualityCli(
       }
     } else if (route === "selected") {
       const common = {
-        root: resolve(values.root ?? process.cwd()),
+        root: operationRoot,
         files,
         ...controls,
         signal: caller.signal,
@@ -478,13 +486,6 @@ export async function runJsonQualityCli(
       }
     } else {
       const { openCommandRepositorySession } = await import("./sessions.js");
-      operationRoot = resolve(adapter.root ?? values.root ?? process.cwd());
-      if (
-        adapter.root !== undefined &&
-        values.root !== undefined &&
-        resolve(values.root) !== operationRoot
-      )
-        throw new TypeError("The trusted repository adapter fixes the root.");
       session = await openCommandRepositorySession(
         {
           ...adapter,

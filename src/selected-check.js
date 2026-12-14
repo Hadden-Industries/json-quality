@@ -23,7 +23,10 @@ import {
   minimumDuration,
   remainingDuration,
 } from "./execution-deadline.js";
-import { createPathDecision } from "./repository-selection.js";
+import {
+  createPathDecision,
+  repositorySelection,
+} from "./repository-selection.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { sourcePresentationContract } from "./source-presentation.js";
 import { jsonSourceFormat } from "./json-paths.js";
@@ -393,6 +396,11 @@ export async function openSelectedExecution(
               admissionTime,
               admission.signal,
             );
+            // The editor is producing the next root policy. Validate its
+            // repository obligations under the snapshot's existing charge;
+            // an explicit selected read still does not apply exclusions.
+            repositorySelection(candidate.policy, admission.remaining);
+            admission.remaining();
           } finally {
             admission.signal.removeEventListener("abort", cancelProbe);
             admission.dispose();
