@@ -14,11 +14,13 @@ import { NativeSession } from "./native-session.js";
 import { createValueSession, closeOwnedSession } from "./value-session.js";
 import {
   bootstrapJsonPolicy,
+  bootstrapPolicyCandidate,
   recheckPolicyObservation,
 } from "./policy-bootstrap.js";
 import { resolveExecutionResources } from "./execution-resources.js";
 import {
   createExecutionDeadline,
+  minimumDuration,
   remainingDuration,
 } from "./execution-deadline.js";
 import { createPathDecision } from "./repository-selection.js";
@@ -37,7 +39,11 @@ import {
   repositorySourceFragments,
   recheckRepositorySource,
 } from "./repository-source.js";
-import { capacityError, exceedsQuota } from "./resource-profile.js";
+import {
+  capacityError,
+  exceedsQuota,
+  minimumQuota,
+} from "./resource-profile.js";
 import { assertJsonQualityEvent } from "./events.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
@@ -270,6 +276,45 @@ export async function openSelectedExecution(
       signal,
       requestId,
       provenance: admitted.provenance,
+      async bootstrapEditedPolicy(/** @type {Buffer} */ output) {
+        if (!closed)
+          throw new Error("Close selected assessment before policy proof.");
+        const remaining = minimumDuration(
+          bootstrap.runtime.maxCheckTimeMs,
+          remainingDuration(selected.runtime.maxCheckTimeMs, began),
+        );
+        const memory = minimumQuota(
+          bootstrap.runtime.maxManagedMemoryBytes,
+          selected.runtime.maxManagedMemoryBytes,
+        );
+        const scratch = minimumQuota(
+          bootstrap.runtime.maxTemporaryBytes,
+          selected.runtime.maxTemporaryBytes,
+        );
+        const proofDeadline = createExecutionDeadline(remaining, [signal]);
+        try {
+          await bootstrapPolicyCandidate(output, {
+            component,
+            temporaryDirectory,
+            retainedPolicyBytes: admitted.controlStateReservationBytes,
+            resources: {
+              ...bootstrap.native,
+              maxCheckTimeMs: remaining === null ? null : String(remaining),
+              maxManagedMemoryBytes: memory === null ? null : String(memory),
+              maxTemporaryBytes: scratch === null ? null : String(scratch),
+            },
+            signal: proofDeadline.signal,
+          });
+          await recheckPolicyObservation({
+            root,
+            member: admitted.observation,
+            signal: proofDeadline.signal,
+          });
+          proofDeadline.signal.throwIfAborted();
+        } finally {
+          proofDeadline.dispose();
+        }
+      },
       implementationIdentity: {
         coreSourceInputsSha256: component.manifest.sourceInputsSha256,
         icuVersion: component.manifest.components.icuVersion,

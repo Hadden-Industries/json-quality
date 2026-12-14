@@ -91,6 +91,7 @@ If a quota prevents complete accounting, the operation fails without a successfu
 The CLI reserves space for the evidence it keeps through preflight and replacement.
 Named operations reserve their selection metadata up front.
 Repository repairs charge original assessments that need reconciliation and reserve pages for the ordered replacement evidence before writing.
+Bulk operations also reserve a digest for each checked physical input so the reader can match each candidate to its original.
 When a logical provider participates, the reader also keeps references between checked containers and dependent candidates.
 These reservations share the managed memory budget with the census and transform workspace.
 If the reservation fails, the operation refuses before replacing files.

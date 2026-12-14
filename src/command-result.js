@@ -60,6 +60,45 @@ function diagnosticIdentity(/** @type {*} */ finding) {
   return identity;
 }
 
+/** Both physical streams are in UTF-8 path order. Match the candidate
+ * originals as a subsequence of the checked census in a single forward pass.
+ * The owner charges one digest page before each block of 128 members. */
+function checkedInventory() {
+  /** @type {Buffer[]} */
+  const pages = [];
+  let count = 0,
+    next = 0;
+  return {
+    checked: createHash("sha256"),
+    selected: createHash("sha256"),
+    observe(/** @type {string} */ identity) {
+      if (count % 128 === 0) pages.push(Buffer.alloc(4096));
+      fingerprint(identity).copy(
+        pages[Math.floor(count / 128)],
+        (count % 128) * 32,
+      );
+      count++;
+      this.checked.update(identity);
+    },
+    select(/** @type {string} */ identity) {
+      const expected = fingerprint(identity);
+      while (next < count) {
+        const index = next++,
+          start = (index % 128) * 32;
+        if (
+          pages[Math.floor(index / 128)]
+            .subarray(start, start + 32)
+            .equals(expected)
+        ) {
+          this.selected.update(identity);
+          return;
+        }
+      }
+      throw new Error("Bulk candidate was not checked with this identity.");
+    },
+  };
+}
+
 /** Recovery can stop after any acknowledged prefix. Store two fixed digests
  * per changed physical candidate in writer order, never whole paths or bodies.
  * The policy is always the last replacement even when it sorts first. */
@@ -129,10 +168,7 @@ export function commandEvidence(
       operation === "normalize"
         ? "normalization-preview-terminal"
         : "format-preview-terminal",
-    inventory =
-      selectionBasis === "all"
-        ? { checked: createHash("sha256"), selected: createHash("sha256") }
-        : undefined,
+    inventory = selectionBasis === "all" ? checkedInventory() : undefined,
     effects = repair && !dryRun ? effectOrder() : undefined,
     assessments = new Map(),
     linkedInputs =
@@ -164,6 +200,7 @@ export function commandEvidence(
     outstandingLogical = 0n,
     reservedPhysical = 0n,
     eligible = true,
+    unsafeOriginal = false,
     physical = 0n,
     changed = 0n,
     written = 0n,
@@ -207,8 +244,27 @@ export function commandEvidence(
   // The native admission decision can reject an unrepaired peer only after
   // every selected and dependent candidate has been assessed and bound.
   const completedRefusal = (/** @type {*} */ event) => {
+    if (!isRewriteQualityRefusal(event.code)) return;
+    if (inventory) {
+      const skips = event.skippedPathCounts;
+      if (!skips || sources - physicalInputs !== BigInt(skips.nonphysical))
+        invalid();
+      const selected =
+        sources -
+        Object.values(skips).reduce(
+          (total, value) => total + BigInt(value),
+          0n,
+        );
+      if (
+        event.code === "rewrite-peer-preflight-failed"
+          ? selected !== physical
+          : selected < physical || selected === 0n
+      )
+        invalid();
+    }
     if (event.code === "rewrite-unsafe-source") {
-      if (preflight || lastCandidate || physical !== 0n) invalid();
+      if (preflight || lastCandidate || physical !== 0n || !unsafeOriginal)
+        invalid();
       return;
     }
     if (event.code === "rewrite-candidate-not-accepted") {
@@ -227,20 +283,6 @@ export function commandEvidence(
       (dryRun && operation === "normalize" && changed !== changes)
     )
       invalid();
-    if (inventory) {
-      const skips = event.skippedPathCounts;
-      if (
-        !skips ||
-        sources - physicalInputs !== BigInt(skips.nonphysical) ||
-        physical +
-          Object.values(skips).reduce(
-            (total, value) => total + BigInt(value),
-            0n,
-          ) !==
-          sources
-      )
-        invalid();
-    }
   };
   const recovery = (/** @type {*} */ event) => {
     const path = event.uncertainPath;
@@ -311,7 +353,9 @@ export function commandEvidence(
       invalid();
     const target = targets?.get(event.path);
     if (inventory && !candidate && event.inputKind === "physical") {
-      inventory.checked.update(
+      if (!event.source.sha256 || event.source.byteLength === undefined)
+        invalid();
+      inventory.observe(
         physicalIdentity(
           event.path,
           event.source.sha256,
@@ -332,7 +376,7 @@ export function commandEvidence(
         if (!full || target) invalid();
       } else {
         if (!ordered(lastCandidate?.path, event.path)) invalid();
-        inventory?.selected.update(
+        inventory?.select(
           physicalIdentity(
             event.path,
             event.sourceSha256,
@@ -399,6 +443,7 @@ export function commandEvidence(
       qualityFindings: 0n,
       presentation: false,
       mismatch: false,
+      repairable: true,
       expectedIndex: 0,
       diagnosticsMatch: true,
     };
@@ -502,6 +547,13 @@ export function commandEvidence(
       remainingFailures += failures;
     }
     if (source.scope !== "candidate") {
+      if (
+        repair &&
+        source.physical &&
+        (!targets || targets.has(source.path)) &&
+        (!event.parserComplete || !source.repairable)
+      )
+        unsafeOriginal = true;
       sources++;
       quality &&= event.qualityPassed;
       satisfied &&= event.contractSatisfied;
@@ -520,6 +572,19 @@ export function commandEvidence(
   function accept(/** @type {*} */ event) {
     assertJsonQualityEvent(event);
     if (finished || terminal || event.requestId !== requestId) invalid();
+    // rewrite-bind runs immediately after the candidate terminal. A rejected
+    // candidate cannot be followed by preview spans or another candidate.
+    if (
+      !eligible &&
+      event.type !== "failure" &&
+      event.type !== "write-failure" &&
+      !(
+        dryRun &&
+        event.type === preview &&
+        event.code === "rewrite-candidate-not-accepted"
+      )
+    )
+      invalid();
     if (event.type === "failure") {
       if (opened && event.operation === undefined) invalid();
       if (event.operation !== undefined) checkScope(event);
@@ -595,6 +660,11 @@ export function commandEvidence(
         if (event.type === "finding") {
           if (source.mismatch) invalid();
           source.findings++;
+          source.repairable &&=
+            event.phase === "presentation" ||
+            (event.phase === "lint" &&
+              event.ruleId === "json-quality/nfc-strings" &&
+              event.messageId === "unnormalized");
           if (
             event.phase === "expectation" &&
             event.messageId === "expected-bytes-or-diagnostics-mismatch"
@@ -820,6 +890,13 @@ export function commandEvidence(
         // retained originals independently from the later rewrite snapshot.
         return 4096n + 1024n * BigInt(files.length);
       }
+      if (
+        inventory &&
+        event.type === "source" &&
+        event.inputKind === "physical" &&
+        physicalInputs % 128n === 0n
+      )
+        return 4608n;
       if (!repair || !full || event.type !== "terminal") return 0n;
       let growth = linkedInputs
         ? 2048n

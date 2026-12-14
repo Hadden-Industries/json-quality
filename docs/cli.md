@@ -131,6 +131,9 @@ Its containment, protection, ownership and expectations still apply to policy-aw
 An editor repair also refuses a virtual path pinned as a linked document by another source.
 When the policy declares native providers or protects logical document presentation, use the owning adapter for repair.
 The editor route cannot certify that changing the virtual file would leave those obligations intact.
+For a policy-aware edit of `.json-quality.json`, the CLI also checks the proposed bytes as a configuration, including the effective policy after applying defaults.
+If the next policy load would exceed the caller’s limits, no editor bytes are returned.
+Normalization cannot change the active policy’s string identities.
 
 Checks accept strict JSON and supported JSONL/NDJSON framing.
 Transforms accept one strict JSON document.
@@ -204,6 +207,8 @@ The bulk `write-preflight` carries `checkedPhysicalSha256` for all physical inpu
 Each digest covers paths in UTF-8 byte order.
 For each path, hash the root-relative name, lowercase SHA-256 and decimal byte length in sequence, with a NUL after each field.
 Use original source records marked `inputKind: "physical"` for the first digest and the original identities on physical candidate records for the second.
+Match those candidate originals to the checked physical records in order.
+The digests alone do not prove that every candidate was checked.
 
 An NFC preview’s physical candidate carries `normalizationChangesSha256`.
 It commits to every subsequent change for the same path in delivery order.

@@ -2,6 +2,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { validateJsonQualityEvent } from "../src/events.js";
+import validators from "../src/generated/events.cjs";
+
+test("the exported selection validator rejects truncated adverse terminals", () => {
+  const adverse = {
+    ...selectedTerminal(),
+    qualityPassed: false,
+    contractSatisfied: false,
+  };
+  assert.ok(validators.validateEvent(adverse));
+  assert.equal(
+    validators.validateEvent({ ...adverse, diagnosticsComplete: false }),
+    false,
+  );
+});
 
 const selectedTerminal = () => ({
   schemaVersion: 7,

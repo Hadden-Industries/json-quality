@@ -2,7 +2,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -98,6 +104,92 @@ test("policy-aware editor normalization refuses changes to policy identities", (
     assert.equal(result.stdout, expected);
   }
   assert.equal(readFileSync(join(root, policy), "utf8"), "{}\n");
+});
+
+test(
+  "Windows editor policy alias guards apply before and after the spelling exists",
+  {
+    skip: process.platform !== "win32",
+  },
+  (t) => {
+    const root = temporaryDirectory(t, "editor-policy-alias-");
+    const probe = join(root, "sensitivity-probe.tmp");
+    writeFileSync(probe, "");
+    const insensitive = existsSync(join(root, "SENSITIVITY-PROBE.tmp"));
+    unlinkSync(probe);
+    if (!insensitive)
+      return t.skip("Requires a case-insensitive fixture directory");
+    const alias = ".JSON-QUALITY.json";
+    const paths = Array.from({ length: 390 }, (_, i) => '"' + i + '.json"');
+    const input = '{"exclude":[' + paths.join(",") + "]}\n";
+    const nfc = '{"exclude":["e\\u0301.json"]}\n';
+    const invoke = (verb, bytes, extra = []) =>
+      run([verb, "--stdin", "--stdin-filepath", alias, ...extra], bytes, root);
+    for (const installed of [false, true]) {
+      if (installed) writeFileSync(join(root, alias), "{}\n");
+      const format = invoke("format", input, ["--max-policy-bytes", "5000"]);
+      assert.equal(Buffer.byteLength(format.stdout), 0, format.stderr);
+      assert.equal(format.status, 2, format.stderr);
+      assert.match(format.stderr, /maxPolicyBytes/u);
+      const normalize = invoke("normalize", nfc);
+      assert.equal(normalize.stdout, "");
+      assert.equal(normalize.status, 2, normalize.stderr);
+      assert.match(normalize.stderr, /Cannot change effective policy/u);
+      assert.equal(existsSync(join(root, alias)), installed);
+    }
+    assert.equal(readFileSync(join(root, alias), "utf8"), "{}\n");
+    const raw = invoke("normalize", nfc, ["--raw"]);
+    assert.equal(raw.status, 0, raw.stderr);
+    assert.equal(raw.stdout, '{"exclude":["é.json"]}\n');
+  },
+);
+
+test("an editor policy candidate must satisfy the actual bootstrap and effective budget", (t) => {
+  const root = temporaryDirectory(t, "editor-effective-policy-");
+  const policy = ".json-quality.json";
+  const name = "x".repeat(90) + ".json";
+  const input = '{"exclude":["' + name + '"]}\n';
+  const expected = '{\n  "exclude": [\n    "' + name + '"\n  ]\n}\n';
+  assert.equal(Buffer.byteLength(expected), 125);
+  const format = (bytes, limit, path = policy, extra = []) =>
+    run(
+      [
+        "format",
+        "--stdin",
+        "--stdin-filepath",
+        path,
+        "--max-policy-bytes",
+        limit,
+        ...extra,
+      ],
+      bytes,
+      root,
+    );
+  const budget = format(input, "160");
+  assert.equal(Buffer.byteLength(budget.stdout), 0, budget.stderr);
+  assert.equal(budget.status, 2, budget.stderr);
+  assert.match(budget.stderr, /policy-byte-capacity/u);
+  const invalid = format('{"exclude":"not-a-list"}\n', "5000");
+  assert.equal(invalid.stdout, "");
+  assert.equal(invalid.status, 2, invalid.stderr);
+  assert.match(invalid.stderr, /exclude|configuration/u);
+  for (const control of [
+    format(input, "240"),
+    format(input, "160", "ordinary.json"),
+    format(input, "160", policy, ["--raw"]),
+  ]) {
+    assert.equal(control.status, 0, control.stderr);
+    assert.equal(control.stdout, expected);
+  }
+  assert.deepEqual(readdirSync(root), []);
+  writeFileSync(join(root, policy), expected);
+  writeFileSync(join(root, "source.json"), "{}\n");
+  const reopened = run(
+    ["check", "--max-policy-bytes", "240", "--", "source.json"],
+    "",
+    root,
+  );
+  assert.equal(reopened.status, 0, reopened.stderr);
 });
 
 test("policy-aware editor output cannot bypass unresolved native or logical ownership", (t) => {

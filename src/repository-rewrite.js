@@ -561,7 +561,9 @@ async function assertWritePermissions(
   /** @type {string} */ operation,
 ) {
   const changed = (/** @type {string} */ path) =>
-    new Error(`Write permission changed: ${path}`);
+    Object.assign(new Error(`Write permission changed: ${path}`), {
+      code: "rewrite-stale",
+    });
   async function* paths() {
     for await (const member of members) {
       execution.signal?.throwIfAborted();

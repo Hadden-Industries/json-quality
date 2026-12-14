@@ -482,6 +482,7 @@ test("a suspended preview rechecks the policy, selected bytes, directory boundar
       mutation,
     );
     assert.equal(terminal.complete, mutation === "none");
+    if (mutation === "ignore") assert.equal(terminal.code, "rewrite-stale");
     assert.equal(
       readFileSync(path, "utf8"),
       mutation === "bytes" ? "{}\n" : input,

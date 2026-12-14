@@ -119,18 +119,15 @@ export function failureCliResources(
   /** @type {*} */ options = CLI_OPTIONS,
   /** @type {ReturnType<typeof tokenize>} */ parsed = tokenize(args, options),
 ) {
-  const seen = new Set();
-  for (const token of parsed.tokens) {
-    if (token.kind !== "option" || !Object.hasOwn(options, token.name))
-      continue;
-    if (
-      !Object.hasOwn(RESOURCE_OPTIONS, token.name) &&
-      !Object.hasOwn(RUNTIME_OPTIONS, token.name)
-    )
-      continue;
-    if (seen.has(token.name)) throw new TypeError("Repeated failure control.");
-    seen.add(token.name);
-  }
+  const tokens = parsed.tokens.filter(
+    (token) =>
+      token.kind === "option" &&
+      (negativeOptions.has(token.rawName) ||
+        (Object.hasOwn(options, token.name) &&
+          (Object.hasOwn(RESOURCE_OPTIONS, token.name) ||
+            Object.hasOwn(RUNTIME_OPTIONS, token.name)))),
+  );
+  requireOptions({ ...parsed, tokens }, options);
   return resourceCliControls(parsed.values);
 }
 
@@ -147,15 +144,32 @@ export function failureBudget(
       failureCliResources(args, options, parsed),
     );
   } catch {
+    // A bare affirmative switch can restore defaults over a disabled ambient
+    // group. Only the valid profile above can grant an explicit disable.
+    const /** @type {Record<string, boolean>} */ enabled = {};
+    for (const token of parsed.tokens)
+      if (
+        token.kind === "option" &&
+        token.value === undefined &&
+        Object.hasOwn(options, token.name) &&
+        (token.rawName === "--capacity-limits" ||
+          token.rawName === "--runtime-controls")
+      )
+        enabled[token.name] = true;
     let base = resolveExecutionResources();
     try {
-      base = resolveExecutionResources({}, resourceCliControls({}));
+      base = resolveExecutionResources({}, resourceCliControls(enabled));
     } catch {
       /* Invalid ambient controls cannot authorize higher limits. */
     }
     const { admission, runtime } = base;
     for (const token of parsed.tokens) {
-      if (token.kind !== "option" || typeof token.value !== "string") continue;
+      if (
+        token.kind !== "option" ||
+        typeof token.value !== "string" ||
+        !Object.hasOwn(options, token.name)
+      )
+        continue;
       const { name, value } = token;
       if (!["max-tool-output-bytes", "max-check-time-ms"].includes(name))
         continue;

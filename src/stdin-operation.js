@@ -44,7 +44,7 @@ export function assertVirtualSourcePath(
     current = join(current, part);
     let stat;
     try {
-      stat = lstatSync(current);
+      stat = lstatSync(current, { bigint: true });
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT")
         return;
@@ -65,7 +65,38 @@ export function assertVirtualSourcePath(
       throw new TypeError(
         "Virtual source path must use its actual filesystem spelling.",
       );
+    if (index === parts.length - 1) return stat;
   }
+}
+
+/** A missing Windows spelling could become the actual bootstrap file when
+ * saved. Existing names let pathname metadata distinguish a private file in
+ * a case-sensitive directory without opening either virtual file body. */
+function virtualRepairPath(
+  /** @type {string} */ root,
+  /** @type {string} */ path,
+) {
+  const file = assertVirtualSourcePath(root, path);
+  const policyPath = ".json-quality.json";
+  if (
+    process.platform !== "win32" ||
+    path === policyPath ||
+    path.toLowerCase() !== policyPath
+  )
+    return path;
+  let policy;
+  try {
+    policy = lstatSync(join(root, policyPath), { bigint: true });
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ENOENT")
+      throw error;
+  }
+  if (
+    (!file && !policy) ||
+    (file && policy && file.dev === policy.dev && file.ino === policy.ino)
+  )
+    return policyPath;
+  return path;
 }
 
 /** @returns {Promise<any>} */
@@ -201,7 +232,7 @@ export async function executeStdinOperation(
   if (policyAware && Object.keys(declared).length)
     throw new TypeError("Explicit contracts cannot replace repository policy.");
   let owner, view, transformed;
-  let result;
+  let result, targetPath;
   /** @type {unknown[]} */
   const failures = [];
   try {
@@ -215,12 +246,15 @@ export async function executeStdinOperation(
       completeRepositoryCheck: false,
     };
     if (policyAware) {
-      assertVirtualSourcePath(owner.root, path);
-      if (operation !== "check")
-        requireIncluded(owner.decide, path, "Stdin transform");
+      targetPath = path;
+      if (operation === "check") assertVirtualSourcePath(owner.root, path);
+      else {
+        targetPath = virtualRepairPath(owner.root, path);
+        requireIncluded(owner.decide, targetPath, "Stdin transform");
+      }
     }
     const contract = policyAware
-      ? owner.contractFor(path, undefined, true)
+      ? owner.contractFor(targetPath, undefined, true)
       : stdinContract(declared, path);
     if (contract.expected?.linkedDocuments !== undefined)
       throw new TypeError(
@@ -238,10 +272,10 @@ export async function executeStdinOperation(
     const execution = { ...owner, controlStateBytes: String(baseBytes) };
     if (operation !== "check") {
       const policy = owner.policy;
-      if (policyAware) requireIndependentTargets(policy, new Set([path]));
+      if (policyAware) requireIndependentTargets(policy, new Set([targetPath]));
       const prohibited = policyAware
         ? localProtection(
-            path,
+            targetPath,
             contract,
             (directory) => resolveJsonSourceContract(directory, policy),
             operation,
@@ -292,9 +326,9 @@ export async function executeStdinOperation(
     const input =
       policyAware &&
       operation !== "check" &&
-      path === ".json-quality.json" &&
+      targetPath === ".json-quality.json" &&
       owner.bootstrapPolicyBytes !== null
-        ? policyRewriteInput(source, path, owner.bootstrapPolicyBytes)
+        ? policyRewriteInput(source, targetPath, owner.bootstrapPolicyBytes)
         : source;
     for await (const event of view.check(input, originalContract, {
       retainValues: operation !== "check",
@@ -370,7 +404,7 @@ export async function executeStdinOperation(
         });
         if (policyAware)
           requirePolicyRewriteCandidate(
-            path,
+            targetPath,
             operation,
             text,
             transformed.text,
@@ -398,7 +432,8 @@ export async function executeStdinOperation(
               "The derived source does not satisfy its transform contract.",
           };
         else {
-          if (policyAware) assertVirtualSourcePath(owner.root, path);
+          if (policyAware && virtualRepairPath(owner.root, path) !== targetPath)
+            throw new Error("Virtual policy path changed during repair.");
           await owner.recheck();
           result = {
             output,
@@ -443,5 +478,10 @@ export async function executeStdinOperation(
     );
   controls.signal?.throwIfAborted();
   if (!result) throw new Error("Missing complete stdin operation result.");
+  if (targetPath === ".json-quality.json" && result.output) {
+    await owner.bootstrapEditedPolicy(result.output);
+    if (virtualRepairPath(owner.root, path) !== targetPath)
+      throw new Error("Virtual policy path changed during repair.");
+  }
   return result;
 }

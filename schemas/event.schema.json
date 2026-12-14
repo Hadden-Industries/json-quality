@@ -1817,7 +1817,17 @@
         "inputKind": true,
         "selectedSourceCount": true,
         "resources": true,
-        "configurationOrigin": true,
+        "configurationOrigin": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "repository-file",
+                "repository-absence"
+              ]
+            }
+          }
+        },
         "defaultPolicySha256": true,
         "policyResolverInputsSha256": true,
         "configurationBytesSha256": true,
@@ -1851,6 +1861,55 @@
         "policyInputsSha256",
         "coreSourceInputsSha256",
         "operation"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "configurationOrigin": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "repository-file",
+                      "git-blob"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "configurationBytesSha256",
+              "configurationByteLength"
+            ],
+            "properties": {
+              "configurationBytesSha256": true,
+              "configurationByteLength": true
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "configurationBytesSha256"
+                  ]
+                },
+                {
+                  "required": [
+                    "configurationByteLength"
+                  ]
+                }
+              ],
+              "properties": {
+                "configurationBytesSha256": true,
+                "configurationByteLength": true
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1942,7 +2001,9 @@
         "complete": {
           "const": true
         },
-        "diagnosticsComplete": true,
+        "diagnosticsComplete": {
+          "const": true
+        },
         "qualityPassed": true,
         "contractSatisfied": true,
         "policyObservationComplete": {

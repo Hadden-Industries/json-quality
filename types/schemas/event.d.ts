@@ -560,7 +560,10 @@ export type JsonQualityEvent = {
       inputKind: unknown;
       selectedSourceCount: unknown;
       resources: unknown;
-      configurationOrigin: unknown;
+      configurationOrigin: {
+        kind?: "repository-file" | "repository-absence";
+        [k: string]: unknown | undefined;
+      };
       defaultPolicySha256: unknown;
       policyResolverInputsSha256: unknown;
       configurationBytesSha256?: unknown;
@@ -608,7 +611,7 @@ export type JsonQualityEvent = {
       selectedSourceCount: unknown;
       completedSourceCount: unknown;
       complete: true;
-      diagnosticsComplete: unknown;
+      diagnosticsComplete: true;
       qualityPassed: unknown;
       contractSatisfied: unknown;
       policyObservationComplete: true;

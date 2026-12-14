@@ -16,10 +16,10 @@ const environment = () =>
       ([name]) => !name.startsWith("JSON_QUALITY_"),
     ),
   );
-function run(args) {
+function run(args, overrides = {}, status = 2) {
   const result = spawnSync(process.execPath, args, {
     cwd: root,
-    env: environment(),
+    env: { ...environment(), ...overrides },
     encoding: "utf8",
     windowsHide: true,
     timeout: 10000,
@@ -27,9 +27,58 @@ function run(args) {
   });
   assert.ifError(result.error);
   assert.equal(result.signal, null);
-  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.equal(result.status, status, result.stdout + result.stderr);
   return result;
 }
+
+test("malformed failure controls retain explicit re-enablement over disabled environment defaults", () => {
+  const disabled = {
+    JSON_QUALITY_CAPACITY_LIMITS: "false",
+    JSON_QUALITY_RUNTIME_CONTROLS: "false",
+  };
+  const enabled = ["--capacity-limits", "--runtime-controls"];
+  const malformed = ["--max-source-bytes", "0"];
+  const finite = ["--max-tool-output-bytes", "1", "--max-check-time-ms", "37"];
+  const cases = [
+    enabled,
+    [...enabled, ...malformed],
+    ["--capacity-limits", ...malformed],
+    ["--runtime-controls", ...malformed],
+    [...enabled, ...malformed, ...finite],
+    ["--no-capacity-limits", "--no-runtime-controls"],
+    [...malformed, "--", ...enabled],
+    [...malformed, "--root", "--capacity-limits"],
+  ];
+  const probe = `import {failureBudget} from './src/cli-discovery.js';
+    const budgets = ${JSON.stringify(cases)}.map(args => {
+      const {admission, runtime} = failureBudget(['check', ...args]);
+      return [admission.maxToolOutputBytes, runtime.maxCheckTimeMs];
+    });
+    process.stdout.write(JSON.stringify(budgets));`;
+  const { admission, runtime } = resolveExecutionResources();
+  const defaults = [admission.maxToolOutputBytes, runtime.maxCheckTimeMs];
+  const output = run(["--input-type=module", "-e", probe], disabled, 0);
+  assert.deepEqual(JSON.parse(output.stdout), [
+    defaults,
+    defaults,
+    [admission.maxToolOutputBytes, null],
+    [null, runtime.maxCheckTimeMs],
+    [1, 37],
+    [null, null],
+    [null, null],
+    [null, null],
+  ]);
+  for (const entry of [
+    ["src/cli.js", "check", "--ndjson"],
+    ["src/qualification-cli.js"],
+  ]) {
+    const { stdout, stderr } = run(
+      [...entry, ...enabled, ...malformed, "--max-tool-output-bytes", "1"],
+      disabled,
+    );
+    assert.equal(stdout + stderr, "");
+  }
+});
 
 test("independent failure controls reject malformed authority and ignore literal file tokens", () => {
   const selected = resolveExecutionResources(
@@ -55,6 +104,8 @@ test("independent failure controls reject malformed authority and ignore literal
   for (const args of [
     ["--max-tool-output-bytes", "0"],
     ["--max-check-time-ms", "null", "--max-check-time-ms", "2"],
+    ["--runtime-controls=invalid", "--no-capacity-limits"],
+    ["--no-runtime-controls=invalid", "--no-capacity-limits"],
   ])
     assert.throws(() => failureCliResources(args), TypeError);
   assert.notEqual(

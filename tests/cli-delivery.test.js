@@ -2,6 +2,7 @@
 // Consume real process streams and mutate only one piece of evidence at a time.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { validateJsonQualityEvent } from "../src/events.js";
 import { commandEvidence } from "../src/command-result.js";
@@ -1040,7 +1041,7 @@ test("repair evidence is reserved alongside the native census before replacement
       if (
         base !== undefined &&
         name === "resize-control-state" &&
-        BigInt(args.byteLength) === base + 4608n + 1024n
+        BigInt(args.byteLength) === base + 2n * 4608n + 1024n
       ) {
         charged = true;
         if (refuse)
@@ -1100,6 +1101,91 @@ test("a typed candidate refusal cannot stand for missing or eligible candidates"
     assert.throws(() => replay(request, [...list.slice(0, limit), refused], 1));
 });
 
+test("early refusal evidence requires the actual cause and the accounted bulk prefix", (t) => {
+  const root = temporaryRepository(t, "refusal-cause-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  writeFileSync(join(root, "b.json"), "2\n");
+  const list = stream(root, ["format", "--dry-run", "a.json", "b.json"]);
+  const request = {
+    operation: "format",
+    kind: "selected-files",
+    files: ["a.json", "b.json"],
+    selectionBasis: "named",
+    dryRun: true,
+  };
+  const refused = {
+    ...list.at(-1),
+    preflightComplete: false,
+    code: "rewrite-unsafe-source",
+    message: "rejected",
+  };
+  for (const name of [
+    "changedPathCount",
+    "selectedPathCount",
+    "qualityPassed",
+    "findingCount",
+  ])
+    delete refused[name];
+  assert.throws(() =>
+    replay(
+      request,
+      [
+        ...list.slice(
+          0,
+          list.findIndex((e) => e.scope === "candidate"),
+        ),
+        refused,
+      ],
+      1,
+    ),
+  );
+  const candidates = list.slice(
+    0,
+    list.findIndex((e) => e.type === "write-preflight"),
+  );
+  candidates.find(
+    (e) => e.type === "terminal" && e.scope === "candidate",
+  ).formatEligible = false;
+  assert.throws(() =>
+    replay(
+      request,
+      [...candidates, { ...refused, code: "rewrite-candidate-not-accepted" }],
+      1,
+    ),
+  );
+  writeFileSync(join(root, "b.json"), "{");
+  const bulk = {
+    ...request,
+    kind: "repository",
+    files: undefined,
+    selectionBasis: "all",
+  };
+  for (const mode of ["--dry-run", "--write"]) {
+    const result = run(root, [
+      "format",
+      mode,
+      "--all",
+      "--ndjson",
+      "--request-id",
+      "bind",
+    ]);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    const all = result.stdout.trim().split("\n").map(JSON.parse);
+    const command = { ...bulk, dryRun: mode === "--dry-run" };
+    assert.equal(replay(command, all, 1).code, "rewrite-unsafe-source");
+    for (const skips of [
+      undefined,
+      { ...all.at(-1).skippedPathCounts, protected: "20" },
+      { ...all.at(-1).skippedPathCounts, protected: "2" },
+    ]) {
+      const copy = structuredClone(all);
+      if (skips) copy.at(-1).skippedPathCounts = skips;
+      else delete copy.at(-1).skippedPathCounts;
+      assert.throws(() => replay(command, copy, 1));
+    }
+  }
+});
+
 test("request ID capacity has the same typed result for raw, virtual, selected and repository checks", (t) => {
   const root = temporaryRepository(t, "request-id-quota-");
   writeFileSync(join(root, "a.json"), "1\n");
@@ -1153,6 +1239,50 @@ test("evidence reserves the named map before examining target entries", () => {
   assert.equal(reads, 0);
 });
 
+test("selection openings bind repository presence to the actual configuration evidence", (t) => {
+  const root = temporaryDirectory(t, "selection-provenance-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  for (const present of [false, true]) {
+    if (present) writeFileSync(join(root, ".json-quality.json"), "{}\n");
+    const records = stream(root, ["format", "--dry-run", "a.json"]);
+    const request = {
+      operation: "format",
+      kind: "selected-files",
+      files: ["a.json"],
+      selectionBasis: "named",
+      dryRun: true,
+    };
+    replay(request, records);
+    for (const origin of [
+      {
+        kind: "git-absence",
+        path: ".json-quality.json",
+        commitId: "0".repeat(40),
+      },
+      {
+        kind: present ? "repository-absence" : "repository-file",
+        path: ".json-quality.json",
+      },
+    ]) {
+      const copy = structuredClone(records);
+      copy[0].configurationOrigin = origin;
+      assert.equal(validateJsonQualityEvent(copy[0]), false);
+      assert.throws(() => replay(request, copy));
+    }
+    for (const field of [
+      "configurationByteLength",
+      "configurationBytesSha256",
+    ]) {
+      const opening = structuredClone(records[0]);
+      if (present) delete opening[field];
+      else
+        opening[field] =
+          field === "configurationByteLength" ? "1" : "2".repeat(64);
+      assert.equal(validateJsonQualityEvent(opening), false);
+    }
+  }
+});
+
 test("bulk evidence binds physical identities, candidate eligibility and skipped counts", async (t) => {
   const { commandEvidence } = await import("../src/command-result.js");
   const root = temporaryRepository(t, "bulk-stream-");
@@ -1171,6 +1301,7 @@ test("bulk evidence binds physical identities, candidate eligibility and skipped
   const settle = (list) => {
     const observer = commandEvidence({
       requestId: "bulk",
+      hasLogicalProviders: false,
       operation: "format",
       kind: "repository",
       policy: "repository",
@@ -1182,6 +1313,25 @@ test("bulk evidence binds physical identities, candidate eligibility and skipped
   };
   assert.equal(settle(records).selectedPathCount, "1");
   for (const mutate of [
+    (list) => {
+      const candidate = list.find(
+        (e) => e.type === "source" && e.scope === "candidate",
+      );
+      for (const item of list)
+        if (item.scope === "candidate" || item.type === "format-preview-change")
+          item.path = "renamed.json";
+      list.find((e) => e.type === "write-preflight").selectedPhysicalSha256 =
+        createHash("sha256")
+          .update(
+            [
+              "renamed.json",
+              candidate.sourceSha256,
+              candidate.sourceByteLength,
+              "",
+            ].join("\0"),
+          )
+          .digest("hex");
+    },
     (list) => {
       for (const item of list)
         if (item.scope === "candidate" || item.type === "format-preview-change")
