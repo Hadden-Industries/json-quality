@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { validateJsonQualityEvent } from "../src/events.js";
 import { commandEvidence } from "../src/command-result.js";
+import { normalizationSequence } from "../src/source-observation.js";
 import { policyInputsDigest } from "../src/policy-inputs.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
@@ -540,7 +541,19 @@ test("stdin evidence binds raw contracts and virtual source identity to the requ
       stdinPath: "data.json",
     };
     const records = stream(root, ["check", "--stdin", ...flags], "{}\n");
-    replay(request, records);
+    const observed = {
+      sha256: createHash("sha256").update("{}\n").digest("hex"),
+      byteLength: "3",
+    };
+    replay({ ...request, stdinIdentity: () => observed }, records);
+    for (const observation of [
+      undefined,
+      { ...observed, byteLength: "4" },
+      { ...observed, sha256: "0".repeat(64) },
+    ])
+      assert.throws(() =>
+        replay({ ...request, stdinIdentity: () => observation }, records),
+      );
     for (const event of records)
       if (event.path) event.path = "package-lock.json";
     assert.throws(() => replay(request, records));
@@ -640,6 +653,104 @@ test("bulk write failures require the actual acknowledged prefix and pending des
   );
 });
 
+test("rejected duplicate acknowledgements never increase confirmed replacement counts", (t) => {
+  const root = temporaryDirectory(t, "delivery-duplicate-");
+  writeFileSync(join(root, "a.json"), "1");
+  const probe = fileURLToPath(
+    new URL("./cli-effect-probe.mjs", import.meta.url),
+  );
+  const result = spawnSync(process.execPath, [probe, "duplicate-ack"], {
+    cwd: root,
+    windowsHide: true,
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  const events = result.stdout.trim().split("\n").map(JSON.parse);
+  assert.equal(events.filter((e) => e.type === "written").length, 1);
+  assert.equal(readFileSync(join(root, "a.json"), "utf8"), "1\n");
+  assert.equal(events.at(-1).writtenPathCount, "1");
+});
+
+test("raw and virtual checks reject assessment of different bytes after stdin consumption", (t) => {
+  const root = temporaryDirectory(t, "delivery-input-");
+  const probe = fileURLToPath(
+    new URL("./cli-effect-probe.mjs", import.meta.url),
+  );
+  for (const fault of ["replace-raw", "replace-virtual"]) {
+    for (const input of ["{\n", "{"]) {
+      const result = spawnSync(process.execPath, [probe, fault], {
+        cwd: root,
+        input,
+        windowsHide: true,
+        encoding: "utf8",
+        timeout: 30000,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 2, result.stdout + result.stderr);
+      const events = result.stdout.trim().split("\n").map(JSON.parse);
+      assert.equal(events.at(-1).type, "failure");
+      assert.ok(
+        !events.some(
+          (e) => e.type === "terminal" || e.type === "selection-terminal",
+        ),
+      );
+    }
+  }
+});
+
+test("raw normalization eligibility must match the admitted contract", (t) => {
+  const root = temporaryDirectory(t, "delivery-nfc-contract-");
+  const input = '"e\u0301"\n';
+  const records = stream(
+    root,
+    ["check", "--stdin", "--raw", "--contract", '{"normalization":"preserve"}'],
+    input,
+  );
+  const request = {
+    operation: "check",
+    kind: "stdin",
+    policy: "explicit-contract",
+  };
+  assert.equal(
+    replay({ ...request, stdinNormalization: "preserve" }, records)
+      .normalizeEligible,
+    false,
+  );
+  assert.throws(() => replay(request, records));
+  const ordinary = stream(root, ["check", "--stdin"], "1\n");
+  replay(request, ordinary);
+  assert.throws(() =>
+    replay({ ...request, stdinNormalization: "preserve" }, ordinary),
+  );
+  assert.throws(() => replay({ ...request, stdinNfcExempt: true }, ordinary));
+  writeFileSync(
+    join(root, ".json-quality.json"),
+    JSON.stringify({
+      exceptions: [
+        {
+          owner: "Fixture",
+          reason: "Keep original string identity.",
+          paths: ["a.json"],
+          normalization: "preserve",
+          allowSourceRewrites: false,
+        },
+      ],
+    }),
+  );
+  const virtual = stream(
+    root,
+    ["check", "--stdin", "--stdin-filepath", "a.json"],
+    input,
+  );
+  const scoped = { ...request, policy: "repository", stdinPath: "a.json" };
+  replay({ ...scoped, stdinNormalization: "preserve" }, virtual);
+  assert.throws(() =>
+    replay({ ...scoped, stdinNormalization: "NFC" }, virtual),
+  );
+});
+
 test("NFC evidence reconciles every changed span, candidate identity and remaining quality", (t) => {
   const root = temporaryDirectory(t, "nfc-evidence-");
   writeFileSync(join(root, "a.json"), '{"a":"e\u0301","b":"o\u0308"}');
@@ -656,6 +767,34 @@ test("NFC evidence reconciles every changed span, candidate identity and remaini
     (item) => item.type === "normalization-preview-change",
   );
   assert.equal(changes.length, 2);
+  for (const alter of [
+    (spans) => spans.splice(0, 1),
+    (spans) => Object.assign(spans[1], spans[0]),
+    (spans) => {
+      spans[1].sourceByteOffset = String(
+        BigInt(spans[0].sourceByteOffset) + 1n,
+      );
+    },
+    (spans) => {
+      spans[1].sourceByteOffset = "1000";
+    },
+    (spans) => {
+      spans[1].rawByteLength = "0";
+    },
+    (spans) => spans.reverse(),
+  ]) {
+    const copy = structuredClone(records),
+      spans = copy.filter((e) => e.type === "normalization-preview-change");
+    const start = copy.indexOf(spans[0]);
+    alter(spans);
+    copy.splice(start, 2, ...spans);
+    const sequence = normalizationSequence();
+    for (const span of spans) sequence.add(span);
+    copy.find(
+      (e) => e.candidateKind === "physical",
+    ).normalizationChangesSha256 = sequence.digest();
+    assert.throws(() => replay(request, copy));
+  }
   for (const field of ["sha256", "byteLength"]) {
     const opening = structuredClone(
       records.find(

@@ -7,7 +7,7 @@ export declare function assertVirtualSourcePath(
 /** Internal CLI source operation. It returns source bytes only after cleanup. */
 export declare function executeStdinOperation(
   /** @type {*} */ options: any,
-  /** @type {*} */ { emit, ready }?: any,
+  /** @type {*} */ { emit, ready, admitCheck }?: any,
 ): Promise<
   | {
       message?: undefined;

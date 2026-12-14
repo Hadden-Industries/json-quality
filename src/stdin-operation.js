@@ -211,7 +211,7 @@ async function* policyRewriteInput(
 /** Internal CLI source operation. It returns source bytes only after cleanup. */
 export async function executeStdinOperation(
   /** @type {*} */ options,
-  /** @type {*} */ { emit, ready } = {},
+  /** @type {*} */ { emit, ready, admitCheck } = {},
 ) {
   const {
     operation,
@@ -305,6 +305,7 @@ export async function executeStdinOperation(
         );
     }
     if (operation === "check") {
+      admitCheck?.(contract);
       await emit?.(
         assertJsonQualityEvent({
           type: "selection",

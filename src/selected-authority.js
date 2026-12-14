@@ -28,13 +28,20 @@ function marker(/** @type {string} */ directory) {
 }
 
 /** Administrative Git directories can exist without a .git child, including
- * the separate metadata directory of a linked worktree. */
+ * the separate metadata directory of a linked worktree. Refuse compatible
+ * links without following them. Ordinary names of the wrong type grant no
+ * administrative authority. */
 function administrative(/** @type {string} */ directory) {
-  return Boolean(
-    lstatSync(join(directory, "HEAD"), { throwIfNoEntry: false }) &&
-    (lstatSync(join(directory, "objects"), { throwIfNoEntry: false }) ||
-      lstatSync(join(directory, "commondir"), { throwIfNoEntry: false })),
-  );
+  const head = lstatSync(join(directory, "HEAD"), { throwIfNoEntry: false });
+  if (!head?.isFile() && !head?.isSymbolicLink()) return false;
+  const objects = lstatSync(join(directory, "objects"), {
+    throwIfNoEntry: false,
+  });
+  if (objects?.isDirectory() || objects?.isSymbolicLink()) return true;
+  const common = lstatSync(join(directory, "commondir"), {
+    throwIfNoEntry: false,
+  });
+  return Boolean(common?.isFile() || common?.isSymbolicLink());
 }
 
 /** A nested worktree or administration directory owns its own write policy,

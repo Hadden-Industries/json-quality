@@ -13,6 +13,7 @@ import {
   readdirSync,
   mkdirSync,
   linkSync,
+  symlinkSync,
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -664,6 +665,59 @@ test("hard links, administrative directories and spelling aliases cannot broaden
   writeFileSync(join(admin, "HEAD"), "ref: refs/heads/main\n");
   writeFileSync(join(admin, "data.json"), input);
   invoke(standalone, ["format", "--dry-run", "--", "archive.git/data.json"], 2);
+});
+
+test("ordinary directories with Git-like names can still repair selected files", (t) => {
+  const root = temporaryDirectory(t, "preview-ordinary-markers-");
+  const directory = join(root, "nested");
+  mkdirSync(join(root, "HEAD"));
+  writeFileSync(join(root, "objects"), "ordinary file\n");
+  mkdirSync(directory);
+  writeFileSync(join(directory, "HEAD"), "ordinary file\n");
+  writeFileSync(join(directory, "objects"), "ordinary file\n");
+  mkdirSync(join(directory, "commondir"));
+  const files = ["a.json", "nested/b.json"];
+  for (const file of files) writeFileSync(join(root, file), input);
+  const terminal = invoke(
+    root,
+    ["format", "--write", "--", ...files],
+    0,
+    true,
+  ).at(-1);
+  assert.equal(terminal.type, "write-terminal");
+  assert.equal(terminal.writtenPathCount, "2");
+  for (const file of files)
+    assert.equal(readFileSync(join(root, file), "utf8"), expected);
+});
+
+test("selected repair refuses linked Git storage and linked-worktree metadata", (t) => {
+  const root = temporaryDirectory(t, "preview-admin-storage-");
+  const store = join(root, "storage");
+  mkdirSync(store);
+  for (const name of ["linked-objects", "linked-worktree"]) {
+    const admin = join(root, name);
+    mkdirSync(admin);
+    writeFileSync(join(admin, "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(join(admin, "data.json"), input);
+    if (name === "linked-objects")
+      symlinkSync(
+        store,
+        join(admin, "objects"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+    else writeFileSync(join(admin, "commondir"), "../storage\n");
+    const events = invoke(
+      root,
+      ["format", "--write", "--", `${name}/data.json`],
+      2,
+    );
+    assert.ok(
+      !events.some(
+        (event) => event.type === "source" || event.type === "written",
+      ),
+    );
+    assert.equal(readFileSync(join(admin, "data.json"), "utf8"), input);
+  }
 });
 
 test("bulk preview rechecks ignored paths even with no selected candidates", async (t) => {

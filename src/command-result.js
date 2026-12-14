@@ -184,9 +184,12 @@ export function commandEvidence(
     files,
     stdinPath,
     stdinFormat,
+    stdinIdentity,
     stdinRecordCount,
     stdinExpected,
     stdinPresentation,
+    stdinNormalization,
+    stdinNfcExempt,
     transformControls,
     hasLogicalProviders = false,
     hasNativeProviders = false,
@@ -195,6 +198,7 @@ export function commandEvidence(
 ) {
   const repair = operation === "format" || operation === "normalize",
     raw = kind === "stdin" && policy === "explicit-contract",
+    knownStdin = raw || (kind === "stdin" && stdinNormalization !== undefined),
     full = kind === "repository" || kind === "immutable-git-json",
     first = full ? "execution" : raw ? "source" : "selection",
     count =
@@ -293,7 +297,8 @@ export function commandEvidence(
   const closeSequence = () => {
     if (
       sequence &&
-      sequence.digest() !== lastCandidate?.normalizationChangesSha256
+      (lastCandidate.observedSpans !== lastCandidate.nfcCount ||
+        sequence.digest() !== lastCandidate.normalizationChangesSha256)
     )
       invalid();
     sequence = undefined;
@@ -409,6 +414,15 @@ export function commandEvidence(
     if (kind === "stdin") {
       checkScope(event);
       if (event.path !== stdinPath) invalid();
+      if (stdinIdentity) {
+        const input = stdinIdentity();
+        if (
+          !input ||
+          input.sha256 !== event.source.sha256 ||
+          input.byteLength !== event.source.byteLength
+        )
+          invalid();
+      }
     } else if (event.operationScope) invalid();
     if (
       !candidate &&
@@ -487,11 +501,8 @@ export function commandEvidence(
             event.sourceByteLength,
           ),
         );
-        if (
-          event.changed &&
-          !assessments.get(fingerprint(event.path).toString("hex"))?.needsRepair
-        )
-          invalid();
+        const prior = assessments.get(fingerprint(event.path).toString("hex"));
+        if (event.changed && !prior?.needsRepair) invalid();
         if (
           targets &&
           (!target?.repairable ||
@@ -513,6 +524,9 @@ export function commandEvidence(
         lastCandidate = {
           path: event.path,
           normalizationChangesSha256: event.normalizationChangesSha256,
+          nfcCount: prior?.nfcCount ?? 0n,
+          observedSpans: 0n,
+          spanEnd: 0n,
           changed: event.changed,
           original: event.sourceSha256,
           length: event.sourceByteLength,
@@ -564,7 +578,7 @@ export function commandEvidence(
       emptyLines: false,
       lastRecord: 0n,
       presentation: false,
-      ordinaryNfc: false,
+      nfcCount: 0n,
       mismatch: false,
       repairable: true,
       onlyOrdinaryNfc: true,
@@ -591,13 +605,27 @@ export function commandEvidence(
       !event.diagnosticsComplete ||
       event.formatEligible !==
         (event.parserComplete && source.onlyOrdinaryNfc) ||
-      (event.normalizeEligible && !source.onlyPresentation) ||
       event.qualityPassed !==
         (event.parserComplete && source.qualityFindings === 0n) ||
       (event.expectedMatched === false) !== source.mismatch ||
       (event.expectedMatched === true &&
         event.contractSatisfied === source.presentation) ||
       String(source.findings) !== event.findingCount
+    )
+      invalid();
+    // Unknown repository exceptions can disable NFC. A resolved contract or
+    // an admitted NFC candidate fixes the answer in both directions.
+    const permitted = knownStdin
+      ? stdinNormalization !== "preserve" && !stdinNfcExempt
+      : (defaultPolicyOnly && source.physical) ||
+          (operation === "normalize" && source.candidateKind === "physical")
+        ? true
+        : undefined;
+    const possible = event.parserComplete && source.onlyPresentation;
+    if (
+      event.normalizeEligible
+        ? !possible || permitted === false
+        : possible && permitted === true
     )
       invalid();
     if (source.lines) {
@@ -639,7 +667,7 @@ export function commandEvidence(
         (event.expectedMatched === null || source.candidateKind === "physical"))
     )
       invalid();
-    if (raw) {
+    if (knownStdin) {
       if (
         event.parserComplete &&
         event.presentationChecked !== (stdinPresentation !== "preserved-bytes")
@@ -744,9 +772,10 @@ export function commandEvidence(
             encoding: event.linkage?.encoding,
             sha256: source.sha256,
             length: source.length,
+            nfcCount: source.nfcCount,
             needsRepair:
               operation === "normalize"
-                ? source.ordinaryNfc
+                ? source.nfcCount > 0n
                 : source.presentation,
             children: 0n,
             satisfied: event.contractSatisfied,
@@ -959,7 +988,7 @@ export function commandEvidence(
             event.phase === "lint" &&
             event.ruleId === "json-quality/nfc-strings" &&
             event.messageId === "unnormalized";
-          source.ordinaryNfc ||= ordinaryNfc;
+          if (ordinaryNfc) source.nfcCount++;
           source.repairable &&= presentation || ordinaryNfc;
           source.onlyOrdinaryNfc &&= ordinaryNfc;
           source.onlyPresentation &&= presentation;
@@ -971,7 +1000,7 @@ export function commandEvidence(
           } else {
             source.qualityFindings++;
             if (event.phase === "presentation") source.presentation = true;
-            else if (raw && stdinExpected) {
+            else if (knownStdin && stdinExpected) {
               const expected =
                 stdinExpected.diagnostics[source.expectedIndex++];
               source.diagnosticsMatch &&= isDeepStrictEqual(
@@ -1159,6 +1188,17 @@ export function commandEvidence(
           event.sourceByteLength !== lastCandidate.length
         )
           invalid();
+        const offset = BigInt(event.sourceByteOffset),
+          length = BigInt(event.rawByteLength),
+          end = offset + length;
+        if (
+          length < 2n ||
+          offset < lastCandidate.spanEnd ||
+          end > BigInt(lastCandidate.length) ||
+          ++lastCandidate.observedSpans > lastCandidate.nfcCount
+        )
+          invalid();
+        lastCandidate.spanEnd = end;
         sequence?.add(event);
         if (event.path !== previousPreview) changes++;
       }

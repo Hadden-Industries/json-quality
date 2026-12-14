@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Discovery is lightweight; operational owners load only after command admission.
 import { capacityError } from "./resource-profile.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { isMainModule } from "./module-entry.js";
 import { cliRequestId, discoverCli, failureBudget } from "./cli-discovery.js";
@@ -37,6 +37,7 @@ export async function runJsonQualityCli(
     /** @type {*} */ operationRoot,
     /** @type {*} */ operationPath,
     /** @type {string|undefined} */ stdinFormat,
+    /** @type {{sha256:string,byteLength:string}|undefined} */ consumedInput,
     lineBreaks = 0n,
     trailingRecord = false,
     /** @type {*} */ pendingTerminal,
@@ -187,12 +188,12 @@ export async function runJsonQualityCli(
     if (original.resources) await ready({ resources: original.resources });
     const event = scopeEvent(original);
     assertEvent ??= (await import("./events.js")).assertJsonQualityEvent;
-    if (event.type === "written") confirmed++;
     if (event.scope === "candidate") stage = "candidate";
     if (event.type === "write-preflight")
       stage = values.write ? "replacement" : "candidate";
     if (evidence) evidence.accept(event);
     else assertEvent(event);
+    if (event.type === "written") confirmed++;
     let bytes;
     if (machine) {
       encodeControl ??= (await import("./native-control.js"))
@@ -274,10 +275,17 @@ export async function runJsonQualityCli(
       throw new TypeError(
         "Stdin requires a pipe or redirected file; use COMMAND --help.",
       );
+    // A check may report a source only after the actual pipe reached EOF.
+    const hash = operation === "check" ? createHash("sha256") : undefined;
+    let length = 0n;
     for await (const chunk of process.stdin) {
       caller.signal.throwIfAborted();
       if (!(chunk instanceof Uint8Array))
         throw new TypeError("Stdin must supply raw UTF-8 bytes.");
+      if (hash) {
+        hash.update(chunk);
+        length += BigInt(chunk.length);
+      }
       if (stdinFormat === "jsonl" && chunk.length) {
         for (let i = chunk.indexOf(10); i !== -1; i = chunk.indexOf(10, i + 1))
           lineBreaks++;
@@ -286,6 +294,11 @@ export async function runJsonQualityCli(
       yield chunk;
     }
     caller.signal.throwIfAborted();
+    if (hash)
+      consumedInput = {
+        sha256: hash.digest("hex"),
+        byteLength: String(length),
+      };
   }
   try {
     const parsed = discoverCli(args, (tokens) => {
@@ -391,7 +404,7 @@ export async function runJsonQualityCli(
       )
         throw new TypeError("The trusted repository adapter fixes the root.");
     }
-    if (operation === "check" || !values.stdin)
+    const bindEvidence = (/** @type {*} */ admitted) => {
       evidence = commandEvidence({
         operation,
         root: operationRoot,
@@ -407,13 +420,18 @@ export async function runJsonQualityCli(
           Object.keys(adapter.nativeProviders).length,
         ),
         transformControls,
-        stdinExpected: route === "raw" ? contract?.expected : undefined,
-        stdinPresentation:
-          route === "raw" ? contract?.formatContract : undefined,
-        stdinPath: route === "raw" ? contract?.path : values["stdin-filepath"],
+        stdinExpected: admitted?.expected,
+        stdinPresentation: admitted?.formatContract,
+        stdinNormalization: admitted?.normalization ?? "NFC",
+        stdinNfcExempt: Boolean(admitted?.nfcExemptStringValues?.length),
+        stdinIdentity: () => consumedInput,
+        stdinPath: route === "raw" ? admitted?.path : values["stdin-filepath"],
         stdinFormat,
         stdinRecordCount: () => lineBreaks + (trailingRecord ? 1n : 0n),
       });
+    };
+    if (!values.stdin || (operation === "check" && route === "raw"))
+      bindEvidence(contract);
     stage = operation === "check" ? "check" : "preflight";
     if (operation === "check" && route === "raw") {
       const { openJsonSourceSession } = await import("./sessions.js");
@@ -445,7 +463,7 @@ export async function runJsonQualityCli(
           signal: caller.signal,
           requestId,
         },
-        { emit, ready },
+        { emit, ready, admitCheck: bindEvidence },
       );
       if (result.terminal) {
         pendingTerminal = result.terminal;
