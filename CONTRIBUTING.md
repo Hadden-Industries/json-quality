@@ -63,11 +63,11 @@ The release resolver requires reuse by default; fresh qualification needs an exp
 
 ### Choose the formatter for the file type
 
-| File type                                       | Read-only check                 | Write changes             |
-| ----------------------------------------------- | ------------------------------- | ------------------------- |
-| Markdown                                        | `npm run check:markdown`        | `npm run format:markdown` |
-| JavaScript, workflows and other Prettier inputs | `npm run check:code-formatting` | `npm run format:code`     |
-| JSON                                            | `npm run check:json`            | `npm run format:json`     |
+| File type                                       | Read-only check                 | Write changes                  |
+| ----------------------------------------------- | ------------------------------- | ------------------------------ |
+| Markdown                                        | `npm run check:markdown`        | `npm run format:markdown`      |
+| JavaScript, workflows and other Prettier inputs | `npm run check:code-formatting` | `npm run format:code`          |
+| JSON                                            | `npm run check:json`            | `npm run format:json -- --all` |
 
 For Markdown, use semantic sentence lines, preserve literal examples and check physical local links.
 The [Markdown tooling guide](docs/markdown-quality.md) shows how to preview a single file.
@@ -78,9 +78,12 @@ New workflows under `.github` enter the formatting checks automatically.
 `check:code-formatting-and-markdown` checks both and runs as part of `check:repository`.
 
 For machine-readable JSON findings, run `npm run check:json:ndjson`.
-To normalize Unicode, run `npm run normalize:json -- -- authored.json` with explicit literal paths.
+For a named repair, run `npm run format:json -- -- authored.json` or `npm run normalize:json -- -- authored.json`.
+Use `npm run normalize:json -- --all` for repository-wide NFC repair and `npm run check:json -- --all` for an explicit complete check.
+The format and normalize scripts apply changes.
+To preview, run `npm exec -- json-quality format --dry-run -- authored.json` or the corresponding `normalize` command.
 Generic formatting preserves decoded strings.
-See [CLI commands and scope](docs/cli.md#commands-and-scope) and the [consumer contract](docs/consumer-guide.md) for current syntax and the retired aggregate and `--files` forms.
+See [CLI commands and scope](docs/cli.md#commands-and-scope) and the [consumer contract](docs/consumer-guide.md) for current syntax.
 
 ### Synchronize generated metadata
 

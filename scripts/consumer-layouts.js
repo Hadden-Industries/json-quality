@@ -5,6 +5,7 @@ import {
   historical102Cases,
   historical102Commands,
 } from "./historical-cli-1-0-2.js";
+import { validateStandaloneCli } from "./standalone-cli-contract.js";
 import { packageName } from "./release-identity.js";
 import {
   MINIMAL_CLI_CASES,
@@ -27,6 +28,7 @@ const fields = [
   "qualification",
   "installSource",
   "minimalCli",
+  "standaloneCli",
 ];
 
 /** Two completed installs of exactly the same transported package/runtime tuple. */
@@ -60,7 +62,11 @@ export function validateConsumers(
     [...requiredLayouts].sort(),
     "Incomplete installed layouts",
   );
-  const shared = ({ minimalCli: _minimalCli, ...value }) => value;
+  const shared = ({
+    minimalCli: _minimalCli,
+    standaloneCli: _standaloneCli,
+    ...value
+  }) => value;
   assert.deepEqual(
     shared(consumers.root),
     shared(consumers.isolated),
@@ -84,7 +90,13 @@ export function validateConsumers(
     "native/prebuilt/" + value.nativeComponent.platform,
   );
   assert.match(value.nativeComponent.manifestSha256, /^[a-f0-9]{64}$/u);
-  for (const consumer of Object.values(consumers))
+  for (const [layout, consumer] of Object.entries(consumers)) {
+    validateStandaloneCli(consumer.standaloneCli, {
+      ...consumer,
+      layout,
+      defaultPolicySha256,
+      policyInputsSha256: consumer.minimalCli?.policyInputsSha256,
+    });
     validateMinimalCli(
       consumer.minimalCli,
       value.packageVersion,
@@ -97,6 +109,16 @@ export function validateConsumers(
       },
       value.nativeComponent,
     );
+  }
+  assert.deepEqual(
+    consumers.root.standaloneCli.entry,
+    consumers.isolated.standaloneCli.entry,
+    "Standalone CLI entry differs across layouts",
+  );
+  assert.equal(
+    consumers.root.standaloneCli.coreSourceInputsSha256,
+    consumers.isolated.standaloneCli.coreSourceInputsSha256,
+  );
   const sharedMinimal = ({
     generatedLockSha256: _generatedLockSha256,
     installedFootprint: _installedFootprint,

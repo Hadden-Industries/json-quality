@@ -76,6 +76,19 @@ Required logical pins reselect the actual source pointer/record and compare reta
 Source terminals alone establish no complete repository claim.
 Domain schemas and archive/RDF meaning remain with trusted consumer validators/adapters.
 
+### Select a CLI scope
+
+The CLI admits the command, selector and reporting mode before opening an operational owner.
+The repository session owns complete checks and explicit repository preflight.
+Named checks and default named repairs use a closed physical selection and its applicable policy.
+The selected route establishes membership and freshness for the requested inputs, including policy presence or absence.
+It cannot certify unrelated inventory or provider obligations.
+A virtual stdin filename selects policy and framing without making the path a physical input or output.
+
+The final command result carries its own scope and request identity.
+Repository preflight within a transform is subordinate to the transform outcome.
+Candidate checks, replacement status, output delivery and cleanup all contribute to that outcome.
+
 ### Qualify immutable Git bytes
 
 `qualification.js` composes a narrower immutable Git source owner: commit/type admission, trusted policy, streamed object-hash verification, native census and events.
@@ -92,7 +105,8 @@ NFC repair uses native string/key facts and collision preflight.
 Producer-owned materialized values have their own declared serialization capability.
 
 `source_rewrites.hpp` indexes selections and actual candidate captures within the same store.
-`repository-rewrite.js` checks complete peer contracts and actual logical dependents before effects, then rechecks discovery and permissions around each rename.
+The writer checks every member of the requested batch and every actual candidate before effects.
+Repository preflight also checks complete peer contracts and logical dependents, then rechecks discovery and permissions around each rename.
 On Windows it additionally resolves actual filesystem spelling so a Git casing alias cannot escape an excluded ancestor.
 Native authority protection remains independently enforced in the core.
 

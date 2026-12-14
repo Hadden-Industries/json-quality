@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Test-only observation of the Node data path, independent of event reporting.
-import { after } from "node:test";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import childProcess from "node:child_process";
 import fs from "node:fs/promises";
@@ -53,7 +52,7 @@ const canonical = (path) => {
 };
 // Install once at module evaluation. Between serial trials the wrappers
 // delegate unchanged, including references captured at subject import.
-installObserver();
+export const restoreSelectionHooks = installObserver();
 function installObserver() {
   const restore = [];
   const local = (path) =>
@@ -160,7 +159,7 @@ function installObserver() {
   };
   subscribe("worker_threads", worker);
   subscribe("child_process", child);
-  after(() => {
+  return () => {
     active = undefined;
     unsubscribe("child_process", child);
     unsubscribe("worker_threads", worker);
@@ -169,5 +168,5 @@ function installObserver() {
     syncFs.rename = move;
     for (const reset of restore) reset();
     syncBuiltinESMExports();
-  });
+  };
 }

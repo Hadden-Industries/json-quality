@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Prove the existing physical census can admit one closed selection without Git.
 // Install the observer before any subject can cache a built-in function.
-import { observeSelection } from "../selection-observer.mjs";
+import {
+  observeSelection,
+  restoreSelectionHooks,
+} from "../selection-observer.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -20,7 +23,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { once } from "node:events";
 import { promisify } from "node:util";
-import test from "node:test";
+import test, { after } from "node:test";
 import { formatSource } from "../../src/native-formatting.js";
 import { NativeSession } from "../../src/native-session.js";
 import {
@@ -44,6 +47,8 @@ import { temporaryDirectory } from "../temporary-directory.js";
 import { temporaryRepository } from "../temporary-repository.js";
 import { createRepositorySession } from "../../src/session-surface.js";
 import { verifiedComponent } from "./client.mjs";
+
+after(restoreSelectionHooks);
 
 const cachedRead = readFile,
   cachedSync = readFileSync,

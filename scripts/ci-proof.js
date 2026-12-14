@@ -355,6 +355,11 @@ function lanes(records, ctx, matrix) {
         record.consumers.root.packageVersion,
         records[0].consumers.root.packageVersion,
       );
+      equal(
+        record.consumers.root.standaloneCli.entry,
+        records[0].consumers.root.standaloneCli.entry,
+        "Lanes did not observe the same installed CLI entry",
+      );
     }
     return record;
   });

@@ -181,45 +181,16 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
       consumers: Object.fromEntries(
         ["root", "isolated"].map((layout) => [
           layout,
-          {
-            sourceCommit: snapshot.commit,
-            controllerCommit: snapshot.commit,
-            node,
-            npm: nodeSupport.consumerNpm,
-            platform: os.startsWith("windows") ? "win32" : "linux",
-            architecture: "x64",
-            archiveSha256: "e".repeat(64),
-            packageVersion: "1.0.0-rc.1",
-            nativeComponent: {
-              platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
-              directory:
-                "native/prebuilt/" +
-                (os.startsWith("windows") ? "win32-x64" : "linux-x64"),
-              manifestSha256: "d".repeat(64),
-            },
-            publicExports: 8,
-            cliPhysicalFiles: 2,
-            qualification: "transported archive",
-            installSource: "producer-archive",
-            minimalCli: {
-              status: "passed",
+          withStandaloneReceipt(
+            {
+              sourceCommit: snapshot.commit,
+              controllerCommit: snapshot.commit,
+              node,
+              npm: nodeSupport.consumerNpm,
+              platform: os.startsWith("windows") ? "win32" : "linux",
+              architecture: "x64",
+              archiveSha256: "e".repeat(64),
               packageVersion: "1.0.0-rc.1",
-              cohortVersion: contractCohort.cohortVersion,
-              policy: "package-defaults",
-              defaultPolicySha256: "a".repeat(64),
-              command: "npm exec -- json-quality",
-              cases: [...MINIMAL_CLI_CASES],
-              commands: structuredClone(MINIMAL_CLI_COMMANDS),
-              generatedLockSha256: "b".repeat(64),
-              packageName: "@hadden-industries/json-quality",
-              specifier: "file:fixture.tgz",
-              routing: "npm-generated-single-archive-lock",
-              corePackage: {
-                name: "@hadden-industries/json-quality",
-                version: "1.0.0-rc.1",
-                integrity: "sha512-Ynl0ZXM=",
-                sha256: "e".repeat(64),
-              },
               nativeComponent: {
                 platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
                 directory:
@@ -227,8 +198,43 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
                   (os.startsWith("windows") ? "win32-x64" : "linux-x64"),
                 manifestSha256: "d".repeat(64),
               },
+              publicExports: 8,
+              cliPhysicalFiles: 2,
+              qualification: "transported archive",
+              installSource: "producer-archive",
+              minimalCli: {
+                status: "passed",
+                packageVersion: "1.0.0-rc.1",
+                cohortVersion: contractCohort.cohortVersion,
+                policy: "package-defaults",
+                defaultPolicySha256: "a".repeat(64),
+                policyInputsSha256: "6".repeat(64),
+                command: "npm exec -- json-quality",
+                cases: [...MINIMAL_CLI_CASES],
+                commands: structuredClone(MINIMAL_CLI_COMMANDS),
+                generatedLockSha256: "b".repeat(64),
+                packageName: "@hadden-industries/json-quality",
+                specifier: "file:fixture.tgz",
+                routing: "npm-generated-single-archive-lock",
+                corePackage: {
+                  name: "@hadden-industries/json-quality",
+                  version: "1.0.0-rc.1",
+                  integrity: "sha512-Ynl0ZXM=",
+                  sha256: "e".repeat(64),
+                },
+                nativeComponent: {
+                  platform: os.startsWith("windows")
+                    ? "win32-x64"
+                    : "linux-x64",
+                  directory:
+                    "native/prebuilt/" +
+                    (os.startsWith("windows") ? "win32-x64" : "linux-x64"),
+                  manifestSha256: "d".repeat(64),
+                },
+              },
             },
-          },
+            layout,
+          ),
         ]),
       ),
     })),
@@ -295,4 +301,92 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
     needs,
     read,
   };
+}
+
+/** Synthetic standalone observations for reader tests. No installed qualification is claimed. */
+export function standaloneReceipt(consumer, layout) {
+  const entrySha256 = "7".repeat(64);
+  const scope = {
+    kind: "selected-files",
+    policy: "repository",
+    completeRepositoryCheck: false,
+  };
+  const named = ["format", "--write", "--ndjson", "--", "authored.json"];
+  const explicit = [
+    "format",
+    "--write",
+    "--ndjson",
+    "--root",
+    "<data-root>",
+    "--",
+    "authored.json",
+  ];
+  const effect = {
+    selectedPath: "authored.json",
+    beforeSha256:
+      "e219079b0814c3d9619e70029b6eed31413e59aa1200be0d51235e1d4e9bba03",
+    afterSha256:
+      "16787bd2de7f9ccc538b45dd7be86ec87e07d443eea47dd7539eca2a3b6b0590",
+    peerSha256:
+      "ee3bb016ee1b1e395152b5db18af8d7e785aa19a2ab541c9bd9d13dfa8a2a0f0",
+    writtenPathCount: "1",
+  };
+  return {
+    schemaVersion: 1,
+    cohortVersion: contractCohort.cohortVersion,
+    eventSchemaVersion: contractCohort.eventSchemaVersion,
+    layout,
+    sourceCommit: consumer.sourceCommit,
+    archiveSha256: consumer.archiveSha256,
+    node: consumer.node,
+    npm: consumer.npm,
+    platform: consumer.platform,
+    nativeComponent: { ...consumer.nativeComponent },
+    entry: { path: "src/cli.js", sha256: entrySha256 },
+    coreSourceInputsSha256: "d".repeat(64),
+    defaultPolicySha256: consumer.minimalCli.defaultPolicySha256,
+    policyInputsSha256: consumer.minimalCli.policyInputsSha256,
+    observations: [
+      ["direct-cwd", "data-root", named, null],
+      ["direct-root", "standalone-cwd", explicit, null],
+      [
+        "npm-root",
+        "installation",
+        explicit,
+        ["exec", "--offline", "--yes=false", "--", "json-quality", ...explicit],
+      ],
+    ].map(([route, cwd, argv, npmArgv]) => ({
+      route,
+      cwd,
+      argv,
+      npmArgv,
+      exitCode: 0,
+      stderrBytes: 0,
+      dataRoot: "data-root",
+      nodeVersion: consumer.node,
+      gitAvailable: false,
+      gitStarts: 0,
+      processStarts: 0,
+      workerStarts: 0,
+      dataDirectoryReads: 0,
+      replacements: ["authored.json"],
+      operation: "format",
+      selectionBasis: "named",
+      selectedPathCount: "1",
+      changedPathCount: "1",
+      peerBodyOpens: 0,
+      targetBodyOpens: 1,
+      entrySha256,
+      manifestSha256: consumer.nativeComponent.manifestSha256,
+      coreSourceInputsSha256: "d".repeat(64),
+      scope: { ...scope },
+      terminal: "write-terminal",
+      requestId: "test-request",
+      effects: { ...effect },
+    })),
+  };
+}
+
+function withStandaloneReceipt(consumer, layout) {
+  return { ...consumer, standaloneCli: standaloneReceipt(consumer, layout) };
 }

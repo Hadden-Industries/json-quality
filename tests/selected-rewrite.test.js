@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Observe actual CLI delivery and peer access independently of the reported scope.
-import { observeSelection } from "./selection-observer.mjs";
+import {
+  observeSelection,
+  restoreSelectionHooks,
+} from "./selection-observer.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -13,10 +16,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 import { temporaryDirectory } from "./temporary-directory.js";
 import { temporaryRepository } from "./temporary-repository.js";
 import { runJsonQualityCli, validateJsonQualityEvent } from "../src/index.js";
+
+after(restoreSelectionHooks);
 
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const input = '{"n":1.00}',

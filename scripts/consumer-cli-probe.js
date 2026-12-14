@@ -33,6 +33,7 @@ export const MINIMAL_CLI_CASES = Object.freeze([
   "generated-lock-write-protected",
   "sparse-global-preserve",
   "ndjson-current-cohort",
+  "explicit-repository-controls",
   "retired-cli-name-refusal",
 ]);
 const command = (args, exitCode, binary = "json-quality") => ({
@@ -47,7 +48,6 @@ const command = (args, exitCode, binary = "json-quality") => ({
         verb,
         "--root",
         ".",
-        "--preflight=repository",
         ...(extra.length ? extra : ["--write"]),
         "--",
         "authored.json",
@@ -61,9 +61,17 @@ export const MINIMAL_CLI_COMMANDS = Object.freeze([
   command(["format", "--help"], 0),
   command(["format", "--root", ".", "--", "authored.json"], 2),
   command(["normalize", "--root", ".", "--", "authored.json"], 2),
+  command(["check", "--"], 2),
+  command(["format", "--write", "--"], 2),
+  command(["normalize", "--dry-run", "--"], 2),
+  command(["check", "--", "--help.json"], 0),
   rewriteCommand("format", 0, ["--dry-run", "--ndjson"]),
   command(["check", "--ndjson", "--", "authored.json"], 0),
   checkCommand(1),
+  command(
+    ["format", "--dry-run", "--preflight=repository", "--", "authored.json"],
+    1,
+  ),
   command(
     ["format", "--stdin", "--raw", "--stdin-filepath", "virtual.json"],
     0,
@@ -123,23 +131,19 @@ export const MINIMAL_CLI_COMMANDS = Object.freeze([
   rewriteCommand("normalize", 1),
   checkCommand(1),
   rewriteCommand("format", 1),
-  command(
-    [
-      "format",
-      "--preflight=repository",
-      "--write",
-      "--root",
-      ".",
-      "--",
-      "package-lock.json",
-    ],
-    2,
-  ),
+  command(["format", "--write", "--root", ".", "--", "package-lock.json"], 2),
   checkCommand(0),
   rewriteCommand("normalize", 2),
   checkCommand(0, false),
   command(["check", "--ndjson"], 0),
+  command(["check", "--all", "--root", "."], 1),
+  command(["format", "--write", "--all", "--root", "."], 0),
+  command(["check", "--all", "--root", "."], 1),
+  command(["normalize", "--write", "--all", "--root", "."], 0),
+  command(["check", "--all", "--root", "."], 0),
   command(["check", "--json"], 2),
+  command(["check-files", "--", "authored.json"], 2),
+  command(["check-source"], 2),
   command(["source"], 2),
 ]);
 
@@ -276,7 +280,6 @@ export function qualifyMinimalCli({
         operation,
         "--root",
         ".",
-        "--preflight=repository",
         ...(extra.length ? extra : ["--write"]),
         "--",
         "authored.json",
@@ -301,6 +304,21 @@ export function qualifyMinimalCli({
     for (const verb of ["format", "normalize"]) {
       run([verb, "--root", ".", "--", "authored.json"], 2);
       assert.deepEqual(readFileSync(authored), original);
+    }
+    for (const args of [
+      ["check", "--"],
+      ["format", "--write", "--"],
+      ["normalize", "--dry-run", "--"],
+    ]) {
+      run(args, 2);
+      assert.deepEqual(readFileSync(authored), original);
+    }
+    const literal = join(root, "--help.json");
+    writeFileSync(literal, "{}\n", { flag: "wx" });
+    try {
+      run(["check", "--", "--help.json"], 0);
+    } finally {
+      rmSync(literal);
     }
     cases.push("explicit-write-mode-required");
     const preview = rewrite("format", 0, ["--dry-run", "--ndjson"]);
@@ -330,6 +348,16 @@ export function qualifyMinimalCli({
       assert.equal(terminal.selectedSourceCount, "1");
       assert.equal(terminal.completedSourceCount, "1");
       check(1);
+      run(
+        [
+          "format",
+          "--dry-run",
+          "--preflight=repository",
+          "--",
+          "authored.json",
+        ],
+        1,
+      );
       assert.equal(readFileSync(peer, "utf8"), '{"broken":');
       assert.equal(readFileSync(authored, "utf8"), "{}\n");
     } finally {
@@ -465,18 +493,7 @@ export function qualifyMinimalCli({
     assert.deepEqual(readFileSync(authored), invalid);
     cases.push("invalid-source-zero-writes");
     prepare("{}\n");
-    run(
-      [
-        "format",
-        "--preflight=repository",
-        "--write",
-        "--root",
-        ".",
-        "--",
-        "package-lock.json",
-      ],
-      2,
-    );
+    run(["format", "--write", "--root", ".", "--", "package-lock.json"], 2);
     cases.push("generated-lock-write-protected");
     writeFileSync(
       policy,
@@ -508,7 +525,16 @@ export function qualifyMinimalCli({
     assert.match(execution.policyInputsSha256, /^[a-f0-9]{64}$/u);
     assert.equal(Object.hasOwn(execution, "policySha256"), false);
     cases.push("ndjson-current-cohort");
+    prepare('{"label":"e\u0301"}');
+    run(["check", "--all", "--root", "."], 1);
+    run(["format", "--write", "--all", "--root", "."], 0);
+    run(["check", "--all", "--root", "."], 1);
+    run(["normalize", "--write", "--all", "--root", "."], 0);
+    run(["check", "--all", "--root", "."], 0);
+    cases.push("explicit-repository-controls");
     run(["check", "--json"], 2);
+    run(["check-files", "--", "authored.json"], 2);
+    run(["check-source"], 2);
     run(["source"], 2);
     cases.push("retired-cli-name-refusal");
     assert.deepEqual(cases, MINIMAL_CLI_CASES);
@@ -523,6 +549,7 @@ export function qualifyMinimalCli({
       cohortVersion: cohort.cohortVersion,
       policy: "package-defaults",
       defaultPolicySha256,
+      policyInputsSha256: execution.policyInputsSha256,
       command: "npm exec -- json-quality",
       cases,
       commands,

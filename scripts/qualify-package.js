@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
 import {
   mkdtempSync,
   mkdirSync,
@@ -20,6 +21,8 @@ import {
 } from "./consumer-toolchain.js";
 import { native, budgets } from "./qualification-process.js";
 import { qualifyPublicApi } from "./qualify-api.js";
+import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
+import { frozenDefaultPolicyDigest } from "./consumer-layouts.js";
 import { installMinimalConsumer } from "./consumer-minimal.js";
 import {
   checkMinimalCliCommands,
@@ -278,15 +281,33 @@ try {
   // One maintained public corpus is copied into the isolated installation.
   const corpus = readFileSync(new URL("./consumer-probe.mjs", import.meta.url));
   writeFileSync(join(consumer, "consumer-probe.mjs"), corpus);
-  execFileSync(
-    process.execPath,
-    [join(consumer, "consumer-probe.mjs"), fixture],
-    {
-      cwd: consumer,
-      windowsHide: true,
-      timeout: budgets.suite,
-    },
-  );
+  // The trusted wrapper must actually refuse a smaller scope. A child exit
+  // alone cannot establish which two requests reached the refusal boundary.
+  const checkPublicConsumer = () => {
+    const output = execFileSync(
+      process.execPath,
+      [join(consumer, "consumer-probe.mjs"), fixture],
+      {
+        cwd: consumer,
+        windowsHide: true,
+        timeout: budgets.suite,
+        encoding: "utf8",
+      },
+    );
+    const refusals = output.trim().split(/\r?\n/u).map(JSON.parse);
+    assert.deepEqual(
+      refusals.map((item) => [
+        item.requestId,
+        item.type,
+        item.operationScope.kind,
+      ]),
+      [
+        ["packed-downgrade-selected", "failure", "selected-files"],
+        ["packed-downgrade-raw", "failure", "stdin"],
+      ],
+    );
+  };
+  checkPublicConsumer();
   const lock = JSON.parse(readFileSync(join(consumer, "package-lock.json")));
   if (
     lock.packages["node_modules/@hadden-industries/json-quality"].integrity !==
@@ -319,6 +340,30 @@ try {
     timeout: budgets.read,
     packageVersion: provenance.version,
   });
+  const standaloneCli = qualifyStandaloneCli({
+    root: minimalRoot,
+    packageRoot: join(
+      minimalRoot,
+      "node_modules",
+      ...provenance.name.split("/"),
+    ),
+    directory,
+    npmCliPath: npm,
+    env: isolatedNpmEnvironment(directory),
+    timeout: budgets.read,
+    identity: {
+      layout: values.layout,
+      sourceCommit: provenance.sourceCommit,
+      archiveSha256: provenance.sha256,
+      node: process.versions.node,
+      npm: npmVersion,
+      platform: process.platform,
+      defaultPolicySha256: frozenDefaultPolicyDigest(coreFiles),
+      policyInputsSha256: minimalCli.policyInputsSha256,
+      nativeComponent,
+      entrySha256: coreFiles.find(({ path }) => path === "src/cli.js")?.sha256,
+    },
+  });
   // Replay the native lock offline before a second real public-export probe.
   native(
     process.execPath,
@@ -341,15 +386,7 @@ try {
       phase: `${values.layout}-offline-reinstall`,
     },
   );
-  execFileSync(
-    process.execPath,
-    [join(consumer, "consumer-probe.mjs"), fixture],
-    {
-      cwd: consumer,
-      windowsHide: true,
-      timeout: budgets.suite,
-    },
-  );
+  checkPublicConsumer();
   if (values.evidence) {
     await recipientEvidence({
       directory: consumer,
@@ -391,6 +428,7 @@ try {
     sizes,
     cliPhysicalFiles: 2,
     minimalCli: { ...minimalCli, ...minimalInstallation },
+    standaloneCli,
   };
   if (values.output)
     writeFileSync(values.output, JSON.stringify(report, null, 2) + "\n", {

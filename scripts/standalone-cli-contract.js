@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import cohort from "../schemas/contract-cohort.json" with { type: "json" };
+
+export const standaloneTarget = "authored.json";
+export const standalonePeer = "malformed-peer.json";
+export const standaloneBefore = '{"label":"standalone"}\n';
+export const standaloneAfter = '{\n  "label": "standalone"\n}\n';
+export const standaloneMalformed = '{"broken":\n';
+export const dataRootOperand = "<data-root>";
+const digest = (text) => createHash("sha256").update(text).digest("hex");
+
+const namedFormat = (root) => [
+  "format",
+  "--write",
+  "--ndjson",
+  ...(root ? ["--root", dataRootOperand] : []),
+  "--",
+  standaloneTarget,
+];
+
+export const standaloneRoutes = Object.freeze([
+  { name: "direct-cwd", cwd: "data-root", argv: namedFormat(false) },
+  { name: "direct-root", cwd: "standalone-cwd", argv: namedFormat(true) },
+  { name: "npm-root", cwd: "installation", argv: namedFormat(true) },
+]);
+
+export const standaloneScope = Object.freeze({
+  kind: "selected-files",
+  policy: "repository",
+  completeRepositoryCheck: false,
+});
+
+/** Admit the observations only for the enclosing installed layout and frozen lane. */
+export function validateStandaloneCli(proof, identity) {
+  assert.ok(proof, "Missing standalone CLI proof");
+  assert.equal(proof.schemaVersion, 1, "Unsupported standalone CLI proof");
+  assert.equal(proof.cohortVersion, cohort.cohortVersion);
+  assert.equal(proof.eventSchemaVersion, cohort.eventSchemaVersion);
+  for (const key of [
+    "layout",
+    "sourceCommit",
+    "archiveSha256",
+    "node",
+    "npm",
+    "platform",
+    "defaultPolicySha256",
+  ])
+    assert.equal(
+      proof[key],
+      identity[key],
+      "Standalone CLI " + key + " mismatch",
+    );
+  assert.deepEqual(proof.nativeComponent, identity.nativeComponent);
+  assert.match(proof.policyInputsSha256, /^[a-f0-9]{64}$/u);
+  assert.equal(proof.policyInputsSha256, identity.policyInputsSha256);
+  assert.equal(proof.entry.path, "src/cli.js");
+  assert.match(proof.entry.sha256, /^[a-f0-9]{64}$/u);
+  if (identity.entrySha256 !== undefined)
+    assert.equal(
+      proof.entry.sha256,
+      identity.entrySha256,
+      "Standalone CLI entry differs from frozen archive",
+    );
+  assert.match(proof.coreSourceInputsSha256, /^[a-f0-9]{64}$/u);
+  assert.equal(
+    proof.observations.length,
+    standaloneRoutes.length,
+    "Incomplete standalone CLI routes",
+  );
+  for (const [index, route] of standaloneRoutes.entries()) {
+    const observation = proof.observations[index];
+    assert.equal(observation.route, route.name);
+    assert.equal(observation.cwd, route.cwd);
+    assert.deepEqual(observation.argv, route.argv);
+    assert.deepEqual(
+      observation.npmArgv,
+      route.name === "npm-root"
+        ? [
+            "exec",
+            "--offline",
+            "--yes=false",
+            "--",
+            "json-quality",
+            ...route.argv,
+          ]
+        : null,
+    );
+    assert.equal(observation.exitCode, 0);
+    assert.equal(observation.stderrBytes, 0);
+    assert.equal(observation.dataRoot, "data-root");
+    assert.equal(observation.nodeVersion, identity.node);
+    assert.equal(observation.gitAvailable, false);
+    assert.equal(observation.gitStarts, 0);
+    assert.equal(observation.processStarts, 0);
+    assert.equal(observation.workerStarts, 0);
+    assert.equal(observation.dataDirectoryReads, 0);
+    assert.deepEqual(observation.replacements, [standaloneTarget]);
+    assert.equal(observation.operation, "format");
+    assert.equal(observation.selectionBasis, "named");
+    assert.equal(observation.selectedPathCount, "1");
+    assert.equal(observation.changedPathCount, "1");
+    assert.equal(observation.peerBodyOpens, 0);
+    assert.ok(
+      Number.isSafeInteger(observation.targetBodyOpens) &&
+        observation.targetBodyOpens > 0,
+      "Standalone CLI never opened the selected body",
+    );
+    assert.equal(observation.entrySha256, proof.entry.sha256);
+    assert.equal(
+      observation.manifestSha256,
+      proof.nativeComponent.manifestSha256,
+    );
+    assert.equal(
+      observation.coreSourceInputsSha256,
+      proof.coreSourceInputsSha256,
+    );
+    assert.deepEqual(observation.scope, standaloneScope);
+    assert.equal(observation.terminal, "write-terminal");
+    assert.ok(
+      typeof observation.requestId === "string" &&
+        observation.requestId.length > 0,
+    );
+    assert.deepEqual(observation.effects, {
+      selectedPath: standaloneTarget,
+      beforeSha256: digest(standaloneBefore),
+      afterSha256: digest(standaloneAfter),
+      peerSha256: digest(standaloneMalformed),
+      writtenPathCount: "1",
+    });
+  }
+}

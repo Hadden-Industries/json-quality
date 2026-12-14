@@ -66,11 +66,12 @@ It also makes no application-domain, archive-meaning or installation-integrity c
 
 ### Read the final verdict
 
-Output uses event-version-6 NDJSON, with correlated `execution`, source/finding/terminal events and final `execution-terminal`.
+Output uses event schema 7 NDJSON, with correlated `execution`, source/finding/terminal events and final `execution-terminal`.
 Execution metadata names trusted/candidate commits, configuration origin and policy-input digests, core source identity and `immutable-git-json` scope.
 `trustedPolicyBlobId` is present only for `git-blob` and equals its origin blob ID; `git-absence` omits it.
 
 Only the final terminal closes inventory, diagnostic and source-observation obligations.
+Require the expected request ID, immutable subject and scope, and check the producer's exit status.
 `domainComplete` stays false.
 The terminal is delivered after owned native storage and Git subprocesses settle.
 

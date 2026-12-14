@@ -5,10 +5,20 @@ Configuration, event and native protocol versions advance as a [contract cohort]
 
 ## 2.0.0
 
+- Consolidate checking under `check`.
+  Name files for selected checks, use `--stdin` for stream input, or use bare `check` or `check --all` for complete repository checking.
+  Stdin filenames select root policy unless `--raw` is explicit.
+  See [replacement commands](docs/migration-guide.md#update-command-arguments-and-repair-selections).
+- Require an explicit mode and selection for filesystem formatting and normalization.
+  Named repairs use selected preflight and work outside Git.
+  Set `--preflight=repository` for complete checks with named outputs, or use `--all` for every eligible target.
+  Repository SDK rewrites require nonempty `files` or `all: true` for both verbs.
+- Introduce event schema 7 with scope, selection basis and typed write refusal codes.
+  Verify the matching request, final result and process status.
 - Support [repository exclusions](docs/configuration.md#exclude-files-and-directories) for tracked and untracked files and directory trees.
   Explicit checks can still read excluded files.
   Repairs respect exclusions and trusted CI uses its own policy.
-  Event schema 6 distinguishes known file omissions from pruned directories and reports both totals.
+  Events report known file omissions, pruned directories and rewrite skips separately.
 - Share one native checker library between the Node addon and standalone executable on each platform.
   The `embedded-v2` platform map names the required engine.
   Keep all three verified files together.
@@ -22,7 +32,7 @@ Configuration, event and native protocol versions advance as a [contract cohort]
   A scripts-disabled install with optional dependencies omitted includes both native trees.
 - Link ICU common with the upstream empty data library.
   Keep ICU 79.1, Unicode 18.0, protocol 5, Node-API 9 and the existing JSON and JSONL checking rules.
-- Move to cohort 9 and component schema 5.
+- Move to cohort 10 and component schema 5.
   Direct hosts use the [platform map](docs/native-protocol.md#verify-the-executable-and-cohort) instead of the npm-installed `json-quality-native` command.
   Installation verification now reports one registry integrity and two embedded components.
   See the [migration guide](docs/migration-guide.md) for the return type and downgrade procedure.

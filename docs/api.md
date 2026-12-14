@@ -192,15 +192,22 @@ A missing terminal cannot establish success.
 `session.check()` reconciles complete physical/native/logical inventory and emits `execution-terminal` only after source, observation, diagnostic and linkage obligations settle.
 The lazy iterator can be claimed once and must reach `execution-terminal`.
 
-After complete checking, `session.rewrite("format" | "normalize", {files?, transformControls?, dryRun?})` selects eligible physical paths for guarded replacement.
-Normalize requires a nonempty explicit `files` list; `dryRun: true` performs complete actual-candidate no-write preflight for either operation.
+After a complete retained check, pass either nonempty `files` or `all: true` to `session.rewrite("format", options)` or `session.rewrite("normalize", options)`.
+For example, `session.rewrite("format", { files: ["data/authored.json"], dryRun: true })` previews a named replacement after the repository check.
+`session.rewrite("normalize", { all: true })` applies eligible NFC replacements across the repository.
+Both option forms accept `transformControls` and `dryRun`.
+The latter performs actual-candidate preflight without writes.
+Omitted, empty or conflicting selections are invalid.
+Named targets narrow possible effects while the SDK session still checks the complete repository.
 Format preview ends in `format-preview-terminal`; normalize preview ends in `normalization-preview-terminal`.
 
 Format preserves decoded strings and may leave only ordinary NFC drift; normalize preserves presentation outside patched string spans and may leave presentation findings.
 Strict syntax, exact duplicates, enforced collisions, numbers, expectations, ownership and complete peer checks still block unsafe effects.
 Successful requested effects and overall quality are separate: inspect `qualityPassed` and `findingCount` on the terminal.
 
-The write stream ends with `write-terminal`; a later failure preserves confirmed writes and reports any uncertain path.
+Require the matching request ID, selection basis and final outcome.
+The write stream reports `write-terminal` on completion; a failure preserves confirmed writes and reports any uncertain path.
+Use the typed failure `code` separately from the human message.
 There is no automatic rollback or batch-atomicity promise.
 Checking and read APIs perform no network acquisition; trusted provider openers and explicit installation tooling retain their own effects.
 

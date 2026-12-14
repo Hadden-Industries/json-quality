@@ -180,6 +180,9 @@ Format and normalization previews end in `format-preview-terminal` and `normaliz
 Writes end in `write-terminal` or `write-failure` when the writer delivers its outcome.
 Filesystem transform results identify the operation and report `selectionBasis` as `named` or `all`.
 Known counts are decimal strings, including zero.
+A candidate `source` identifies its `candidateKind` as `physical` or `logical`.
+Physical candidates include the original `sourceSha256`, `sourceByteLength` and a `changed` flag alongside the candidate reference.
+Compare hashes and lengths against the preview or the acknowledged destination before accepting an effect.
 A completed write reports matching written and changed counts, bounded by the selected count.
 A source terminal or successful preflight cannot establish final success.
 Reject inconsistent counts, wrong subjects, duplicate or missing finals, trailing events and incomplete delivery.
@@ -190,7 +193,9 @@ These records carry no source handle or quality verdict.
 A repository terminal reports `excludedSourceCount` and `prunedDirectoryCount` separately.
 Known tracked files beneath a prune count once; unseen descendants have no count.
 `inventoryMemberCount` counts checked sources.
-Rewrite skips are a separate observation.
+For `--all`, `skippedPathCounts` reports protected, preserved, nonphysical, stream and ignored targets separately.
+An operational failure identifies the known `stage` and a typed `code`.
+Use the confirmed `writtenPathCount` and inspect any `uncertainPath` before deciding whether another operation is safe.
 
 ### Exit status
 

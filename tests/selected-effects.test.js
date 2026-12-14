@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Observe physical effects independently from the writer's terminal.
-import { observeSelection } from "./selection-observer.mjs";
+import {
+  observeSelection,
+  restoreSelectionHooks,
+} from "./selection-observer.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -12,7 +15,7 @@ import {
   statSync,
 } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { temporaryDirectory } from "./temporary-directory.js";
 import { temporaryRepository } from "./temporary-repository.js";
 import {
@@ -21,6 +24,8 @@ import {
 } from "../src/index.js";
 import { rewriteSelectedFiles } from "../src/selected-rewrite.js";
 import { NativeSession } from "../src/native-session.js";
+
+after(restoreSelectionHooks);
 
 test("full preflight cannot admit a target inside another worktree", async (t) => {
   const root = temporaryRepository(t, "outer-repair-");

@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import test from "node:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { temporaryDirectory } from "./temporary-directory.js";
+import { compactConsumers } from "../scripts/consumer-layouts.js";
+import { createReceipt } from "../scripts/ci-proof.js";
+import { verifyReport } from "../scripts/release-qualification-contract.js";
+import { qualifiedCiFixture } from "./ci-proof-fixture.js";
+
+function laneInput() {
+  const fixture = qualifiedCiFixture();
+  const record = fixture.records[0];
+  const reports = Object.entries(record.consumers).map(([layout, result]) => ({
+    ...result,
+    nativeToolchain: { npm: result.npm },
+    layout,
+    status: "passed",
+  }));
+  const root = reports.find(({ layout }) => layout === "root");
+  const release = {
+    schemaVersion: 5,
+    version: root.packageVersion,
+    source: { commit: root.sourceCommit },
+    policy: { consumerNpm: root.npm },
+    archive: {
+      sha256: root.archiveSha256,
+      integrity: root.minimalCli.corePackage.integrity,
+      files: [
+        { path: "src/cli.js", sha256: "7".repeat(64) },
+        {
+          path: "assets/default-json-quality-policy.json",
+          sha256: fixture.ctx.snapshot.defaultPolicySha256,
+        },
+        {
+          path: root.nativeComponent.directory + "/component.json",
+          sha256: root.nativeComponent.manifestSha256,
+        },
+      ],
+    },
+  };
+  return { fixture, record, reports, root, release };
+}
+
+test("the admitted installed corpus includes the required selection cases independently of the producer list", () => {
+  const { root } = laneInput();
+  const actual = root.minimalCli.commands;
+  for (const [exit, ...args] of [
+    [2, "check", "--"],
+    [2, "format", "--write", "--"],
+    [2, "normalize", "--dry-run", "--"],
+    [0, "check", "--", "--help.json"],
+    [0, "check", "--ndjson", "--", "authored.json"],
+    [1, "format", "--dry-run", "--preflight=repository", "--", "authored.json"],
+    [0, "check", "--all", "--root", "."],
+    [0, "format", "--write", "--all", "--root", "."],
+    [0, "normalize", "--write", "--all", "--root", "."],
+    [
+      0,
+      "check",
+      "--stdin",
+      "--raw",
+      "--stdin-filepath",
+      "virtual.json",
+      "--ndjson",
+    ],
+    [0, "check", "--stdin", "--stdin-filepath", "authored.json", "--ndjson"],
+    [2, "check-files", "--", "authored.json"],
+    [2, "check-source"],
+  ]) {
+    const expected = ["npm", "exec", "--", "json-quality", ...args];
+    assert.ok(
+      actual.some(
+        ({ argv, exitCode }) =>
+          exitCode === exit &&
+          argv.length === expected.length &&
+          expected.every((part, i) => argv[i] === part),
+      ),
+      args.join(" "),
+    );
+  }
+});
+
+test("package report compaction refuses absent standalone installed proof", () => {
+  const { fixture, record, reports } = laneInput();
+  for (const result of reports) delete result.standaloneCli;
+  assert.throws(
+    () =>
+      compactConsumers(reports, {
+        source: fixture.ctx.sha,
+        ...record.lane,
+        npm: reports[0].npm,
+        defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+      }),
+    /Missing standalone CLI proof/u,
+  );
+});
+
+test("CI refuses a successful lane that omitted standalone installed proof", async () => {
+  const { fixture, record } = laneInput();
+  delete record.consumers.root.standaloneCli;
+  delete record.consumers.isolated.standaloneCli;
+  await assert.rejects(
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    }),
+    /Missing standalone CLI proof/u,
+  );
+});
+
+test("release refuses a successful report that omitted standalone installed proof", () => {
+  const { record, root, release } = laneInput();
+  delete root.standaloneCli;
+  assert.throws(
+    () =>
+      verifyReport(root, release, record.lane, "transported archive", "root"),
+    /Missing standalone CLI proof/u,
+  );
+});
+test("the complete standalone route survives compaction and both acceptance boundaries", async () => {
+  const { fixture, record, reports, root, release } = laneInput();
+  const context = {
+    source: fixture.ctx.sha,
+    ...record.lane,
+    npm: root.npm,
+    defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+  };
+  const compact = compactConsumers(reports, context);
+  assert.deepEqual(compact.root.standaloneCli, root.standaloneCli);
+  assert.equal(compact.isolated.standaloneCli.layout, "isolated");
+  verifyReport(root, release, record.lane, "transported archive", "root");
+  const receipt = await createReceipt({
+    ctx: fixture.ctx,
+    matrix: fixture.matrix,
+    records: fixture.records,
+    needs: fixture.needs,
+    read: fixture.read,
+    now: fixture.now - 1000,
+    sleep: async () => {},
+  });
+  assert.equal(receipt.mode, "FULL");
+  assert.deepEqual(
+    receipt.lanes[0].consumers.root.standaloneCli,
+    root.standaloneCli,
+  );
+});
+
+test("current readers refuse substituted or missing standalone observations", () => {
+  const { fixture, record, reports, root, release } = laneInput();
+  const context = {
+    source: fixture.ctx.sha,
+    ...record.lane,
+    npm: root.npm,
+    defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+  };
+  for (const change of [
+    (proof) => {
+      proof.archiveSha256 = "f".repeat(64);
+    },
+    (proof) => {
+      proof.nativeComponent.platform = "unrelated-platform";
+    },
+    (proof) => {
+      proof.eventSchemaVersion--;
+    },
+    (proof) => {
+      proof.layout = "isolated";
+    },
+    (proof) => {
+      proof.observations.pop();
+    },
+    (proof) => {
+      proof.observations[0].argv[0] = "check-files";
+    },
+    (proof) => {
+      proof.observations[2].npmArgv = null;
+    },
+    (proof) => {
+      proof.observations[0].gitStarts = 1;
+    },
+    (proof) => {
+      proof.observations[0].peerBodyOpens = 1;
+    },
+    (proof) => {
+      proof.observations[1].replacements = [];
+    },
+    (proof) => {
+      proof.observations[1].selectionBasis = "all";
+    },
+    (proof) => {
+      proof.observations[1].workerStarts = 1;
+    },
+    (proof) => {
+      proof.observations[1].dataDirectoryReads = 1;
+    },
+    (proof) => {
+      proof.observations[0].effects.writtenPathCount = "2";
+    },
+    (proof) => {
+      proof.observations[0].scope.completeRepositoryCheck = true;
+    },
+  ]) {
+    const substituted = structuredClone(reports);
+    const changed = substituted.find((result) => result.layout === "root");
+    change(changed.standaloneCli);
+    assert.throws(() => compactConsumers(substituted, context));
+    assert.throws(() =>
+      verifyReport(
+        changed,
+        release,
+        record.lane,
+        "transported archive",
+        "root",
+      ),
+    );
+  }
+  const changed = structuredClone(root);
+  changed.standaloneCli.entry.sha256 = "f".repeat(64);
+  for (const observation of changed.standaloneCli.observations)
+    observation.entrySha256 = "f".repeat(64);
+  assert.throws(
+    () =>
+      verifyReport(
+        changed,
+        release,
+        record.lane,
+        "transported archive",
+        "root",
+      ),
+    /entry differs from frozen archive/u,
+  );
+});
+
+test("observer distinguishes Git absent from a Git start attempt and counts physical opens", async (t) => {
+  const root = temporaryDirectory(t, "json-quality-observer-");
+  const entry = join(root, "fixture.mjs");
+  const peer = join(root, "peer.json");
+  const target = join(root, "target.json");
+  const records = join(root, "observed.ndjson");
+  const search = join(root, "empty-search");
+  mkdirSync(search);
+  writeFileSync(peer, "{");
+  writeFileSync(target, "{}");
+  writeFileSync(
+    entry,
+    'import { open } from "node:fs/promises";\nimport { spawnSync } from "node:child_process";\n' +
+      "const file = await open(process.argv[2]);\nawait file.close();\n" +
+      "const peer = await open(process.argv[3]);\nawait peer.close();\n" +
+      'if (spawnSync("git", ["--version"]).error?.code !== "ENOENT") process.exitCode = 1;\n',
+  );
+  const observer = new URL(
+    "../scripts/standalone-cli-observer.js",
+    import.meta.url,
+  );
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !/^(?:path|node_options)$/iu.test(key),
+    ),
+  );
+  const child = spawnSync(
+    process.execPath,
+    ["--import", observer.href, entry, target, peer],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 5000,
+      env: {
+        ...env,
+        PATH: search,
+        JSON_QUALITY_STANDALONE_TRACE: records,
+        JSON_QUALITY_STANDALONE_ENTRY: realpathSync(entry),
+        JSON_QUALITY_STANDALONE_TARGET: target,
+        JSON_QUALITY_STANDALONE_PEER: peer,
+      },
+    },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  const trace = JSON.parse(readFileSync(records, "utf8"));
+  assert.equal(trace.kind, "cli");
+  assert.equal(trace.gitAvailable, false);
+  assert.equal(trace.gitStarts, 1);
+  assert.equal(trace.peerBodyOpens, 1);
+  assert.equal(trace.targetBodyOpens, 1);
+});

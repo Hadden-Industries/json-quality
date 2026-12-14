@@ -13,6 +13,7 @@ import {
   frozenDefaultPolicyDigest,
 } from "./consumer-layouts.js";
 import { isHistorical102 } from "./historical-cli-1-0-2.js";
+import { validateStandaloneCli } from "./standalone-cli-contract.js";
 import { verifyAudit } from "./release-inventory.js";
 import { securityScans } from "./security-scans.js";
 import { verifyCodeql } from "./release-security.js";
@@ -38,16 +39,17 @@ export function verifyReport(
   assert.equal(report.nativeToolchain.npm, release.policy.consumerNpm);
   assert.equal(report.qualification, qualification);
   assert.equal(report.layout, layout);
-  if (isHistorical102(release)) {
+  const legacy = historical && isLegacyReleaseManifest(release);
+  const embedded = release.schemaVersion >= 5;
+  const historical102 = isHistorical102(release);
+  if (historical102) {
     assert.ok(historical, "The original 1.0.2 report is historical evidence");
     assert.equal(
       report.standaloneCli,
       undefined,
-      "Predecessor reports cannot attest standalone repair.",
+      "Original 1.0.2 reports did not contain standalone proof",
     );
   }
-  const legacy = historical && isLegacyReleaseManifest(release);
-  const embedded = release.schemaVersion >= 5;
   assert.equal(report.publicExports, embedded ? 8 : legacy ? 6 : 7);
   assert.equal(report.cliPhysicalFiles, 2);
   assert.equal(report.packageVersion, release.version);
@@ -73,7 +75,21 @@ export function verifyReport(
         version: release.version,
         integrity: expected.archive.integrity,
       };
-  if (embedded) assert.equal(report.nativePackage, undefined);
+  if (embedded) {
+    assert.equal(report.nativePackage, undefined);
+    const entry = release.archive.files.find(
+      ({ path }) => path === "src/cli.js",
+    );
+    assert.ok(entry, "Missing frozen CLI entry");
+    validateStandaloneCli(report.standaloneCli, {
+      ...report,
+      layout,
+      nativeComponent: identity,
+      defaultPolicySha256: frozenDefaultPolicyDigest(release.archive.files),
+      policyInputsSha256: report.minimalCli?.policyInputsSha256,
+      entrySha256: entry.sha256,
+    });
+  }
   assert.deepEqual(
     embedded ? report.nativeComponent : report.nativePackage,
     identity,

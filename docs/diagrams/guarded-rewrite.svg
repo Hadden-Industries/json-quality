@@ -9,12 +9,13 @@
               A rewrite can stop after some writes
             </title>
             <desc id="guarded-rewrite-desc">
-              Preflight the whole selection and every candidate before writing.
-              A refused preflight changes nothing. For each replacement, stage
-              bytes, recheck the preimage, rename and verify. Staging, recheck
-              or replacement failure stops the batch and reports confirmed
-              writes and any uncertain path. Confirmed writes are not rolled
-              back. Replace the policy last.
+              Check the requested scope and every replacement candidate before
+              writing. A named selection limits destinations even with complete
+              repository preflight. A refused preflight changes nothing. For
+              each replacement, stage bytes, recheck the preimage, rename and
+              verify. Staging, recheck or replacement failure stops the batch
+              and reports confirmed writes and any uncertain path. Confirmed
+              writes are not rolled back. Replace the policy last.
             </desc>
             <defs>
               <marker
@@ -145,7 +146,7 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="288.0" dy="0">Select eligible files</tspan>
+                <tspan x="288.0" dy="0">Name files or use --all</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -163,7 +164,7 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="288.0" dy="0">Whole-selection</tspan>
+                <tspan x="288.0" dy="0">Requested scope</tspan>
                 <tspan x="288.0" dy="30">preflight passes?</tspan>
               </text>
             </g>
