@@ -2,6 +2,7 @@
 // Test-only observation of the Node data path, independent of event reporting.
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import fs from "node:fs/promises";
+import syncFs, { Dir } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { relative, resolve } from "node:path";
 
@@ -13,7 +14,8 @@ export function observeSelection(root) {
     replacements = [],
     processes = [];
   const original = new Map();
-  const local = (path) => relative(root, resolve(path)).replaceAll("\\", "/");
+  const local = (path) =>
+    relative(root, resolve(String(path))).replaceAll("\\", "/");
   function intercept(name, observe) {
     const action = fs[name];
     original.set(name, action);
@@ -27,8 +29,24 @@ export function observeSelection(root) {
     intercept(name, (path) => {
       if (typeof path === "string") opened.push(local(path));
     });
-  for (const name of ["opendir", "readdir"])
-    intercept(name, (path) => directories.push(local(path)));
+  intercept("readdir", (path) => directories.push(local(path)));
+  // Discovery caches its byte-oriented opendir function at import. Observe
+  // the handle itself so both early and late module loads are covered.
+  const visited = new WeakSet(),
+    read = Dir.prototype.read;
+  Dir.prototype.read = function (...args) {
+    if (!visited.has(this)) {
+      visited.add(this);
+      directories.push(local(this.path));
+    }
+    return Reflect.apply(read, this, args);
+  };
+  const openSync = syncFs.openSync;
+  syncFs.openSync = function (path, ...args) {
+    const fd = openSync(path, ...args);
+    if (typeof path === "string") opened.push(local(path));
+    return fd;
+  };
   intercept("rename", (_, path) => replacements.push(local(path)));
   syncBuiltinESMExports();
   // The diagnostics channel precedes spawn, so the filename can still be unset.
@@ -41,6 +59,8 @@ export function observeSelection(root) {
     processes,
     restore() {
       unsubscribe("child_process", child);
+      Dir.prototype.read = read;
+      syncFs.openSync = openSync;
       for (const [name, action] of original) fs[name] = action;
       syncBuiltinESMExports();
     },

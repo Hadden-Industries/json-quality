@@ -6,7 +6,11 @@ import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { formatSource } from "../../src/native-formatting.js";
-import { sourceBytes } from "../../src/retained-transform-source.js";
+import {
+  sourceBytes,
+  sourceText,
+} from "../../src/retained-transform-source.js";
+import { transformResources } from "../../src/transform-capabilities.js";
 import {
   replaceObservedSource,
   preflightReplacementAccess,
@@ -44,6 +48,10 @@ test("full preflight sees the unrelated body and agrees on the eligible candidat
       const checked = await Array.fromAsync(session.check());
       assert.equal(checked.at(-1).type, "execution-terminal");
       assert.ok(observer.opened.includes("b.json"));
+      assert.ok(
+        observer.directories.includes(""),
+        "full discovery must visit root",
+      );
       assert.ok(
         observer.processes.some((child) =>
           child.spawnargs.includes("ls-files"),
@@ -123,6 +131,11 @@ test("closed physical selection verifies a lossless candidate and replaces only 
   try {
     assert.equal(await readFile(b, "utf8"), "{");
     assert.deepEqual(observation.opened.splice(0), ["b.json"]);
+    observeRepositorySource(root, "b.json");
+    assert.ok(
+      observation.opened.splice(0).includes("b.json"),
+      "descriptor observation must be visible",
+    );
     const selected = await Array.fromAsync(
       checkJsonFiles({ root, files: [path] }),
     );
@@ -132,6 +145,7 @@ test("closed physical selection verifies a lossless candidate and replaces only 
       digest(original),
     );
     assert.ok(observation.opened.includes(path));
+    assert.ok(!observation.opened.includes("b.json"));
     observation.opened.length = 0;
     const owner = await openSelectedExecution({ root }, verifiedComponent);
     try {
@@ -141,7 +155,13 @@ test("closed physical selection verifies a lossless candidate and replaces only 
       assert.equal(member.sha256, digest(original));
       await core.command("rewrite-open", { operation: "format" });
       await core.command("rewrite-select", { path });
-      const result = await formatSource(original, {
+      const retained = await sourceText(
+        owner,
+        member,
+        transformResources(owner.policy.transformControls, undefined),
+      );
+      assert.equal(retained, original);
+      const result = await formatSource(retained, {
         core,
         controlStateBytes,
         parentSource: member.source,
