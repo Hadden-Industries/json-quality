@@ -3,9 +3,17 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import {
+  readFileSync,
+  readdirSync,
+  openAsBlob,
+  renameSync,
+  rename,
+  existsSync,
+} from "node:fs";
 import { opendir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, toNamespacedPath } from "node:path";
+import { promisify } from "node:util";
 import test from "node:test";
 import { formatSource } from "../../src/native-formatting.js";
 import {
@@ -42,12 +50,33 @@ test("selection observer detects alternate Node input, traversal and child paths
   const observer = observeSelection(root);
   try {
     assert.equal(readFileSync(path, "utf8"), "{");
-    assert.ok(observer.opened.includes("peer.json"));
+    assert.ok(observer.opened.splice(0).includes("peer.json"));
+    if (process.platform === "win32") {
+      for (const alias of [toNamespacedPath(path), join(root, "PEER.JSON")]) {
+        // A case-sensitive NTFS directory need not resolve the second name.
+        if (!existsSync(alias)) continue;
+        assert.equal(await readFile(alias, "utf8"), "{");
+        assert.ok(observer.opened.splice(0).includes("peer.json"), alias);
+      }
+    }
+    assert.equal(await (await openAsBlob(path)).text(), "{");
+    assert.ok(observer.opened.splice(0).includes("peer.json"));
     assert.deepEqual(readdirSync(root), ["peer.json"]);
     assert.ok(observer.directories.splice(0).includes(""));
     for await (const entry of await opendir(root))
       assert.equal(entry.name, "peer.json");
-    assert.ok(observer.directories.includes(""));
+    assert.ok(observer.directories.splice(0).includes(""));
+    const dir = await opendir(root);
+    if (typeof dir.entries === "function") {
+      assert.equal((await Array.fromAsync(dir.entries())).length, 1);
+      assert.ok(observer.directories.includes(""));
+    } else await dir.close();
+    const moved = join(root, "moved.json");
+    assert.throws(() => renameSync(moved, path), { code: "ENOENT" });
+    await assert.rejects(promisify(rename)(moved, path), { code: "ENOENT" });
+    renameSync(path, moved);
+    await promisify(rename)(moved, path);
+    assert.deepEqual(observer.replacements, ["moved.json", "peer.json"]);
     execFileSync("git", ["--version"], { windowsHide: true });
     assert.ok(
       observer.processes.some((child) => child.spawnargs.includes("--version")),

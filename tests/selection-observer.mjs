@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Trace Node filesystem access and child starts within this test process.
+/** Trace the Node descriptor, file, directory, rename and child APIs below.
  * The open log records API calls, including nested calls, not OS syscalls.
  * It excludes native internals and other processes. Always restore in finally. */
 export function observeSelection(root) {
@@ -17,13 +17,23 @@ export function observeSelection(root) {
     replacements = [],
     processes = [];
   const restore = [];
-  const local = (path) =>
-    relative(
-      root,
-      resolve(path instanceof URL ? fileURLToPath(path) : String(path)),
-    ).replaceAll("\\", "/");
+  // Use native spelling for existing names, including Windows namespace and
+  // case aliases. Keep a lexical record of missing or refused paths too.
+  const canonical = (path) => {
+    const absolute = resolve(
+      path instanceof URL ? fileURLToPath(path) : String(path),
+    );
+    try {
+      return syncFs.realpathSync.native(absolute);
+    } catch {
+      return absolute;
+    }
+  };
+  const base = canonical(root);
+  const local = (path) => relative(base, canonical(path)).replaceAll("\\", "/");
   function intercept(target, name, observe) {
     const action = target[name];
+    if (typeof action !== "function") return;
     restore.push(() => {
       target[name] = action;
     });
@@ -41,16 +51,30 @@ export function observeSelection(root) {
       opened.push(local(path));
   };
   for (const api of [syncFs, fs]) {
-    for (const name of ["open", "readFile"]) intercept(api, name, openedPath);
+    for (const name of ["open", "readFile", "copyFile", "cp"])
+      intercept(api, name, openedPath);
     intercept(api, "readdir", (path) => directories.push(local(path)));
+    intercept(api, "glob", (_, options) =>
+      directories.push(local(options?.cwd ?? process.cwd())),
+    );
   }
-  for (const name of ["openSync", "readFileSync", "createReadStream"])
+  for (const name of [
+    "openSync",
+    "readFileSync",
+    "createReadStream",
+    "openAsBlob",
+    "copyFileSync",
+    "cpSync",
+  ])
     intercept(syncFs, name, openedPath);
   intercept(syncFs, "readdirSync", (path) => directories.push(local(path)));
+  intercept(syncFs, "globSync", (_, options) =>
+    directories.push(local(options?.cwd ?? process.cwd())),
+  );
   // Discovery caches its byte-oriented opendir function at import. Observe
   // the handle itself so both early and late module loads are covered.
   const visited = new WeakSet();
-  for (const name of ["read", "readSync", Symbol.asyncIterator])
+  for (const name of ["read", "readSync", "entries", Symbol.asyncIterator])
     intercept(Dir.prototype, name, function () {
       if (!visited.has(this)) {
         visited.add(this);
@@ -65,7 +89,18 @@ export function observeSelection(root) {
       }),
     );
   // Count a replacement only after the actual rename resolves.
-  const rename = fs.rename;
+  const rename = fs.rename,
+    moveSync = syncFs.renameSync,
+    move = syncFs.rename;
+  syncFs.renameSync = (from, to) => {
+    moveSync(from, to);
+    replacements.push(local(to));
+  };
+  syncFs.rename = (from, to, callback) =>
+    move(from, to, (error) => {
+      if (!error) replacements.push(local(to));
+      callback(error);
+    });
   fs.rename = async (from, to) => {
     await rename(from, to);
     replacements.push(local(to));
@@ -82,6 +117,8 @@ export function observeSelection(root) {
     restore() {
       unsubscribe("child_process", child);
       fs.rename = rename;
+      syncFs.renameSync = moveSync;
+      syncFs.rename = move;
       for (const reset of restore) reset();
       syncBuiltinESMExports();
     },
