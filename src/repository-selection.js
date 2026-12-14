@@ -147,11 +147,16 @@ export function createPathDecision(patterns, checkpoint = () => {}) {
 /** @param {PathDecision | undefined} decide
  * @param {string} path
  * @param {string} role
+ * @param {"rewrite-protected"} [code]
  */
-export function requireIncluded(decide, path, role) {
+export function requireIncluded(decide, path, role, code) {
   const match = decide?.(path);
-  if (match)
-    throw new Error(`${role} is excluded: ${path} (pattern ${match.pattern})`);
+  if (match) {
+    const error = new Error(
+      `${role} is excluded: ${path} (pattern ${match.pattern})`,
+    );
+    throw code ? Object.assign(error, { code }) : error;
+  }
 }
 
 /** An exact policy obligation cannot disappear under a pruned directory.

@@ -18,6 +18,7 @@ export declare function commandEvidence(
     stdinFormat,
     stdinRecordCount,
     stdinExpected,
+    stdinPresentation,
     transformControls,
     hasLogicalProviders,
     hasNativeProviders,

@@ -408,6 +408,8 @@ export async function runJsonQualityCli(
         ),
         transformControls,
         stdinExpected: route === "raw" ? contract?.expected : undefined,
+        stdinPresentation:
+          route === "raw" ? contract?.formatContract : undefined,
         stdinPath: route === "raw" ? contract?.path : values["stdin-filepath"],
         stdinFormat,
         stdinRecordCount: () => lineBreaks + (trailingRecord ? 1n : 0n),

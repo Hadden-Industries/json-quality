@@ -249,8 +249,10 @@ Use `--excluded-files N` to add invalid tracked JSON matched by a file pattern a
 Keep at least one included document for these comparisons.
 The harness checks emitted decisions and terminal counts against the synthetic inventory.
 For example, run `node scripts/bench-orchestration.js --workload check --files 30 --excluded-files 100 --pruned-files 1000`.
-One policy JSON file is additional to `--files`.
-The maximum is 49,999 documents plus that policy, within the default 50,000-file admission.
+One policy JSON file is additional to `--files` and counts toward the relevant limits.
+`check` and `normalize` accept up to 49,999 documents plus the policy under the default 50,000-source admission limit.
+`format` and `format-preview` select all eligible fixture files and accept up to 4,095 documents plus the policy under the default 4,096-path transform limit.
+The report records the runner's `--files` ceiling as `workload.maximumDocuments`.
 
 Each variant gets one warmup, followed by all retained repetitions, with alternating order.
 Reports distinguish process wall time, session duration, event-phase observations, real child counts, sampled parent RSS/V8 memory and native managed/scratch peaks.

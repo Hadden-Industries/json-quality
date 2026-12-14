@@ -506,6 +506,193 @@ test("bulk preview refuses a changed ignore selection with identical skip counts
   }
 });
 
+for (const mutation of ["none", "bytes", "ignore"])
+  test(
+    "a bulk peer refusal retains fresh observations after provisional delivery: " +
+      mutation,
+    async (t) => {
+      const root = temporaryRepository(t, "preview-refused-peer-");
+      const path = join(root, "a.json");
+      const original = '"e\\u0301"\n';
+      const changed = '"different"\n';
+      writeFileSync(path, original);
+      writeFileSync(join(root, "package-lock.json"), "{");
+      const session = await openJsonRepositorySession({
+        root,
+        retainValues: true,
+      });
+      try {
+        const check = (await Array.fromAsync(session.check())).at(-1);
+        assert.equal(check.type, "execution-terminal");
+        assert.equal(check.contractSatisfied, false);
+        let candidate, final;
+        for await (const event of session.rewrite("normalize", {
+          all: true,
+          dryRun: true,
+        })) {
+          final = event;
+          if (
+            event.type !== "terminal" ||
+            event.scope !== "candidate" ||
+            event.path !== "a.json"
+          )
+            continue;
+          assert.equal(candidate, undefined);
+          assert.equal(event.normalizeEligible, true);
+          candidate = event;
+          if (mutation === "bytes") writeFileSync(path, changed);
+          if (mutation === "ignore")
+            writeFileSync(join(root, ".git", "info", "exclude"), "a.json\n");
+        }
+        assert.ok(candidate);
+        assert.equal(final.preflightComplete, false);
+        if (mutation === "none") {
+          assert.equal(final.type, "normalization-preview-terminal");
+          assert.equal(final.code, "rewrite-peer-preflight-failed");
+          assert.equal(final.sourceObservationsComplete, true);
+        } else {
+          assert.equal(final.type, "write-failure");
+          assert.equal(final.code, "rewrite-stale");
+          assert.equal(final.complete, false);
+          assert.equal(final.writtenPathCount, "0");
+        }
+        assert.equal(
+          readFileSync(path, "utf8"),
+          mutation === "bytes" ? changed : original,
+        );
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
+test("repairable drift beside a valid protected peer keeps the existing ignore batches", async (t) => {
+  const root = temporaryRepository(t, "preview-valid-peer-");
+  writeFileSync(join(root, "a.json"), '"e\\u0301"\n');
+  writeFileSync(join(root, "package-lock.json"), "{}\n");
+  const session = await openJsonRepositorySession({ root, retainValues: true });
+  const observed = observeSelection(root);
+  try {
+    const check = (await Array.fromAsync(session.check())).at(-1);
+    assert.equal(check.contractSatisfied, false);
+    const terminal = (
+      await Array.fromAsync(
+        session.rewrite("normalize", { all: true, dryRun: true }),
+      )
+    ).at(-1);
+    assert.equal(terminal.type, "normalization-preview-terminal");
+    assert.equal(terminal.preflightComplete, true);
+    assert.equal(terminal.changedPathCount, "1");
+    assert.equal(
+      observed.processes.filter(({ spawnargs }) =>
+        spawnargs?.includes("check-ignore"),
+      ).length,
+      2,
+    );
+  } finally {
+    observed.restore();
+    await session.close();
+  }
+});
+
+test("a failing logical candidate rechecks its container after provisional delivery", async (t) => {
+  for (const mutate of [false, true]) {
+    const root = temporaryRepository(t, "preview-refused-link-");
+    const path = "a.json";
+    const member = "embedded.json";
+    const input = '"e\u0301"\n';
+    const identity = {
+      sha256: digest(input),
+      byteLength: String(Buffer.byteLength(input)),
+    };
+    const container = '{\n  "data": "\\"e\u0301\\"\\n"\n}\n';
+    writeFileSync(join(root, path), container);
+    writeFileSync(
+      join(root, ".json-quality.json"),
+      JSON.stringify(
+        {
+          exceptions: [
+            {
+              paths: [member],
+              normalization: "preserve",
+              formatContract: "preserved-bytes",
+              allowSourceRewrites: false,
+              owner: "Fixture",
+              reason: "Exact logical member bytes",
+              expected: { ...identity, diagnostics: [] },
+            },
+          ],
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    const session = await openJsonRepositorySession({
+      root,
+      retainValues: true,
+      logicalProviders: [
+        {
+          definition: {
+            id: "embedded",
+            minimumDocuments: 1,
+            containerPaths: [path],
+          },
+          async *inventory() {
+            yield {
+              path: member,
+              containerPath: path,
+              pointer: "/data",
+              encoding: "utf8",
+              ...identity,
+            };
+          },
+        },
+      ],
+    });
+    try {
+      const before = await Array.fromAsync(session.check());
+      assert.equal(
+        before.find(
+          (event) => event.type === "terminal" && event.path === member,
+        )?.contractSatisfied,
+        true,
+      );
+      let candidate, final;
+      for await (const event of session.rewrite("normalize", {
+        files: [path],
+        dryRun: true,
+      })) {
+        final = event;
+        if (
+          event.type !== "terminal" ||
+          event.scope !== "candidate" ||
+          event.path !== member
+        )
+          continue;
+        assert.equal(event.contractSatisfied, false);
+        candidate = event;
+        if (mutate) writeFileSync(join(root, path), "{}\n");
+      }
+      assert.ok(candidate);
+      if (mutate) {
+        assert.equal(final.type, "write-failure");
+        assert.equal(final.code, "rewrite-stale");
+        assert.equal(final.writtenPathCount, "0");
+      } else {
+        assert.equal(final.type, "normalization-preview-terminal");
+        assert.equal(final.code, "rewrite-candidate-not-accepted");
+        assert.equal(final.sourceObservationsComplete, true);
+      }
+      assert.equal(
+        readFileSync(join(root, path), "utf8"),
+        mutate ? "{}\n" : container,
+      );
+    } finally {
+      await session.close();
+    }
+  }
+});
+
 test("a lost acknowledgement identifies the uncertain destination and retains the confirmed prefix", async (t) => {
   const root = temporaryDirectory(t, "repair-ack-"),
     files = ["a.json", "b.json", "c.json"];

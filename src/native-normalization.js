@@ -158,6 +158,7 @@ export async function normalizeSource(
         const replacement = encodeNativeControl(
           decoder.decode(normalized),
           controls.maximumOutputBytes,
+          () => capacityError("transform-output-capacity"),
         );
         patchBytes += replacement.length;
         if (

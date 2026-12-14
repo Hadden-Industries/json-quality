@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
+import { DEFAULT_JSON_TRANSFORM_LIMITS } from "../src/transform-capabilities.js";
 
 const project = dirname(dirname(fileURLToPath(import.meta.url))),
   { values } = parseArgs({
@@ -31,8 +32,17 @@ const project = dirname(dirname(fileURLToPath(import.meta.url))),
   excluded = Number(values["excluded-files"]),
   pruned = Number(values["pruned-files"]),
   repetitions = Number(values.repetitions),
+  maximumSources =
+    resolveExecutionResources().admission.maxPhysicalAndNativeSources,
+  bulkFormatting = ["format", "format-preview"].includes(values.workload),
+  // The formatter's all-files selection includes the synthetic policy.
   maximumDocuments =
-    resolveExecutionResources().admission.maxPhysicalAndNativeSources - 1;
+    (bulkFormatting
+      ? Math.min(
+          maximumSources,
+          DEFAULT_JSON_TRANSFORM_LIMITS.maximumWritePaths,
+        )
+      : maximumSources) - 1;
 if (
   !["check", "format", "format-preview", "normalize"].includes(
     values.workload,
@@ -68,6 +78,7 @@ const scratch = await mkdtemp(join(tmpdir(), "json-quality-benchmark-")),
   workload = {
     operation: values.workload,
     files,
+    maximumDocuments,
     changed,
     nonJsonRecords: records,
     excludedFiles: excluded,

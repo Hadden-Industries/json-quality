@@ -251,7 +251,12 @@ export async function executeStdinOperation(
       else {
         targetPath = virtualRepairPath(owner.root, path);
         for (const name of new Set([path, targetPath]))
-          requireIncluded(owner.decide, name, "Stdin transform");
+          requireIncluded(
+            owner.decide,
+            name,
+            "Stdin transform",
+            "rewrite-protected",
+          );
       }
     }
     const contract = policyAware

@@ -104,7 +104,12 @@ async function rewriteProtection(
       ),
       { code: "rewrite-protected" },
     );
-  requireIncluded(execution.decide, member.path, "Write target");
+  requireIncluded(
+    execution.decide,
+    member.path,
+    "Write target",
+    "rewrite-protected",
+  );
   const protection = localProtection(
     member.path,
     execution.contractFor(member.path, { tracked: member.provider === "git" }),
@@ -128,7 +133,12 @@ async function rewriteProtection(
     )
       .split(sep)
       .join("/");
-    requireIncluded(execution.decide, actual, "Write target");
+    requireIncluded(
+      execution.decide,
+      actual,
+      "Write target",
+      "rewrite-protected",
+    );
     if (actual !== member.path)
       throw new Error(
         "Write target does not match filesystem spelling: " + member.path,
@@ -614,11 +624,85 @@ export async function* rewritePhysicalSources(
   let written = 0n,
     uncertainPath = null,
     preflightComplete = false,
-    afterWrites = false;
+    afterWrites = false,
+    candidateFindings = 0n;
+
+  // A changed ignore file may neither alter a JSON observation nor change
+  // the index. Replay bulk selection to detect a newly eligible name even
+  // when the original candidate set was empty.
+  const recheckTargets = async (
+    /** @type {string} */ selectedPathCount,
+    /** @type {*} */ currentExecution = execution,
+  ) => {
+    if (!selected) {
+      const current = await selectWritablePaths(
+        root,
+        currentExecution,
+        selected,
+        gitExecutable,
+        operation,
+        controls.maximumWritePaths,
+        { expectedCount: selectedPathCount },
+      );
+      for (const [reason, count] of Object.entries(scope.skippedPathCounts))
+        if (current[reason] !== count)
+          throw Object.assign(new Error("Rewrite eligibility changed."), {
+            code: "rewrite-stale",
+          });
+    } else if (selectedPathCount !== "0")
+      await assertWritePermissions(
+        root,
+        candidateMembers(currentExecution),
+        currentExecution,
+        gitExecutable,
+        operation,
+      );
+  };
+
+  async function* bindCandidate(
+    /** @type {*} */ member,
+    /** @type {string} */ source,
+  ) {
+    let terminal;
+    for await (const event of core.events()) {
+      if (event.type === "terminal") terminal = event;
+      yield { ...event, path: member.path, scope: "candidate" };
+    }
+    if (!terminal) throw new Error("Missing rewrite candidate assessment.");
+    if (options.dryRun) {
+      const eligible =
+        member.kind === "physical"
+          ? terminal[
+              operation === "format" ? "formatEligible" : "normalizeEligible"
+            ]
+          : terminal.contractSatisfied;
+      // Binding can end the native session. Complete the freshness and
+      // permission checks after delivery when a quality refusal is possible.
+      if (!eligible) {
+        await fresh(root, execution, gitExecutable, false);
+        const { result } = await core.command("rewrite-status");
+        const { controlStateReservationBytes } = (await core.command("metrics"))
+          .result;
+        // A physical transform can still hold its workspace until binding.
+        await recheckTargets(result.selectedPathCount, {
+          ...execution,
+          controlStateBytes: controlStateReservationBytes,
+        });
+      }
+      candidateFindings += BigInt(terminal.findingCount);
+    }
+    await core.command("rewrite-bind", { path: member.path, source });
+  }
+
   try {
     if (selected)
       for (const path of selected)
-        requireIncluded(execution.decide, path, "Write target");
+        requireIncluded(
+          execution.decide,
+          path,
+          "Write target",
+          "rewrite-protected",
+        );
     await core.command("rewrite-open", { operation });
     await fresh(root, execution, gitExecutable, false);
     const identities = selected
@@ -733,12 +817,7 @@ export async function* rewritePhysicalSources(
           captured.byteLength !== member.byteLength,
         scope: "candidate",
       };
-      for await (const event of core.events())
-        yield { ...event, path: member.path, scope: "candidate" };
-      await core.command("rewrite-bind", {
-        path: member.path,
-        source: captured.source,
-      });
+      yield* bindCandidate(member, captured.source);
       // The core independently binds candidate identity and decides which paths
       // may reach rename. Inspect access only for a changed physical candidate.
       if (
@@ -803,43 +882,25 @@ export async function* rewritePhysicalSources(
         candidateKind: "logical",
         scope: "candidate",
       };
-      for await (const event of core.events())
-        yield { ...event, path: member.path, scope: "candidate" };
-      await core.command("rewrite-bind", {
-        path: member.path,
-        source: captured.source,
-      });
+      yield* bindCandidate(member, captured.source);
+    }
+    // Admission may end the native session on a failed peer. Revalidate
+    // after the last provisional event while the observations are available.
+    await fresh(root, execution, gitExecutable, false);
+    if (options.dryRun) {
+      const { result: original } = await core.command("census-status");
+      if (!original.contractSatisfied) {
+        const { result: current } = await core.command("rewrite-status");
+        // The native total includes both bound candidates and untouched
+        // peers, including expectation mismatches. Candidate findings alone
+        // do not indicate a failing peer or require another ignore pass.
+        if (BigInt(current.findingCount) !== candidateFindings)
+          await recheckTargets(current.selectedPathCount);
+      }
     }
     const admitted = (await core.command("rewrite-admit")).result;
-    // A changed ignore file may neither alter a JSON observation nor change
-    // the index. Replay bulk selection to detect a newly eligible name even
-    // when the original candidate set was empty.
-    const recheckTargets = async () => {
-      if (!selected) {
-        const current = await selectWritablePaths(
-          root,
-          execution,
-          selected,
-          gitExecutable,
-          operation,
-          controls.maximumWritePaths,
-          { expectedCount: admitted.selectedPathCount },
-        );
-        for (const [reason, count] of Object.entries(scope.skippedPathCounts))
-          if (current[reason] !== count)
-            throw Object.assign(new Error("Rewrite eligibility changed."), {
-              code: "rewrite-stale",
-            });
-      } else if (admitted.selectedPathCount !== "0")
-        await assertWritePermissions(
-          root,
-          candidateMembers(execution),
-          execution,
-          gitExecutable,
-          operation,
-        );
-    };
-    await fresh(root, execution, gitExecutable, false);
+    const recheckAdmittedTargets = () =>
+      recheckTargets(admitted.selectedPathCount);
     preflightComplete = true;
     yield {
       type: "write-preflight",
@@ -876,7 +937,7 @@ export async function* rewritePhysicalSources(
       }
       // Consumers may pause between provisional records of either operation.
       await fresh(root, execution, gitExecutable, false);
-      await recheckTargets();
+      await recheckAdmittedTargets();
       const status = (await core.command("rewrite-status")).result;
       yield {
         type:
@@ -917,7 +978,7 @@ export async function* rewritePhysicalSources(
               gitExecutable,
               operation,
             )
-        : recheckTargets;
+        : recheckAdmittedTargets;
       await fresh(root, execution, gitExecutable, afterWrites);
       await recheckPermissions();
       const committed = await replaceObservedSource({
@@ -954,7 +1015,7 @@ export async function* rewritePhysicalSources(
       };
     }
     await fresh(root, execution, gitExecutable, afterWrites);
-    await recheckTargets();
+    await recheckAdmittedTargets();
     const status = (await core.command("rewrite-status")).result;
     if (!status.writesComplete)
       throw new Error("Incomplete repository replacement.");

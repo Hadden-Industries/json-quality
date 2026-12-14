@@ -38,7 +38,7 @@ function requireLocal(
   /** @type {string} */ path,
   /** @type {string} */ operation,
 ) {
-  requireIncluded(owner.decide, path, "Write target");
+  requireIncluded(owner.decide, path, "Write target", "rewrite-protected");
   const contract = owner.contractFor(path, undefined, true);
   if (
     localProtection(

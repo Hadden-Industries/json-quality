@@ -25,11 +25,13 @@ export type PathDecision = ReturnType<typeof createPathDecision>;
 /** @param {PathDecision | undefined} decide
  * @param {string} path
  * @param {string} role
+ * @param {"rewrite-protected"} [code]
  */
 export declare function requireIncluded(
   decide: PathDecision | undefined,
   path: string,
   role: string,
+  code?: "rewrite-protected",
 ): void;
 /** An exact policy obligation cannot disappear under a pruned directory.
  * @param {import("./api-types.js").ReadonlyJsonQualityPolicy} policy

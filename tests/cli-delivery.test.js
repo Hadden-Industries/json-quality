@@ -1135,9 +1135,128 @@ test("ordinary checks cannot omit presentation while a preserved-byte contract c
     input,
   );
   assert.equal(
-    replay({ ...request, stdinExpected }, pinned).presentationChecked,
+    replay(
+      { ...request, stdinExpected, stdinPresentation: "preserved-bytes" },
+      pinned,
+    ).presentationChecked,
     false,
   );
+  assert.throws(() => replay({ ...request, stdinExpected }, pinned));
+  const formatted = run(
+    root,
+    [
+      "check",
+      "--stdin",
+      "--raw",
+      "--ndjson",
+      "--request-id",
+      "bind",
+      "--contract",
+      JSON.stringify({ allowSourceRewrites: false, expected: stdinExpected }),
+    ],
+    input,
+  );
+  assert.equal(formatted.status, 1);
+  const checked = formatted.stdout.trim().split("\n").map(JSON.parse);
+  assert.equal(
+    replay({ ...request, stdinExpected }, checked, 1).presentationChecked,
+    true,
+  );
+  assert.throws(() =>
+    replay(
+      { ...request, stdinExpected, stdinPresentation: "preserved-bytes" },
+      checked,
+      1,
+    ),
+  );
+});
+
+test("a completed preview refusal cannot be replaced by a failed write", (t) => {
+  const root = temporaryDirectory(t, "preview-write-refusal-");
+  writeFileSync(join(root, "bad.json"), "{");
+  for (const operation of ["format", "normalize"]) {
+    const request = {
+      operation,
+      kind: "selected-files",
+      files: ["bad.json"],
+      selectionBasis: "named",
+    };
+    for (const dryRun of [false, true]) {
+      const result = run(root, [
+        operation,
+        dryRun ? "--dry-run" : "--write",
+        "--ndjson",
+        "--request-id",
+        "bind",
+        "bad.json",
+      ]);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      const list = result.stdout.trim().split("\n").map(JSON.parse);
+      assert.equal(
+        replay({ ...request, dryRun }, list, 1).code,
+        "rewrite-unsafe-source",
+      );
+      assert.throws(() => replay({ ...request, dryRun: !dryRun }, list, 1));
+    }
+  }
+});
+
+test("exclusion decisions consistently report rewrite protection", (t) => {
+  const root = temporaryRepository(t, "excluded-target-code-");
+  writeFileSync(
+    join(root, ".json-quality.json"),
+    JSON.stringify({ exclude: ["generated.json"] }, null, 2) + "\n",
+  );
+  writeFileSync(join(root, "ordinary.json"), "{}\n");
+  writeFileSync(join(root, "generated.json"), "1");
+  for (const flags of [[], ["--preflight=repository"]]) {
+    const result = run(root, [
+      "format",
+      "--dry-run",
+      "--ndjson",
+      ...flags,
+      "--",
+      "generated.json",
+    ]);
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.equal(
+      JSON.parse(result.stdout.trim().split("\n").at(-1)).code,
+      "rewrite-protected",
+    );
+  }
+  const editor = run(
+    root,
+    ["format", "--stdin", "--stdin-filepath", "generated.json"],
+    "1",
+  );
+  assert.equal(editor.status, 2);
+  assert.equal(editor.stdout, "");
+  assert.match(editor.stderr, /rewrite-protected/u);
+  assert.equal(readFileSync(join(root, "generated.json"), "utf8"), "1");
+});
+
+test("NFC output allowance covers the JSON quotes as well as decoded bytes", (t) => {
+  const root = temporaryDirectory(t, "nfc-encoded-");
+  const input = '"e\u0301"\n';
+  const invoke = (maximumOutputBytes) =>
+    run(
+      root,
+      [
+        "normalize",
+        "--stdin",
+        "--transform-controls",
+        JSON.stringify({ maximumOutputBytes }),
+      ],
+      input,
+    );
+  const limited = invoke(3);
+  assert.equal(limited.status, 2);
+  assert.equal(limited.stdout, "");
+  assert.match(limited.stderr, /transform-output-capacity/u);
+  assert.match(limited.stderr, /resource control/iu);
+  const allowed = invoke(5);
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.equal(allowed.stdout, '"é"\n');
 });
 
 test("an oversized rewrite options snapshot names the request budget", (t) => {

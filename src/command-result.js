@@ -186,6 +186,7 @@ export function commandEvidence(
     stdinFormat,
     stdinRecordCount,
     stdinExpected,
+    stdinPresentation,
     transformControls,
     hasLogicalProviders = false,
     hasNativeProviders = false,
@@ -627,6 +628,11 @@ export function commandEvidence(
     )
       invalid();
     if (raw) {
+      if (
+        event.parserComplete &&
+        event.presentationChecked !== (stdinPresentation !== "preserved-bytes")
+      )
+        invalid();
       const expectedMatch = stdinExpected
         ? source.diagnosticsMatch &&
           source.expectedIndex === stdinExpected.diagnostics.length &&
@@ -973,7 +979,8 @@ export function commandEvidence(
         if (
           !repair ||
           (isRewriteQualityRefusal(event.code) &&
-            (source ||
+            (dryRun ||
+              source ||
               (full && !repositoryDone) ||
               (!full && String(sources) !== count)))
         )
