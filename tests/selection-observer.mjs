@@ -22,6 +22,7 @@ export function observeSelection(root) {
     directories: [],
     replacements: [],
     processes: [],
+    workers: 0,
     visited: new WeakSet(),
     base: canonical(root),
     restore() {
@@ -136,6 +137,7 @@ function installObserver() {
     if (active) active.replacements.push(local(to));
   };
   syncFs.rename = (from, to, callback) => {
+    if (typeof callback !== "function") return move(from, to, callback);
     const owner = active;
     return move(from, to, (error) => {
       if (!error && owner && owner === active)
@@ -151,10 +153,17 @@ function installObserver() {
   syncBuiltinESMExports();
   // The diagnostics channel precedes spawn, so the filename can still be unset.
   const child = ({ process }) => active?.processes.push(process);
+  // Worker isolates do not inherit these hooks. Any worker start prevents
+  // the standalone trial from claiming that every input path was observed.
+  const worker = () => {
+    if (active) active.workers++;
+  };
+  subscribe("worker_threads", worker);
   subscribe("child_process", child);
   after(() => {
     active = undefined;
     unsubscribe("child_process", child);
+    unsubscribe("worker_threads", worker);
     fs.rename = rename;
     syncFs.renameSync = moveSync;
     syncFs.rename = move;

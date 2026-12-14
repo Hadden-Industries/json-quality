@@ -15,7 +15,10 @@ import fs, {
   existsSync,
 } from "node:fs";
 import { opendir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { join, toNamespacedPath } from "node:path";
+import { dirname, join, toNamespacedPath } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { Worker } from "node:worker_threads";
+import { once } from "node:events";
 import { promisify } from "node:util";
 import test from "node:test";
 import { formatSource } from "../../src/native-formatting.js";
@@ -91,6 +94,7 @@ test("selection observer detects alternate Node input, traversal and child paths
       assert.ok(observer.directories.includes(""));
     } else await dir.close();
     const moved = join(root, "moved.json");
+    assert.throws(() => rename(path, moved), { code: "ERR_INVALID_ARG_TYPE" });
     assert.throws(() => renameSync(moved, path), { code: "ENOENT" });
     await assert.rejects(promisify(rename)(moved, path), { code: "ENOENT" });
     renameSync(path, moved);
@@ -100,6 +104,14 @@ test("selection observer detects alternate Node input, traversal and child paths
     assert.ok(
       observer.processes.some((child) => child.spawnargs.includes("--version")),
     );
+    const worker = new Worker(
+      new URL(
+        "data:text/javascript,import {workerData} from 'node:worker_threads';import {readFileSync} from 'node:fs';readFileSync(workerData);",
+      ),
+      { workerData: path },
+    );
+    assert.deepEqual(await once(worker, "exit"), [0]);
+    assert.equal(observer.workers, 1);
   } finally {
     observer.restore();
   }
@@ -266,6 +278,14 @@ async function inventory(
 /** Exercise the one ordinary standalone fixture at the existing native seam.
  * This is a feasibility proof, not a general-purpose selected writer. */
 async function formatFixture(root, path) {
+  for (let dir = realpathSync.native(root); ; dir = dirname(dir)) {
+    assert.equal(
+      lstatSync(join(dir, ".git"), { throwIfNoEntry: false }),
+      undefined,
+      "Fixture must be outside every worktree",
+    );
+    if (dirname(dir) === dir) break;
+  }
   const owner = await openSelectedExecution({ root }, verifiedComponent);
   try {
     const { core, controlStateBytes } = owner;
@@ -277,6 +297,8 @@ async function formatFixture(root, path) {
       owner.decide?.(path)
     )
       throw new Error("Protected fixture");
+    if (owner.policy.nativeSources?.length)
+      throw new Error("Unresolved native authority");
     await inventory(owner, Object.freeze([path]), [path]);
     const member = (await core.command("census-get", { path })).result.member;
     assert.equal(member.sha256, digest(original));
@@ -351,6 +373,35 @@ async function formatFixture(root, path) {
     await owner.close();
   }
 }
+test("a declared provider with unresolved authority blocks local admission", async (t) => {
+  const root = temporaryDirectory(t, "selected-provider-");
+  await writeFile(join(root, "a.json"), original);
+  await writeFile(
+    join(root, ".json-quality.json"),
+    JSON.stringify({
+      nativeSources: [
+        {
+          id: "inventory",
+          provider: "fixture",
+          owner: "Fixture provider",
+          reason: "The provider identifies the authority.",
+        },
+      ],
+    }),
+  );
+  const seen = observeSelection(root);
+  try {
+    await assert.rejects(
+      formatFixture(root, "a.json"),
+      /Unresolved native authority/,
+    );
+  } finally {
+    seen.restore();
+  }
+  assert.deepEqual(seen.replacements, []);
+  assert.ok(!seen.opened.includes("a.json"));
+  assert.equal(await readFile(join(root, "a.json"), "utf8"), original);
+});
 test("a protected byte pin prevents the identical standalone replacement", async (t) => {
   const root = temporaryDirectory(t, "selected-protection-"),
     path = "a.json",
@@ -426,6 +477,7 @@ test("closed physical selection verifies a lossless candidate and replaces only 
   assert.ok(observation.opened.includes(path));
   assert.ok(!observation.opened.includes("b.json"));
   assert.deepEqual(observation.processes, []);
+  assert.equal(observation.workers, 0);
   assert.deepEqual(observation.directories, []);
   assert.notEqual((await stat(a, { bigint: true })).ino, before.ino);
   assert.equal(await readFile(a, "utf8"), expected);
