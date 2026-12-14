@@ -321,16 +321,6 @@ export async function runJsonQualityCli(
     const { commandEvidence, outcomeExit } =
       await import("./command-result.js");
     outcome = outcomeExit;
-    if (operation === "check" || !values.stdin)
-      evidence = commandEvidence({
-        operation,
-        requestId,
-        kind,
-        policy,
-        selectionBasis,
-        dryRun: Boolean(values["dry-run"]),
-        files,
-      });
     const { resolveExecutionResources } =
       await import("./execution-resources.js");
     const invocation = resolveExecutionResources({}, controls);
@@ -351,6 +341,17 @@ export async function runJsonQualityCli(
       if (operation !== "check" && contract.format === "jsonl")
         throw new TypeError("JSONL supports checking only.");
     }
+    if (operation === "check" || !values.stdin)
+      evidence = commandEvidence({
+        operation,
+        requestId,
+        kind,
+        policy,
+        selectionBasis,
+        dryRun: Boolean(values["dry-run"]),
+        files,
+        stdinPath: route === "raw" ? contract?.path : values["stdin-filepath"],
+      });
     if (values.stdin && process.stdin.isTTY)
       throw new TypeError("Stdin requires a pipe or redirected file.");
     stage = "input";

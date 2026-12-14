@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A command verdict belongs to one correlated, completely delivered stream.
-import { physicalIdentity } from "./source-observation.js";
+import {
+  normalizationSequence,
+  physicalIdentity,
+} from "./source-observation.js";
 import { createHash } from "node:crypto";
 import { assertJsonQualityEvent, isRewriteQualityRefusal } from "./events.js";
 
@@ -26,10 +29,52 @@ export function outcomeExit(/** @type {*} */ event) {
   }
 }
 
-/** Check stream order and correlations against one request. Memory is bounded
- * by the original named request, a single open source and incremental hashes.
- * The native cursor emits paths in byte order, except the policy is written
- * last. Keep only that policy tuple out of order when checking bulk effects. */
+const fingerprint = (/** @type {string} */ text) =>
+  createHash("sha256").update(text).digest();
+
+/** Recovery can stop after any acknowledged prefix. Store two fixed digests
+ * per changed physical candidate in writer order, never whole paths or bodies.
+ * The policy is always the last replacement even when it sorts first. */
+function effectOrder() {
+  /** @type {Buffer[]} */
+  const pages = [];
+  let count = 0,
+    offset = 0;
+  const append = (/** @type {Buffer} */ value) => {
+    if (count % 64 === 0) pages.push(Buffer.alloc(4096));
+    value.copy(pages[Math.floor(count / 64)], (count % 64) * 64);
+    count++;
+  };
+  let /** @type {Buffer|undefined} */ policy;
+  return {
+    add(/** @type {string} */ path, /** @type {string} */ identity) {
+      const value = Buffer.concat([fingerprint(path), fingerprint(identity)]);
+      if (path === ".json-quality.json") policy = value;
+      else append(value);
+    },
+    close() {
+      if (policy) append(policy);
+    },
+    next(
+      /** @type {string} */ path,
+      /** @type {string|undefined} */ identity = undefined,
+    ) {
+      if (offset >= count) return false;
+      const page = pages[Math.floor(offset / 64)],
+        start = (offset % 64) * 64;
+      if (!page.subarray(start, start + 32).equals(fingerprint(path)))
+        return false;
+      if (identity === undefined) return true;
+      if (!page.subarray(start + 32, start + 64).equals(fingerprint(identity)))
+        return false;
+      offset++;
+      return true;
+    },
+  };
+}
+
+/** Check stream order and correlations against one request. Original quality
+ * needs a lookup only for findings or a failed assessment that can be replaced. */
 export function commandEvidence(
   /** @type {*} */ {
     operation,
@@ -39,6 +84,7 @@ export function commandEvidence(
     selectionBasis,
     dryRun,
     files,
+    stdinPath,
     qualification,
   },
 ) {
@@ -60,6 +106,8 @@ export function commandEvidence(
       selectionBasis === "all"
         ? { checked: createHash("sha256"), selected: createHash("sha256") }
         : undefined,
+    effects = repair && !dryRun ? effectOrder() : undefined,
+    assessments = new Map(),
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
@@ -69,11 +117,13 @@ export function commandEvidence(
     /** @type {any} */ preflight,
     /** @type {any} */ terminal,
     /** @type {any} */ lastCandidate,
-    /** @type {string|undefined} */ policyTuple,
+    /** @type {ReturnType<typeof normalizationSequence>|undefined} */ sequence,
     /** @type {string|undefined} */ previousWrite,
     /** @type {string|undefined} */ previousPreview,
     sources = 0n,
     physicalInputs = 0n,
+    remainingFindings = 0n,
+    remainingFailures = 0n,
     eligible = true,
     physical = 0n,
     changed = 0n,
@@ -107,6 +157,14 @@ export function commandEvidence(
   // Paths exclude control characters. NUL separates every field even when a
   // literal filename includes other punctuation used by the event transport.
   const tuple = (/** @type {*} */ ...parts) => parts.join("\0") + "\0";
+  const closeSequence = () => {
+    if (
+      sequence &&
+      sequence.digest() !== lastCandidate?.normalizationChangesSha256
+    )
+      invalid();
+    sequence = undefined;
+  };
   const recovery = (/** @type {*} */ event) => {
     const path = event.uncertainPath;
     if (
@@ -120,6 +178,7 @@ export function commandEvidence(
       (!preflight ||
         dryRun ||
         written >= changed ||
+        !effects?.next(path) ||
         (targets &&
           (!targets.get(path)?.changed || targets.get(path)?.written)))
     )
@@ -147,8 +206,10 @@ export function commandEvidence(
       (!full && candidate && String(sources) !== count)
     )
       invalid();
-    if (kind === "stdin") checkScope(event);
-    else if (event.operationScope) invalid();
+    if (kind === "stdin") {
+      checkScope(event);
+      if (event.path !== stdinPath) invalid();
+    } else if (event.operationScope) invalid();
     if (
       kind === "selected-files" &&
       !candidate &&
@@ -172,6 +233,7 @@ export function commandEvidence(
       target.originalLength = event.source.byteLength;
     }
     if (candidate) {
+      closeSequence();
       if (event.candidateKind === "logical") {
         if (!full || target) invalid();
       } else {
@@ -199,12 +261,17 @@ export function commandEvidence(
           });
         lastCandidate = {
           path: event.path,
+          normalizationChangesSha256: event.normalizationChangesSha256,
           changed: event.changed,
           original: event.sourceSha256,
           length: event.sourceByteLength,
         };
         physical++;
         if (event.changed) changed++;
+        if (dryRun && operation === "normalize") {
+          if (!event.normalizationChangesSha256) invalid();
+          sequence = normalizationSequence();
+        } else if (event.normalizationChangesSha256 !== undefined) invalid();
         if (dryRun && operation === "format") {
           candidates?.update(
             tuple(
@@ -222,8 +289,7 @@ export function commandEvidence(
             event.source.sha256,
             event.source.byteLength,
           );
-          if (event.path === ".json-quality.json") policyTuple = value;
-          else candidates?.update(value);
+          effects?.add(event.path, value);
         }
       }
     }
@@ -233,6 +299,7 @@ export function commandEvidence(
       scope: event.scope ?? "source",
       id: event.source.referenceId,
       sha256: event.source.sha256,
+      length: event.source.byteLength,
       findings: 0n,
     };
   }
@@ -243,12 +310,35 @@ export function commandEvidence(
       !source ||
       source.id !== event.source.referenceId ||
       source.sha256 !== event.sourceSha256 ||
+      (event.source.sha256 !== undefined &&
+        event.source.sha256 !== source.sha256) ||
+      (event.source.byteLength !== undefined &&
+        event.source.byteLength !== source.length) ||
       source.path !== event.path ||
       source.scope !== (event.scope ?? "source") ||
       !event.diagnosticsComplete ||
       String(source.findings) !== event.findingCount
     )
       invalid();
+    if (repair) {
+      const failures = event.qualityPassed ? 0n : 1n;
+      if (source.scope === "candidate") {
+        const key = fingerprint(source.path).toString("hex");
+        const prior = assessments.get(key);
+        if (prior) {
+          remainingFindings -= prior.findings;
+          remainingFailures -= prior.failures;
+          assessments.delete(key);
+        }
+      } else if (failures || source.findings) {
+        assessments.set(fingerprint(source.path).toString("hex"), {
+          findings: source.findings,
+          failures,
+        });
+      }
+      remainingFindings += source.findings;
+      remainingFailures += failures;
+    }
     if (source.scope !== "candidate") {
       sources++;
       quality &&= event.qualityPassed;
@@ -373,6 +463,8 @@ export function commandEvidence(
       invalid();
     if (event.type === "write-preflight") {
       checkScope(event);
+      closeSequence();
+      effects?.close();
       if (!eligible) invalid();
       if (inventory) {
         const skips = event.skippedPathCounts;
@@ -412,7 +504,13 @@ export function commandEvidence(
         invalid();
       previousWrite = event.path;
       if (target) target.written = true;
-      results?.update(tuple(event.path, event.sha256, event.byteLength));
+      if (
+        !effects?.next(
+          event.path,
+          tuple(event.path, event.sha256, event.byteLength),
+        )
+      )
+        invalid();
       if (++written > changed) invalid();
       return;
     }
@@ -444,12 +542,14 @@ export function commandEvidence(
         if (
           operation !== "normalize" ||
           preflight ||
+          !sequence ||
           !lastCandidate?.changed ||
           event.path !== lastCandidate.path ||
           event.sourceSha256 !== lastCandidate.original ||
           event.sourceByteLength !== lastCandidate.length
         )
           invalid();
+        sequence?.add(event);
         if (event.path !== previousPreview) changes++;
       }
       previousPreview = event.path;
@@ -460,6 +560,8 @@ export function commandEvidence(
     if (event.preflightComplete) {
       if (
         !preflight ||
+        event.qualityPassed !== (remainingFailures === 0n) ||
+        event.findingCount !== String(remainingFindings) ||
         preflight.selectedPathCount !== event.selectedPathCount ||
         preflight.changedPathCount !== event.changedPathCount
       )
@@ -475,7 +577,6 @@ export function commandEvidence(
         )
           invalid();
       } else if (String(written) !== event.writtenPathCount) invalid();
-      if (policyTuple) candidates?.update(policyTuple);
       if (candidates?.digest("hex") !== results?.digest("hex")) invalid();
     } else if (preflight || !dryRun) invalid();
     terminal = event;

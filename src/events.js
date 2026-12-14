@@ -79,6 +79,8 @@ export function validateJsonQualityEvent(event) {
     if (event.candidateKind === "physical") {
       if (
         !event.path ||
+        !event.source.sha256 ||
+        !event.source.byteLength ||
         !event.sourceSha256 ||
         !event.sourceByteLength ||
         event.changed !==
@@ -88,6 +90,7 @@ export function validateJsonQualityEvent(event) {
         return false;
     } else if (
       event.sourceSha256 !== undefined ||
+      event.normalizationChangesSha256 !== undefined ||
       event.sourceByteLength !== undefined ||
       event.changed !== undefined
     )

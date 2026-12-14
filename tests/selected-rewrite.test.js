@@ -309,6 +309,54 @@ test("selected presentation checks preserve escaped keys, exact exponents and in
   }
 });
 
+test("unresolved logical preservation blocks selected container changes before access", async (t) => {
+  const root = temporaryDirectory(t, "logical-container-");
+  const body = '{"embedded":"e\u0301"}';
+  writeFileSync(join(root, "container.json"), body);
+  writeFileSync(
+    join(root, ".json-quality.json"),
+    JSON.stringify({
+      preserveSourcePresentation: [
+        {
+          paths: ["logical/*.json"],
+          owner: "Producer",
+          reason: "Keep embedded document bytes",
+        },
+      ],
+    }),
+  );
+  for (const mode of ["--dry-run", "--write"]) {
+    const args = ["normalize", mode, "--", "container.json"];
+    assert.equal(invoke(root, args, 2).at(-1).code, "rewrite-dependency");
+    const seen = await observe(root, args, 2);
+    assert.ok(!seen.opened.includes("container.json"));
+    assert.deepEqual(seen.replacements, []);
+  }
+  assert.equal(readFileSync(join(root, "container.json"), "utf8"), body);
+});
+
+test("authority, links, ignores and byte limits refuse a whole batch before any target descriptor", async (t) => {
+  const root = temporaryRepository(t, "early-authority-");
+  for (const file of ["first.json", "ignored.json", "linked.json"])
+    writeFileSync(join(root, file), input);
+  writeFileSync(join(root, ".gitignore"), "ignored.json\n");
+  linkSync(join(root, "linked.json"), join(root, "alias.json"));
+  for (const [file, ...flags] of [
+    ["ignored.json"],
+    ["linked.json"],
+    ["first.json", "--transform-controls", '{"maximumSourceBytes":2}'],
+  ]) {
+    const seen = await observe(
+      root,
+      ["format", "--dry-run", ...flags, "--", ...new Set(["first.json", file])],
+      2,
+    );
+    assert.ok(
+      !seen.opened.some((name) => name === "first.json" || name === file),
+    );
+  }
+});
+
 test("selected authority refuses provider-dependent policy, nested roots, and broken Git markers", async (t) => {
   const root = temporaryRepository(t, "preview-boundaries-"),
     child = join(root, "child");
@@ -316,6 +364,7 @@ test("selected authority refuses provider-dependent policy, nested roots, and br
   writeFileSync(join(child, "a.json"), input);
   const args = ["format", "--dry-run", "--", "a.json"];
   invoke(child, args, 2);
+  assert.ok(!(await observe(child, args, 2)).opened.includes("a.json"));
   const named = ["format", "--dry-run", "--", "child/a.json"];
   invoke(root, named, 0);
   writeFileSync(join(child, ".git"), "gitdir: ../missing\n");

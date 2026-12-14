@@ -36,17 +36,24 @@ export function gitSnapshot(directory = process.cwd()) {
       maxBuffer: 2 * 1024 * 1024,
     }).trim();
   const commit = git("rev-parse", "HEAD");
-  const digest = (path) =>
-    createHash("sha256")
-      .update(
-        execFileSync("git", ["cat-file", "blob", commit + ":" + path], {
-          cwd: directory,
-          windowsHide: true,
-          timeout: budgets.read,
-          maxBuffer: 2 * 1024 * 1024,
-        }),
-      )
-      .digest("hex");
+  const blob = (path) =>
+    execFileSync("git", ["cat-file", "blob", commit + ":" + path], {
+      cwd: directory,
+      windowsHide: true,
+      timeout: budgets.read,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const nativeManifestSha256 = {};
+  const nativeSourceInputsSha256 = {};
+  for (const platform of ["win32-x64", "linux-x64"]) {
+    const bytes = blob(`native/prebuilt/${platform}/component.json`);
+    const manifest = JSON.parse(bytes);
+    assert.equal(manifest.platform, platform);
+    assert.match(manifest.sourceInputsSha256, /^[a-f0-9]{64}$/u);
+    nativeManifestSha256[platform] = digest(bytes);
+    nativeSourceInputsSha256[platform] = manifest.sourceInputsSha256;
+  }
   const headers = git("cat-file", "commit", commit)
     .split("\n\n")[0]
     .split("\n");
@@ -57,12 +64,12 @@ export function gitSnapshot(directory = process.cwd()) {
       .filter((line) => line.startsWith("parent "))
       .map((line) => line.slice(7)),
     workflow: git("rev-parse", commit + ":" + workflow),
-    defaultPolicySha256: digest("assets/default-json-quality-policy.json"),
-    cliEntrySha256: digest("src/cli.js"),
-    nativeManifestSha256: {
-      "win32-x64": digest("native/prebuilt/win32-x64/component.json"),
-      "linux-x64": digest("native/prebuilt/linux-x64/component.json"),
-    },
+    defaultPolicySha256: digest(
+      blob("assets/default-json-quality-policy.json"),
+    ),
+    cliEntrySha256: digest(blob("src/cli.js")),
+    nativeManifestSha256,
+    nativeSourceInputsSha256,
   };
 }
 function context() {

@@ -78,11 +78,16 @@ function context(ctx) {
   assert.equal(ctx.snapshot.commit, ctx.sha);
   assert.match(ctx.snapshot.defaultPolicySha256, /^[a-f0-9]{64}$/u);
   assert.match(ctx.snapshot.cliEntrySha256, /^[a-f0-9]{64}$/u);
-  for (const platform of ["linux-x64", "win32-x64"])
+  for (const platform of ["linux-x64", "win32-x64"]) {
     assert.match(
       ctx.snapshot.nativeManifestSha256?.[platform],
       /^[a-f0-9]{64}$/u,
     );
+    assert.match(
+      ctx.snapshot.nativeSourceInputsSha256?.[platform],
+      /^[a-f0-9]{64}$/u,
+    );
+  }
   assert.ok(
     Array.isArray(ctx.snapshot.parents) && ctx.snapshot.parents.every(sha),
   );
@@ -330,6 +335,8 @@ function lanes(records, ctx, matrix) {
       defaultPolicySha256: ctx.snapshot.defaultPolicySha256,
     });
     const installed = record.consumers.root;
+    const platform = installed.nativeComponent.platform;
+    const sourceInputsSha256 = ctx.snapshot.nativeSourceInputsSha256[platform];
     assert.equal(
       installed.standaloneCli.entry.sha256,
       ctx.snapshot.cliEntrySha256,
@@ -337,8 +344,13 @@ function lanes(records, ctx, matrix) {
     );
     assert.equal(
       installed.nativeComponent.manifestSha256,
-      ctx.snapshot.nativeManifestSha256[installed.nativeComponent.platform],
+      ctx.snapshot.nativeManifestSha256[platform],
       "Installed native manifest differs from committed component",
+    );
+    assert.equal(
+      installed.standaloneCli.coreSourceInputsSha256,
+      sourceInputsSha256,
+      "Standalone native source differs from committed component",
     );
     for (const operation of ["check", "format"]) {
       validatePerformance(record.performance[operation], {
@@ -347,10 +359,10 @@ function lanes(records, ctx, matrix) {
         operation,
       });
       assert.equal(
-        record.consumers.root.standaloneCli.coreSourceInputsSha256,
         record.performance[operation].identities[0].nativeIdentity
           .coreSourceInputsSha256,
-        "Standalone native source differs from the observed performance component",
+        sourceInputsSha256,
+        "Performance native source differs from committed component",
       );
     }
     assert.ok(

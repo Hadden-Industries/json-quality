@@ -3,7 +3,7 @@
 // Generated from exported schemas; run npm run build:validators.
 "use strict";
 exports.validateEvent = validate52;
-const schema19 = {"title":"JSON Quality event, schema 7","description":"One delivered event. Absence of the applicable terminal means incomplete delivery. Serialized reference identities are labels, never access capabilities.","type":"object","additionalProperties":false,"required":["schemaVersion","requestId","type"],"properties":{"qualification":{"type":"object","additionalProperties":false,"required":["trustedCommitId","candidateCommitId","scope"],"properties":{"trustedCommitId":{"type":"string","pattern":"^[a-f0-9]{40}$"},"candidateCommitId":{"type":"string","pattern":"^[a-f0-9]{40}$"},"trustedPolicyBlobId":{"type":"string","pattern":"^[a-f0-9]{40}$"},"scope":{"const":"immutable-git-json"}}},"schemaVersion":{"const":7},"requestId":{"type":"string","minLength":1},"type":{"enum":["source","value","finding","terminal","execution","execution-terminal","failure","write-preflight","written","write-terminal","write-failure","nfc-key-collision-risk","normalization-preview-change","normalization-preview-terminal","selection","selection-terminal","format-preview-change","format-preview-terminal","source-excluded","directory-excluded"]},"path":{"type":"string","minLength":1},"source":{"$ref":"#/$defs/sourceReference"},"reference":{"$ref":"#/$defs/valueReference"},"value":{"anyOf":[{"$ref":"#/$defs/valueReference"},{"type":"null"}]},"parent":{"anyOf":[{"$ref":"#/$defs/valueReference"},{"type":"null"}]},"name":{"anyOf":[{"$ref":"#/$defs/valueReference"},{"type":"null"}]},"scope":{"enum":["source","candidate"]},"linkedExpectationsComplete":{"type":"boolean"},"byteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sha256":{"anyOf":[{"type":"string","pattern":"^[a-f0-9]{64}$"},{"type":"null"}]},"ordinal":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"record":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"rawByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sourceByteOffset":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"nfcByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"closed":{"type":"boolean"},"nfcAvailable":{"type":"boolean"},"valueKind":{"enum":["key","string"]},"kind":{"enum":["string","key","number","true","false","null","array","object"]},"severity":{"const":"error"},"phase":{"enum":["bytes","syntax","lint","framing","expectation","presentation"]},"ruleId":{"type":["string","null"]},"messageId":{"type":"string","minLength":1},"arguments":{"type":"object"},"line":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"column":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"endLine":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"endColumn":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"parserComplete":{"type":"boolean"},"rulesComplete":{"type":"boolean"},"semanticRulesApplicable":{"type":"boolean"},"presentationSelected":{"type":"boolean"},"presentationChecked":{"type":"boolean"},"diagnosticsComplete":{"type":"boolean"},"qualityPassed":{"type":"boolean"},"contractSatisfied":{"type":"boolean"},"inventoryComplete":{"type":"boolean"},"sourceObservationsComplete":{"type":"boolean"},"expectedMatched":{"type":["boolean","null"]},"domainAdmission":{"const":"unassessed"},"domainComplete":{"const":false},"findingCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"managedPeakBytes":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"spillTransitionCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"scratchPeakBytes":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"inventoryMemberCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"recordCount":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},{"type":"null"}]},"sourceSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"diagnosticSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"coreSourceInputsSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"linkage":{"type":"object","additionalProperties":false,"required":["containerSource","value","encoding"],"properties":{"containerSource":{"$ref":"#/$defs/sourceReference"},"value":{"$ref":"#/$defs/valueReference"},"encoding":{"enum":["utf8","base64"]}}},"resources":{"type":"object","additionalProperties":false,"required":["admission","runtime"],"properties":{"admission":{"type":"object","additionalProperties":false,"required":["maxPhysicalAndNativeSources","maxSourceBytes","maxTotalSourceBytes","maxNativeLogicalAndTransformedSources","maxRecords","maxDiagnostics","maxPolicyBytes","maxGitOutputBytes","maxToolOutputBytes","maxToolTimeMs","maxGitTimeMs","maxRequestIdCodePoints","maxRequestBytes","maxRequestPathCodePoints","maxHumanPathCodePoints","maxHumanPointerCodePoints"],"properties":{"maxPhysicalAndNativeSources":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxSourceBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxTotalSourceBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxNativeLogicalAndTransformedSources":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxRecords":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxDiagnostics":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxPolicyBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxGitOutputBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxToolOutputBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxToolTimeMs":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxGitTimeMs":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxRequestIdCodePoints":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxRequestBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxRequestPathCodePoints":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxHumanPathCodePoints":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxHumanPointerCodePoints":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]}}},"runtime":{"type":"object","additionalProperties":false,"required":["maxManagedMemoryBytes","maxTemporaryBytes","maxNestingDepth","maxCheckTimeMs","terminationGraceMs"],"properties":{"maxManagedMemoryBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxTemporaryBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxNestingDepth":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxCheckTimeMs":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"terminationGraceMs":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]}}}}},"code":{"type":"string","minLength":1,"maxLength":256},"message":{"type":"string","minLength":1},"truncated":{"type":"boolean"},"complete":{"type":"boolean"},"operation":{"enum":["check","qualify-git","format","normalize"]},"selectedPathCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"changedPathCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"preflightComplete":{"type":"boolean"},"writesComplete":{"type":"boolean"},"uncertainPath":{"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},"writtenPathCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"configurationOrigin":{"oneOf":[{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"repository-file"},"path":{"const":".json-quality.json"}},"required":["kind","path"]},{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"repository-absence"},"path":{"const":".json-quality.json"}},"required":["kind","path"]},{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"git-blob"},"path":{"const":".json-quality.json"},"commitId":{"type":"string","pattern":"^[a-f0-9]{40}$"},"blobId":{"type":"string","pattern":"^[a-f0-9]{40}$"}},"required":["kind","path","commitId","blobId"]},{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"git-absence"},"path":{"const":".json-quality.json"},"commitId":{"type":"string","pattern":"^[a-f0-9]{40}$"}},"required":["kind","path","commitId"]}]},"defaultPolicySha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"policyResolverInputsSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"configurationBytesSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"policyInputsSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"configurationByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"formatEligible":{"type":"boolean"},"normalizeEligible":{"type":"boolean"},"containerValue":{"$ref":"#/$defs/valueReference"},"priorValue":{"$ref":"#/$defs/valueReference"},"priorLine":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"priorColumn":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"priorEndLine":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"priorEndColumn":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"normalizedSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"normalizedByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sourceByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"pointer":{"type":"string","pattern":"^(?:/(?:[^~/]|~[01])*)*$"},"icuVersion":{"type":"string","minLength":1},"unicodeVersion":{"type":"string","minLength":1},"decodedByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"decodedSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"operationScope":{"type":"object","additionalProperties":false,"required":["kind","policy","completeRepositoryCheck"],"properties":{"kind":{"enum":["repository","selected-files","stdin","immutable-git-json"]},"policy":{"enum":["repository","explicit-contract","trusted-git"]},"completeRepositoryCheck":{"type":"boolean"}},"oneOf":[{"properties":{"kind":{"const":"repository"},"policy":{"const":"repository"}}},{"properties":{"kind":{"const":"selected-files"},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"stdin"},"policy":{"enum":["repository","explicit-contract"]},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"immutable-git-json"},"policy":{"const":"trusted-git"},"completeRepositoryCheck":{"const":false}}}]},"root":{"type":"string","minLength":1},"inputKind":{"enum":["physical","stdin"]},"selectedSourceCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"completedSourceCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"policyObservationComplete":{"type":"boolean"},"inputComplete":{"type":"boolean"},"changed":{"type":"boolean"},"candidateSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"candidateByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"pattern":{"type":"string","minLength":1},"matchedPath":{"type":"string","minLength":1},"tracked":{"type":"boolean"},"excludedSourceCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"prunedDirectoryCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"selectionBasis":{"enum":["named","all"]},"skippedPathCounts":{"type":"object","additionalProperties":false,"required":["protected","preserved","nonphysical","stream","ignored"],"properties":{"protected":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"preserved":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"nonphysical":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"stream":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"ignored":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"}}},"stage":{"enum":["admission","input","check","preflight","candidate","replacement","cleanup","delivery"]},"candidateKind":{"enum":["physical","logical"]},"checkedPhysicalSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"selectedPhysicalSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"oneOf":[{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"byteLength":true,"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"type":{"const":"source"},"operationScope":true,"operation":{"const":"check"},"candidateKind":true,"sourceSha256":true,"sourceByteLength":true,"changed":true,"inputKind":{"const":"physical"}},"required":["source"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"reference":true,"parent":true,"name":true,"ordinal":true,"kind":true,"byteLength":true,"sha256":true,"closed":true,"rawByteLength":true,"sourceByteOffset":true,"nfcAvailable":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"record":true,"nfcByteLength":true,"type":{"const":"value"},"operationScope":true},"required":["source","reference","parent","name","ordinal","kind","byteLength","sha256","closed","rawByteLength","sourceByteOffset","nfcAvailable"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"value":true,"severity":true,"phase":true,"ruleId":true,"messageId":true,"arguments":true,"line":true,"column":true,"endLine":true,"endColumn":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"record":true,"type":{"const":"finding"},"operationScope":true},"required":["source","value","severity","phase","ruleId","messageId","arguments","line","column","endLine","endColumn"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"parserComplete":true,"rulesComplete":true,"semanticRulesApplicable":true,"presentationSelected":true,"presentationChecked":true,"diagnosticsComplete":true,"domainAdmission":true,"qualityPassed":true,"expectedMatched":true,"contractSatisfied":true,"findingCount":true,"diagnosticSha256":true,"sourceSha256":true,"managedPeakBytes":true,"spillTransitionCount":true,"scratchPeakBytes":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"recordCount":true,"linkage":true,"type":{"const":"terminal"},"formatEligible":true,"normalizeEligible":true,"operationScope":true,"operation":{"const":"check"}},"required":["source","parserComplete","rulesComplete","semanticRulesApplicable","presentationSelected","presentationChecked","diagnosticsComplete","domainAdmission","qualityPassed","expectedMatched","contractSatisfied","findingCount","diagnosticSha256","sourceSha256","managedPeakBytes","spillTransitionCount","scratchPeakBytes","formatEligible","normalizeEligible"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"resources":true,"coreSourceInputsSha256":true,"qualification":true,"type":{"const":"execution"},"configurationOrigin":true,"defaultPolicySha256":true,"policyResolverInputsSha256":true,"policyInputsSha256":true,"configurationBytesSha256":true,"configurationByteLength":true,"operationScope":true,"root":true,"operation":true,"selectionBasis":true},"required":["resources","coreSourceInputsSha256","configurationOrigin","defaultPolicySha256","policyResolverInputsSha256","policyInputsSha256","operationScope","operation"],"allOf":[{"if":{"properties":{"configurationOrigin":{"properties":{"kind":{"enum":["repository-file","git-blob"]}},"type":"object"}}},"then":{"required":["configurationBytesSha256","configurationByteLength"],"properties":{"configurationBytesSha256":true,"configurationByteLength":true}},"else":{"not":{"anyOf":[{"required":["configurationBytesSha256"]},{"required":["configurationByteLength"]}],"properties":{"configurationBytesSha256":true,"configurationByteLength":true}}}}]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"inventoryComplete":{"const":true},"qualification":true,"linkedExpectationsComplete":{"const":true},"sourceObservationsComplete":{"const":true},"diagnosticsComplete":{"const":true},"domainComplete":true,"inventoryMemberCount":true,"qualityPassed":true,"contractSatisfied":true,"type":{"const":"execution-terminal"},"operationScope":true,"root":true,"excludedSourceCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"prunedDirectoryCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"operation":true,"selectionBasis":true},"required":["inventoryComplete","linkedExpectationsComplete","sourceObservationsComplete","diagnosticsComplete","domainComplete","inventoryMemberCount","qualityPassed","contractSatisfied","excludedSourceCount","prunedDirectoryCount","operationScope","operation"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"code":true,"message":true,"truncated":true,"type":{"const":"failure"},"operationScope":true,"operation":true,"selectionBasis":true,"stage":true,"writtenPathCount":true,"uncertainPath":true},"required":["code","message","truncated"]},{"type":"object","additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"write-preflight"},"operation":{"enum":["format","normalize"]},"selectedPathCount":true,"changedPathCount":true,"preflightComplete":{"const":true},"operationScope":true,"selectionBasis":true,"skippedPathCounts":true,"checkedPhysicalSha256":true,"selectedPhysicalSha256":true},"required":["schemaVersion","requestId","type","operation","selectedPathCount","changedPathCount","preflightComplete","operationScope","selectionBasis"]},{"type":"object","additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"written"},"operation":{"enum":["format","normalize"]},"path":true,"byteLength":true,"sha256":true,"operationScope":true},"required":["schemaVersion","requestId","type","operation","path","byteLength","sha256"]},{"type":"object","additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"write-terminal"},"operation":{"enum":["format","normalize"]},"selectedPathCount":true,"changedPathCount":true,"complete":{"const":true},"writesComplete":{"const":true},"preflightComplete":{"const":true},"sourceObservationsComplete":{"const":true},"writtenPathCount":true,"qualityPassed":true,"findingCount":true,"operationScope":true,"selectionBasis":true,"skippedPathCounts":true},"required":["schemaVersion","requestId","type","operation","selectedPathCount","changedPathCount","writtenPathCount","complete","writesComplete","preflightComplete","sourceObservationsComplete","qualityPassed","findingCount","operationScope","selectionBasis"]},{"type":"object","additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"write-failure"},"operation":{"enum":["format","normalize"]},"complete":{"const":false},"preflightComplete":true,"uncertainPath":true,"message":true,"writtenPathCount":true,"operationScope":true,"selectionBasis":true,"skippedPathCounts":true,"code":{"enum":["rewrite-unsafe-source","rewrite-candidate-not-accepted","rewrite-peer-preflight-failed","rewrite-failed","rewrite-protected","rewrite-stale","rewrite-capacity","rewrite-cancelled","rewrite-incomplete","rewrite-dependency"]},"stage":true},"if":{"properties":{"code":{"$ref":"#/$defs/rewriteQualityRefusal"}}},"then":{"properties":{"preflightComplete":{"const":false},"writtenPathCount":{"const":"0"},"uncertainPath":{"type":"null"}}},"required":["schemaVersion","requestId","type","operation","complete","preflightComplete","writtenPathCount","uncertainPath","message","operationScope","selectionBasis","code"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"record":true,"containerValue":true,"value":true,"priorValue":true,"line":true,"column":true,"endLine":true,"endColumn":true,"priorLine":true,"priorColumn":true,"priorEndLine":true,"priorEndColumn":true,"normalizedSha256":true,"normalizedByteLength":true,"type":{"const":"nfc-key-collision-risk"},"operationScope":true},"required":["schemaVersion","requestId","source","containerValue","value","priorValue","line","column","endLine","endColumn","priorLine","priorColumn","priorEndLine","priorEndColumn","normalizedSha256","normalizedByteLength"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operation":{"const":"normalize"},"path":true,"sourceSha256":true,"sourceByteLength":true,"sourceByteOffset":true,"rawByteLength":true,"pointer":true,"valueKind":true,"normalizedSha256":true,"normalizedByteLength":true,"coreSourceInputsSha256":true,"icuVersion":true,"unicodeVersion":true,"type":{"const":"normalization-preview-change"},"decodedByteLength":true,"decodedSha256":true,"operationScope":true},"required":["schemaVersion","requestId","operation","path","sourceSha256","sourceByteLength","sourceByteOffset","rawByteLength","pointer","valueKind","normalizedSha256","normalizedByteLength","coreSourceInputsSha256","icuVersion","unicodeVersion","decodedByteLength","decodedSha256"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operation":{"const":"normalize"},"complete":{"const":true},"preflightComplete":true,"sourceObservationsComplete":{"const":true},"selectedPathCount":true,"changedPathCount":true,"qualityPassed":true,"findingCount":true,"message":true,"type":{"const":"normalization-preview-terminal"},"coreSourceInputsSha256":true,"icuVersion":true,"unicodeVersion":true,"operationScope":true,"selectionBasis":true,"skippedPathCounts":true,"code":{"$ref":"#/$defs/rewriteQualityRefusal"}},"required":["schemaVersion","requestId","operation","complete","preflightComplete","sourceObservationsComplete","coreSourceInputsSha256","icuVersion","unicodeVersion","operationScope","selectionBasis"],"allOf":[{"if":{"properties":{"preflightComplete":{"const":true}}},"then":{"required":["selectedPathCount","changedPathCount","qualityPassed","findingCount"],"not":{"anyOf":[{"required":["message"]},{"required":["code"]}],"properties":{"message":true,"code":true}}},"else":{"required":["code","message"]}}]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operationScope":{"type":"object","additionalProperties":false,"required":["kind","policy","completeRepositoryCheck"],"properties":{"kind":{"enum":["selected-files","stdin"]},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}},"oneOf":[{"properties":{"kind":{"const":"repository"},"policy":{"const":"repository"}}},{"properties":{"kind":{"const":"selected-files"},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"stdin"},"policy":{"enum":["repository","explicit-contract"]},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"immutable-git-json"},"policy":{"const":"trusted-git"},"completeRepositoryCheck":{"const":false}}}]},"root":true,"inputKind":true,"selectedSourceCount":true,"resources":true,"configurationOrigin":true,"defaultPolicySha256":true,"policyResolverInputsSha256":true,"configurationBytesSha256":true,"configurationByteLength":true,"policyInputsSha256":true,"coreSourceInputsSha256":true,"type":{"const":"selection"},"operation":{"enum":["check","format","normalize"]},"selectionBasis":true},"required":["schemaVersion","requestId","type","operationScope","root","inputKind","selectedSourceCount","resources","configurationOrigin","defaultPolicySha256","policyResolverInputsSha256","policyInputsSha256","coreSourceInputsSha256","operation"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operationScope":{"type":"object","additionalProperties":false,"required":["kind","policy","completeRepositoryCheck"],"properties":{"kind":{"enum":["selected-files","stdin"]},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}},"oneOf":[{"properties":{"kind":{"const":"repository"},"policy":{"const":"repository"}}},{"properties":{"kind":{"const":"selected-files"},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"stdin"},"policy":{"enum":["repository","explicit-contract"]},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"immutable-git-json"},"policy":{"const":"trusted-git"},"completeRepositoryCheck":{"const":false}}}]},"root":true,"inputKind":true,"selectedSourceCount":true,"completedSourceCount":true,"complete":{"const":true},"diagnosticsComplete":true,"qualityPassed":true,"contractSatisfied":true,"policyObservationComplete":{"const":true},"sourceObservationsComplete":true,"inputComplete":true,"findingCount":true,"coreSourceInputsSha256":true,"type":{"const":"selection-terminal"},"operation":{"enum":["check"]}},"required":["schemaVersion","requestId","type","operationScope","inputKind","selectedSourceCount","completedSourceCount","complete","diagnosticsComplete","qualityPassed","contractSatisfied","policyObservationComplete","operation"],"allOf":[{"if":{"properties":{"inputKind":{"const":"physical"}}},"then":{"required":["sourceObservationsComplete"],"properties":{"sourceObservationsComplete":{"const":true}},"not":{"required":["inputComplete"],"properties":{"inputComplete":true}}},"else":{"required":["inputComplete"],"properties":{"inputComplete":{"const":true}},"not":{"required":["sourceObservationsComplete"],"properties":{"sourceObservationsComplete":true}}}}]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operationScope":true,"operation":{"const":"format"},"path":true,"changed":true,"sourceSha256":true,"sourceByteLength":true,"candidateSha256":true,"candidateByteLength":true,"coreSourceInputsSha256":true,"icuVersion":true,"unicodeVersion":true,"type":{"const":"format-preview-change"}},"required":["schemaVersion","requestId","type","operation","path","changed","sourceSha256","sourceByteLength","candidateSha256","candidateByteLength","coreSourceInputsSha256","icuVersion","unicodeVersion"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operation":{"const":"format"},"complete":{"const":true},"preflightComplete":true,"sourceObservationsComplete":{"const":true},"selectedPathCount":true,"changedPathCount":true,"qualityPassed":true,"findingCount":true,"message":true,"type":{"const":"format-preview-terminal"},"coreSourceInputsSha256":true,"icuVersion":true,"unicodeVersion":true,"operationScope":true,"selectionBasis":true,"skippedPathCounts":true,"code":{"$ref":"#/$defs/rewriteQualityRefusal"}},"required":["schemaVersion","requestId","operation","complete","preflightComplete","sourceObservationsComplete","coreSourceInputsSha256","icuVersion","unicodeVersion","operationScope","selectionBasis"],"allOf":[{"if":{"properties":{"preflightComplete":{"const":true}}},"then":{"required":["selectedPathCount","changedPathCount","qualityPassed","findingCount"],"not":{"anyOf":[{"required":["message"]},{"required":["code"]}],"properties":{"message":true,"code":true}}},"else":{"required":["code","message"]}}]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"source-excluded"},"path":{"type":"string","minLength":1},"pattern":{"type":"string","minLength":1},"matchedPath":{"type":"string","minLength":1},"tracked":{"type":"boolean"}},"required":["schemaVersion","requestId","type","path","pattern","matchedPath","tracked"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"directory-excluded"},"path":{"type":"string","minLength":1},"pattern":{"type":"string","minLength":1},"matchedPath":{"type":"string","minLength":1}},"required":["schemaVersion","requestId","type","path","pattern","matchedPath"]}],"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://github.com/Hadden-Industries/json-quality/schema/event/v7","$defs":{"rewriteQualityRefusal":{"description":"Typed quality refusals before any replacement.","enum":["rewrite-unsafe-source","rewrite-candidate-not-accepted","rewrite-peer-preflight-failed"]},"valueReference":{"type":"object","additionalProperties":false,"required":["kind","referenceId"],"properties":{"kind":{"const":"value"},"referenceId":{"type":"string","pattern":"^[a-f0-9-]{36}:value:[1-9][0-9]*$"},"byteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sha256":{"anyOf":[{"type":"string","pattern":"^[a-f0-9]{64}$"},{"type":"null"}]},"ordinal":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"record":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"rawByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sourceByteOffset":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"nfcByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"closed":{"type":"boolean"},"nfcAvailable":{"type":"boolean"},"valueKind":{"enum":["string","key","number","true","false","null","array","object"]}}},"sourceReference":{"type":"object","additionalProperties":false,"required":["kind","referenceId"],"properties":{"kind":{"const":"source"},"referenceId":{"type":"string","pattern":"^[a-f0-9-]{36}:source:[1-9][0-9]*$"},"byteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}},"discriminator":{"propertyName":"type"}};
+const schema19 = {"title":"JSON Quality event, schema 7","description":"One delivered event. Absence of the applicable terminal means incomplete delivery. Serialized reference identities are labels, never access capabilities.","type":"object","additionalProperties":false,"required":["schemaVersion","requestId","type"],"properties":{"qualification":{"type":"object","additionalProperties":false,"required":["trustedCommitId","candidateCommitId","scope"],"properties":{"trustedCommitId":{"type":"string","pattern":"^[a-f0-9]{40}$"},"candidateCommitId":{"type":"string","pattern":"^[a-f0-9]{40}$"},"trustedPolicyBlobId":{"type":"string","pattern":"^[a-f0-9]{40}$"},"scope":{"const":"immutable-git-json"}}},"schemaVersion":{"const":7},"requestId":{"type":"string","minLength":1},"type":{"enum":["source","value","finding","terminal","execution","execution-terminal","failure","write-preflight","written","write-terminal","write-failure","nfc-key-collision-risk","normalization-preview-change","normalization-preview-terminal","selection","selection-terminal","format-preview-change","format-preview-terminal","source-excluded","directory-excluded"]},"path":{"type":"string","minLength":1},"source":{"$ref":"#/$defs/sourceReference"},"reference":{"$ref":"#/$defs/valueReference"},"value":{"anyOf":[{"$ref":"#/$defs/valueReference"},{"type":"null"}]},"parent":{"anyOf":[{"$ref":"#/$defs/valueReference"},{"type":"null"}]},"name":{"anyOf":[{"$ref":"#/$defs/valueReference"},{"type":"null"}]},"scope":{"enum":["source","candidate"]},"linkedExpectationsComplete":{"type":"boolean"},"byteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sha256":{"anyOf":[{"type":"string","pattern":"^[a-f0-9]{64}$"},{"type":"null"}]},"ordinal":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"record":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"rawByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sourceByteOffset":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"nfcByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"closed":{"type":"boolean"},"nfcAvailable":{"type":"boolean"},"valueKind":{"enum":["key","string"]},"kind":{"enum":["string","key","number","true","false","null","array","object"]},"severity":{"const":"error"},"phase":{"enum":["bytes","syntax","lint","framing","expectation","presentation"]},"ruleId":{"type":["string","null"]},"messageId":{"type":"string","minLength":1},"arguments":{"type":"object"},"line":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"column":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"endLine":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"endColumn":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"parserComplete":{"type":"boolean"},"rulesComplete":{"type":"boolean"},"semanticRulesApplicable":{"type":"boolean"},"presentationSelected":{"type":"boolean"},"presentationChecked":{"type":"boolean"},"diagnosticsComplete":{"type":"boolean"},"qualityPassed":{"type":"boolean"},"contractSatisfied":{"type":"boolean"},"inventoryComplete":{"type":"boolean"},"sourceObservationsComplete":{"type":"boolean"},"expectedMatched":{"type":["boolean","null"]},"domainAdmission":{"const":"unassessed"},"domainComplete":{"const":false},"findingCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"managedPeakBytes":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"spillTransitionCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"scratchPeakBytes":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"inventoryMemberCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"recordCount":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},{"type":"null"}]},"sourceSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"diagnosticSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"coreSourceInputsSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"linkage":{"type":"object","additionalProperties":false,"required":["containerSource","value","encoding"],"properties":{"containerSource":{"$ref":"#/$defs/sourceReference"},"value":{"$ref":"#/$defs/valueReference"},"encoding":{"enum":["utf8","base64"]}}},"resources":{"type":"object","additionalProperties":false,"required":["admission","runtime"],"properties":{"admission":{"type":"object","additionalProperties":false,"required":["maxPhysicalAndNativeSources","maxSourceBytes","maxTotalSourceBytes","maxNativeLogicalAndTransformedSources","maxRecords","maxDiagnostics","maxPolicyBytes","maxGitOutputBytes","maxToolOutputBytes","maxToolTimeMs","maxGitTimeMs","maxRequestIdCodePoints","maxRequestBytes","maxRequestPathCodePoints","maxHumanPathCodePoints","maxHumanPointerCodePoints"],"properties":{"maxPhysicalAndNativeSources":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxSourceBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxTotalSourceBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxNativeLogicalAndTransformedSources":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxRecords":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxDiagnostics":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxPolicyBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxGitOutputBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxToolOutputBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxToolTimeMs":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxGitTimeMs":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxRequestIdCodePoints":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxRequestBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxRequestPathCodePoints":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxHumanPathCodePoints":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxHumanPointerCodePoints":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]}}},"runtime":{"type":"object","additionalProperties":false,"required":["maxManagedMemoryBytes","maxTemporaryBytes","maxNestingDepth","maxCheckTimeMs","terminationGraceMs"],"properties":{"maxManagedMemoryBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxTemporaryBytes":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxNestingDepth":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"maxCheckTimeMs":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]},"terminationGraceMs":{"anyOf":[{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},{"type":"null"}]}}}}},"code":{"type":"string","minLength":1,"maxLength":256},"message":{"type":"string","minLength":1},"truncated":{"type":"boolean"},"complete":{"type":"boolean"},"operation":{"enum":["check","qualify-git","format","normalize"]},"selectedPathCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"changedPathCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"preflightComplete":{"type":"boolean"},"writesComplete":{"type":"boolean"},"uncertainPath":{"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},"writtenPathCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"configurationOrigin":{"oneOf":[{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"repository-file"},"path":{"const":".json-quality.json"}},"required":["kind","path"]},{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"repository-absence"},"path":{"const":".json-quality.json"}},"required":["kind","path"]},{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"git-blob"},"path":{"const":".json-quality.json"},"commitId":{"type":"string","pattern":"^[a-f0-9]{40}$"},"blobId":{"type":"string","pattern":"^[a-f0-9]{40}$"}},"required":["kind","path","commitId","blobId"]},{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"git-absence"},"path":{"const":".json-quality.json"},"commitId":{"type":"string","pattern":"^[a-f0-9]{40}$"}},"required":["kind","path","commitId"]}]},"defaultPolicySha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"policyResolverInputsSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"configurationBytesSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"policyInputsSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"configurationByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"formatEligible":{"type":"boolean"},"normalizeEligible":{"type":"boolean"},"containerValue":{"$ref":"#/$defs/valueReference"},"priorValue":{"$ref":"#/$defs/valueReference"},"priorLine":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"priorColumn":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"priorEndLine":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"priorEndColumn":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"normalizedSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"normalizedByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sourceByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"pointer":{"type":"string","pattern":"^(?:/(?:[^~/]|~[01])*)*$"},"icuVersion":{"type":"string","minLength":1},"unicodeVersion":{"type":"string","minLength":1},"decodedByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"decodedSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"operationScope":{"type":"object","additionalProperties":false,"required":["kind","policy","completeRepositoryCheck"],"properties":{"kind":{"enum":["repository","selected-files","stdin","immutable-git-json"]},"policy":{"enum":["repository","explicit-contract","trusted-git"]},"completeRepositoryCheck":{"type":"boolean"}},"oneOf":[{"properties":{"kind":{"const":"repository"},"policy":{"const":"repository"}}},{"properties":{"kind":{"const":"selected-files"},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"stdin"},"policy":{"enum":["repository","explicit-contract"]},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"immutable-git-json"},"policy":{"const":"trusted-git"},"completeRepositoryCheck":{"const":false}}}]},"root":{"type":"string","minLength":1},"inputKind":{"enum":["physical","stdin"]},"selectedSourceCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"completedSourceCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"policyObservationComplete":{"type":"boolean"},"inputComplete":{"type":"boolean"},"changed":{"type":"boolean"},"candidateSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"candidateByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"pattern":{"type":"string","minLength":1},"matchedPath":{"type":"string","minLength":1},"tracked":{"type":"boolean"},"excludedSourceCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"prunedDirectoryCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"selectionBasis":{"enum":["named","all"]},"skippedPathCounts":{"type":"object","additionalProperties":false,"required":["protected","preserved","nonphysical","stream","ignored"],"properties":{"protected":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"preserved":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"nonphysical":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"stream":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"ignored":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"}}},"stage":{"enum":["admission","input","check","preflight","candidate","replacement","cleanup","delivery"]},"candidateKind":{"enum":["physical","logical"]},"normalizationChangesSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"checkedPhysicalSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"selectedPhysicalSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"oneOf":[{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"byteLength":true,"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"type":{"const":"source"},"operationScope":true,"operation":{"const":"check"},"candidateKind":true,"normalizationChangesSha256":true,"sourceSha256":true,"sourceByteLength":true,"changed":true,"inputKind":{"const":"physical"}},"required":["source"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"reference":true,"parent":true,"name":true,"ordinal":true,"kind":true,"byteLength":true,"sha256":true,"closed":true,"rawByteLength":true,"sourceByteOffset":true,"nfcAvailable":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"record":true,"nfcByteLength":true,"type":{"const":"value"},"operationScope":true},"required":["source","reference","parent","name","ordinal","kind","byteLength","sha256","closed","rawByteLength","sourceByteOffset","nfcAvailable"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"value":true,"severity":true,"phase":true,"ruleId":true,"messageId":true,"arguments":true,"line":true,"column":true,"endLine":true,"endColumn":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"record":true,"type":{"const":"finding"},"operationScope":true},"required":["source","value","severity","phase","ruleId","messageId","arguments","line","column","endLine","endColumn"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"parserComplete":true,"rulesComplete":true,"semanticRulesApplicable":true,"presentationSelected":true,"presentationChecked":true,"diagnosticsComplete":true,"domainAdmission":true,"qualityPassed":true,"expectedMatched":true,"contractSatisfied":true,"findingCount":true,"diagnosticSha256":true,"sourceSha256":true,"managedPeakBytes":true,"spillTransitionCount":true,"scratchPeakBytes":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"recordCount":true,"linkage":true,"type":{"const":"terminal"},"formatEligible":true,"normalizeEligible":true,"operationScope":true,"operation":{"const":"check"}},"required":["source","parserComplete","rulesComplete","semanticRulesApplicable","presentationSelected","presentationChecked","diagnosticsComplete","domainAdmission","qualityPassed","expectedMatched","contractSatisfied","findingCount","diagnosticSha256","sourceSha256","managedPeakBytes","spillTransitionCount","scratchPeakBytes","formatEligible","normalizeEligible"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"resources":true,"coreSourceInputsSha256":true,"qualification":true,"type":{"const":"execution"},"configurationOrigin":true,"defaultPolicySha256":true,"policyResolverInputsSha256":true,"policyInputsSha256":true,"configurationBytesSha256":true,"configurationByteLength":true,"operationScope":true,"root":true,"operation":true,"selectionBasis":true},"required":["resources","coreSourceInputsSha256","configurationOrigin","defaultPolicySha256","policyResolverInputsSha256","policyInputsSha256","operationScope","operation"],"allOf":[{"if":{"properties":{"configurationOrigin":{"properties":{"kind":{"enum":["repository-file","git-blob"]}},"type":"object"}}},"then":{"required":["configurationBytesSha256","configurationByteLength"],"properties":{"configurationBytesSha256":true,"configurationByteLength":true}},"else":{"not":{"anyOf":[{"required":["configurationBytesSha256"]},{"required":["configurationByteLength"]}],"properties":{"configurationBytesSha256":true,"configurationByteLength":true}}}}]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"inventoryComplete":{"const":true},"qualification":true,"linkedExpectationsComplete":{"const":true},"sourceObservationsComplete":{"const":true},"diagnosticsComplete":{"const":true},"domainComplete":true,"inventoryMemberCount":true,"qualityPassed":true,"contractSatisfied":true,"type":{"const":"execution-terminal"},"operationScope":true,"root":true,"excludedSourceCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"prunedDirectoryCount":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"operation":true,"selectionBasis":true},"required":["inventoryComplete","linkedExpectationsComplete","sourceObservationsComplete","diagnosticsComplete","domainComplete","inventoryMemberCount","qualityPassed","contractSatisfied","excludedSourceCount","prunedDirectoryCount","operationScope","operation"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"code":true,"message":true,"truncated":true,"type":{"const":"failure"},"operationScope":true,"operation":true,"selectionBasis":true,"stage":true,"writtenPathCount":true,"uncertainPath":true},"required":["code","message","truncated"]},{"type":"object","additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"write-preflight"},"operation":{"enum":["format","normalize"]},"selectedPathCount":true,"changedPathCount":true,"preflightComplete":{"const":true},"operationScope":true,"selectionBasis":true,"skippedPathCounts":true,"checkedPhysicalSha256":true,"selectedPhysicalSha256":true},"required":["schemaVersion","requestId","type","operation","selectedPathCount","changedPathCount","preflightComplete","operationScope","selectionBasis"]},{"type":"object","additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"written"},"operation":{"enum":["format","normalize"]},"path":true,"byteLength":true,"sha256":true,"operationScope":true},"required":["schemaVersion","requestId","type","operation","path","byteLength","sha256"]},{"type":"object","additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"write-terminal"},"operation":{"enum":["format","normalize"]},"selectedPathCount":true,"changedPathCount":true,"complete":{"const":true},"writesComplete":{"const":true},"preflightComplete":{"const":true},"sourceObservationsComplete":{"const":true},"writtenPathCount":true,"qualityPassed":true,"findingCount":true,"operationScope":true,"selectionBasis":true,"skippedPathCounts":true},"required":["schemaVersion","requestId","type","operation","selectedPathCount","changedPathCount","writtenPathCount","complete","writesComplete","preflightComplete","sourceObservationsComplete","qualityPassed","findingCount","operationScope","selectionBasis"]},{"type":"object","additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"write-failure"},"operation":{"enum":["format","normalize"]},"complete":{"const":false},"preflightComplete":true,"uncertainPath":true,"message":true,"writtenPathCount":true,"operationScope":true,"selectionBasis":true,"skippedPathCounts":true,"code":{"enum":["rewrite-unsafe-source","rewrite-candidate-not-accepted","rewrite-peer-preflight-failed","rewrite-failed","rewrite-protected","rewrite-stale","rewrite-capacity","rewrite-cancelled","rewrite-incomplete","rewrite-dependency"]},"stage":true},"if":{"properties":{"code":{"$ref":"#/$defs/rewriteQualityRefusal"}}},"then":{"properties":{"preflightComplete":{"const":false},"writtenPathCount":{"const":"0"},"uncertainPath":{"type":"null"}}},"required":["schemaVersion","requestId","type","operation","complete","preflightComplete","writtenPathCount","uncertainPath","message","operationScope","selectionBasis","code"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"source":true,"path":true,"scope":true,"linkedExpectationsComplete":true,"record":true,"containerValue":true,"value":true,"priorValue":true,"line":true,"column":true,"endLine":true,"endColumn":true,"priorLine":true,"priorColumn":true,"priorEndLine":true,"priorEndColumn":true,"normalizedSha256":true,"normalizedByteLength":true,"type":{"const":"nfc-key-collision-risk"},"operationScope":true},"required":["schemaVersion","requestId","source","containerValue","value","priorValue","line","column","endLine","endColumn","priorLine","priorColumn","priorEndLine","priorEndColumn","normalizedSha256","normalizedByteLength"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operation":{"const":"normalize"},"path":true,"sourceSha256":true,"sourceByteLength":true,"sourceByteOffset":true,"rawByteLength":true,"pointer":true,"valueKind":true,"normalizedSha256":true,"normalizedByteLength":true,"coreSourceInputsSha256":true,"icuVersion":true,"unicodeVersion":true,"type":{"const":"normalization-preview-change"},"decodedByteLength":true,"decodedSha256":true,"operationScope":true},"required":["schemaVersion","requestId","operation","path","sourceSha256","sourceByteLength","sourceByteOffset","rawByteLength","pointer","valueKind","normalizedSha256","normalizedByteLength","coreSourceInputsSha256","icuVersion","unicodeVersion","decodedByteLength","decodedSha256"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operation":{"const":"normalize"},"complete":{"const":true},"preflightComplete":true,"sourceObservationsComplete":{"const":true},"selectedPathCount":true,"changedPathCount":true,"qualityPassed":true,"findingCount":true,"message":true,"type":{"const":"normalization-preview-terminal"},"coreSourceInputsSha256":true,"icuVersion":true,"unicodeVersion":true,"operationScope":true,"selectionBasis":true,"skippedPathCounts":true,"code":{"$ref":"#/$defs/rewriteQualityRefusal"}},"required":["schemaVersion","requestId","operation","complete","preflightComplete","sourceObservationsComplete","coreSourceInputsSha256","icuVersion","unicodeVersion","operationScope","selectionBasis"],"allOf":[{"if":{"properties":{"preflightComplete":{"const":true}}},"then":{"required":["selectedPathCount","changedPathCount","qualityPassed","findingCount"],"not":{"anyOf":[{"required":["message"]},{"required":["code"]}],"properties":{"message":true,"code":true}}},"else":{"required":["code","message"]}}]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operationScope":{"type":"object","additionalProperties":false,"required":["kind","policy","completeRepositoryCheck"],"properties":{"kind":{"enum":["selected-files","stdin"]},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}},"oneOf":[{"properties":{"kind":{"const":"repository"},"policy":{"const":"repository"}}},{"properties":{"kind":{"const":"selected-files"},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"stdin"},"policy":{"enum":["repository","explicit-contract"]},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"immutable-git-json"},"policy":{"const":"trusted-git"},"completeRepositoryCheck":{"const":false}}}]},"root":true,"inputKind":true,"selectedSourceCount":true,"resources":true,"configurationOrigin":true,"defaultPolicySha256":true,"policyResolverInputsSha256":true,"configurationBytesSha256":true,"configurationByteLength":true,"policyInputsSha256":true,"coreSourceInputsSha256":true,"type":{"const":"selection"},"operation":{"enum":["check","format","normalize"]},"selectionBasis":true},"required":["schemaVersion","requestId","type","operationScope","root","inputKind","selectedSourceCount","resources","configurationOrigin","defaultPolicySha256","policyResolverInputsSha256","policyInputsSha256","coreSourceInputsSha256","operation"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operationScope":{"type":"object","additionalProperties":false,"required":["kind","policy","completeRepositoryCheck"],"properties":{"kind":{"enum":["selected-files","stdin"]},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}},"oneOf":[{"properties":{"kind":{"const":"repository"},"policy":{"const":"repository"}}},{"properties":{"kind":{"const":"selected-files"},"policy":{"const":"repository"},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"stdin"},"policy":{"enum":["repository","explicit-contract"]},"completeRepositoryCheck":{"const":false}}},{"properties":{"kind":{"const":"immutable-git-json"},"policy":{"const":"trusted-git"},"completeRepositoryCheck":{"const":false}}}]},"root":true,"inputKind":true,"selectedSourceCount":true,"completedSourceCount":true,"complete":{"const":true},"diagnosticsComplete":true,"qualityPassed":true,"contractSatisfied":true,"policyObservationComplete":{"const":true},"sourceObservationsComplete":true,"inputComplete":true,"findingCount":true,"coreSourceInputsSha256":true,"type":{"const":"selection-terminal"},"operation":{"enum":["check"]}},"required":["schemaVersion","requestId","type","operationScope","inputKind","selectedSourceCount","completedSourceCount","complete","diagnosticsComplete","qualityPassed","contractSatisfied","policyObservationComplete","operation"],"allOf":[{"if":{"properties":{"inputKind":{"const":"physical"}}},"then":{"required":["sourceObservationsComplete"],"properties":{"sourceObservationsComplete":{"const":true}},"not":{"required":["inputComplete"],"properties":{"inputComplete":true}}},"else":{"required":["inputComplete"],"properties":{"inputComplete":{"const":true}},"not":{"required":["sourceObservationsComplete"],"properties":{"sourceObservationsComplete":true}}}}]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operationScope":true,"operation":{"const":"format"},"path":true,"changed":true,"sourceSha256":true,"sourceByteLength":true,"candidateSha256":true,"candidateByteLength":true,"coreSourceInputsSha256":true,"icuVersion":true,"unicodeVersion":true,"type":{"const":"format-preview-change"}},"required":["schemaVersion","requestId","type","operation","path","changed","sourceSha256","sourceByteLength","candidateSha256","candidateByteLength","coreSourceInputsSha256","icuVersion","unicodeVersion"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"operation":{"const":"format"},"complete":{"const":true},"preflightComplete":true,"sourceObservationsComplete":{"const":true},"selectedPathCount":true,"changedPathCount":true,"qualityPassed":true,"findingCount":true,"message":true,"type":{"const":"format-preview-terminal"},"coreSourceInputsSha256":true,"icuVersion":true,"unicodeVersion":true,"operationScope":true,"selectionBasis":true,"skippedPathCounts":true,"code":{"$ref":"#/$defs/rewriteQualityRefusal"}},"required":["schemaVersion","requestId","operation","complete","preflightComplete","sourceObservationsComplete","coreSourceInputsSha256","icuVersion","unicodeVersion","operationScope","selectionBasis"],"allOf":[{"if":{"properties":{"preflightComplete":{"const":true}}},"then":{"required":["selectedPathCount","changedPathCount","qualityPassed","findingCount"],"not":{"anyOf":[{"required":["message"]},{"required":["code"]}],"properties":{"message":true,"code":true}}},"else":{"required":["code","message"]}}]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"source-excluded"},"path":{"type":"string","minLength":1},"pattern":{"type":"string","minLength":1},"matchedPath":{"type":"string","minLength":1},"tracked":{"type":"boolean"}},"required":["schemaVersion","requestId","type","path","pattern","matchedPath","tracked"]},{"additionalProperties":false,"properties":{"schemaVersion":true,"requestId":true,"type":{"const":"directory-excluded"},"path":{"type":"string","minLength":1},"pattern":{"type":"string","minLength":1},"matchedPath":{"type":"string","minLength":1}},"required":["schemaVersion","requestId","type","path","pattern","matchedPath"]}],"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://github.com/Hadden-Industries/json-quality/schema/event/v7","$defs":{"rewriteQualityRefusal":{"description":"Typed quality refusals before any replacement.","enum":["rewrite-unsafe-source","rewrite-candidate-not-accepted","rewrite-peer-preflight-failed"]},"valueReference":{"type":"object","additionalProperties":false,"required":["kind","referenceId"],"properties":{"kind":{"const":"value"},"referenceId":{"type":"string","pattern":"^[a-f0-9-]{36}:value:[1-9][0-9]*$"},"byteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sha256":{"anyOf":[{"type":"string","pattern":"^[a-f0-9]{64}$"},{"type":"null"}]},"ordinal":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"record":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/positiveIntegerText"},"rawByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sourceByteOffset":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"nfcByteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"closed":{"type":"boolean"},"nfcAvailable":{"type":"boolean"},"valueKind":{"enum":["string","key","number","true","false","null","array","object"]}}},"sourceReference":{"type":"object","additionalProperties":false,"required":["kind","referenceId"],"properties":{"kind":{"const":"source"},"referenceId":{"type":"string","pattern":"^[a-f0-9-]{36}:source:[1-9][0-9]*$"},"byteLength":{"$ref":"https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}},"discriminator":{"propertyName":"type"}};
 const func3 = Object.prototype.hasOwnProperty;
 const func1 = (function codePointLength(text) {
   let count = 0;
@@ -4652,18 +4652,18 @@ else {
 var valid0 = true;
 }
 if(valid0){
-if(data.checkedPhysicalSha256 !== undefined){
-let data168 = data.checkedPhysicalSha256;
+if(data.normalizationChangesSha256 !== undefined){
+let data168 = data.normalizationChangesSha256;
 const _errs367 = errors;
 if(errors === _errs367){
 if(typeof data168 === "string"){
 if(!pattern12.test(data168)){
-validate52.errors = [{instancePath:instancePath+"/checkedPhysicalSha256",schemaPath:"#/properties/checkedPhysicalSha256/pattern",keyword:"pattern",params:{pattern: "^[a-f0-9]{64}$"},message:"must match pattern \""+"^[a-f0-9]{64}$"+"\""}];
+validate52.errors = [{instancePath:instancePath+"/normalizationChangesSha256",schemaPath:"#/properties/normalizationChangesSha256/pattern",keyword:"pattern",params:{pattern: "^[a-f0-9]{64}$"},message:"must match pattern \""+"^[a-f0-9]{64}$"+"\""}];
 return false;
 }
 }
 else {
-validate52.errors = [{instancePath:instancePath+"/checkedPhysicalSha256",schemaPath:"#/properties/checkedPhysicalSha256/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+validate52.errors = [{instancePath:instancePath+"/normalizationChangesSha256",schemaPath:"#/properties/normalizationChangesSha256/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
 }
@@ -4673,12 +4673,33 @@ else {
 var valid0 = true;
 }
 if(valid0){
-if(data.selectedPhysicalSha256 !== undefined){
-let data169 = data.selectedPhysicalSha256;
+if(data.checkedPhysicalSha256 !== undefined){
+let data169 = data.checkedPhysicalSha256;
 const _errs369 = errors;
 if(errors === _errs369){
 if(typeof data169 === "string"){
 if(!pattern12.test(data169)){
+validate52.errors = [{instancePath:instancePath+"/checkedPhysicalSha256",schemaPath:"#/properties/checkedPhysicalSha256/pattern",keyword:"pattern",params:{pattern: "^[a-f0-9]{64}$"},message:"must match pattern \""+"^[a-f0-9]{64}$"+"\""}];
+return false;
+}
+}
+else {
+validate52.errors = [{instancePath:instancePath+"/checkedPhysicalSha256",schemaPath:"#/properties/checkedPhysicalSha256/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+}
+var valid0 = _errs369 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.selectedPhysicalSha256 !== undefined){
+let data170 = data.selectedPhysicalSha256;
+const _errs371 = errors;
+if(errors === _errs371){
+if(typeof data170 === "string"){
+if(!pattern12.test(data170)){
 validate52.errors = [{instancePath:instancePath+"/selectedPhysicalSha256",schemaPath:"#/properties/selectedPhysicalSha256/pattern",keyword:"pattern",params:{pattern: "^[a-f0-9]{64}$"},message:"must match pattern \""+"^[a-f0-9]{64}$"+"\""}];
 return false;
 }
@@ -4688,7 +4709,7 @@ validate52.errors = [{instancePath:instancePath+"/selectedPhysicalSha256",schema
 return false;
 }
 }
-var valid0 = _errs369 === errors;
+var valid0 = _errs371 === errors;
 }
 else {
 var valid0 = true;
@@ -4704,7 +4725,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/0/required",keyword:"requ
 return false;
 }
 else {
-const _errs372 = errors;
+const _errs374 = errors;
 for(const key12 in data){
 if(!(func3.call(schema19.oneOf[0].properties, key12))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/0/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key12},message:"must NOT have additional properties"}];
@@ -4712,13 +4733,13 @@ return false;
 break;
 }
 }
-if(_errs372 === errors){
+if(_errs374 === errors){
 if(data.sha256 !== undefined){
-let data170 = data.sha256;
-const _errs373 = errors;
-if(errors === _errs373){
-if(typeof data170 === "string"){
-if(!pattern12.test(data170)){
+let data171 = data.sha256;
+const _errs375 = errors;
+if(errors === _errs375){
+if(typeof data171 === "string"){
+if(!pattern12.test(data171)){
 validate52.errors = [{instancePath:instancePath+"/sha256",schemaPath:"#/oneOf/0/properties/sha256/pattern",keyword:"pattern",params:{pattern: "^[a-f0-9]{64}$"},message:"must match pattern \""+"^[a-f0-9]{64}$"+"\""}];
 return false;
 }
@@ -4728,43 +4749,43 @@ validate52.errors = [{instancePath:instancePath+"/sha256",schemaPath:"#/oneOf/0/
 return false;
 }
 }
-var valid47 = _errs373 === errors;
-}
-else {
-var valid47 = true;
-}
-if(valid47){
-if(data.type !== undefined){
-const _errs375 = errors;
-if("source" !== data.type){
-validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/0/properties/type/const",keyword:"const",params:{allowedValue: "source"},message:"must be equal to constant"}];
-return false;
-}
 var valid47 = _errs375 === errors;
 }
 else {
 var valid47 = true;
 }
 if(valid47){
+if(data.type !== undefined){
+const _errs377 = errors;
+if("source" !== data.type){
+validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/0/properties/type/const",keyword:"const",params:{allowedValue: "source"},message:"must be equal to constant"}];
+return false;
+}
+var valid47 = _errs377 === errors;
+}
+else {
+var valid47 = true;
+}
+if(valid47){
 if(data.operation !== undefined){
-const _errs376 = errors;
+const _errs378 = errors;
 if("check" !== data.operation){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/0/properties/operation/const",keyword:"const",params:{allowedValue: "check"},message:"must be equal to constant"}];
 return false;
 }
-var valid47 = _errs376 === errors;
+var valid47 = _errs378 === errors;
 }
 else {
 var valid47 = true;
 }
 if(valid47){
 if(data.inputKind !== undefined){
-const _errs377 = errors;
+const _errs379 = errors;
 if("physical" !== data.inputKind){
 validate52.errors = [{instancePath:instancePath+"/inputKind",schemaPath:"#/oneOf/0/properties/inputKind/const",keyword:"const",params:{allowedValue: "physical"},message:"must be equal to constant"}];
 return false;
 }
-var valid47 = _errs377 === errors;
+var valid47 = _errs379 === errors;
 }
 else {
 var valid47 = true;
@@ -4784,7 +4805,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/1/required",keyword:"requ
 return false;
 }
 else {
-const _errs379 = errors;
+const _errs381 = errors;
 for(const key13 in data){
 if(!(func3.call(schema19.oneOf[1].properties, key13))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/1/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key13},message:"must NOT have additional properties"}];
@@ -4792,7 +4813,7 @@ return false;
 break;
 }
 }
-if(_errs379 === errors){
+if(_errs381 === errors){
 if(data.type !== undefined){
 if("value" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/1/properties/type/const",keyword:"const",params:{allowedValue: "value"},message:"must be equal to constant"}];
@@ -4811,7 +4832,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/2/required",keyword:"requ
 return false;
 }
 else {
-const _errs382 = errors;
+const _errs384 = errors;
 for(const key14 in data){
 if(!(func3.call(schema19.oneOf[2].properties, key14))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/2/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key14},message:"must NOT have additional properties"}];
@@ -4819,7 +4840,7 @@ return false;
 break;
 }
 }
-if(_errs382 === errors){
+if(_errs384 === errors){
 if(data.type !== undefined){
 if("finding" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/2/properties/type/const",keyword:"const",params:{allowedValue: "finding"},message:"must be equal to constant"}];
@@ -4838,7 +4859,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/3/required",keyword:"requ
 return false;
 }
 else {
-const _errs385 = errors;
+const _errs387 = errors;
 for(const key15 in data){
 if(!(func3.call(schema19.oneOf[3].properties, key15))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/3/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key15},message:"must NOT have additional properties"}];
@@ -4846,26 +4867,26 @@ return false;
 break;
 }
 }
-if(_errs385 === errors){
+if(_errs387 === errors){
 if(data.type !== undefined){
-const _errs386 = errors;
+const _errs388 = errors;
 if("terminal" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/3/properties/type/const",keyword:"const",params:{allowedValue: "terminal"},message:"must be equal to constant"}];
 return false;
 }
-var valid53 = _errs386 === errors;
+var valid53 = _errs388 === errors;
 }
 else {
 var valid53 = true;
 }
 if(valid53){
 if(data.operation !== undefined){
-const _errs387 = errors;
+const _errs389 = errors;
 if("check" !== data.operation){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/3/properties/operation/const",keyword:"const",params:{allowedValue: "check"},message:"must be equal to constant"}];
 return false;
 }
-var valid53 = _errs387 === errors;
+var valid53 = _errs389 === errors;
 }
 else {
 var valid53 = true;
@@ -4876,19 +4897,19 @@ var valid53 = true;
 }
 }
 else if(tag0 === "execution"){
-const _errs388 = errors;
 const _errs390 = errors;
+const _errs392 = errors;
 let valid56 = true;
-const _errs391 = errors;
+const _errs393 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 if(data.configurationOrigin !== undefined){
-let data178 = data.configurationOrigin;
-const _errs392 = errors;
-if(errors === _errs392){
-if(data178 && typeof data178 == "object" && !Array.isArray(data178)){
-if(data178.kind !== undefined){
-let data179 = data178.kind;
-if(!((data179 === "repository-file") || (data179 === "git-blob"))){
+let data179 = data.configurationOrigin;
+const _errs394 = errors;
+if(errors === _errs394){
+if(data179 && typeof data179 == "object" && !Array.isArray(data179)){
+if(data179.kind !== undefined){
+let data180 = data179.kind;
+if(!((data180 === "repository-file") || (data180 === "git-blob"))){
 const err97 = {};
 if(vErrors === null){
 vErrors = [err97];
@@ -4913,11 +4934,11 @@ errors++;
 }
 }
 }
-var _valid29 = _errs391 === errors;
-errors = _errs390;
+var _valid29 = _errs393 === errors;
+errors = _errs392;
 if(vErrors !== null){
-if(_errs390){
-vErrors.length = _errs390;
+if(_errs392){
+vErrors.length = _errs392;
 }
 else {
 vErrors = null;
@@ -4925,7 +4946,7 @@ vErrors = null;
 }
 let ifClause0;
 if(_valid29){
-const _errs395 = errors;
+const _errs397 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing16;
 if(((data.configurationBytesSha256 === undefined) && (missing16 = "configurationBytesSha256")) || ((data.configurationByteLength === undefined) && (missing16 = "configurationByteLength"))){
@@ -4933,7 +4954,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/4/allOf/0/then/required",
 return false;
 }
 }
-var _valid29 = _errs395 === errors;
+var _valid29 = _errs397 === errors;
 valid56 = _valid29;
 if(valid56){
 var props5 = {};
@@ -4944,12 +4965,12 @@ props5.configurationOrigin = true;
 ifClause0 = "then";
 }
 else {
-const _errs396 = errors;
-const _errs397 = errors;
 const _errs398 = errors;
 const _errs399 = errors;
-let valid60 = false;
 const _errs400 = errors;
+const _errs401 = errors;
+let valid60 = false;
+const _errs402 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing17;
 if((data.configurationBytesSha256 === undefined) && (missing17 = "configurationBytesSha256")){
@@ -4963,9 +4984,9 @@ vErrors.push(err99);
 errors++;
 }
 }
-var _valid30 = _errs400 === errors;
+var _valid30 = _errs402 === errors;
 valid60 = valid60 || _valid30;
-const _errs401 = errors;
+const _errs403 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing18;
 if((data.configurationByteLength === undefined) && (missing18 = "configurationByteLength")){
@@ -4979,7 +5000,7 @@ vErrors.push(err100);
 errors++;
 }
 }
-var _valid30 = _errs401 === errors;
+var _valid30 = _errs403 === errors;
 valid60 = valid60 || _valid30;
 if(!valid60){
 const err101 = {};
@@ -4992,6 +5013,22 @@ vErrors.push(err101);
 errors++;
 }
 else {
+errors = _errs401;
+if(vErrors !== null){
+if(_errs401){
+vErrors.length = _errs401;
+}
+else {
+vErrors = null;
+}
+}
+}
+var valid59 = _errs400 === errors;
+if(valid59){
+validate52.errors = [{instancePath,schemaPath:"#/oneOf/4/allOf/0/else/not",keyword:"not",params:{},message:"must NOT be valid"}];
+return false;
+}
+else {
 errors = _errs399;
 if(vErrors !== null){
 if(_errs399){
@@ -5002,23 +5039,7 @@ vErrors = null;
 }
 }
 }
-var valid59 = _errs398 === errors;
-if(valid59){
-validate52.errors = [{instancePath,schemaPath:"#/oneOf/4/allOf/0/else/not",keyword:"not",params:{},message:"must NOT be valid"}];
-return false;
-}
-else {
-errors = _errs397;
-if(vErrors !== null){
-if(_errs397){
-vErrors.length = _errs397;
-}
-else {
-vErrors = null;
-}
-}
-}
-var _valid29 = _errs396 === errors;
+var _valid29 = _errs398 === errors;
 valid56 = _valid29;
 ifClause0 = "else";
 }
@@ -5034,7 +5055,7 @@ errors++;
 validate52.errors = vErrors;
 return false;
 }
-if(errors === _errs388){
+if(errors === _errs390){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing19;
 if(((((((((data.resources === undefined) && (missing19 = "resources")) || ((data.coreSourceInputsSha256 === undefined) && (missing19 = "coreSourceInputsSha256"))) || ((data.configurationOrigin === undefined) && (missing19 = "configurationOrigin"))) || ((data.defaultPolicySha256 === undefined) && (missing19 = "defaultPolicySha256"))) || ((data.policyResolverInputsSha256 === undefined) && (missing19 = "policyResolverInputsSha256"))) || ((data.policyInputsSha256 === undefined) && (missing19 = "policyInputsSha256"))) || ((data.operationScope === undefined) && (missing19 = "operationScope"))) || ((data.operation === undefined) && (missing19 = "operation"))){
@@ -5042,7 +5063,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/4/required",keyword:"requ
 return false;
 }
 else {
-const _errs402 = errors;
+const _errs404 = errors;
 for(const key16 in data){
 if(!(func3.call(schema19.oneOf[4].properties, key16))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/4/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key16},message:"must NOT have additional properties"}];
@@ -5050,7 +5071,7 @@ return false;
 break;
 }
 }
-if(_errs402 === errors){
+if(_errs404 === errors){
 if(data.type !== undefined){
 if("execution" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/4/properties/type/const",keyword:"const",params:{allowedValue: "execution"},message:"must be equal to constant"}];
@@ -5070,7 +5091,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/5/required",keyword:"requ
 return false;
 }
 else {
-const _errs405 = errors;
+const _errs407 = errors;
 for(const key17 in data){
 if(!(func3.call(schema19.oneOf[5].properties, key17))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/5/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key17},message:"must NOT have additional properties"}];
@@ -5078,35 +5099,11 @@ return false;
 break;
 }
 }
-if(_errs405 === errors){
+if(_errs407 === errors){
 if(data.inventoryComplete !== undefined){
-const _errs406 = errors;
+const _errs408 = errors;
 if(true !== data.inventoryComplete){
 validate52.errors = [{instancePath:instancePath+"/inventoryComplete",schemaPath:"#/oneOf/5/properties/inventoryComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
-return false;
-}
-var valid63 = _errs406 === errors;
-}
-else {
-var valid63 = true;
-}
-if(valid63){
-if(data.linkedExpectationsComplete !== undefined){
-const _errs407 = errors;
-if(true !== data.linkedExpectationsComplete){
-validate52.errors = [{instancePath:instancePath+"/linkedExpectationsComplete",schemaPath:"#/oneOf/5/properties/linkedExpectationsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
-return false;
-}
-var valid63 = _errs407 === errors;
-}
-else {
-var valid63 = true;
-}
-if(valid63){
-if(data.sourceObservationsComplete !== undefined){
-const _errs408 = errors;
-if(true !== data.sourceObservationsComplete){
-validate52.errors = [{instancePath:instancePath+"/sourceObservationsComplete",schemaPath:"#/oneOf/5/properties/sourceObservationsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
 var valid63 = _errs408 === errors;
@@ -5115,10 +5112,10 @@ else {
 var valid63 = true;
 }
 if(valid63){
-if(data.diagnosticsComplete !== undefined){
+if(data.linkedExpectationsComplete !== undefined){
 const _errs409 = errors;
-if(true !== data.diagnosticsComplete){
-validate52.errors = [{instancePath:instancePath+"/diagnosticsComplete",schemaPath:"#/oneOf/5/properties/diagnosticsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+if(true !== data.linkedExpectationsComplete){
+validate52.errors = [{instancePath:instancePath+"/linkedExpectationsComplete",schemaPath:"#/oneOf/5/properties/linkedExpectationsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
 var valid63 = _errs409 === errors;
@@ -5127,10 +5124,10 @@ else {
 var valid63 = true;
 }
 if(valid63){
-if(data.type !== undefined){
+if(data.sourceObservationsComplete !== undefined){
 const _errs410 = errors;
-if("execution-terminal" !== data.type){
-validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/5/properties/type/const",keyword:"const",params:{allowedValue: "execution-terminal"},message:"must be equal to constant"}];
+if(true !== data.sourceObservationsComplete){
+validate52.errors = [{instancePath:instancePath+"/sourceObservationsComplete",schemaPath:"#/oneOf/5/properties/sourceObservationsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
 var valid63 = _errs410 === errors;
@@ -5139,11 +5136,11 @@ else {
 var valid63 = true;
 }
 if(valid63){
-if(data.excludedSourceCount !== undefined){
+if(data.diagnosticsComplete !== undefined){
 const _errs411 = errors;
-if(!(validate77(data.excludedSourceCount, {instancePath:instancePath+"/excludedSourceCount",parentData:data,parentDataProperty:"excludedSourceCount",rootData,dynamicAnchors}))){
-vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
-errors = vErrors.length;
+if(true !== data.diagnosticsComplete){
+validate52.errors = [{instancePath:instancePath+"/diagnosticsComplete",schemaPath:"#/oneOf/5/properties/diagnosticsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+return false;
 }
 var valid63 = _errs411 === errors;
 }
@@ -5151,13 +5148,37 @@ else {
 var valid63 = true;
 }
 if(valid63){
-if(data.prunedDirectoryCount !== undefined){
+if(data.type !== undefined){
 const _errs412 = errors;
+if("execution-terminal" !== data.type){
+validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/5/properties/type/const",keyword:"const",params:{allowedValue: "execution-terminal"},message:"must be equal to constant"}];
+return false;
+}
+var valid63 = _errs412 === errors;
+}
+else {
+var valid63 = true;
+}
+if(valid63){
+if(data.excludedSourceCount !== undefined){
+const _errs413 = errors;
+if(!(validate77(data.excludedSourceCount, {instancePath:instancePath+"/excludedSourceCount",parentData:data,parentDataProperty:"excludedSourceCount",rootData,dynamicAnchors}))){
+vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
+errors = vErrors.length;
+}
+var valid63 = _errs413 === errors;
+}
+else {
+var valid63 = true;
+}
+if(valid63){
+if(data.prunedDirectoryCount !== undefined){
+const _errs414 = errors;
 if(!(validate77(data.prunedDirectoryCount, {instancePath:instancePath+"/prunedDirectoryCount",parentData:data,parentDataProperty:"prunedDirectoryCount",rootData,dynamicAnchors}))){
 vErrors = vErrors === null ? validate77.errors : vErrors.concat(validate77.errors);
 errors = vErrors.length;
 }
-var valid63 = _errs412 === errors;
+var valid63 = _errs414 === errors;
 }
 else {
 var valid63 = true;
@@ -5180,7 +5201,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/6/required",keyword:"requ
 return false;
 }
 else {
-const _errs414 = errors;
+const _errs416 = errors;
 for(const key18 in data){
 if(!(func3.call(schema19.oneOf[6].properties, key18))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/6/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key18},message:"must NOT have additional properties"}];
@@ -5188,7 +5209,7 @@ return false;
 break;
 }
 }
-if(_errs414 === errors){
+if(_errs416 === errors){
 if(data.type !== undefined){
 if("failure" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/6/properties/type/const",keyword:"const",params:{allowedValue: "failure"},message:"must be equal to constant"}];
@@ -5200,8 +5221,8 @@ return false;
 }
 }
 else if(tag0 === "write-preflight"){
-const _errs416 = errors;
-if(errors === _errs416){
+const _errs418 = errors;
+if(errors === _errs418){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing22;
 if((((((((((data.schemaVersion === undefined) && (missing22 = "schemaVersion")) || ((data.requestId === undefined) && (missing22 = "requestId"))) || ((data.type === undefined) && (missing22 = "type"))) || ((data.operation === undefined) && (missing22 = "operation"))) || ((data.selectedPathCount === undefined) && (missing22 = "selectedPathCount"))) || ((data.changedPathCount === undefined) && (missing22 = "changedPathCount"))) || ((data.preflightComplete === undefined) && (missing22 = "preflightComplete"))) || ((data.operationScope === undefined) && (missing22 = "operationScope"))) || ((data.selectionBasis === undefined) && (missing22 = "selectionBasis"))){
@@ -5209,7 +5230,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/7/required",keyword:"requ
 return false;
 }
 else {
-const _errs418 = errors;
+const _errs420 = errors;
 for(const key19 in data){
 if(!(func3.call(schema19.oneOf[7].properties, key19))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/7/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key19},message:"must NOT have additional properties"}];
@@ -5217,39 +5238,39 @@ return false;
 break;
 }
 }
-if(_errs418 === errors){
+if(_errs420 === errors){
 if(data.type !== undefined){
-const _errs419 = errors;
+const _errs421 = errors;
 if("write-preflight" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/7/properties/type/const",keyword:"const",params:{allowedValue: "write-preflight"},message:"must be equal to constant"}];
 return false;
 }
-var valid67 = _errs419 === errors;
+var valid67 = _errs421 === errors;
 }
 else {
 var valid67 = true;
 }
 if(valid67){
 if(data.operation !== undefined){
-let data190 = data.operation;
-const _errs420 = errors;
-if(!((data190 === "format") || (data190 === "normalize"))){
+let data191 = data.operation;
+const _errs422 = errors;
+if(!((data191 === "format") || (data191 === "normalize"))){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/7/properties/operation/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[7].properties.operation.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid67 = _errs420 === errors;
+var valid67 = _errs422 === errors;
 }
 else {
 var valid67 = true;
 }
 if(valid67){
 if(data.preflightComplete !== undefined){
-const _errs421 = errors;
+const _errs423 = errors;
 if(true !== data.preflightComplete){
 validate52.errors = [{instancePath:instancePath+"/preflightComplete",schemaPath:"#/oneOf/7/properties/preflightComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
-var valid67 = _errs421 === errors;
+var valid67 = _errs423 === errors;
 }
 else {
 var valid67 = true;
@@ -5266,8 +5287,8 @@ return false;
 }
 }
 else if(tag0 === "written"){
-const _errs422 = errors;
-if(errors === _errs422){
+const _errs424 = errors;
+if(errors === _errs424){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing23;
 if((((((((data.schemaVersion === undefined) && (missing23 = "schemaVersion")) || ((data.requestId === undefined) && (missing23 = "requestId"))) || ((data.type === undefined) && (missing23 = "type"))) || ((data.operation === undefined) && (missing23 = "operation"))) || ((data.path === undefined) && (missing23 = "path"))) || ((data.byteLength === undefined) && (missing23 = "byteLength"))) || ((data.sha256 === undefined) && (missing23 = "sha256"))){
@@ -5275,7 +5296,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/8/required",keyword:"requ
 return false;
 }
 else {
-const _errs424 = errors;
+const _errs426 = errors;
 for(const key20 in data){
 if(!((((((((key20 === "schemaVersion") || (key20 === "requestId")) || (key20 === "type")) || (key20 === "operation")) || (key20 === "path")) || (key20 === "byteLength")) || (key20 === "sha256")) || (key20 === "operationScope"))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/8/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key20},message:"must NOT have additional properties"}];
@@ -5283,27 +5304,27 @@ return false;
 break;
 }
 }
-if(_errs424 === errors){
+if(_errs426 === errors){
 if(data.type !== undefined){
-const _errs425 = errors;
+const _errs427 = errors;
 if("written" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/8/properties/type/const",keyword:"const",params:{allowedValue: "written"},message:"must be equal to constant"}];
 return false;
 }
-var valid69 = _errs425 === errors;
+var valid69 = _errs427 === errors;
 }
 else {
 var valid69 = true;
 }
 if(valid69){
 if(data.operation !== undefined){
-let data193 = data.operation;
-const _errs426 = errors;
-if(!((data193 === "format") || (data193 === "normalize"))){
+let data194 = data.operation;
+const _errs428 = errors;
+if(!((data194 === "format") || (data194 === "normalize"))){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/8/properties/operation/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[8].properties.operation.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid69 = _errs426 === errors;
+var valid69 = _errs428 === errors;
 }
 else {
 var valid69 = true;
@@ -5319,8 +5340,8 @@ return false;
 }
 }
 else if(tag0 === "write-terminal"){
-const _errs427 = errors;
-if(errors === _errs427){
+const _errs429 = errors;
+if(errors === _errs429){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing24;
 if((((((((((((((((data.schemaVersion === undefined) && (missing24 = "schemaVersion")) || ((data.requestId === undefined) && (missing24 = "requestId"))) || ((data.type === undefined) && (missing24 = "type"))) || ((data.operation === undefined) && (missing24 = "operation"))) || ((data.selectedPathCount === undefined) && (missing24 = "selectedPathCount"))) || ((data.changedPathCount === undefined) && (missing24 = "changedPathCount"))) || ((data.writtenPathCount === undefined) && (missing24 = "writtenPathCount"))) || ((data.complete === undefined) && (missing24 = "complete"))) || ((data.writesComplete === undefined) && (missing24 = "writesComplete"))) || ((data.preflightComplete === undefined) && (missing24 = "preflightComplete"))) || ((data.sourceObservationsComplete === undefined) && (missing24 = "sourceObservationsComplete"))) || ((data.qualityPassed === undefined) && (missing24 = "qualityPassed"))) || ((data.findingCount === undefined) && (missing24 = "findingCount"))) || ((data.operationScope === undefined) && (missing24 = "operationScope"))) || ((data.selectionBasis === undefined) && (missing24 = "selectionBasis"))){
@@ -5328,7 +5349,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/9/required",keyword:"requ
 return false;
 }
 else {
-const _errs429 = errors;
+const _errs431 = errors;
 for(const key21 in data){
 if(!(func3.call(schema19.oneOf[9].properties, key21))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/9/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key21},message:"must NOT have additional properties"}];
@@ -5336,36 +5357,11 @@ return false;
 break;
 }
 }
-if(_errs429 === errors){
+if(_errs431 === errors){
 if(data.type !== undefined){
-const _errs430 = errors;
+const _errs432 = errors;
 if("write-terminal" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/9/properties/type/const",keyword:"const",params:{allowedValue: "write-terminal"},message:"must be equal to constant"}];
-return false;
-}
-var valid71 = _errs430 === errors;
-}
-else {
-var valid71 = true;
-}
-if(valid71){
-if(data.operation !== undefined){
-let data195 = data.operation;
-const _errs431 = errors;
-if(!((data195 === "format") || (data195 === "normalize"))){
-validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/9/properties/operation/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[9].properties.operation.enum},message:"must be equal to one of the allowed values"}];
-return false;
-}
-var valid71 = _errs431 === errors;
-}
-else {
-var valid71 = true;
-}
-if(valid71){
-if(data.complete !== undefined){
-const _errs432 = errors;
-if(true !== data.complete){
-validate52.errors = [{instancePath:instancePath+"/complete",schemaPath:"#/oneOf/9/properties/complete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
 var valid71 = _errs432 === errors;
@@ -5374,10 +5370,11 @@ else {
 var valid71 = true;
 }
 if(valid71){
-if(data.writesComplete !== undefined){
+if(data.operation !== undefined){
+let data196 = data.operation;
 const _errs433 = errors;
-if(true !== data.writesComplete){
-validate52.errors = [{instancePath:instancePath+"/writesComplete",schemaPath:"#/oneOf/9/properties/writesComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+if(!((data196 === "format") || (data196 === "normalize"))){
+validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/9/properties/operation/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[9].properties.operation.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
 var valid71 = _errs433 === errors;
@@ -5386,10 +5383,10 @@ else {
 var valid71 = true;
 }
 if(valid71){
-if(data.preflightComplete !== undefined){
+if(data.complete !== undefined){
 const _errs434 = errors;
-if(true !== data.preflightComplete){
-validate52.errors = [{instancePath:instancePath+"/preflightComplete",schemaPath:"#/oneOf/9/properties/preflightComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+if(true !== data.complete){
+validate52.errors = [{instancePath:instancePath+"/complete",schemaPath:"#/oneOf/9/properties/complete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
 var valid71 = _errs434 === errors;
@@ -5398,13 +5395,37 @@ else {
 var valid71 = true;
 }
 if(valid71){
-if(data.sourceObservationsComplete !== undefined){
+if(data.writesComplete !== undefined){
 const _errs435 = errors;
+if(true !== data.writesComplete){
+validate52.errors = [{instancePath:instancePath+"/writesComplete",schemaPath:"#/oneOf/9/properties/writesComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+return false;
+}
+var valid71 = _errs435 === errors;
+}
+else {
+var valid71 = true;
+}
+if(valid71){
+if(data.preflightComplete !== undefined){
+const _errs436 = errors;
+if(true !== data.preflightComplete){
+validate52.errors = [{instancePath:instancePath+"/preflightComplete",schemaPath:"#/oneOf/9/properties/preflightComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+return false;
+}
+var valid71 = _errs436 === errors;
+}
+else {
+var valid71 = true;
+}
+if(valid71){
+if(data.sourceObservationsComplete !== undefined){
+const _errs437 = errors;
 if(true !== data.sourceObservationsComplete){
 validate52.errors = [{instancePath:instancePath+"/sourceObservationsComplete",schemaPath:"#/oneOf/9/properties/sourceObservationsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
-var valid71 = _errs435 === errors;
+var valid71 = _errs437 === errors;
 }
 else {
 var valid71 = true;
@@ -5424,10 +5445,10 @@ return false;
 }
 }
 else if(tag0 === "write-failure"){
-const _errs436 = errors;
 const _errs438 = errors;
+const _errs440 = errors;
 let valid73 = true;
-const _errs439 = errors;
+const _errs441 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 if(data.code !== undefined){
 if(!(validate156(data.code, {instancePath:instancePath+"/code",parentData:data,parentDataProperty:"code",rootData,dynamicAnchors}))){
@@ -5436,47 +5457,23 @@ errors = vErrors.length;
 }
 }
 }
-var _valid31 = _errs439 === errors;
-errors = _errs438;
+var _valid31 = _errs441 === errors;
+errors = _errs440;
 if(vErrors !== null){
-if(_errs438){
-vErrors.length = _errs438;
+if(_errs440){
+vErrors.length = _errs440;
 }
 else {
 vErrors = null;
 }
 }
 if(_valid31){
-const _errs441 = errors;
+const _errs443 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 if(data.preflightComplete !== undefined){
-const _errs442 = errors;
+const _errs444 = errors;
 if(false !== data.preflightComplete){
 validate52.errors = [{instancePath:instancePath+"/preflightComplete",schemaPath:"#/oneOf/10/then/properties/preflightComplete/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"}];
-return false;
-}
-var valid75 = _errs442 === errors;
-}
-else {
-var valid75 = true;
-}
-if(valid75){
-if(data.writtenPathCount !== undefined){
-const _errs443 = errors;
-if("0" !== data.writtenPathCount){
-validate52.errors = [{instancePath:instancePath+"/writtenPathCount",schemaPath:"#/oneOf/10/then/properties/writtenPathCount/const",keyword:"const",params:{allowedValue: "0"},message:"must be equal to constant"}];
-return false;
-}
-var valid75 = _errs443 === errors;
-}
-else {
-var valid75 = true;
-}
-if(valid75){
-if(data.uncertainPath !== undefined){
-const _errs444 = errors;
-if(data.uncertainPath !== null){
-validate52.errors = [{instancePath:instancePath+"/uncertainPath",schemaPath:"#/oneOf/10/then/properties/uncertainPath/type",keyword:"type",params:{type: "null"},message:"must be null"}];
 return false;
 }
 var valid75 = _errs444 === errors;
@@ -5484,10 +5481,34 @@ var valid75 = _errs444 === errors;
 else {
 var valid75 = true;
 }
+if(valid75){
+if(data.writtenPathCount !== undefined){
+const _errs445 = errors;
+if("0" !== data.writtenPathCount){
+validate52.errors = [{instancePath:instancePath+"/writtenPathCount",schemaPath:"#/oneOf/10/then/properties/writtenPathCount/const",keyword:"const",params:{allowedValue: "0"},message:"must be equal to constant"}];
+return false;
+}
+var valid75 = _errs445 === errors;
+}
+else {
+var valid75 = true;
+}
+if(valid75){
+if(data.uncertainPath !== undefined){
+const _errs446 = errors;
+if(data.uncertainPath !== null){
+validate52.errors = [{instancePath:instancePath+"/uncertainPath",schemaPath:"#/oneOf/10/then/properties/uncertainPath/type",keyword:"type",params:{type: "null"},message:"must be null"}];
+return false;
+}
+var valid75 = _errs446 === errors;
+}
+else {
+var valid75 = true;
 }
 }
 }
-var _valid31 = _errs441 === errors;
+}
+var _valid31 = _errs443 === errors;
 valid73 = _valid31;
 if(valid73){
 var props6 = {};
@@ -5509,7 +5530,7 @@ errors++;
 validate52.errors = vErrors;
 return false;
 }
-if(errors === _errs436){
+if(errors === _errs438){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing25;
 if(((((((((((((data.schemaVersion === undefined) && (missing25 = "schemaVersion")) || ((data.requestId === undefined) && (missing25 = "requestId"))) || ((data.type === undefined) && (missing25 = "type"))) || ((data.operation === undefined) && (missing25 = "operation"))) || ((data.complete === undefined) && (missing25 = "complete"))) || ((data.preflightComplete === undefined) && (missing25 = "preflightComplete"))) || ((data.writtenPathCount === undefined) && (missing25 = "writtenPathCount"))) || ((data.uncertainPath === undefined) && (missing25 = "uncertainPath"))) || ((data.message === undefined) && (missing25 = "message"))) || ((data.operationScope === undefined) && (missing25 = "operationScope"))) || ((data.selectionBasis === undefined) && (missing25 = "selectionBasis"))) || ((data.code === undefined) && (missing25 = "code"))){
@@ -5517,7 +5538,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/10/required",keyword:"req
 return false;
 }
 else {
-const _errs446 = errors;
+const _errs448 = errors;
 for(const key22 in data){
 if(!(func3.call(schema19.oneOf[10].properties, key22))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/10/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key22},message:"must NOT have additional properties"}];
@@ -5525,36 +5546,11 @@ return false;
 break;
 }
 }
-if(_errs446 === errors){
+if(_errs448 === errors){
 if(data.type !== undefined){
-const _errs447 = errors;
+const _errs449 = errors;
 if("write-failure" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/10/properties/type/const",keyword:"const",params:{allowedValue: "write-failure"},message:"must be equal to constant"}];
-return false;
-}
-var valid76 = _errs447 === errors;
-}
-else {
-var valid76 = true;
-}
-if(valid76){
-if(data.operation !== undefined){
-let data205 = data.operation;
-const _errs448 = errors;
-if(!((data205 === "format") || (data205 === "normalize"))){
-validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/10/properties/operation/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[10].properties.operation.enum},message:"must be equal to one of the allowed values"}];
-return false;
-}
-var valid76 = _errs448 === errors;
-}
-else {
-var valid76 = true;
-}
-if(valid76){
-if(data.complete !== undefined){
-const _errs449 = errors;
-if(false !== data.complete){
-validate52.errors = [{instancePath:instancePath+"/complete",schemaPath:"#/oneOf/10/properties/complete/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"}];
 return false;
 }
 var valid76 = _errs449 === errors;
@@ -5563,14 +5559,39 @@ else {
 var valid76 = true;
 }
 if(valid76){
-if(data.code !== undefined){
-let data207 = data.code;
+if(data.operation !== undefined){
+let data206 = data.operation;
 const _errs450 = errors;
-if(!((((((((((data207 === "rewrite-unsafe-source") || (data207 === "rewrite-candidate-not-accepted")) || (data207 === "rewrite-peer-preflight-failed")) || (data207 === "rewrite-failed")) || (data207 === "rewrite-protected")) || (data207 === "rewrite-stale")) || (data207 === "rewrite-capacity")) || (data207 === "rewrite-cancelled")) || (data207 === "rewrite-incomplete")) || (data207 === "rewrite-dependency"))){
-validate52.errors = [{instancePath:instancePath+"/code",schemaPath:"#/oneOf/10/properties/code/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[10].properties.code.enum},message:"must be equal to one of the allowed values"}];
+if(!((data206 === "format") || (data206 === "normalize"))){
+validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/10/properties/operation/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[10].properties.operation.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
 var valid76 = _errs450 === errors;
+}
+else {
+var valid76 = true;
+}
+if(valid76){
+if(data.complete !== undefined){
+const _errs451 = errors;
+if(false !== data.complete){
+validate52.errors = [{instancePath:instancePath+"/complete",schemaPath:"#/oneOf/10/properties/complete/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"}];
+return false;
+}
+var valid76 = _errs451 === errors;
+}
+else {
+var valid76 = true;
+}
+if(valid76){
+if(data.code !== undefined){
+let data208 = data.code;
+const _errs452 = errors;
+if(!((((((((((data208 === "rewrite-unsafe-source") || (data208 === "rewrite-candidate-not-accepted")) || (data208 === "rewrite-peer-preflight-failed")) || (data208 === "rewrite-failed")) || (data208 === "rewrite-protected")) || (data208 === "rewrite-stale")) || (data208 === "rewrite-capacity")) || (data208 === "rewrite-cancelled")) || (data208 === "rewrite-incomplete")) || (data208 === "rewrite-dependency"))){
+validate52.errors = [{instancePath:instancePath+"/code",schemaPath:"#/oneOf/10/properties/code/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[10].properties.code.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid76 = _errs452 === errors;
 }
 else {
 var valid76 = true;
@@ -5595,7 +5616,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/11/required",keyword:"req
 return false;
 }
 else {
-const _errs452 = errors;
+const _errs454 = errors;
 for(const key23 in data){
 if(!(func3.call(schema19.oneOf[11].properties, key23))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/11/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key23},message:"must NOT have additional properties"}];
@@ -5603,7 +5624,7 @@ return false;
 break;
 }
 }
-if(_errs452 === errors){
+if(_errs454 === errors){
 if(data.type !== undefined){
 if("nfc-key-collision-risk" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/11/properties/type/const",keyword:"const",params:{allowedValue: "nfc-key-collision-risk"},message:"must be equal to constant"}];
@@ -5622,7 +5643,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/12/required",keyword:"req
 return false;
 }
 else {
-const _errs455 = errors;
+const _errs457 = errors;
 for(const key24 in data){
 if(!(func3.call(schema19.oneOf[12].properties, key24))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/12/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key24},message:"must NOT have additional properties"}];
@@ -5630,26 +5651,26 @@ return false;
 break;
 }
 }
-if(_errs455 === errors){
+if(_errs457 === errors){
 if(data.operation !== undefined){
-const _errs456 = errors;
+const _errs458 = errors;
 if("normalize" !== data.operation){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/12/properties/operation/const",keyword:"const",params:{allowedValue: "normalize"},message:"must be equal to constant"}];
 return false;
 }
-var valid80 = _errs456 === errors;
+var valid80 = _errs458 === errors;
 }
 else {
 var valid80 = true;
 }
 if(valid80){
 if(data.type !== undefined){
-const _errs457 = errors;
+const _errs459 = errors;
 if("normalization-preview-change" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/12/properties/type/const",keyword:"const",params:{allowedValue: "normalization-preview-change"},message:"must be equal to constant"}];
 return false;
 }
-var valid80 = _errs457 === errors;
+var valid80 = _errs459 === errors;
 }
 else {
 var valid80 = true;
@@ -5660,10 +5681,10 @@ var valid80 = true;
 }
 }
 else if(tag0 === "normalization-preview-terminal"){
-const _errs458 = errors;
 const _errs460 = errors;
+const _errs462 = errors;
 let valid83 = true;
-const _errs461 = errors;
+const _errs463 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 if(data.preflightComplete !== undefined){
 if(true !== data.preflightComplete){
@@ -5678,11 +5699,11 @@ errors++;
 }
 }
 }
-var _valid32 = _errs461 === errors;
-errors = _errs460;
+var _valid32 = _errs463 === errors;
+errors = _errs462;
 if(vErrors !== null){
-if(_errs460){
-vErrors.length = _errs460;
+if(_errs462){
+vErrors.length = _errs462;
 }
 else {
 vErrors = null;
@@ -5690,12 +5711,12 @@ vErrors = null;
 }
 let ifClause1;
 if(_valid32){
-const _errs463 = errors;
-const _errs464 = errors;
 const _errs465 = errors;
 const _errs466 = errors;
-let valid86 = false;
 const _errs467 = errors;
+const _errs468 = errors;
+let valid86 = false;
+const _errs469 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing28;
 if((data.message === undefined) && (missing28 = "message")){
@@ -5709,9 +5730,9 @@ vErrors.push(err105);
 errors++;
 }
 }
-var _valid33 = _errs467 === errors;
+var _valid33 = _errs469 === errors;
 valid86 = valid86 || _valid33;
-const _errs468 = errors;
+const _errs470 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing29;
 if((data.code === undefined) && (missing29 = "code")){
@@ -5725,7 +5746,7 @@ vErrors.push(err106);
 errors++;
 }
 }
-var _valid33 = _errs468 === errors;
+var _valid33 = _errs470 === errors;
 valid86 = valid86 || _valid33;
 if(!valid86){
 const err107 = {};
@@ -5738,6 +5759,22 @@ vErrors.push(err107);
 errors++;
 }
 else {
+errors = _errs468;
+if(vErrors !== null){
+if(_errs468){
+vErrors.length = _errs468;
+}
+else {
+vErrors = null;
+}
+}
+}
+var valid85 = _errs467 === errors;
+if(valid85){
+validate52.errors = [{instancePath,schemaPath:"#/oneOf/13/allOf/0/then/not",keyword:"not",params:{},message:"must NOT be valid"}];
+return false;
+}
+else {
 errors = _errs466;
 if(vErrors !== null){
 if(_errs466){
@@ -5748,23 +5785,7 @@ vErrors = null;
 }
 }
 }
-var valid85 = _errs465 === errors;
-if(valid85){
-validate52.errors = [{instancePath,schemaPath:"#/oneOf/13/allOf/0/then/not",keyword:"not",params:{},message:"must NOT be valid"}];
-return false;
-}
-else {
-errors = _errs464;
-if(vErrors !== null){
-if(_errs464){
-vErrors.length = _errs464;
-}
-else {
-vErrors = null;
-}
-}
-}
-if(errors === _errs463){
+if(errors === _errs465){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing30;
 if(((((data.selectedPathCount === undefined) && (missing30 = "selectedPathCount")) || ((data.changedPathCount === undefined) && (missing30 = "changedPathCount"))) || ((data.qualityPassed === undefined) && (missing30 = "qualityPassed"))) || ((data.findingCount === undefined) && (missing30 = "findingCount"))){
@@ -5773,12 +5794,12 @@ return false;
 }
 }
 }
-var _valid32 = _errs463 === errors;
+var _valid32 = _errs465 === errors;
 valid83 = _valid32;
 ifClause1 = "then";
 }
 else {
-const _errs469 = errors;
+const _errs471 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing31;
 if(((data.code === undefined) && (missing31 = "code")) || ((data.message === undefined) && (missing31 = "message"))){
@@ -5786,7 +5807,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/13/allOf/0/else/required"
 return false;
 }
 }
-var _valid32 = _errs469 === errors;
+var _valid32 = _errs471 === errors;
 valid83 = _valid32;
 ifClause1 = "else";
 }
@@ -5802,7 +5823,7 @@ errors++;
 validate52.errors = vErrors;
 return false;
 }
-if(errors === _errs458){
+if(errors === _errs460){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing32;
 if((((((((((((data.schemaVersion === undefined) && (missing32 = "schemaVersion")) || ((data.requestId === undefined) && (missing32 = "requestId"))) || ((data.operation === undefined) && (missing32 = "operation"))) || ((data.complete === undefined) && (missing32 = "complete"))) || ((data.preflightComplete === undefined) && (missing32 = "preflightComplete"))) || ((data.sourceObservationsComplete === undefined) && (missing32 = "sourceObservationsComplete"))) || ((data.coreSourceInputsSha256 === undefined) && (missing32 = "coreSourceInputsSha256"))) || ((data.icuVersion === undefined) && (missing32 = "icuVersion"))) || ((data.unicodeVersion === undefined) && (missing32 = "unicodeVersion"))) || ((data.operationScope === undefined) && (missing32 = "operationScope"))) || ((data.selectionBasis === undefined) && (missing32 = "selectionBasis"))){
@@ -5810,7 +5831,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/13/required",keyword:"req
 return false;
 }
 else {
-const _errs470 = errors;
+const _errs472 = errors;
 for(const key25 in data){
 if(!(func3.call(schema19.oneOf[13].properties, key25))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/13/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key25},message:"must NOT have additional properties"}];
@@ -5818,35 +5839,11 @@ return false;
 break;
 }
 }
-if(_errs470 === errors){
+if(_errs472 === errors){
 if(data.operation !== undefined){
-const _errs471 = errors;
+const _errs473 = errors;
 if("normalize" !== data.operation){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/13/properties/operation/const",keyword:"const",params:{allowedValue: "normalize"},message:"must be equal to constant"}];
-return false;
-}
-var valid87 = _errs471 === errors;
-}
-else {
-var valid87 = true;
-}
-if(valid87){
-if(data.complete !== undefined){
-const _errs472 = errors;
-if(true !== data.complete){
-validate52.errors = [{instancePath:instancePath+"/complete",schemaPath:"#/oneOf/13/properties/complete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
-return false;
-}
-var valid87 = _errs472 === errors;
-}
-else {
-var valid87 = true;
-}
-if(valid87){
-if(data.sourceObservationsComplete !== undefined){
-const _errs473 = errors;
-if(true !== data.sourceObservationsComplete){
-validate52.errors = [{instancePath:instancePath+"/sourceObservationsComplete",schemaPath:"#/oneOf/13/properties/sourceObservationsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
 var valid87 = _errs473 === errors;
@@ -5855,10 +5852,10 @@ else {
 var valid87 = true;
 }
 if(valid87){
-if(data.type !== undefined){
+if(data.complete !== undefined){
 const _errs474 = errors;
-if("normalization-preview-terminal" !== data.type){
-validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/13/properties/type/const",keyword:"const",params:{allowedValue: "normalization-preview-terminal"},message:"must be equal to constant"}];
+if(true !== data.complete){
+validate52.errors = [{instancePath:instancePath+"/complete",schemaPath:"#/oneOf/13/properties/complete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
 var valid87 = _errs474 === errors;
@@ -5867,13 +5864,37 @@ else {
 var valid87 = true;
 }
 if(valid87){
-if(data.code !== undefined){
+if(data.sourceObservationsComplete !== undefined){
 const _errs475 = errors;
+if(true !== data.sourceObservationsComplete){
+validate52.errors = [{instancePath:instancePath+"/sourceObservationsComplete",schemaPath:"#/oneOf/13/properties/sourceObservationsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+return false;
+}
+var valid87 = _errs475 === errors;
+}
+else {
+var valid87 = true;
+}
+if(valid87){
+if(data.type !== undefined){
+const _errs476 = errors;
+if("normalization-preview-terminal" !== data.type){
+validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/13/properties/type/const",keyword:"const",params:{allowedValue: "normalization-preview-terminal"},message:"must be equal to constant"}];
+return false;
+}
+var valid87 = _errs476 === errors;
+}
+else {
+var valid87 = true;
+}
+if(valid87){
+if(data.code !== undefined){
+const _errs477 = errors;
 if(!(validate156(data.code, {instancePath:instancePath+"/code",parentData:data,parentDataProperty:"code",rootData,dynamicAnchors}))){
 vErrors = vErrors === null ? validate156.errors : vErrors.concat(validate156.errors);
 errors = vErrors.length;
 }
-var valid87 = _errs475 === errors;
+var valid87 = _errs477 === errors;
 }
 else {
 var valid87 = true;
@@ -5895,7 +5916,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/14/required",keyword:"req
 return false;
 }
 else {
-const _errs477 = errors;
+const _errs479 = errors;
 for(const key26 in data){
 if(!(func3.call(schema19.oneOf[14].properties, key26))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/14/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key26},message:"must NOT have additional properties"}];
@@ -5903,18 +5924,18 @@ return false;
 break;
 }
 }
-if(_errs477 === errors){
+if(_errs479 === errors){
 if(data.operationScope !== undefined){
-let data217 = data.operationScope;
-const _errs478 = errors;
+let data218 = data.operationScope;
 const _errs480 = errors;
+const _errs482 = errors;
 let valid90 = false;
 let passing2 = null;
-const _errs481 = errors;
-if(data217 && typeof data217 == "object" && !Array.isArray(data217)){
-if(data217.kind !== undefined){
-const _errs482 = errors;
-if("repository" !== data217.kind){
+const _errs483 = errors;
+if(data218 && typeof data218 == "object" && !Array.isArray(data218)){
+if(data218.kind !== undefined){
+const _errs484 = errors;
+if("repository" !== data218.kind){
 const err109 = {instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/0/properties/kind/const",keyword:"const",params:{allowedValue: "repository"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err109];
@@ -5924,15 +5945,15 @@ vErrors.push(err109);
 }
 errors++;
 }
-var valid91 = _errs482 === errors;
+var valid91 = _errs484 === errors;
 }
 else {
 var valid91 = true;
 }
 if(valid91){
-if(data217.policy !== undefined){
-const _errs483 = errors;
-if("repository" !== data217.policy){
+if(data218.policy !== undefined){
+const _errs485 = errors;
+if("repository" !== data218.policy){
 const err110 = {instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/0/properties/policy/const",keyword:"const",params:{allowedValue: "repository"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err110];
@@ -5942,14 +5963,14 @@ vErrors.push(err110);
 }
 errors++;
 }
-var valid91 = _errs483 === errors;
+var valid91 = _errs485 === errors;
 }
 else {
 var valid91 = true;
 }
 }
 }
-var _valid34 = _errs481 === errors;
+var _valid34 = _errs483 === errors;
 if(_valid34){
 valid90 = true;
 passing2 = 0;
@@ -5957,11 +5978,11 @@ var props7 = {};
 props7.kind = true;
 props7.policy = true;
 }
-const _errs484 = errors;
-if(data217 && typeof data217 == "object" && !Array.isArray(data217)){
-if(data217.kind !== undefined){
-const _errs485 = errors;
-if("selected-files" !== data217.kind){
+const _errs486 = errors;
+if(data218 && typeof data218 == "object" && !Array.isArray(data218)){
+if(data218.kind !== undefined){
+const _errs487 = errors;
+if("selected-files" !== data218.kind){
 const err111 = {instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/1/properties/kind/const",keyword:"const",params:{allowedValue: "selected-files"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err111];
@@ -5971,15 +5992,15 @@ vErrors.push(err111);
 }
 errors++;
 }
-var valid92 = _errs485 === errors;
+var valid92 = _errs487 === errors;
 }
 else {
 var valid92 = true;
 }
 if(valid92){
-if(data217.policy !== undefined){
-const _errs486 = errors;
-if("repository" !== data217.policy){
+if(data218.policy !== undefined){
+const _errs488 = errors;
+if("repository" !== data218.policy){
 const err112 = {instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/1/properties/policy/const",keyword:"const",params:{allowedValue: "repository"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err112];
@@ -5989,15 +6010,15 @@ vErrors.push(err112);
 }
 errors++;
 }
-var valid92 = _errs486 === errors;
+var valid92 = _errs488 === errors;
 }
 else {
 var valid92 = true;
 }
 if(valid92){
-if(data217.completeRepositoryCheck !== undefined){
-const _errs487 = errors;
-if(false !== data217.completeRepositoryCheck){
+if(data218.completeRepositoryCheck !== undefined){
+const _errs489 = errors;
+if(false !== data218.completeRepositoryCheck){
 const err113 = {instancePath:instancePath+"/operationScope/completeRepositoryCheck",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/1/properties/completeRepositoryCheck/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err113];
@@ -6007,7 +6028,7 @@ vErrors.push(err113);
 }
 errors++;
 }
-var valid92 = _errs487 === errors;
+var valid92 = _errs489 === errors;
 }
 else {
 var valid92 = true;
@@ -6015,7 +6036,7 @@ var valid92 = true;
 }
 }
 }
-var _valid34 = _errs484 === errors;
+var _valid34 = _errs486 === errors;
 if(_valid34 && valid90){
 valid90 = false;
 passing2 = [passing2, 1];
@@ -6031,11 +6052,11 @@ props7.policy = true;
 props7.completeRepositoryCheck = true;
 }
 }
-const _errs488 = errors;
-if(data217 && typeof data217 == "object" && !Array.isArray(data217)){
-if(data217.kind !== undefined){
-const _errs489 = errors;
-if("stdin" !== data217.kind){
+const _errs490 = errors;
+if(data218 && typeof data218 == "object" && !Array.isArray(data218)){
+if(data218.kind !== undefined){
+const _errs491 = errors;
+if("stdin" !== data218.kind){
 const err114 = {instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/2/properties/kind/const",keyword:"const",params:{allowedValue: "stdin"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err114];
@@ -6045,16 +6066,16 @@ vErrors.push(err114);
 }
 errors++;
 }
-var valid93 = _errs489 === errors;
+var valid93 = _errs491 === errors;
 }
 else {
 var valid93 = true;
 }
 if(valid93){
-if(data217.policy !== undefined){
-let data224 = data217.policy;
-const _errs490 = errors;
-if(!((data224 === "repository") || (data224 === "explicit-contract"))){
+if(data218.policy !== undefined){
+let data225 = data218.policy;
+const _errs492 = errors;
+if(!((data225 === "repository") || (data225 === "explicit-contract"))){
 const err115 = {instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/2/properties/policy/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[14].properties.operationScope.oneOf[2].properties.policy.enum},message:"must be equal to one of the allowed values"};
 if(vErrors === null){
 vErrors = [err115];
@@ -6064,15 +6085,15 @@ vErrors.push(err115);
 }
 errors++;
 }
-var valid93 = _errs490 === errors;
+var valid93 = _errs492 === errors;
 }
 else {
 var valid93 = true;
 }
 if(valid93){
-if(data217.completeRepositoryCheck !== undefined){
-const _errs491 = errors;
-if(false !== data217.completeRepositoryCheck){
+if(data218.completeRepositoryCheck !== undefined){
+const _errs493 = errors;
+if(false !== data218.completeRepositoryCheck){
 const err116 = {instancePath:instancePath+"/operationScope/completeRepositoryCheck",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/2/properties/completeRepositoryCheck/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err116];
@@ -6082,7 +6103,7 @@ vErrors.push(err116);
 }
 errors++;
 }
-var valid93 = _errs491 === errors;
+var valid93 = _errs493 === errors;
 }
 else {
 var valid93 = true;
@@ -6090,7 +6111,7 @@ var valid93 = true;
 }
 }
 }
-var _valid34 = _errs488 === errors;
+var _valid34 = _errs490 === errors;
 if(_valid34 && valid90){
 valid90 = false;
 passing2 = [passing2, 2];
@@ -6106,11 +6127,11 @@ props7.policy = true;
 props7.completeRepositoryCheck = true;
 }
 }
-const _errs492 = errors;
-if(data217 && typeof data217 == "object" && !Array.isArray(data217)){
-if(data217.kind !== undefined){
-const _errs493 = errors;
-if("immutable-git-json" !== data217.kind){
+const _errs494 = errors;
+if(data218 && typeof data218 == "object" && !Array.isArray(data218)){
+if(data218.kind !== undefined){
+const _errs495 = errors;
+if("immutable-git-json" !== data218.kind){
 const err117 = {instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/3/properties/kind/const",keyword:"const",params:{allowedValue: "immutable-git-json"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err117];
@@ -6120,15 +6141,15 @@ vErrors.push(err117);
 }
 errors++;
 }
-var valid94 = _errs493 === errors;
+var valid94 = _errs495 === errors;
 }
 else {
 var valid94 = true;
 }
 if(valid94){
-if(data217.policy !== undefined){
-const _errs494 = errors;
-if("trusted-git" !== data217.policy){
+if(data218.policy !== undefined){
+const _errs496 = errors;
+if("trusted-git" !== data218.policy){
 const err118 = {instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/3/properties/policy/const",keyword:"const",params:{allowedValue: "trusted-git"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err118];
@@ -6138,15 +6159,15 @@ vErrors.push(err118);
 }
 errors++;
 }
-var valid94 = _errs494 === errors;
+var valid94 = _errs496 === errors;
 }
 else {
 var valid94 = true;
 }
 if(valid94){
-if(data217.completeRepositoryCheck !== undefined){
-const _errs495 = errors;
-if(false !== data217.completeRepositoryCheck){
+if(data218.completeRepositoryCheck !== undefined){
+const _errs497 = errors;
+if(false !== data218.completeRepositoryCheck){
 const err119 = {instancePath:instancePath+"/operationScope/completeRepositoryCheck",schemaPath:"#/oneOf/14/properties/operationScope/oneOf/3/properties/completeRepositoryCheck/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err119];
@@ -6156,7 +6177,7 @@ vErrors.push(err119);
 }
 errors++;
 }
-var valid94 = _errs495 === errors;
+var valid94 = _errs497 === errors;
 }
 else {
 var valid94 = true;
@@ -6164,7 +6185,7 @@ var valid94 = true;
 }
 }
 }
-var _valid34 = _errs492 === errors;
+var _valid34 = _errs494 === errors;
 if(_valid34 && valid90){
 valid90 = false;
 passing2 = [passing2, 3];
@@ -6196,65 +6217,65 @@ validate52.errors = vErrors;
 return false;
 }
 else {
-errors = _errs480;
+errors = _errs482;
 if(vErrors !== null){
-if(_errs480){
-vErrors.length = _errs480;
+if(_errs482){
+vErrors.length = _errs482;
 }
 else {
 vErrors = null;
 }
 }
 }
-if(errors === _errs478){
-if(data217 && typeof data217 == "object" && !Array.isArray(data217)){
+if(errors === _errs480){
+if(data218 && typeof data218 == "object" && !Array.isArray(data218)){
 let missing34;
-if((((data217.kind === undefined) && (missing34 = "kind")) || ((data217.policy === undefined) && (missing34 = "policy"))) || ((data217.completeRepositoryCheck === undefined) && (missing34 = "completeRepositoryCheck"))){
+if((((data218.kind === undefined) && (missing34 = "kind")) || ((data218.policy === undefined) && (missing34 = "policy"))) || ((data218.completeRepositoryCheck === undefined) && (missing34 = "completeRepositoryCheck"))){
 validate52.errors = [{instancePath:instancePath+"/operationScope",schemaPath:"#/oneOf/14/properties/operationScope/required",keyword:"required",params:{missingProperty: missing34},message:"must have required property '"+missing34+"'"}];
 return false;
 }
 else {
-const _errs496 = errors;
-for(const key27 in data217){
+const _errs498 = errors;
+for(const key27 in data218){
 if(!(((key27 === "kind") || (key27 === "policy")) || (key27 === "completeRepositoryCheck"))){
 validate52.errors = [{instancePath:instancePath+"/operationScope",schemaPath:"#/oneOf/14/properties/operationScope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key27},message:"must NOT have additional properties"}];
 return false;
 break;
 }
 }
-if(_errs496 === errors){
-if(data217.kind !== undefined){
-let data229 = data217.kind;
-const _errs497 = errors;
-if(!((data229 === "selected-files") || (data229 === "stdin"))){
+if(_errs498 === errors){
+if(data218.kind !== undefined){
+let data230 = data218.kind;
+const _errs499 = errors;
+if(!((data230 === "selected-files") || (data230 === "stdin"))){
 validate52.errors = [{instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/14/properties/operationScope/properties/kind/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[14].properties.operationScope.properties.kind.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid95 = _errs497 === errors;
+var valid95 = _errs499 === errors;
 }
 else {
 var valid95 = true;
 }
 if(valid95){
-if(data217.policy !== undefined){
-const _errs498 = errors;
-if("repository" !== data217.policy){
+if(data218.policy !== undefined){
+const _errs500 = errors;
+if("repository" !== data218.policy){
 validate52.errors = [{instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/14/properties/operationScope/properties/policy/const",keyword:"const",params:{allowedValue: "repository"},message:"must be equal to constant"}];
 return false;
 }
-var valid95 = _errs498 === errors;
+var valid95 = _errs500 === errors;
 }
 else {
 var valid95 = true;
 }
 if(valid95){
-if(data217.completeRepositoryCheck !== undefined){
-const _errs499 = errors;
-if(false !== data217.completeRepositoryCheck){
+if(data218.completeRepositoryCheck !== undefined){
+const _errs501 = errors;
+if(false !== data218.completeRepositoryCheck){
 validate52.errors = [{instancePath:instancePath+"/operationScope/completeRepositoryCheck",schemaPath:"#/oneOf/14/properties/operationScope/properties/completeRepositoryCheck/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"}];
 return false;
 }
-var valid95 = _errs499 === errors;
+var valid95 = _errs501 === errors;
 }
 else {
 var valid95 = true;
@@ -6269,32 +6290,32 @@ validate52.errors = [{instancePath:instancePath+"/operationScope",schemaPath:"#/
 return false;
 }
 }
-var valid89 = _errs478 === errors;
+var valid89 = _errs480 === errors;
 }
 else {
 var valid89 = true;
 }
 if(valid89){
 if(data.type !== undefined){
-const _errs500 = errors;
+const _errs502 = errors;
 if("selection" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/14/properties/type/const",keyword:"const",params:{allowedValue: "selection"},message:"must be equal to constant"}];
 return false;
 }
-var valid89 = _errs500 === errors;
+var valid89 = _errs502 === errors;
 }
 else {
 var valid89 = true;
 }
 if(valid89){
 if(data.operation !== undefined){
-let data233 = data.operation;
-const _errs501 = errors;
-if(!(((data233 === "check") || (data233 === "format")) || (data233 === "normalize"))){
+let data234 = data.operation;
+const _errs503 = errors;
+if(!(((data234 === "check") || (data234 === "format")) || (data234 === "normalize"))){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/14/properties/operation/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[14].properties.operation.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid89 = _errs501 === errors;
+var valid89 = _errs503 === errors;
 }
 else {
 var valid89 = true;
@@ -6306,10 +6327,10 @@ var valid89 = true;
 }
 }
 else if(tag0 === "selection-terminal"){
-const _errs502 = errors;
 const _errs504 = errors;
+const _errs506 = errors;
 let valid98 = true;
-const _errs505 = errors;
+const _errs507 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 if(data.inputKind !== undefined){
 if("physical" !== data.inputKind){
@@ -6324,11 +6345,11 @@ errors++;
 }
 }
 }
-var _valid35 = _errs505 === errors;
-errors = _errs504;
+var _valid35 = _errs507 === errors;
+errors = _errs506;
 if(vErrors !== null){
-if(_errs504){
-vErrors.length = _errs504;
+if(_errs506){
+vErrors.length = _errs506;
 }
 else {
 vErrors = null;
@@ -6336,9 +6357,9 @@ vErrors = null;
 }
 let ifClause2;
 if(_valid35){
-const _errs507 = errors;
-const _errs508 = errors;
 const _errs509 = errors;
+const _errs510 = errors;
+const _errs511 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing35;
 if((data.inputComplete === undefined) && (missing35 = "inputComplete")){
@@ -6352,23 +6373,23 @@ vErrors.push(err122);
 errors++;
 }
 }
-var valid100 = _errs509 === errors;
+var valid100 = _errs511 === errors;
 if(valid100){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/15/allOf/0/then/not",keyword:"not",params:{},message:"must NOT be valid"}];
 return false;
 }
 else {
-errors = _errs508;
+errors = _errs510;
 if(vErrors !== null){
-if(_errs508){
-vErrors.length = _errs508;
+if(_errs510){
+vErrors.length = _errs510;
 }
 else {
 vErrors = null;
 }
 }
 }
-if(errors === _errs507){
+if(errors === _errs509){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing36;
 if((data.sourceObservationsComplete === undefined) && (missing36 = "sourceObservationsComplete")){
@@ -6385,7 +6406,7 @@ return false;
 }
 }
 }
-var _valid35 = _errs507 === errors;
+var _valid35 = _errs509 === errors;
 valid98 = _valid35;
 if(valid98){
 var props8 = {};
@@ -6395,9 +6416,9 @@ props8.inputKind = true;
 ifClause2 = "then";
 }
 else {
-const _errs511 = errors;
-const _errs512 = errors;
 const _errs513 = errors;
+const _errs514 = errors;
+const _errs515 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing37;
 if((data.sourceObservationsComplete === undefined) && (missing37 = "sourceObservationsComplete")){
@@ -6411,23 +6432,23 @@ vErrors.push(err123);
 errors++;
 }
 }
-var valid102 = _errs513 === errors;
+var valid102 = _errs515 === errors;
 if(valid102){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/15/allOf/0/else/not",keyword:"not",params:{},message:"must NOT be valid"}];
 return false;
 }
 else {
-errors = _errs512;
+errors = _errs514;
 if(vErrors !== null){
-if(_errs512){
-vErrors.length = _errs512;
+if(_errs514){
+vErrors.length = _errs514;
 }
 else {
 vErrors = null;
 }
 }
 }
-if(errors === _errs511){
+if(errors === _errs513){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing38;
 if((data.inputComplete === undefined) && (missing38 = "inputComplete")){
@@ -6444,7 +6465,7 @@ return false;
 }
 }
 }
-var _valid35 = _errs511 === errors;
+var _valid35 = _errs513 === errors;
 valid98 = _valid35;
 if(valid98){
 if(props8 !== true){
@@ -6466,7 +6487,7 @@ errors++;
 validate52.errors = vErrors;
 return false;
 }
-if(errors === _errs502){
+if(errors === _errs504){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing39;
 if((((((((((((((data.schemaVersion === undefined) && (missing39 = "schemaVersion")) || ((data.requestId === undefined) && (missing39 = "requestId"))) || ((data.type === undefined) && (missing39 = "type"))) || ((data.operationScope === undefined) && (missing39 = "operationScope"))) || ((data.inputKind === undefined) && (missing39 = "inputKind"))) || ((data.selectedSourceCount === undefined) && (missing39 = "selectedSourceCount"))) || ((data.completedSourceCount === undefined) && (missing39 = "completedSourceCount"))) || ((data.complete === undefined) && (missing39 = "complete"))) || ((data.diagnosticsComplete === undefined) && (missing39 = "diagnosticsComplete"))) || ((data.qualityPassed === undefined) && (missing39 = "qualityPassed"))) || ((data.contractSatisfied === undefined) && (missing39 = "contractSatisfied"))) || ((data.policyObservationComplete === undefined) && (missing39 = "policyObservationComplete"))) || ((data.operation === undefined) && (missing39 = "operation"))){
@@ -6474,7 +6495,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/15/required",keyword:"req
 return false;
 }
 else {
-const _errs515 = errors;
+const _errs517 = errors;
 for(const key28 in data){
 if(!(func3.call(schema19.oneOf[15].properties, key28))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/15/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key28},message:"must NOT have additional properties"}];
@@ -6482,18 +6503,18 @@ return false;
 break;
 }
 }
-if(_errs515 === errors){
+if(_errs517 === errors){
 if(data.operationScope !== undefined){
-let data237 = data.operationScope;
-const _errs516 = errors;
+let data238 = data.operationScope;
 const _errs518 = errors;
+const _errs520 = errors;
 let valid105 = false;
 let passing3 = null;
-const _errs519 = errors;
-if(data237 && typeof data237 == "object" && !Array.isArray(data237)){
-if(data237.kind !== undefined){
-const _errs520 = errors;
-if("repository" !== data237.kind){
+const _errs521 = errors;
+if(data238 && typeof data238 == "object" && !Array.isArray(data238)){
+if(data238.kind !== undefined){
+const _errs522 = errors;
+if("repository" !== data238.kind){
 const err125 = {instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/0/properties/kind/const",keyword:"const",params:{allowedValue: "repository"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err125];
@@ -6503,15 +6524,15 @@ vErrors.push(err125);
 }
 errors++;
 }
-var valid106 = _errs520 === errors;
+var valid106 = _errs522 === errors;
 }
 else {
 var valid106 = true;
 }
 if(valid106){
-if(data237.policy !== undefined){
-const _errs521 = errors;
-if("repository" !== data237.policy){
+if(data238.policy !== undefined){
+const _errs523 = errors;
+if("repository" !== data238.policy){
 const err126 = {instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/0/properties/policy/const",keyword:"const",params:{allowedValue: "repository"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err126];
@@ -6521,14 +6542,14 @@ vErrors.push(err126);
 }
 errors++;
 }
-var valid106 = _errs521 === errors;
+var valid106 = _errs523 === errors;
 }
 else {
 var valid106 = true;
 }
 }
 }
-var _valid36 = _errs519 === errors;
+var _valid36 = _errs521 === errors;
 if(_valid36){
 valid105 = true;
 passing3 = 0;
@@ -6536,11 +6557,11 @@ var props9 = {};
 props9.kind = true;
 props9.policy = true;
 }
-const _errs522 = errors;
-if(data237 && typeof data237 == "object" && !Array.isArray(data237)){
-if(data237.kind !== undefined){
-const _errs523 = errors;
-if("selected-files" !== data237.kind){
+const _errs524 = errors;
+if(data238 && typeof data238 == "object" && !Array.isArray(data238)){
+if(data238.kind !== undefined){
+const _errs525 = errors;
+if("selected-files" !== data238.kind){
 const err127 = {instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/1/properties/kind/const",keyword:"const",params:{allowedValue: "selected-files"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err127];
@@ -6550,15 +6571,15 @@ vErrors.push(err127);
 }
 errors++;
 }
-var valid107 = _errs523 === errors;
+var valid107 = _errs525 === errors;
 }
 else {
 var valid107 = true;
 }
 if(valid107){
-if(data237.policy !== undefined){
-const _errs524 = errors;
-if("repository" !== data237.policy){
+if(data238.policy !== undefined){
+const _errs526 = errors;
+if("repository" !== data238.policy){
 const err128 = {instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/1/properties/policy/const",keyword:"const",params:{allowedValue: "repository"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err128];
@@ -6568,15 +6589,15 @@ vErrors.push(err128);
 }
 errors++;
 }
-var valid107 = _errs524 === errors;
+var valid107 = _errs526 === errors;
 }
 else {
 var valid107 = true;
 }
 if(valid107){
-if(data237.completeRepositoryCheck !== undefined){
-const _errs525 = errors;
-if(false !== data237.completeRepositoryCheck){
+if(data238.completeRepositoryCheck !== undefined){
+const _errs527 = errors;
+if(false !== data238.completeRepositoryCheck){
 const err129 = {instancePath:instancePath+"/operationScope/completeRepositoryCheck",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/1/properties/completeRepositoryCheck/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err129];
@@ -6586,7 +6607,7 @@ vErrors.push(err129);
 }
 errors++;
 }
-var valid107 = _errs525 === errors;
+var valid107 = _errs527 === errors;
 }
 else {
 var valid107 = true;
@@ -6594,7 +6615,7 @@ var valid107 = true;
 }
 }
 }
-var _valid36 = _errs522 === errors;
+var _valid36 = _errs524 === errors;
 if(_valid36 && valid105){
 valid105 = false;
 passing3 = [passing3, 1];
@@ -6610,11 +6631,11 @@ props9.policy = true;
 props9.completeRepositoryCheck = true;
 }
 }
-const _errs526 = errors;
-if(data237 && typeof data237 == "object" && !Array.isArray(data237)){
-if(data237.kind !== undefined){
-const _errs527 = errors;
-if("stdin" !== data237.kind){
+const _errs528 = errors;
+if(data238 && typeof data238 == "object" && !Array.isArray(data238)){
+if(data238.kind !== undefined){
+const _errs529 = errors;
+if("stdin" !== data238.kind){
 const err130 = {instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/2/properties/kind/const",keyword:"const",params:{allowedValue: "stdin"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err130];
@@ -6624,16 +6645,16 @@ vErrors.push(err130);
 }
 errors++;
 }
-var valid108 = _errs527 === errors;
+var valid108 = _errs529 === errors;
 }
 else {
 var valid108 = true;
 }
 if(valid108){
-if(data237.policy !== undefined){
-let data244 = data237.policy;
-const _errs528 = errors;
-if(!((data244 === "repository") || (data244 === "explicit-contract"))){
+if(data238.policy !== undefined){
+let data245 = data238.policy;
+const _errs530 = errors;
+if(!((data245 === "repository") || (data245 === "explicit-contract"))){
 const err131 = {instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/2/properties/policy/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[15].properties.operationScope.oneOf[2].properties.policy.enum},message:"must be equal to one of the allowed values"};
 if(vErrors === null){
 vErrors = [err131];
@@ -6643,15 +6664,15 @@ vErrors.push(err131);
 }
 errors++;
 }
-var valid108 = _errs528 === errors;
+var valid108 = _errs530 === errors;
 }
 else {
 var valid108 = true;
 }
 if(valid108){
-if(data237.completeRepositoryCheck !== undefined){
-const _errs529 = errors;
-if(false !== data237.completeRepositoryCheck){
+if(data238.completeRepositoryCheck !== undefined){
+const _errs531 = errors;
+if(false !== data238.completeRepositoryCheck){
 const err132 = {instancePath:instancePath+"/operationScope/completeRepositoryCheck",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/2/properties/completeRepositoryCheck/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err132];
@@ -6661,7 +6682,7 @@ vErrors.push(err132);
 }
 errors++;
 }
-var valid108 = _errs529 === errors;
+var valid108 = _errs531 === errors;
 }
 else {
 var valid108 = true;
@@ -6669,7 +6690,7 @@ var valid108 = true;
 }
 }
 }
-var _valid36 = _errs526 === errors;
+var _valid36 = _errs528 === errors;
 if(_valid36 && valid105){
 valid105 = false;
 passing3 = [passing3, 2];
@@ -6685,11 +6706,11 @@ props9.policy = true;
 props9.completeRepositoryCheck = true;
 }
 }
-const _errs530 = errors;
-if(data237 && typeof data237 == "object" && !Array.isArray(data237)){
-if(data237.kind !== undefined){
-const _errs531 = errors;
-if("immutable-git-json" !== data237.kind){
+const _errs532 = errors;
+if(data238 && typeof data238 == "object" && !Array.isArray(data238)){
+if(data238.kind !== undefined){
+const _errs533 = errors;
+if("immutable-git-json" !== data238.kind){
 const err133 = {instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/3/properties/kind/const",keyword:"const",params:{allowedValue: "immutable-git-json"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err133];
@@ -6699,15 +6720,15 @@ vErrors.push(err133);
 }
 errors++;
 }
-var valid109 = _errs531 === errors;
+var valid109 = _errs533 === errors;
 }
 else {
 var valid109 = true;
 }
 if(valid109){
-if(data237.policy !== undefined){
-const _errs532 = errors;
-if("trusted-git" !== data237.policy){
+if(data238.policy !== undefined){
+const _errs534 = errors;
+if("trusted-git" !== data238.policy){
 const err134 = {instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/3/properties/policy/const",keyword:"const",params:{allowedValue: "trusted-git"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err134];
@@ -6717,15 +6738,15 @@ vErrors.push(err134);
 }
 errors++;
 }
-var valid109 = _errs532 === errors;
+var valid109 = _errs534 === errors;
 }
 else {
 var valid109 = true;
 }
 if(valid109){
-if(data237.completeRepositoryCheck !== undefined){
-const _errs533 = errors;
-if(false !== data237.completeRepositoryCheck){
+if(data238.completeRepositoryCheck !== undefined){
+const _errs535 = errors;
+if(false !== data238.completeRepositoryCheck){
 const err135 = {instancePath:instancePath+"/operationScope/completeRepositoryCheck",schemaPath:"#/oneOf/15/properties/operationScope/oneOf/3/properties/completeRepositoryCheck/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err135];
@@ -6735,7 +6756,7 @@ vErrors.push(err135);
 }
 errors++;
 }
-var valid109 = _errs533 === errors;
+var valid109 = _errs535 === errors;
 }
 else {
 var valid109 = true;
@@ -6743,7 +6764,7 @@ var valid109 = true;
 }
 }
 }
-var _valid36 = _errs530 === errors;
+var _valid36 = _errs532 === errors;
 if(_valid36 && valid105){
 valid105 = false;
 passing3 = [passing3, 3];
@@ -6775,65 +6796,65 @@ validate52.errors = vErrors;
 return false;
 }
 else {
-errors = _errs518;
+errors = _errs520;
 if(vErrors !== null){
-if(_errs518){
-vErrors.length = _errs518;
+if(_errs520){
+vErrors.length = _errs520;
 }
 else {
 vErrors = null;
 }
 }
 }
-if(errors === _errs516){
-if(data237 && typeof data237 == "object" && !Array.isArray(data237)){
+if(errors === _errs518){
+if(data238 && typeof data238 == "object" && !Array.isArray(data238)){
 let missing40;
-if((((data237.kind === undefined) && (missing40 = "kind")) || ((data237.policy === undefined) && (missing40 = "policy"))) || ((data237.completeRepositoryCheck === undefined) && (missing40 = "completeRepositoryCheck"))){
+if((((data238.kind === undefined) && (missing40 = "kind")) || ((data238.policy === undefined) && (missing40 = "policy"))) || ((data238.completeRepositoryCheck === undefined) && (missing40 = "completeRepositoryCheck"))){
 validate52.errors = [{instancePath:instancePath+"/operationScope",schemaPath:"#/oneOf/15/properties/operationScope/required",keyword:"required",params:{missingProperty: missing40},message:"must have required property '"+missing40+"'"}];
 return false;
 }
 else {
-const _errs534 = errors;
-for(const key29 in data237){
+const _errs536 = errors;
+for(const key29 in data238){
 if(!(((key29 === "kind") || (key29 === "policy")) || (key29 === "completeRepositoryCheck"))){
 validate52.errors = [{instancePath:instancePath+"/operationScope",schemaPath:"#/oneOf/15/properties/operationScope/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key29},message:"must NOT have additional properties"}];
 return false;
 break;
 }
 }
-if(_errs534 === errors){
-if(data237.kind !== undefined){
-let data249 = data237.kind;
-const _errs535 = errors;
-if(!((data249 === "selected-files") || (data249 === "stdin"))){
+if(_errs536 === errors){
+if(data238.kind !== undefined){
+let data250 = data238.kind;
+const _errs537 = errors;
+if(!((data250 === "selected-files") || (data250 === "stdin"))){
 validate52.errors = [{instancePath:instancePath+"/operationScope/kind",schemaPath:"#/oneOf/15/properties/operationScope/properties/kind/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[15].properties.operationScope.properties.kind.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid110 = _errs535 === errors;
+var valid110 = _errs537 === errors;
 }
 else {
 var valid110 = true;
 }
 if(valid110){
-if(data237.policy !== undefined){
-const _errs536 = errors;
-if("repository" !== data237.policy){
+if(data238.policy !== undefined){
+const _errs538 = errors;
+if("repository" !== data238.policy){
 validate52.errors = [{instancePath:instancePath+"/operationScope/policy",schemaPath:"#/oneOf/15/properties/operationScope/properties/policy/const",keyword:"const",params:{allowedValue: "repository"},message:"must be equal to constant"}];
 return false;
 }
-var valid110 = _errs536 === errors;
+var valid110 = _errs538 === errors;
 }
 else {
 var valid110 = true;
 }
 if(valid110){
-if(data237.completeRepositoryCheck !== undefined){
-const _errs537 = errors;
-if(false !== data237.completeRepositoryCheck){
+if(data238.completeRepositoryCheck !== undefined){
+const _errs539 = errors;
+if(false !== data238.completeRepositoryCheck){
 validate52.errors = [{instancePath:instancePath+"/operationScope/completeRepositoryCheck",schemaPath:"#/oneOf/15/properties/operationScope/properties/completeRepositoryCheck/const",keyword:"const",params:{allowedValue: false},message:"must be equal to constant"}];
 return false;
 }
-var valid110 = _errs537 === errors;
+var valid110 = _errs539 === errors;
 }
 else {
 var valid110 = true;
@@ -6848,40 +6869,16 @@ validate52.errors = [{instancePath:instancePath+"/operationScope",schemaPath:"#/
 return false;
 }
 }
-var valid104 = _errs516 === errors;
+var valid104 = _errs518 === errors;
 }
 else {
 var valid104 = true;
 }
 if(valid104){
 if(data.complete !== undefined){
-const _errs538 = errors;
+const _errs540 = errors;
 if(true !== data.complete){
 validate52.errors = [{instancePath:instancePath+"/complete",schemaPath:"#/oneOf/15/properties/complete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
-return false;
-}
-var valid104 = _errs538 === errors;
-}
-else {
-var valid104 = true;
-}
-if(valid104){
-if(data.policyObservationComplete !== undefined){
-const _errs539 = errors;
-if(true !== data.policyObservationComplete){
-validate52.errors = [{instancePath:instancePath+"/policyObservationComplete",schemaPath:"#/oneOf/15/properties/policyObservationComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
-return false;
-}
-var valid104 = _errs539 === errors;
-}
-else {
-var valid104 = true;
-}
-if(valid104){
-if(data.type !== undefined){
-const _errs540 = errors;
-if("selection-terminal" !== data.type){
-validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/15/properties/type/const",keyword:"const",params:{allowedValue: "selection-terminal"},message:"must be equal to constant"}];
 return false;
 }
 var valid104 = _errs540 === errors;
@@ -6890,13 +6887,37 @@ else {
 var valid104 = true;
 }
 if(valid104){
-if(data.operation !== undefined){
+if(data.policyObservationComplete !== undefined){
 const _errs541 = errors;
+if(true !== data.policyObservationComplete){
+validate52.errors = [{instancePath:instancePath+"/policyObservationComplete",schemaPath:"#/oneOf/15/properties/policyObservationComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+return false;
+}
+var valid104 = _errs541 === errors;
+}
+else {
+var valid104 = true;
+}
+if(valid104){
+if(data.type !== undefined){
+const _errs542 = errors;
+if("selection-terminal" !== data.type){
+validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/15/properties/type/const",keyword:"const",params:{allowedValue: "selection-terminal"},message:"must be equal to constant"}];
+return false;
+}
+var valid104 = _errs542 === errors;
+}
+else {
+var valid104 = true;
+}
+if(valid104){
+if(data.operation !== undefined){
+const _errs543 = errors;
 if(!(data.operation === "check")){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/15/properties/operation/enum",keyword:"enum",params:{allowedValues: schema19.oneOf[15].properties.operation.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid104 = _errs541 === errors;
+var valid104 = _errs543 === errors;
 }
 else {
 var valid104 = true;
@@ -6918,7 +6939,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/16/required",keyword:"req
 return false;
 }
 else {
-const _errs543 = errors;
+const _errs545 = errors;
 for(const key30 in data){
 if(!(func3.call(schema19.oneOf[16].properties, key30))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/16/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key30},message:"must NOT have additional properties"}];
@@ -6926,26 +6947,26 @@ return false;
 break;
 }
 }
-if(_errs543 === errors){
+if(_errs545 === errors){
 if(data.operation !== undefined){
-const _errs544 = errors;
+const _errs546 = errors;
 if("format" !== data.operation){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/16/properties/operation/const",keyword:"const",params:{allowedValue: "format"},message:"must be equal to constant"}];
 return false;
 }
-var valid112 = _errs544 === errors;
+var valid112 = _errs546 === errors;
 }
 else {
 var valid112 = true;
 }
 if(valid112){
 if(data.type !== undefined){
-const _errs545 = errors;
+const _errs547 = errors;
 if("format-preview-change" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/16/properties/type/const",keyword:"const",params:{allowedValue: "format-preview-change"},message:"must be equal to constant"}];
 return false;
 }
-var valid112 = _errs545 === errors;
+var valid112 = _errs547 === errors;
 }
 else {
 var valid112 = true;
@@ -6956,10 +6977,10 @@ var valid112 = true;
 }
 }
 else if(tag0 === "format-preview-terminal"){
-const _errs546 = errors;
 const _errs548 = errors;
+const _errs550 = errors;
 let valid115 = true;
-const _errs549 = errors;
+const _errs551 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 if(data.preflightComplete !== undefined){
 if(true !== data.preflightComplete){
@@ -6974,11 +6995,11 @@ errors++;
 }
 }
 }
-var _valid37 = _errs549 === errors;
-errors = _errs548;
+var _valid37 = _errs551 === errors;
+errors = _errs550;
 if(vErrors !== null){
-if(_errs548){
-vErrors.length = _errs548;
+if(_errs550){
+vErrors.length = _errs550;
 }
 else {
 vErrors = null;
@@ -6986,12 +7007,12 @@ vErrors = null;
 }
 let ifClause3;
 if(_valid37){
-const _errs551 = errors;
-const _errs552 = errors;
 const _errs553 = errors;
 const _errs554 = errors;
-let valid118 = false;
 const _errs555 = errors;
+const _errs556 = errors;
+let valid118 = false;
+const _errs557 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing42;
 if((data.message === undefined) && (missing42 = "message")){
@@ -7005,9 +7026,9 @@ vErrors.push(err138);
 errors++;
 }
 }
-var _valid38 = _errs555 === errors;
+var _valid38 = _errs557 === errors;
 valid118 = valid118 || _valid38;
-const _errs556 = errors;
+const _errs558 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing43;
 if((data.code === undefined) && (missing43 = "code")){
@@ -7021,7 +7042,7 @@ vErrors.push(err139);
 errors++;
 }
 }
-var _valid38 = _errs556 === errors;
+var _valid38 = _errs558 === errors;
 valid118 = valid118 || _valid38;
 if(!valid118){
 const err140 = {};
@@ -7034,6 +7055,22 @@ vErrors.push(err140);
 errors++;
 }
 else {
+errors = _errs556;
+if(vErrors !== null){
+if(_errs556){
+vErrors.length = _errs556;
+}
+else {
+vErrors = null;
+}
+}
+}
+var valid117 = _errs555 === errors;
+if(valid117){
+validate52.errors = [{instancePath,schemaPath:"#/oneOf/17/allOf/0/then/not",keyword:"not",params:{},message:"must NOT be valid"}];
+return false;
+}
+else {
 errors = _errs554;
 if(vErrors !== null){
 if(_errs554){
@@ -7044,23 +7081,7 @@ vErrors = null;
 }
 }
 }
-var valid117 = _errs553 === errors;
-if(valid117){
-validate52.errors = [{instancePath,schemaPath:"#/oneOf/17/allOf/0/then/not",keyword:"not",params:{},message:"must NOT be valid"}];
-return false;
-}
-else {
-errors = _errs552;
-if(vErrors !== null){
-if(_errs552){
-vErrors.length = _errs552;
-}
-else {
-vErrors = null;
-}
-}
-}
-if(errors === _errs551){
+if(errors === _errs553){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing44;
 if(((((data.selectedPathCount === undefined) && (missing44 = "selectedPathCount")) || ((data.changedPathCount === undefined) && (missing44 = "changedPathCount"))) || ((data.qualityPassed === undefined) && (missing44 = "qualityPassed"))) || ((data.findingCount === undefined) && (missing44 = "findingCount"))){
@@ -7069,12 +7090,12 @@ return false;
 }
 }
 }
-var _valid37 = _errs551 === errors;
+var _valid37 = _errs553 === errors;
 valid115 = _valid37;
 ifClause3 = "then";
 }
 else {
-const _errs557 = errors;
+const _errs559 = errors;
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing45;
 if(((data.code === undefined) && (missing45 = "code")) || ((data.message === undefined) && (missing45 = "message"))){
@@ -7082,7 +7103,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/17/allOf/0/else/required"
 return false;
 }
 }
-var _valid37 = _errs557 === errors;
+var _valid37 = _errs559 === errors;
 valid115 = _valid37;
 ifClause3 = "else";
 }
@@ -7098,7 +7119,7 @@ errors++;
 validate52.errors = vErrors;
 return false;
 }
-if(errors === _errs546){
+if(errors === _errs548){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing46;
 if((((((((((((data.schemaVersion === undefined) && (missing46 = "schemaVersion")) || ((data.requestId === undefined) && (missing46 = "requestId"))) || ((data.operation === undefined) && (missing46 = "operation"))) || ((data.complete === undefined) && (missing46 = "complete"))) || ((data.preflightComplete === undefined) && (missing46 = "preflightComplete"))) || ((data.sourceObservationsComplete === undefined) && (missing46 = "sourceObservationsComplete"))) || ((data.coreSourceInputsSha256 === undefined) && (missing46 = "coreSourceInputsSha256"))) || ((data.icuVersion === undefined) && (missing46 = "icuVersion"))) || ((data.unicodeVersion === undefined) && (missing46 = "unicodeVersion"))) || ((data.operationScope === undefined) && (missing46 = "operationScope"))) || ((data.selectionBasis === undefined) && (missing46 = "selectionBasis"))){
@@ -7106,7 +7127,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/17/required",keyword:"req
 return false;
 }
 else {
-const _errs558 = errors;
+const _errs560 = errors;
 for(const key31 in data){
 if(!(func3.call(schema19.oneOf[17].properties, key31))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/17/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key31},message:"must NOT have additional properties"}];
@@ -7114,35 +7135,11 @@ return false;
 break;
 }
 }
-if(_errs558 === errors){
+if(_errs560 === errors){
 if(data.operation !== undefined){
-const _errs559 = errors;
+const _errs561 = errors;
 if("format" !== data.operation){
 validate52.errors = [{instancePath:instancePath+"/operation",schemaPath:"#/oneOf/17/properties/operation/const",keyword:"const",params:{allowedValue: "format"},message:"must be equal to constant"}];
-return false;
-}
-var valid119 = _errs559 === errors;
-}
-else {
-var valid119 = true;
-}
-if(valid119){
-if(data.complete !== undefined){
-const _errs560 = errors;
-if(true !== data.complete){
-validate52.errors = [{instancePath:instancePath+"/complete",schemaPath:"#/oneOf/17/properties/complete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
-return false;
-}
-var valid119 = _errs560 === errors;
-}
-else {
-var valid119 = true;
-}
-if(valid119){
-if(data.sourceObservationsComplete !== undefined){
-const _errs561 = errors;
-if(true !== data.sourceObservationsComplete){
-validate52.errors = [{instancePath:instancePath+"/sourceObservationsComplete",schemaPath:"#/oneOf/17/properties/sourceObservationsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
 var valid119 = _errs561 === errors;
@@ -7151,10 +7148,10 @@ else {
 var valid119 = true;
 }
 if(valid119){
-if(data.type !== undefined){
+if(data.complete !== undefined){
 const _errs562 = errors;
-if("format-preview-terminal" !== data.type){
-validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/17/properties/type/const",keyword:"const",params:{allowedValue: "format-preview-terminal"},message:"must be equal to constant"}];
+if(true !== data.complete){
+validate52.errors = [{instancePath:instancePath+"/complete",schemaPath:"#/oneOf/17/properties/complete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
 return false;
 }
 var valid119 = _errs562 === errors;
@@ -7163,13 +7160,37 @@ else {
 var valid119 = true;
 }
 if(valid119){
-if(data.code !== undefined){
+if(data.sourceObservationsComplete !== undefined){
 const _errs563 = errors;
+if(true !== data.sourceObservationsComplete){
+validate52.errors = [{instancePath:instancePath+"/sourceObservationsComplete",schemaPath:"#/oneOf/17/properties/sourceObservationsComplete/const",keyword:"const",params:{allowedValue: true},message:"must be equal to constant"}];
+return false;
+}
+var valid119 = _errs563 === errors;
+}
+else {
+var valid119 = true;
+}
+if(valid119){
+if(data.type !== undefined){
+const _errs564 = errors;
+if("format-preview-terminal" !== data.type){
+validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/17/properties/type/const",keyword:"const",params:{allowedValue: "format-preview-terminal"},message:"must be equal to constant"}];
+return false;
+}
+var valid119 = _errs564 === errors;
+}
+else {
+var valid119 = true;
+}
+if(valid119){
+if(data.code !== undefined){
+const _errs565 = errors;
 if(!(validate156(data.code, {instancePath:instancePath+"/code",parentData:data,parentDataProperty:"code",rootData,dynamicAnchors}))){
 vErrors = vErrors === null ? validate156.errors : vErrors.concat(validate156.errors);
 errors = vErrors.length;
 }
-var valid119 = _errs563 === errors;
+var valid119 = _errs565 === errors;
 }
 else {
 var valid119 = true;
@@ -7191,7 +7212,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/18/required",keyword:"req
 return false;
 }
 else {
-const _errs565 = errors;
+const _errs567 = errors;
 for(const key32 in data){
 if(!(((((((key32 === "schemaVersion") || (key32 === "requestId")) || (key32 === "type")) || (key32 === "path")) || (key32 === "pattern")) || (key32 === "matchedPath")) || (key32 === "tracked"))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/18/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key32},message:"must NOT have additional properties"}];
@@ -7199,25 +7220,25 @@ return false;
 break;
 }
 }
-if(_errs565 === errors){
+if(_errs567 === errors){
 if(data.type !== undefined){
-const _errs566 = errors;
+const _errs568 = errors;
 if("source-excluded" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/18/properties/type/const",keyword:"const",params:{allowedValue: "source-excluded"},message:"must be equal to constant"}];
 return false;
 }
-var valid121 = _errs566 === errors;
+var valid121 = _errs568 === errors;
 }
 else {
 var valid121 = true;
 }
 if(valid121){
 if(data.path !== undefined){
-let data265 = data.path;
-const _errs567 = errors;
-if(errors === _errs567){
-if(typeof data265 === "string"){
-if(func1(data265) < 1){
+let data266 = data.path;
+const _errs569 = errors;
+if(errors === _errs569){
+if(typeof data266 === "string"){
+if(func1(data266) < 1){
 validate52.errors = [{instancePath:instancePath+"/path",schemaPath:"#/oneOf/18/properties/path/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }
@@ -7227,18 +7248,18 @@ validate52.errors = [{instancePath:instancePath+"/path",schemaPath:"#/oneOf/18/p
 return false;
 }
 }
-var valid121 = _errs567 === errors;
+var valid121 = _errs569 === errors;
 }
 else {
 var valid121 = true;
 }
 if(valid121){
 if(data.pattern !== undefined){
-let data266 = data.pattern;
-const _errs569 = errors;
-if(errors === _errs569){
-if(typeof data266 === "string"){
-if(func1(data266) < 1){
+let data267 = data.pattern;
+const _errs571 = errors;
+if(errors === _errs571){
+if(typeof data267 === "string"){
+if(func1(data267) < 1){
 validate52.errors = [{instancePath:instancePath+"/pattern",schemaPath:"#/oneOf/18/properties/pattern/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }
@@ -7248,18 +7269,18 @@ validate52.errors = [{instancePath:instancePath+"/pattern",schemaPath:"#/oneOf/1
 return false;
 }
 }
-var valid121 = _errs569 === errors;
+var valid121 = _errs571 === errors;
 }
 else {
 var valid121 = true;
 }
 if(valid121){
 if(data.matchedPath !== undefined){
-let data267 = data.matchedPath;
-const _errs571 = errors;
-if(errors === _errs571){
-if(typeof data267 === "string"){
-if(func1(data267) < 1){
+let data268 = data.matchedPath;
+const _errs573 = errors;
+if(errors === _errs573){
+if(typeof data268 === "string"){
+if(func1(data268) < 1){
 validate52.errors = [{instancePath:instancePath+"/matchedPath",schemaPath:"#/oneOf/18/properties/matchedPath/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }
@@ -7269,19 +7290,19 @@ validate52.errors = [{instancePath:instancePath+"/matchedPath",schemaPath:"#/one
 return false;
 }
 }
-var valid121 = _errs571 === errors;
+var valid121 = _errs573 === errors;
 }
 else {
 var valid121 = true;
 }
 if(valid121){
 if(data.tracked !== undefined){
-const _errs573 = errors;
+const _errs575 = errors;
 if(typeof data.tracked !== "boolean"){
 validate52.errors = [{instancePath:instancePath+"/tracked",schemaPath:"#/oneOf/18/properties/tracked/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"}];
 return false;
 }
-var valid121 = _errs573 === errors;
+var valid121 = _errs575 === errors;
 }
 else {
 var valid121 = true;
@@ -7302,7 +7323,7 @@ validate52.errors = [{instancePath,schemaPath:"#/oneOf/19/required",keyword:"req
 return false;
 }
 else {
-const _errs576 = errors;
+const _errs578 = errors;
 for(const key33 in data){
 if(!((((((key33 === "schemaVersion") || (key33 === "requestId")) || (key33 === "type")) || (key33 === "path")) || (key33 === "pattern")) || (key33 === "matchedPath"))){
 validate52.errors = [{instancePath,schemaPath:"#/oneOf/19/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key33},message:"must NOT have additional properties"}];
@@ -7310,25 +7331,25 @@ return false;
 break;
 }
 }
-if(_errs576 === errors){
+if(_errs578 === errors){
 if(data.type !== undefined){
-const _errs577 = errors;
+const _errs579 = errors;
 if("directory-excluded" !== data.type){
 validate52.errors = [{instancePath:instancePath+"/type",schemaPath:"#/oneOf/19/properties/type/const",keyword:"const",params:{allowedValue: "directory-excluded"},message:"must be equal to constant"}];
 return false;
 }
-var valid123 = _errs577 === errors;
+var valid123 = _errs579 === errors;
 }
 else {
 var valid123 = true;
 }
 if(valid123){
 if(data.path !== undefined){
-let data270 = data.path;
-const _errs578 = errors;
-if(errors === _errs578){
-if(typeof data270 === "string"){
-if(func1(data270) < 1){
+let data271 = data.path;
+const _errs580 = errors;
+if(errors === _errs580){
+if(typeof data271 === "string"){
+if(func1(data271) < 1){
 validate52.errors = [{instancePath:instancePath+"/path",schemaPath:"#/oneOf/19/properties/path/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }
@@ -7338,18 +7359,18 @@ validate52.errors = [{instancePath:instancePath+"/path",schemaPath:"#/oneOf/19/p
 return false;
 }
 }
-var valid123 = _errs578 === errors;
+var valid123 = _errs580 === errors;
 }
 else {
 var valid123 = true;
 }
 if(valid123){
 if(data.pattern !== undefined){
-let data271 = data.pattern;
-const _errs580 = errors;
-if(errors === _errs580){
-if(typeof data271 === "string"){
-if(func1(data271) < 1){
+let data272 = data.pattern;
+const _errs582 = errors;
+if(errors === _errs582){
+if(typeof data272 === "string"){
+if(func1(data272) < 1){
 validate52.errors = [{instancePath:instancePath+"/pattern",schemaPath:"#/oneOf/19/properties/pattern/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }
@@ -7359,18 +7380,18 @@ validate52.errors = [{instancePath:instancePath+"/pattern",schemaPath:"#/oneOf/1
 return false;
 }
 }
-var valid123 = _errs580 === errors;
+var valid123 = _errs582 === errors;
 }
 else {
 var valid123 = true;
 }
 if(valid123){
 if(data.matchedPath !== undefined){
-let data272 = data.matchedPath;
-const _errs582 = errors;
-if(errors === _errs582){
-if(typeof data272 === "string"){
-if(func1(data272) < 1){
+let data273 = data.matchedPath;
+const _errs584 = errors;
+if(errors === _errs584){
+if(typeof data273 === "string"){
+if(func1(data273) < 1){
 validate52.errors = [{instancePath:instancePath+"/matchedPath",schemaPath:"#/oneOf/19/properties/matchedPath/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"}];
 return false;
 }
@@ -7380,7 +7401,7 @@ validate52.errors = [{instancePath:instancePath+"/matchedPath",schemaPath:"#/one
 return false;
 }
 }
-var valid123 = _errs582 === errors;
+var valid123 = _errs584 === errors;
 }
 else {
 var valid123 = true;
@@ -7400,6 +7421,7 @@ return false;
 else {
 validate52.errors = [{instancePath,schemaPath:"#/discriminator",keyword:"discriminator",params:{error: "tag", tag: "type", tagValue: tag0},message:"tag \"type\" must be string"}];
 return false;
+}
 }
 }
 }

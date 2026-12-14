@@ -953,6 +953,10 @@
         "logical"
       ]
     },
+    "normalizationChangesSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
     "checkedPhysicalSha256": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
@@ -985,6 +989,7 @@
           "const": "check"
         },
         "candidateKind": true,
+        "normalizationChangesSha256": true,
         "sourceSha256": true,
         "sourceByteLength": true,
         "changed": true,

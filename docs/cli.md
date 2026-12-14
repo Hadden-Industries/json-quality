@@ -59,6 +59,8 @@ A preview computes the actual replacement candidate without modifying source fil
 
 Use `--preflight=repository` when obligations such as providers, linked documents or required outputs must be assessed across the entire repository.
 It retains the named files as the only possible write targets.
+If the policy declares native providers or protects logical documents with `preserveSourcePresentation`, a named repair cannot establish which containers are independent.
+Use repository preflight through the owning provider adapter.
 The separate-value spelling `--preflight repository` also works.
 `--all` requires a Git repository.
 
@@ -199,6 +201,13 @@ The bulk `write-preflight` carries `checkedPhysicalSha256` for all physical inpu
 Each digest covers paths in UTF-8 byte order.
 For each path, hash the root-relative name, lowercase SHA-256 and decimal byte length in sequence, with a NUL after each field.
 Use original source records marked `inputKind: "physical"` for the first digest and the original identities on physical candidate records for the second.
+
+An NFC preview’s physical candidate carries `normalizationChangesSha256`.
+It commits to every subsequent change for the same path in delivery order.
+For each change, hash `sourceByteOffset`, `rawByteLength`, `valueKind`, `pointer`, `decodedByteLength`, `decodedSha256`, `normalizedByteLength` and `normalizedSha256` in that order.
+Prefix each UTF-8 field with its decimal byte length and an ASCII colon.
+An unchanged candidate uses the SHA-256 of the empty sequence.
+When checking the final quality and finding counts, replace each original assessment with its candidate assessment and retain the other originals.
 An operational failure identifies the known `stage` and a typed `code`.
 Use the confirmed `writtenPathCount` and inspect any `uncertainPath` before deciding whether another operation is safe.
 

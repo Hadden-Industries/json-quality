@@ -279,21 +279,21 @@ try {
     snapshot.stdoutEventBytes = responseBytes;
     snapshot.final = last;
     const opened = observation.opened.filter(fixturePath);
+    const unrelated = (name) =>
+      name.startsWith("unrelated/") && !targets.includes(name);
     snapshot.bodyOpens = opened.length;
-    snapshot.unrelatedBodyOpens = opened.filter((name) =>
-      name.startsWith("unrelated/"),
-    ).length;
+    snapshot.unrelatedBodyOpens = opened.filter(unrelated).length;
     snapshot.openedTargets = [
-      ...new Set(opened.filter((name) => !name.startsWith("unrelated/"))),
+      ...new Set(opened.filter((name) => !unrelated(name))),
     ];
     snapshot.unrelatedBodyReadBytes = Object.entries(snapshot.bodyReadBytes)
-      .filter(([name]) => name.startsWith("unrelated/"))
+      .filter(([name]) => unrelated(name))
       .reduce((sum, [, count]) => sum + count, 0);
     snapshot.unrelatedSentinelBodyReadBytes =
       snapshot.bodyReadBytes["unrelated/invalid.json"] ?? 0;
     snapshot.targetBodyReadBytes = Object.fromEntries(
       Object.entries(snapshot.bodyReadBytes).filter(
-        ([name]) => !name.startsWith("unrelated/"),
+        ([name]) => !unrelated(name),
       ),
     );
     delete snapshot.bodyReadBytes;

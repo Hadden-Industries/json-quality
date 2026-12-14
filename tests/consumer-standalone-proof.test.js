@@ -26,7 +26,10 @@ function laneInput() {
       native: [
         {
           platform: root.nativeComponent.platform,
-          sourceInputsSha256: "d".repeat(64),
+          sourceInputsSha256:
+            fixture.ctx.snapshot.nativeSourceInputsSha256[
+              root.nativeComponent.platform
+            ],
         },
       ],
     },
@@ -157,6 +160,34 @@ test("agreement between all installed lanes cannot replace the frozen CLI or com
       /differs from committed/u,
     );
   }
+});
+
+test("agreement between installed and performance evidence cannot replace the committed native source", async () => {
+  const { fixture, record } = laneInput();
+  const receive = () =>
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    });
+  assert.equal((await receive()).mode, "FULL");
+
+  const wrong = "f".repeat(64);
+  for (const consumer of Object.values(record.consumers)) {
+    consumer.standaloneCli.coreSourceInputsSha256 = wrong;
+    for (const observation of consumer.standaloneCli.observations)
+      observation.coreSourceInputsSha256 = wrong;
+  }
+  for (const performance of Object.values(record.performance)) {
+    performance.identities[0].nativeIdentity.coreSourceInputsSha256 = wrong;
+    for (const sample of performance.samples)
+      sample.identity.coreSourceInputsSha256 = wrong;
+  }
+  await assert.rejects(receive(), /native source differs from committed/u);
 });
 
 test("release refuses a successful report that omitted standalone installed proof", () => {

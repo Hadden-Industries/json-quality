@@ -1,3 +1,9 @@
+/** Commit to the complete sequence before preview delivery. Length framing
+ * keeps pointers containing separators distinct, including escaped NULs. */
+export declare function normalizationSequence(): {
+  add(/** @type {*} */ change: any): void;
+  digest: () => string;
+};
 /** Exact regular-file observation from a BigInt Stats result. Descriptor and
  * pathname are compared independently; bytes alone cannot admit a replacement.
  */

@@ -10,7 +10,11 @@ import { selectedAuthority } from "./selected-authority.js";
 import { closeOwnedSession } from "./value-session.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { requireIncluded } from "./repository-selection.js";
-import { captureRepositorySource } from "./repository-source.js";
+import {
+  captureRepositorySource,
+  observeRepositorySource,
+} from "./repository-source.js";
+import { sourceObservation } from "./source-observation.js";
 import { localProtection } from "./rewrite-eligibility.js";
 import {
   assertNotIgnored,
@@ -100,6 +104,27 @@ async function* retainedSelection(
           code: "rewrite-protected",
         }),
     );
+  // Path stat on older Windows Nodes can report device zero. Bracket the
+  // descriptor acquisition with the same pathname identity and retain the
+  // descriptor's actual volume for all subsequent comparisons.
+  for (const member of members) {
+    signal.throwIfAborted();
+    const verify = () => {
+      const current = lstatSync(join(root, member.path), { bigint: true });
+      if (
+        current.nlink !== 1n ||
+        sourceObservation(current) !== member.observation
+      )
+        throw Object.assign(
+          new Error("Selected source changed before capture."),
+          { code: "rewrite-stale" },
+        );
+    };
+    verify();
+    const opened = observeRepositorySource(root, member.path);
+    verify();
+    member.observation = opened.observation;
+  }
   await core.command("census-provider", {
     id: provider,
     kind: "physical",
@@ -192,10 +217,13 @@ export async function* rewriteSelectedFiles(
                 ),
                 { code: "rewrite-dependency" },
               );
-        if (policy.nativeSources?.length)
+        if (
+          policy.nativeSources?.length ||
+          policy.preserveSourcePresentation?.length
+        )
           throw Object.assign(
             new Error(
-              "Native source ownership requires repository preflight with the trusted provider adapter.",
+              "Native or logical source ownership requires repository preflight with the trusted provider adapter.",
             ),
             { code: "rewrite-dependency" },
           );

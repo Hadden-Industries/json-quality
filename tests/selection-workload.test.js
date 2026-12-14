@@ -8,12 +8,14 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   makeSelectionFixture,
+  requiredStorage,
   targetFixture,
 } from "../scripts/selection-workload.mjs";
 import { temporaryDirectory } from "./temporary-directory.js";
 
 async function trial(t, options = []) {
-  const root = temporaryDirectory(t, "json-selection-run-");
+  let confirmed = false;
+  const root = temporaryDirectory(t, "json-selection-run-", () => confirmed);
   const output = join(root, "report.json");
   const project = fileURLToPath(new URL("../", import.meta.url));
   const child = spawnSync(
@@ -28,10 +30,33 @@ async function trial(t, options = []) {
       output,
       ...options,
     ],
-    { encoding: "utf8", windowsHide: true, timeout: 180000 },
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 360000,
+      env: { ...process.env, GIT_INDEX_FILE: join(root, "ambient-index") },
+    },
   );
   assert.ifError(child.error);
-  return { root, child, report: JSON.parse(await readFile(output, "utf8")) };
+  const report = JSON.parse(await readFile(output, "utf8"));
+  confirmed =
+    child.status !== null &&
+    !report.failure &&
+    report.trials.length > 0 &&
+    report.trials.every(
+      (result) =>
+        !result.retainedScratch &&
+        result.processDomain?.quiescence === "passed" &&
+        result.processDomain.cleanup === "passed",
+    );
+  return {
+    root,
+    child,
+    report,
+    releaseStub: () => {
+      confirmed = true;
+    },
+  };
 }
 
 test("a failed supervisor cannot authorize deletion of an unconfirmed process domain", async (t) => {
@@ -39,8 +64,12 @@ test("a failed supervisor cannot authorize deletion of an unconfirmed process do
     temporaryDirectory(t, "json-selection-failure-"),
     "failure.cjs",
   );
-  await writeFile(observer, "process.exitCode = 1;\n");
-  const { root, child, report } = await trial(t, [
+  // This controlled stub never starts the worker or any descendant.
+  await writeFile(
+    observer,
+    "require('node:fs').writeFileSync('stub.done', 'no workers');process.exitCode = 1;\n",
+  );
+  const { root, child, report, releaseStub } = await trial(t, [
     "--python",
     process.execPath,
     "--tree-observer",
@@ -51,6 +80,11 @@ test("a failed supervisor cannot authorize deletion of an unconfirmed process do
   const [failed] = report.trials;
   assert.ok(failed.issues.length);
   assert.equal(dirname(failed.retainedScratch), root);
+  assert.equal(
+    await readFile(join(failed.retainedScratch, "data", "stub.done"), "utf8"),
+    "no workers",
+  );
+  releaseStub();
   assert.ok((await readdir(failed.retainedScratch)).includes("data"));
 });
 
@@ -74,10 +108,69 @@ test("tiny selection measurements distinguish full preflight and clean each fres
     narrow.every((sample) => sample.unrelatedSentinelBodyReadBytes === 0),
   );
   assert.ok(full.every((sample) => sample.unrelatedSentinelBodyReadBytes > 0));
+  for (const sample of samples("selected-invalid-batch")) {
+    assert.ok(sample.targetBodyReadBytes["unrelated/invalid.json"] > 0);
+    assert.equal(sample.unrelatedBodyReadBytes, 0);
+    assert.equal(sample.unrelatedBodyOpens, 0);
+  }
+  for (const sample of samples("selected-protected")) {
+    // eslint-disable-next-line json-quality/no-json-stringify-identity -- The observed NDJSON bytes retain the failure writer's property order and final LF.
+    const bytes = JSON.stringify(sample.final) + "\n";
+    assert.deepEqual(sample.eventCounts, { failure: 1 });
+    assert.equal(sample.stdoutEventBytes, Buffer.byteLength(bytes));
+    assert.equal(
+      sample.stdoutEventSha256,
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+  }
+  const entries = report.subjects.candidate.entries.map(({ path }) => path);
+  assert.ok(entries.includes("src/json-layout.js"));
+  assert.ok(entries.includes("assets/default-json-quality-policy.json"));
   assert.deepEqual((await readdir(root)).sort(), [
     "report.json",
     "report.json.progress.ndjson",
   ]);
+});
+
+test("small unrelated files require a full allocation unit each in addition to the reserve", () => {
+  const reserve = 16 * 1024 * 1024;
+  const storage = requiredStorage(30000, 10000, 4096n, reserve);
+  assert.ok(storage >= BigInt(reserve) + 10000n * 4096n);
+});
+
+test("a changed measurement input invalidates the trial and its accepted counts", async (t) => {
+  const observer = join(
+    temporaryDirectory(t, "json-selection-drift-"),
+    "changed.cjs",
+  );
+  const supervisor = fileURLToPath(
+    new URL("../scripts/observe-process-tree.py", import.meta.url),
+  );
+  await writeFile(
+    observer,
+    [
+      'const {spawnSync} = require("node:child_process");',
+      'const result = spawnSync(process.env.PYTHON || "python", [' +
+        JSON.stringify(supervisor) +
+        ', ...process.argv.slice(2)], {stdio:"inherit", windowsHide:true});',
+      'require("node:fs").appendFileSync(__filename, "\\n");',
+      "process.exitCode = result.status ?? 1;",
+    ].join("\n"),
+  );
+  const { child, report } = await trial(t, [
+    "--python",
+    process.execPath,
+    "--tree-observer",
+    observer,
+  ]);
+  assert.equal(child.status, 1);
+  assert.equal(report.trials.length, 1);
+  assert.match(report.trials[0].issues[0], /Measurement inputs changed/u);
+  assert.equal(report.summaries.length, 2);
+  for (const summary of report.summaries) {
+    assert.equal(summary.observed, 1);
+    assert.equal(summary.accepted, 0);
+  }
 });
 
 test("the tiny benchmark oracle preserves exact number spelling", () => {

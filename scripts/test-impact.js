@@ -7,6 +7,11 @@ export const fullFiles = new Set([
   "src/native-component.js", // Admission binds binary and generated-control bytes.
 ]);
 export const relations = [
+  {
+    dependency: "src/cli.js",
+    consumer: "tests/selection-workload.test.js",
+    kind: "node-process",
+  },
   ...[
     "bench-selection.mjs",
     "selection-performance-probe.mjs",

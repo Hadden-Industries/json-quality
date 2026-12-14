@@ -141,11 +141,16 @@ test("complete reuse admits all original attempts and layouts without invoking a
     snapshot.cliEntrySha256 = release.archive.files.find(
       ({ path }) => path === "src/cli.js",
     ).sha256;
-    for (const platform of Object.keys(snapshot.nativeManifestSha256))
+    for (const platform of Object.keys(snapshot.nativeManifestSha256)) {
       snapshot.nativeManifestSha256[platform] = release.archive.files.find(
         ({ path }) =>
           path === "native/prebuilt/" + platform + "/component.json",
       ).sha256;
+      snapshot.nativeSourceInputsSha256[platform] =
+        release.distribution.native.find(
+          (component) => component.platform === platform,
+        ).sourceInputsSha256;
+    }
   }
   for (const lane of f.records) {
     lane.schemaVersion = 5;
@@ -160,9 +165,10 @@ test("complete reuse admits all original attempts and layouts without invoking a
         consumer.nativeComponent.manifestSha256;
       consumer.minimalCli.corePackage.sha256 = release.archive.sha256;
       consumer.minimalCli.corePackage.integrity = release.archive.integrity;
-      const source = release.distribution.native.find(
-        (record) => record.platform === consumer.nativeComponent.platform,
-      ).sourceInputsSha256;
+      const source =
+        f.ctx.snapshot.nativeSourceInputsSha256[
+          consumer.nativeComponent.platform
+        ];
       consumer.standaloneCli = standaloneReceipt(
         consumer,
         layout,

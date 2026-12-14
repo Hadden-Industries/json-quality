@@ -2,7 +2,8 @@
 // Explicit limited-source checking; no Git, provider or repository closure.
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
+import { sourceObservation } from "./source-observation.js";
 import { types } from "node:util";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, posix, resolve, relative, sep } from "node:path";
@@ -338,7 +339,16 @@ export async function observeSelectedFiles(
         throw new TypeError(
           `Selected source path must match filesystem spelling: ${path}`,
         );
-      member = observeRepositorySource(owner.root, path);
+      if (authorize) {
+        // A writer still has to resolve Git authority, ignores, hard links and
+        // batch limits. Do not acquire a target descriptor at this boundary.
+        const stat = lstatSync(actual, { bigint: true });
+        member = {
+          path,
+          observation: sourceObservation(stat),
+          byteLength: String(stat.size),
+        };
+      } else member = observeRepositorySource(owner.root, path);
     } catch (error) {
       if (
         /** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT" &&

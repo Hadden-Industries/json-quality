@@ -240,6 +240,7 @@ export type JsonQualityEvent = {
     | "cleanup"
     | "delivery";
   candidateKind?: "physical" | "logical";
+  normalizationChangesSha256?: string;
   checkedPhysicalSha256?: string;
   selectedPhysicalSha256?: string;
 } & (
@@ -256,6 +257,7 @@ export type JsonQualityEvent = {
       operationScope?: unknown;
       operation?: "check";
       candidateKind?: unknown;
+      normalizationChangesSha256?: unknown;
       sourceSha256?: unknown;
       sourceByteLength?: unknown;
       changed?: unknown;

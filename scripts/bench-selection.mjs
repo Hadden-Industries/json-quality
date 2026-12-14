@@ -7,6 +7,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -20,6 +21,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
+  fixtureEnvironment,
   identify,
   makeSelectionFixture,
   makeUnrelatedCorpus,
@@ -289,60 +291,75 @@ const cases = {
     },
   ],
 };
-async function subjectIdentity(source) {
-  const sources = [
-    "package.json",
-    "schemas/contract-cohort.json",
-    "schemas/event.schema.json",
-    "src/cli.js",
-    "src/commands.js",
-    "src/cli-discovery.js",
-    "src/selected-check.js",
-    "src/native-session.js",
-    "src/repository-source.js",
-    "src/retained-transform-source.js",
-    "src/native-formatting.js",
-    "src/native-normalization.js",
-    "src/repository-rewrite.js",
-    "native/prebuilt/" +
-      process.platform +
-      "-" +
-      process.arch +
-      "/component.json",
-  ];
+async function identity(source, members) {
   const entries = [];
-  for (const path of sources)
-    entries.push({ path, ...identify(await readFile(join(source, path))) });
-  const optional = [
-    "src/selected-rewrite.js",
-    "src/selected-authority.js",
-    "src/rewrite-eligibility.js",
-    "src/command-result.js",
-  ];
-  for (const path of optional) {
-    try {
-      entries.push({ path, ...identify(await readFile(join(source, path))) });
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      entries.push({ path, absent: true });
-    }
-  }
   const hash = createHash("sha256");
-  for (const { path, bytes, sha256 } of entries)
+  for (const [path, file] of members) {
+    const { bytes, sha256 } = identify(await readFile(file));
+    entries.push({ path, bytes, sha256 });
     hash
       .update(path)
       .update("\0")
-      .update(bytes === undefined ? "absent" : String(bytes))
+      .update(String(bytes))
       .update("\0")
-      .update(sha256 ?? "");
-  return {
-    source,
-    entries,
-    sampledIdentitySha256: hash.digest("hex"),
-  };
+      .update(sha256);
+  }
+  return { source, entries, identitySha256: hash.digest("hex") };
 }
+
+async function subjectIdentity(source) {
+  const paths = ["package.json"];
+  const visit = async (directory) => {
+    for (const entry of await readdir(join(source, directory), {
+      withFileTypes: true,
+    })) {
+      const path = directory + "/" + entry.name;
+      if (entry.isDirectory()) await visit(path);
+      else {
+        assert.ok(entry.isFile(), "Unstable subject input " + path);
+        paths.push(path);
+      }
+    }
+  };
+  for (const directory of [
+    "src",
+    "schemas",
+    "assets",
+    "native/prebuilt/" + process.platform + "-" + process.arch,
+  ])
+    await visit(directory);
+  return identity(
+    source,
+    paths.sort().map((path) => [path, join(source, path)]),
+  );
+}
+
+const measurementIdentity = () =>
+  identity(parent, [
+    ["controller", fileURLToPath(import.meta.url)],
+    ["worker", worker],
+    ["observer", treeObserver],
+    ["generator", join(parent, "selection-workload.mjs")],
+    ["native", join(parent, "selection-native-observer.mjs")],
+    ["selection", join(parent, "../tests/selection-observer.mjs")],
+  ]);
+
+async function verifyInputs(variant, source) {
+  assert.equal(
+    (await subjectIdentity(source)).identitySha256,
+    report.subjects[variant].identitySha256,
+    "Benchmark subject changed",
+  );
+  assert.equal(
+    (await measurementIdentity()).identitySha256,
+    report.measurement.identitySha256,
+    "Measurement inputs changed",
+  );
+}
+
 const report = {
   schemaVersion: 2,
+  measurement: await measurementIdentity(),
   configuration: {
     ...options,
     repetitions,
@@ -362,6 +379,7 @@ const report = {
     logicalCpus: cpus().length,
     ramBytes: totalmem(),
     git: execFileSync("git", ["--version"], {
+      env: fixtureEnvironment(),
       encoding: "utf8",
       windowsHide: true,
       timeout: 10000,
@@ -428,7 +446,10 @@ function validate(sample, spec, variant, manifest, actual) {
   if (sample.progressError)
     issues.push("progress observer failed: " + sample.progressError);
   if (spec.refusal) {
-    if (variant === "candidate" && sample.final?.code !== spec.refusal)
+    if (
+      (variant === "candidate" ? sample.final?.code : sample.final?.message) !==
+      spec.refusal
+    )
       issues.push("unexpected refusal reason");
     if (
       expectedExit === 1 &&
@@ -696,11 +717,12 @@ async function runCase(variant, source, spec, repetition) {
       process.execPath,
       ...direct,
     ];
+    await verifyInputs(variant, source);
     const began = performance.now();
     // Child-only scratch overrides. The wrapper runs with its own
     // supervisor scratch; the product sees the private directory below.
     const environment = {
-      ...process.env,
+      ...fixtureEnvironment(),
       TEMP: wrapperScratch,
       TMP: wrapperScratch,
       TMPDIR: wrapperScratch,
@@ -734,10 +756,20 @@ async function runCase(variant, source, spec, repetition) {
       !lines.slice(boundary + 1).some(Boolean),
       "Unexpected output after the worker report",
     );
-    const inherited = lines
-      .slice(0, boundary)
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+    const inherited = new Map();
+    for (const line of lines.slice(0, boundary)) {
+      const event = JSON.parse(line);
+      assert.equal(event.type, "failure");
+      assert.ok(
+        calls.some(({ id }) => id === event.requestId),
+        "Unknown failure request",
+      );
+      assert.ok(!inherited.has(event.requestId), "Duplicate inherited failure");
+      inherited.set(event.requestId, {
+        event,
+        bytes: Buffer.from(line + "\n"),
+      });
+    }
     const actual = Object.fromEntries(
       await Promise.all(
         [
@@ -771,10 +803,21 @@ async function runCase(variant, source, spec, repetition) {
     if (measured.length !== calls.length)
       run.issues.push("Probe stopped before all planned calls were observed");
     for (const [index, sample] of measured.entries()) {
-      const delivered = inherited.filter(
-        (event) => event.requestId === sample.id,
-      );
-      if (delivered.length) sample.final = delivered.at(-1);
+      assert.equal(sample.id, calls[index].id);
+      const delivered = inherited.get(sample.id);
+      if (delivered) {
+        assert.equal(sample.exit, 2);
+        assert.equal(
+          sample.stdoutEventBytes,
+          0,
+          "Cannot order mixed inherited and direct output",
+        );
+        sample.final = delivered.event;
+        sample.eventCounts.failure = 1;
+        sample.stdoutEventBytes = delivered.bytes.length;
+        sample.stdoutEventSha256 = identify(delivered.bytes).sha256;
+        inherited.delete(sample.id);
+      }
       const issues = validate(sample, spec, variant, manifest, actual);
       const selectedInputBytes = manifest.manifest
         .filter((member) => (spec.targets ?? ["a.json"]).includes(member.path))
@@ -796,6 +839,8 @@ async function runCase(variant, source, spec, repetition) {
         issues,
       });
     }
+    assert.equal(inherited.size, 0, "Unmatched inherited output");
+    await verifyInputs(variant, source);
   } catch (error) {
     run.issues.push(error.message);
   } finally {
@@ -878,7 +923,7 @@ try {
           case: trial.case,
           temperature: sample.temperature,
           commandMs: sample.commandMs,
-          passed: sample.issues.length === 0,
+          passed: trial.issues.length === 0 && sample.issues.length === 0,
         })),
       ),
       (sample) =>

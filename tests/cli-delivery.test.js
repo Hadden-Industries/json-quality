@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { validateJsonQualityEvent } from "../src/events.js";
+import { commandEvidence } from "../src/command-result.js";
 import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -489,6 +490,153 @@ test("operational failure can interrupt a candidate but cannot invent dry-run ef
     const copy = structuredClone(records);
     change(copy);
     assert.throws(() => settle(copy, 0));
+  }
+});
+
+function replay(request, records, status = 0) {
+  const receiver = commandEvidence({
+    requestId: "bind",
+    policy: "repository",
+    ...request,
+  });
+  for (const event of records) receiver.accept(event);
+  return receiver.finish({ status, complete: true });
+}
+
+function stream(root, args, stdin) {
+  const result = run(
+    root,
+    [...args, "--request-id", "bind", "--ndjson"],
+    stdin,
+  );
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  return result.stdout.trim().split("\n").map(JSON.parse);
+}
+
+test("stdin evidence binds raw contracts and virtual source identity to the request", (t) => {
+  const root = temporaryDirectory(t, "stdin-evidence-");
+  for (const [policy, flags] of [
+    ["repository", ["--stdin-filepath", "data.json"]],
+    ["explicit-contract", ["--raw", "--stdin-filepath", "data.json"]],
+    ["explicit-contract", ["--raw", "--contract", '{"path":"data.json"}']],
+  ]) {
+    const request = {
+      operation: "check",
+      kind: "stdin",
+      policy,
+      stdinPath: "data.json",
+    };
+    const records = stream(root, ["check", "--stdin", ...flags], "{}\n");
+    replay(request, records);
+    for (const event of records)
+      if (event.path) event.path = "package-lock.json";
+    assert.throws(() => replay(request, records));
+  }
+});
+
+test("bulk write failures require the actual acknowledged prefix and pending destination", (t) => {
+  const root = temporaryRepository(t, "bulk-failure-");
+  for (const name of ["a.json", "b.json"]) writeFileSync(join(root, name), "1");
+  const request = {
+    operation: "format",
+    kind: "repository",
+    selectionBasis: "all",
+    dryRun: false,
+  };
+  const records = stream(root, ["format", "--all", "--write"]);
+  const first = records.findIndex((item) => item.type === "written");
+  assert.ok(first > 0);
+  const prefix = records.slice(0, first),
+    written = records[first];
+  const failure = {
+    schemaVersion: 7,
+    requestId: "bind",
+    type: "write-failure",
+    code: "rewrite-failed",
+    message: "Unconfirmed",
+    stage: "replacement",
+    preflightComplete: true,
+    complete: false,
+    operation: "format",
+    selectionBasis: "all",
+    operationScope: records.at(-1).operationScope,
+    writtenPathCount: "1",
+    uncertainPath: "b.json",
+    skippedPathCounts: records.at(-1).skippedPathCounts,
+  };
+  replay(request, records);
+  replay(request, [...prefix, written, failure], 2);
+  for (const path of ["unrelated.json", "b.json"])
+    assert.throws(() =>
+      replay(
+        request,
+        [...prefix, { ...written, path }, { ...failure, uncertainPath: null }],
+        2,
+      ),
+    );
+  for (const path of ["unrelated.json", "a.json"])
+    assert.throws(() =>
+      replay(
+        request,
+        [...prefix, written, { ...failure, uncertainPath: path }],
+        2,
+      ),
+    );
+  assert.throws(() =>
+    replay(
+      request,
+      [...prefix, { ...written, sha256: "0".repeat(64) }, failure],
+      2,
+    ),
+  );
+});
+
+test("NFC evidence reconciles every changed span, candidate identity and remaining quality", (t) => {
+  const root = temporaryDirectory(t, "nfc-evidence-");
+  writeFileSync(join(root, "a.json"), '{"a":"e\u0301","b":"o\u0308"}');
+  const request = {
+    operation: "normalize",
+    kind: "selected-files",
+    files: ["a.json"],
+    selectionBasis: "named",
+    dryRun: true,
+  };
+  const records = stream(root, ["normalize", "--dry-run", "a.json"]);
+  assert.equal(replay(request, records).qualityPassed, false);
+  const changes = records.filter(
+    (item) => item.type === "normalization-preview-change",
+  );
+  assert.equal(changes.length, 2);
+  for (const field of ["sha256", "byteLength"]) {
+    const opening = structuredClone(
+      records.find(
+        (item) => item.type === "source" && item.scope === "candidate",
+      ),
+    );
+    delete opening.source[field];
+    delete opening[field];
+    assert.equal(validateJsonQualityEvent(opening), false);
+  }
+  for (const mutate of [
+    (items, i) => items.splice(i, 1),
+    (items, i) => items.splice(i, 0, items[i]),
+    (items, i) => items.splice(i, 2, items[i + 1], items[i]),
+    (items, i) => {
+      items[i].pointer = "/different";
+    },
+    (items) => {
+      items.at(-1).qualityPassed = true;
+    },
+    (items) => {
+      items.at(-1).findingCount = "0";
+    },
+  ]) {
+    const list = structuredClone(records);
+    mutate(
+      list,
+      list.findIndex((item) => item.type === "normalization-preview-change"),
+    );
+    assert.throws(() => replay(request, list));
   }
 });
 

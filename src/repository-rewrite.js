@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Explicit finite file effects after complete peer and candidate preflight.
 import { createHash } from "node:crypto";
-import { physicalIdentity } from "./source-observation.js";
+import {
+  normalizationSequence,
+  physicalIdentity,
+} from "./source-observation.js";
 import { requireIncluded } from "./repository-selection.js";
 import { assertRepositoryPath, assertRegularSource } from "./paths.js";
 import { realpath, lstat } from "node:fs/promises";
@@ -615,6 +618,13 @@ export async function* rewritePhysicalSources(
         { ...contract, path: member.path, format: "json" },
         { retainValues: true, transformOf: transformed.capture.source },
       );
+      const sequence =
+        options.dryRun && operation === "normalize"
+          ? normalizationSequence()
+          : undefined;
+      if (sequence)
+        for (const change of transformed.normalizationChanges)
+          sequence.add(change);
       yield {
         type: "source",
         source: captured.source,
@@ -622,6 +632,7 @@ export async function* rewritePhysicalSources(
         sha256: captured.sha256,
         path: member.path,
         candidateKind: "physical",
+        ...(sequence ? { normalizationChangesSha256: sequence.digest() } : {}),
         sourceByteLength: member.byteLength,
         sourceSha256: member.sha256,
         changed:

@@ -12,7 +12,13 @@ import {
 } from "../scripts/consumer-cli-probe.js";
 const sha = (value) => value.repeat(40);
 const currentImage = `ubuntu${ubuntuRunnerPattern.exec(ubuntuRunner())[1]}`;
-function performanceFixture(source, node, os, operation) {
+function performanceFixture(
+  source,
+  node,
+  os,
+  operation,
+  coreSourceInputsSha256,
+) {
   const windows = os.startsWith("windows");
   const tree = {
     schemaVersion: 1,
@@ -42,14 +48,14 @@ function performanceFixture(source, node, os, operation) {
         variant: "candidate",
         head: source,
         sourceSha256: "e".repeat(64),
-        nativeIdentity: { coreSourceInputsSha256: "d".repeat(64) },
+        nativeIdentity: { coreSourceInputsSha256 },
       },
     ],
     samples: [
       {
         variant: "candidate",
         repetition: 0,
-        identity: { coreSourceInputsSha256: "d".repeat(64) },
+        identity: { coreSourceInputsSha256 },
         tree: { ...tree },
       },
     ],
@@ -74,6 +80,10 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
     nativeManifestSha256: {
       "linux-x64": "d".repeat(64),
       "win32-x64": "d".repeat(64),
+    },
+    nativeSourceInputsSha256: {
+      "linux-x64": "d".repeat(64),
+      "win32-x64": "c".repeat(64),
     },
   };
   const pr = {
@@ -180,7 +190,15 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
       performance: Object.fromEntries(
         ["check", "format"].map((operation) => [
           operation,
-          performanceFixture(snapshot.commit, node, os, operation),
+          performanceFixture(
+            snapshot.commit,
+            node,
+            os,
+            operation,
+            snapshot.nativeSourceInputsSha256[
+              os.startsWith("windows") ? "win32-x64" : "linux-x64"
+            ],
+          ),
         ]),
       ),
       consumers: Object.fromEntries(
@@ -239,6 +257,7 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
               },
             },
             layout,
+            snapshot.nativeSourceInputsSha256,
           ),
         ]),
       ),
@@ -398,6 +417,14 @@ export function standaloneReceipt(
   };
 }
 
-function withStandaloneReceipt(consumer, layout) {
-  return { ...consumer, standaloneCli: standaloneReceipt(consumer, layout) };
+function withStandaloneReceipt(consumer, layout, nativeSourceInputsSha256) {
+  return {
+    ...consumer,
+    standaloneCli: standaloneReceipt(
+      consumer,
+      layout,
+      undefined,
+      nativeSourceInputsSha256[consumer.nativeComponent.platform],
+    ),
+  };
 }

@@ -10,6 +10,28 @@ export const targetNames = ["a.json", "eligible-peer.json"];
 export const protectedName = "protected.json";
 export const sentinelName = "unrelated/invalid.json";
 
+export function fixtureEnvironment() {
+  const environment = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
+  );
+  return {
+    ...environment,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+  };
+}
+
+// Each small file can consume a full allocation unit. Allow another unit
+// per entry for directory growth and recheck during streaming.
+export function requiredStorage(logicalBytes, files, blockSize, reserve) {
+  assert.ok(blockSize > 0n);
+  return (
+    BigInt(logicalBytes) +
+    BigInt(files) * (2n * blockSize - 1n) +
+    BigInt(reserve)
+  );
+}
+
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const identify = (bytes) => ({
   bytes: bytes.length,
@@ -87,24 +109,21 @@ export async function makeSelectionFixture(
   );
   const space = await statfs(root, { bigint: true });
   const free = space.bavail * space.bsize;
-  const requested = BigInt(
-    (attachedCorpus ? 0 : unrelatedBytes) + 3 * payloadBytes,
-  );
   assert.ok(
-    free >= requested + BigInt(scratchReserveBytes),
+    free >=
+      requiredStorage(
+        BigInt(attachedCorpus ? 0 : unrelatedBytes) +
+          BigInt(3 * payloadBytes + 4096),
+        (attachedCorpus ? 0 : unrelatedFiles) + 64,
+        space.bsize,
+        scratchReserveBytes,
+      ),
     "Insufficient fixture volume",
   );
   if (git) {
     // Suppress inherited Git locations, configuration overrides and templates.
-    const environment = Object.fromEntries(
-      Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
-    );
     execFileSync("git", ["-C", root, "init", "--quiet", "--template="], {
-      env: {
-        ...environment,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
-      },
+      env: fixtureEnvironment(),
       windowsHide: true,
       timeout: 30000,
     });
@@ -214,14 +233,26 @@ export async function makeUnrelatedCorpus(
       ? unrelatedBytes >= 3 * unrelatedFiles
       : unrelatedBytes === 0,
   );
-  const space = await statfs(directory, { bigint: true });
-  assert.ok(
-    space.bavail * space.bsize >= BigInt(unrelatedBytes + scratchReserveBytes),
-    "Insufficient corpus volume",
-  );
+  let written = 0,
+    lastCheck = 0;
+  const checkVolume = async (remainingFiles) => {
+    const space = await statfs(directory, { bigint: true });
+    assert.ok(
+      space.bavail * space.bsize >=
+        requiredStorage(
+          unrelatedBytes - written,
+          remainingFiles,
+          space.bsize,
+          scratchReserveBytes,
+        ),
+      "Insufficient corpus volume",
+    );
+    lastCheck = written;
+  };
   const letters = "abcdefghijklmnopqrstuvwxyz",
     manifest = [];
   for (let index = 0; index < unrelatedFiles; index++) {
+    if (index % 32 === 0) await checkVolume(unrelatedFiles - index);
     const name = String(index).padStart(6, "0") + ".json";
     const bytes =
       Math.floor(unrelatedBytes / unrelatedFiles) +
@@ -240,6 +271,9 @@ export async function makeUnrelatedCorpus(
         offset += bytesWritten;
       }
       hash.update(chunk);
+      written += chunk.length;
+      if (written - lastCheck >= 8 * 1024 * 1024)
+        await checkVolume(unrelatedFiles - index);
     };
     try {
       await append(Buffer.from('"'));
@@ -255,5 +289,6 @@ export async function makeUnrelatedCorpus(
       sha256: hash.digest("hex"),
     });
   }
+  await checkVolume(0);
   return manifest;
 }
