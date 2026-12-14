@@ -156,7 +156,8 @@ export function commandEvidence(
     stdinPath,
     stdinExpected,
     transformControls,
-    hasLogicalProviders = true,
+    hasLogicalProviders = false,
+    hasNativeProviders = false,
     qualification,
   },
 ) {
@@ -374,7 +375,10 @@ export function commandEvidence(
           invalid();
         previousPhysical = event.path;
         if (isJsonLinesPath(event.path)) streamInputs++;
-      } else physicalClosed = true;
+      } else {
+        if (!hasNativeProviders && !hasLogicalProviders) invalid();
+        physicalClosed = true;
+      }
     }
     if (inventory && !candidate && event.inputKind === "physical") {
       if (!event.source.sha256 || event.source.byteLength === undefined)
@@ -413,7 +417,7 @@ export function commandEvidence(
         );
         if (
           targets &&
-          (!target?.physical ||
+          (!target?.repairable ||
             target.candidate ||
             target.original !== event.sourceSha256 ||
             target.originalLength !== event.sourceByteLength)
@@ -520,7 +524,10 @@ export function commandEvidence(
         if (
           logical !== Boolean(parent) ||
           (linkedInputs && !prior) ||
-          (prior && (prior.replacement || prior.kind !== source.candidateKind))
+          (prior &&
+            (prior.replacement ||
+              prior.kind !== source.candidateKind ||
+              (!logical && !prior.repairable)))
         )
           invalid();
         if (logical) {
@@ -560,6 +567,10 @@ export function commandEvidence(
           invalid();
         const entry = {
           kind: source.physical ? "physical" : parent ? "logical" : "native",
+          repairable:
+            event.parserComplete &&
+            source.repairable &&
+            event.expectedMatched === null,
           parent: owner,
           encoding: event.linkage?.encoding,
           sha256: source.sha256,
@@ -576,6 +587,19 @@ export function commandEvidence(
       remainingFailures += failures;
     }
     if (source.scope !== "candidate") {
+      if (
+        kind === "repository" &&
+        !source.physical &&
+        (event.linkage ? !hasLogicalProviders : !hasNativeProviders)
+      )
+        invalid();
+      const target = targets?.get(source.path);
+      if (target)
+        target.repairable =
+          target.physical &&
+          event.parserComplete &&
+          source.repairable &&
+          event.expectedMatched === null;
       // Streams and byte-pinned documents belong to the checked digest but
       // cannot explain any selected candidate, including an unseen suffix.
       if (

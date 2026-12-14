@@ -1,6 +1,11 @@
 export declare const limitFlag: (/** @type {*} */ name: any) => any;
 export declare const RESOURCE_OPTIONS: any;
 export declare const RUNTIME_OPTIONS: any;
+/** Report malformed control JSON without including parser excerpts. */
+export declare function parseCliControlJson(
+  /** @type {string | undefined} */ encoded: string | undefined,
+  /** @type {string} */ control: string,
+): any;
 /** Decode one schema resource scalar, including the unlimited sentinel. */
 export declare function resourceValue(
   /** @type {string} */ value: string,

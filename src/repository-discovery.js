@@ -14,6 +14,7 @@ const openByteDirectory =
   );
 import { relative, sep, isAbsolute, resolve, posix } from "node:path";
 import { sourceObservation } from "./source-observation.js";
+import { staleObservation } from "./repository-source.js";
 import { observeRegularFile } from "./regular-file-observation.js";
 import {
   JSON_SUFFIX,
@@ -532,7 +533,9 @@ export async function recheckRepositoryDiscovery(
       directoryObservation(lstatSync(absolute, { bigint: true })) !==
       directory.observation
     )
-      throw new Error(`Directory changed after discovery: ${directory.path}`);
+      throw staleObservation(
+        `Directory changed after discovery: ${directory.path}`,
+      );
     after = directory.path;
   }
 }
@@ -544,7 +547,17 @@ async function recheckGitInventory(
   /** @type {*} */ gitExecutable,
   /** @type {*} */ signal,
 ) {
-  await requireWorktreeRoot(root, capacities, gitExecutable, signal);
+  try {
+    await requireWorktreeRoot(root, capacities, gitExecutable, signal);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "worktree-root-required"
+    )
+      throw staleObservation("Git worktree changed after discovery.", error);
+    throw error;
+  }
   const hash = createHash("sha256");
   // The initial pass admitted every NUL record and its UTF-8. Rehash every
   // byte (including non-JSON entries) and reject any difference at EOF.
@@ -560,7 +573,7 @@ async function recheckGitInventory(
     await session.command("census-provider-observation", { provider: "git" })
   ).result.observation;
   if (hash.digest("hex") !== before)
-    throw new Error("Git inventory changed after discovery.");
+    throw staleObservation("Git inventory changed after discovery.");
 }
 
 /** After explicit owned replacements, mtime changes are expected. Re-enumerate
@@ -597,7 +610,7 @@ export async function recheckRepositoryWriteDiscovery(
       directory.observation.split(":").slice(0, 2).join(":") !==
       [before.dev, before.ino].join(":")
     )
-      throw new Error(
+      throw staleObservation(
         `Directory object changed after discovery: ${directory.path}`,
       );
     const handle = await openByteDirectory(absolute, {
@@ -626,7 +639,7 @@ export async function recheckRepositoryWriteDiscovery(
           missingIndex >= paths.length
         )
           throw new Error("Invalid census membership reply.");
-        throw new Error(
+        throw staleObservation(
           `New JSON source during replacement: ${paths[missingIndex]}`,
         );
       }
@@ -647,7 +660,7 @@ export async function recheckRepositoryWriteDiscovery(
             (await session.command("rewrite-directory", { path })).result
               .observation === null
           )
-            throw new Error(`New directory during replacement: ${path}`);
+            throw staleObservation(`New directory during replacement: ${path}`);
         } else if (JSON_SUFFIX.test(path)) {
           assertQualified(path);
           assertRegularSource(root, path);
@@ -663,7 +676,9 @@ export async function recheckRepositoryWriteDiscovery(
             // Batching cannot impose a new path or request quota. Retain the
             // previously admitted singleton exchange for oversized names.
             if (!(await session.command("census-get", { path })).result.member)
-              throw new Error(`New JSON source during replacement: ${path}`);
+              throw staleObservation(
+                `New JSON source during replacement: ${path}`,
+              );
           } else {
             paths.push(path);
             bytes += size;
@@ -678,7 +693,7 @@ export async function recheckRepositoryWriteDiscovery(
       directoryObservation(before) !==
       directoryObservation(lstatSync(absolute, { bigint: true }))
     )
-      throw new Error(
+      throw staleObservation(
         `Directory changed during replacement recheck: ${directory.path}`,
       );
     after = directory.path;

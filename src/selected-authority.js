@@ -9,6 +9,7 @@ import {
   requireWorktreeRoot,
 } from "./repository-discovery.js";
 import { assertRegularDirectory } from "./paths.js";
+import { staleObservation, observedPathError } from "./repository-source.js";
 
 /** Only ENOENT proves absence. A malformed marker must never imply standalone. */
 function marker(/** @type {string} */ directory) {
@@ -51,7 +52,11 @@ export function crossesGitBoundary(
 }
 
 /** Follow real ancestry for boundary detection only. Never look for parent policy. */
-function classify(/** @type {string} */ root, /** @type {string[]} */ files) {
+function classify(
+  /** @type {string} */ root,
+  /** @type {string[]} */ files,
+  /** @type {(message:string)=>Error} */ boundaryError,
+) {
   for (const name of [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -70,19 +75,19 @@ function classify(/** @type {string} */ root, /** @type {string[]} */ files) {
     own = marker(actual);
   for (let parent = actual; ; parent = dirname(parent)) {
     if (parent !== actual && marker(parent))
-      throw new Error(
+      throw boundaryError(
         "Supply the Git worktree root with --root and use root-relative names.",
       );
     // A Git administrative or bare repository has no .git child marker.
     if (administrative(parent))
-      throw new Error(
+      throw boundaryError(
         "Cannot repair sources inside a Git administrative directory.",
       );
     if (parent === dirname(parent) || own) break;
   }
   for (const path of files)
     if (crossesGitBoundary(actual, path))
-      throw new Error(
+      throw boundaryError(
         "Intervening Git boundary. Select the nested worktree root explicitly.",
       );
   return { actual, own };
@@ -91,13 +96,28 @@ function classify(/** @type {string} */ root, /** @type {string[]} */ files) {
 /** Git's index and untracked output must identify every requested name exactly
  * once. Literal, case-insensitive pathspecs reveal competing index spellings.
  * NUL framing preserves spaces and punctuation with no glob expansion. */
-async function metadata(/** @type {*} */ owner, /** @type {string[]} */ files) {
+async function metadata(
+  /** @type {*} */ owner,
+  /** @type {string[]} */ files,
+  /** @type {{actual:string,own:string|undefined}|undefined} */ previous = undefined,
+) {
   const {
     root,
     signal,
     numericResources: { admission, runtime },
   } = owner;
-  const { actual, own } = classify(root, files);
+  const changed = "Selected worktree or Git membership changed.";
+  const boundaryError = previous
+    ? staleObservation
+    : (/** @type {string} */ message) => new Error(message);
+  let actual, own;
+  try {
+    ({ actual, own } = classify(root, files, boundaryError));
+  } catch (error) {
+    throw previous ? observedPathError(error, changed) : error;
+  }
+  if (previous && (actual !== previous.actual || own !== previous.own))
+    throw staleObservation(changed);
   const index = new Map();
   if (!own) return { actual, own, index };
   const query = async (
@@ -119,7 +139,18 @@ async function metadata(/** @type {*} */ owner, /** @type {string[]} */ files) {
       stdout,
     );
   };
-  await requireWorktreeRoot(root, admission, undefined, signal);
+  try {
+    await requireWorktreeRoot(root, admission, undefined, signal);
+  } catch (error) {
+    if (
+      previous &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "worktree-root-required"
+    )
+      throw staleObservation(changed, error);
+    throw error;
+  }
   // Keep the command line and its output workspace bounded without imposing
   // a total file limit. Each accepted index row needs one path and at most
   // a six-digit mode, a SHA-256 object ID, stage and framing characters.
@@ -147,6 +178,7 @@ async function metadata(/** @type {*} */ owner, /** @type {string[]} */ files) {
       ],
       size + 1024,
     );
+    if (!output && previous) throw staleObservation(changed);
     if (!output.endsWith("\0"))
       throw new Error(
         "Missing Git membership. Check the exact file and index spelling.",
@@ -158,13 +190,13 @@ async function metadata(/** @type {*} */ owner, /** @type {string[]} */ files) {
         stage = tab < 0 ? "" : entry.slice(0, tab);
       if (tab >= 0) trackedJsonEntry(entry);
       if (!expected.delete(path))
-        throw new Error(
+        throw boundaryError(
           "Ambiguous, nonregular or unmerged Git membership. Check the exact file and index spelling.",
         );
       index.set(path, stage);
     }
     if (expected.size)
-      throw new Error("Incomplete Git membership for selected paths.");
+      throw boundaryError("Incomplete Git membership for selected paths.");
     start = end;
   }
   return { actual, own, index };
@@ -180,16 +212,11 @@ export async function selectedAuthority(
     standalone: !first.own,
     tracked: (/** @type {string} */ path) => Boolean(first.index.get(path)),
     async recheck() {
-      const current = await metadata(owner, files);
+      const current = await metadata(owner, files, first);
       if (
-        current.actual !== first.actual ||
-        current.own !== first.own ||
         files.some((path) => first.index.get(path) !== current.index.get(path))
       )
-        throw Object.assign(
-          new Error("Selected worktree or Git membership changed."),
-          { code: "rewrite-stale" },
-        );
+        throw staleObservation("Selected worktree or Git membership changed.");
     },
   };
 }

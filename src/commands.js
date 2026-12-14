@@ -32,6 +32,21 @@ export const RUNTIME_OPTIONS = Object.freeze({
     runtimeNames.map((name) => [limitFlag(name), { type: "string" }]),
   ),
 });
+/** Report malformed control JSON without including parser excerpts. */
+export function parseCliControlJson(
+  /** @type {string | undefined} */ encoded,
+  /** @type {string} */ control,
+) {
+  if (encoded === undefined) return undefined;
+  try {
+    return JSON.parse(encoded);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    // eslint-disable-next-line preserve-caught-error -- Parser excerpts can contain the supplied control value.
+    throw new SyntaxError(`Invalid JSON control. Check ${control}.`);
+  }
+}
+
 /** Decode one schema resource scalar, including the unlimited sentinel. */
 export function resourceValue(
   /** @type {string} */ value,
@@ -55,7 +70,7 @@ export function resourceCliLimits(
   /** @type {*} */ values,
   encoded = capacityLimitsEnvironment(),
 ) {
-  const base = encoded === undefined ? undefined : JSON.parse(encoded),
+  const base = parseCliControlJson(encoded, "JSON_QUALITY_CAPACITY_LIMITS"),
     selected = overrides(values, capacityNames),
     enabled = values["capacity-limits"],
     hasOverrides = Object.keys(selected).length > 0;
@@ -78,7 +93,7 @@ export function resourceCliControls(
   encoded = process.env.JSON_QUALITY_RUNTIME_CONTROLS,
 ) {
   const capacityLimits = resourceCliLimits(values),
-    base = encoded === undefined ? undefined : JSON.parse(encoded);
+    base = parseCliControlJson(encoded, "JSON_QUALITY_RUNTIME_CONTROLS");
   resolveExecutionResources({}, { runtimeControls: base });
   const selected = overrides(values, runtimeNames),
     enabled = values["runtime-controls"],
@@ -129,10 +144,14 @@ export const CLI_OPTIONS = Object.freeze({
   help: { type: "boolean", short: "h" },
 });
 export function transformCliControls(/** @type {*} */ values) {
-  const encoded =
-      values["transform-controls"] ??
-      process.env.JSON_QUALITY_TRANSFORM_CONTROLS,
-    selected = encoded === undefined ? undefined : JSON.parse(encoded);
+  const option = values["transform-controls"],
+    selected =
+      option === undefined || option === null
+        ? parseCliControlJson(
+            process.env.JSON_QUALITY_TRANSFORM_CONTROLS,
+            "JSON_QUALITY_TRANSFORM_CONTROLS",
+          )
+        : parseCliControlJson(option, "--transform-controls");
   transformResources(undefined, selected);
   return selected;
 }

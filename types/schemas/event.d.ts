@@ -284,7 +284,7 @@ export type JsonQualityEvent = {
       record?: unknown;
       nfcByteLength?: unknown;
       type?: "value";
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion?: unknown;
@@ -305,7 +305,7 @@ export type JsonQualityEvent = {
       linkedExpectationsComplete?: unknown;
       record?: unknown;
       type?: "finding";
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion?: unknown;
@@ -412,7 +412,7 @@ export type JsonQualityEvent = {
       path: unknown;
       byteLength: unknown;
       sha256: unknown;
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion: unknown;
@@ -480,7 +480,7 @@ export type JsonQualityEvent = {
       normalizedSha256: unknown;
       normalizedByteLength: unknown;
       type?: "nfc-key-collision-risk";
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion: unknown;
@@ -501,7 +501,7 @@ export type JsonQualityEvent = {
       type?: "normalization-preview-change";
       decodedByteLength: unknown;
       decodedSha256: unknown;
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion: unknown;
@@ -625,7 +625,7 @@ export type JsonQualityEvent = {
   | {
       schemaVersion: unknown;
       requestId: unknown;
-      operationScope?: unknown;
+      operationScope?: never;
       operation: "format";
       path: unknown;
       changed: unknown;

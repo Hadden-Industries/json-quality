@@ -1026,7 +1026,7 @@
         "type": {
           "const": "value"
         },
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "source",
@@ -1066,7 +1066,7 @@
         "type": {
           "const": "finding"
         },
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "source",
@@ -1354,7 +1354,7 @@
         "path": true,
         "byteLength": true,
         "sha256": true,
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "schemaVersion",
@@ -1573,7 +1573,7 @@
         "type": {
           "const": "nfc-key-collision-risk"
         },
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "schemaVersion",
@@ -1619,7 +1619,7 @@
         },
         "decodedByteLength": true,
         "decodedSha256": true,
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "schemaVersion",
@@ -2090,7 +2090,7 @@
       "properties": {
         "schemaVersion": true,
         "requestId": true,
-        "operationScope": true,
+        "operationScope": false,
         "operation": {
           "const": "format"
         },

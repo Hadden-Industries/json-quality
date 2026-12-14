@@ -1,3 +1,16 @@
+/** Use one refusal code when an observation no longer matches. */
+export declare function staleObservation(
+  /** @type {string} */ message: string,
+  /** @type {unknown} */ cause?: unknown,
+): Error & {
+  code: string;
+};
+/** Loss of an observed path proves a change. Other I/O errors retain their own
+ * cause, including access failures and resource exhaustion. */
+export declare function observedPathError(
+  /** @type {unknown} */ error: unknown,
+  /** @type {string} */ message: string,
+): unknown;
 /** Observe one regular repository source for later bounded capture/revalidation. */
 export declare function observeRepositorySource(
   /** @type {*} */ root: any,

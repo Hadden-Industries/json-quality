@@ -904,13 +904,21 @@ export async function* rewritePhysicalSources(
       const member = (
         await core.command("census-get", { path: candidate.path })
       ).result.member;
-      // A caller can pause at write-preflight. Revalidate the complete target
-      // set before the first stage, then verify every dependent effect again
-      // against the final live state at the rename boundary.
-      if (!afterWrites) {
-        await fresh(root, execution, gitExecutable, false);
-        await recheckTargets();
-      }
+      // The caller can pause after preflight or any acknowledged write.
+      // Recheck the whole selection before the first stage, then the current
+      // destination before each later stage and again at the rename boundary.
+      const recheckPermissions = afterWrites
+        ? () =>
+            assertWritePermissions(
+              root,
+              [member],
+              execution,
+              gitExecutable,
+              operation,
+            )
+        : recheckTargets;
+      await fresh(root, execution, gitExecutable, afterWrites);
+      await recheckPermissions();
       const committed = await replaceObservedSource({
         root,
         member,
@@ -920,15 +928,7 @@ export async function* rewritePhysicalSources(
           // The verified private stage has changed the directory timestamp.
           // Reconcile directory entries as for a prior owned replacement.
           await fresh(root, execution, gitExecutable, true);
-          if (!afterWrites) await recheckTargets();
-          else
-            await assertWritePermissions(
-              root,
-              [member],
-              execution,
-              gitExecutable,
-              operation,
-            );
+          await recheckPermissions();
         },
         onRenameAttempt: () => {
           uncertainPath = member.path;
@@ -973,7 +973,9 @@ export async function* rewritePhysicalSources(
     };
   } catch (error) {
     // The verified binding and request-refused frames both carry typed codes.
-    const code = nativeRefusalCode(error);
+    const observedCode = nativeRefusalCode(error);
+    const code =
+      observedCode === "source-stale" ? "rewrite-stale" : observedCode;
     const cancelled = execution.signal?.aborted === true;
     const qualityRefused =
       !cancelled && !preflightComplete && isRewriteQualityRefusal(code);

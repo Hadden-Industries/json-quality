@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { isMainModule } from "./module-entry.js";
 import { cliRequestId, discoverCli, failureBudget } from "./cli-discovery.js";
+import { parseCliControlJson } from "./commands.js";
 
 import {
   renderHumanEvent,
@@ -335,7 +336,9 @@ export async function runJsonQualityCli(
     if (route === "raw") {
       const { stdinContract } = await import("./stdin-contract.js");
       contract = stdinContract(
-        values.contract === undefined ? {} : JSON.parse(values.contract),
+        values.contract === undefined
+          ? {}
+          : parseCliControlJson(values.contract, "--contract"),
         values["stdin-filepath"],
       );
       if (operation !== "check" && contract.format === "jsonl")
@@ -375,6 +378,10 @@ export async function runJsonQualityCli(
         dryRun: Boolean(values["dry-run"]),
         files,
         hasLogicalProviders: Boolean(adapter.logicalProviders?.length),
+        hasNativeProviders: Boolean(
+          adapter.nativeProviders &&
+          Object.keys(adapter.nativeProviders).length,
+        ),
         transformControls,
         stdinExpected: route === "raw" ? contract?.expected : undefined,
         stdinPath: route === "raw" ? contract?.path : values["stdin-filepath"],

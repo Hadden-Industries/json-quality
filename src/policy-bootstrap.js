@@ -18,6 +18,7 @@ import {
   identifyRepositorySource,
   repositorySourceFragments,
   recheckRepositorySource,
+  staleObservation,
 } from "./repository-source.js";
 
 /** Freeze the admitted bounded control object. The iterative worklist is part
@@ -41,7 +42,7 @@ export async function recheckPolicyObservation(
   signal?.throwIfAborted();
   if (member === null) {
     if (!policyIsAbsent(root))
-      throw new Error("Configuration appeared after bootstrap.");
+      throw staleObservation("Configuration appeared after bootstrap.");
   } else await recheckRepositorySource({ root, member, signal });
 }
 

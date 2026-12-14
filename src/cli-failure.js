@@ -97,10 +97,8 @@ export async function writeCliFailure(
       maximum === null ? null : BigInt(maximum) - usedOutputBytes;
     if (remaining !== null && remaining <= 0n) return 0n;
     const message =
-      error instanceof SyntaxError
-        ? "Invalid JSON control. Check the supplied option or environment value."
-        : String(error instanceof Error ? error.message : error) ||
-          "Operation failed.";
+      String(error instanceof Error ? error.message : error) ||
+      "Operation failed.";
     if (remaining !== null && BigInt(Buffer.byteLength(message)) > remaining)
       return 0n;
     if (

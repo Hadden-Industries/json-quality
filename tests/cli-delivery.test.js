@@ -723,6 +723,7 @@ test("logical candidates must follow their actual changed parent and cannot repl
     selectionBasis: "named",
     dryRun: true,
     files: ["container.json"],
+    hasLogicalProviders: true,
   };
   replay(request, list);
   const isLogical = (event) =>
@@ -1101,6 +1102,48 @@ test("a typed candidate refusal cannot stand for missing or eligible candidates"
     assert.throws(() => replay(request, [...list.slice(0, limit), refused], 1));
 });
 
+test("a repaired result cannot replace an unrepairable original or claim an intermediate scope", (t) => {
+  const root = temporaryRepository(t, "repair-original-");
+  for (const all of [false, true]) {
+    writeFileSync(join(root, "a.json"), "1");
+    const records = stream(root, [
+      "format",
+      "--dry-run",
+      all ? "--all" : "a.json",
+    ]);
+    const request = {
+      operation: "format",
+      kind: all ? "repository" : "selected-files",
+      files: all ? undefined : ["a.json"],
+      selectionBasis: all ? "all" : "named",
+      dryRun: true,
+    };
+    replay(request, records);
+    const damaged = structuredClone(records);
+    Object.assign(
+      damaged.find((e) => e.type === "terminal" && e.scope !== "candidate"),
+      {
+        parserComplete: false,
+        semanticRulesApplicable: false,
+        formatEligible: false,
+        normalizeEligible: false,
+      },
+    );
+    assert.throws(() => replay(request, damaged));
+    for (const type of ["finding", "format-preview-change"]) {
+      const copy = structuredClone(records);
+      const changed = copy.find((e) => e.type === type);
+      changed.operationScope = {
+        kind: "stdin",
+        policy: "explicit-contract",
+        completeRepositoryCheck: false,
+      };
+      assert.equal(validateJsonQualityEvent(changed), false);
+      assert.throws(() => replay(request, copy));
+    }
+  }
+});
+
 test("early refusal evidence requires the actual cause and the accounted bulk prefix", (t) => {
   const root = temporaryRepository(t, "refusal-cause-");
   writeFileSync(join(root, "a.json"), "1\n");
@@ -1290,6 +1333,13 @@ test("a repository check cannot replace a checked physical path with a duplicate
   const records = stream(root, ["check"]);
   const request = { operation: "check", kind: "repository" };
   replay(request, records);
+  const unmarked = structuredClone(records);
+  for (const event of unmarked)
+    if (event.path === "b.json") {
+      event.path = "a.json";
+      delete event.inputKind;
+    }
+  assert.throws(() => replay(request, unmarked));
   for (const name of ["a.json", "0.json"]) {
     const changed = structuredClone(records);
     for (const event of changed) if (event.path === "b.json") event.path = name;

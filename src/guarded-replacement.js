@@ -11,6 +11,7 @@ import {
   observeRepositorySource,
   identifyRepositorySource,
   recheckRepositorySource,
+  staleObservation,
 } from "./repository-source.js";
 import { transformResources } from "./transform-capabilities.js";
 
@@ -23,7 +24,7 @@ function observeDestination(/** @type {*} */ root, /** @type {*} */ member) {
   const destination = assertRegularSource(root, member.path),
     stat = observeRegularFile(destination);
   if (sourceObservation(stat) !== member.observation)
-    throw new Error(`Source changed before replacement: ${member.path}`);
+    throw staleObservation(`Source changed before replacement: ${member.path}`);
   return { destination, stat };
 }
 
@@ -179,7 +180,7 @@ export async function replaceObservedSource(
       actual.sha256 !== candidate.sha256 ||
       actual.byteLength !== candidate.byteLength
     )
-      throw new Error("Committed source changed after replacement.");
+      throw staleObservation("Committed source changed after replacement.");
     return {
       path: member.path,
       byteLength: candidate.byteLength,

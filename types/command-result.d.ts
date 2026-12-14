@@ -16,6 +16,7 @@ export declare function commandEvidence(
     stdinExpected,
     transformControls,
     hasLogicalProviders,
+    hasNativeProviders,
     qualification,
   }: any,
 ): {

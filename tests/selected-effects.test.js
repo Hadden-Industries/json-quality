@@ -152,6 +152,129 @@ test("a paused no-op write cannot report stale permissions", async (t) => {
   assert.deepEqual(observed.replacements, []);
 });
 
+for (const [mode, mutation] of [
+  ["selected", "permission"],
+  ["repository named", "permission"],
+  ["bulk", "permission"],
+  ["selected", "policy freshness"],
+])
+  test(
+    "a later " + mode + " destination is never staged after losing " + mutation,
+    async (t) => {
+      const root = temporaryRepository(t, "later-stage-recheck-");
+      const files = ["a.json", "b.json"];
+      for (const path of files) writeFileSync(join(root, path), "1");
+      const session =
+        mode === "selected"
+          ? undefined
+          : await openJsonRepositorySession({ root, retainValues: true });
+      const observed = observeSelection(root);
+      try {
+        if (session) await Array.fromAsync(session.check());
+        const events = session
+          ? session.rewrite(
+              "format",
+              mode === "bulk" ? { all: true } : { files },
+            )
+          : rewriteSelectedFiles({
+              root,
+              operation: "format",
+              files,
+              dryRun: false,
+            });
+        let final;
+        for await (const event of events) {
+          final = event;
+          if (event.type === "written" && event.path === "a.json") {
+            if (mutation === "permission")
+              writeFileSync(join(root, ".git", "info", "exclude"), "b.json\n");
+            else writeFileSync(join(root, ".json-quality.json"), "{}\n");
+          }
+        }
+        assert.equal(final.type, "write-failure");
+        assert.equal(final.writtenPathCount, "1");
+        assert.equal(final.uncertainPath, null);
+        assert.deepEqual(observed.replacements, ["a.json"]);
+        assert.ok(
+          observed.opened.some((path) =>
+            path.startsWith(".a.json.json-quality-"),
+          ),
+        );
+        assert.ok(
+          !observed.opened.some((path) =>
+            path.startsWith(".b.json.json-quality-"),
+          ),
+        );
+        assert.equal(final.code, "rewrite-stale");
+        assert.equal(readFileSync(join(root, "a.json"), "utf8"), "1\n");
+        assert.equal(readFileSync(join(root, "b.json"), "utf8"), "1");
+      } finally {
+        observed.restore();
+        await session?.close();
+      }
+    },
+  );
+
+test("full preview reports a newly indexed path as stale", async (t) => {
+  const root = temporaryRepository(t, "preview-changed-index-");
+  writeFileSync(join(root, "a.json"), "1");
+  const session = await openJsonRepositorySession({ root, retainValues: true });
+  try {
+    await Array.fromAsync(session.check());
+    let final;
+    for await (const event of session.rewrite("format", {
+      all: true,
+      dryRun: true,
+    })) {
+      final = event;
+      if (event.type === "format-preview-change")
+        childProcess.execFileSync("git", ["-C", root, "add", "--", "a.json"], {
+          windowsHide: true,
+        });
+    }
+    assert.equal(final.type, "write-failure");
+    assert.equal(final.code, "rewrite-stale");
+    assert.equal(final.writtenPathCount, "0");
+    assert.equal(readFileSync(join(root, "a.json"), "utf8"), "1");
+  } finally {
+    await session.close();
+  }
+});
+
+test("a selected preview reports a digest discrepancy as stale after reopening unchanged metadata", async (t) => {
+  const root = temporaryDirectory(t, "preview-changed-digest-");
+  const path = join(root, "a.json");
+  writeFileSync(path, "1");
+  const command = NativeSession.prototype.command;
+  let rechecking = false,
+    changed = false;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      const reply = await command.call(this, name, args);
+      if (
+        rechecking &&
+        name === "rewrite-obs" &&
+        reply.result.member?.path === "a.json"
+      ) {
+        reply.result.member.sha256 = "0".repeat(64);
+        changed = true;
+      }
+      return reply;
+    },
+  );
+  const result = await repair(root, "format", ["a.json"], true, ({ type }) => {
+    if (type === "format-preview-change") rechecking = true;
+  });
+  assert.equal(changed, true);
+  assert.equal(result.terminal.type, "write-failure");
+  assert.equal(result.terminal.code, "rewrite-stale");
+  assert.match(result.terminal.message, /changed after capture/u);
+  assert.deepEqual(result.observed.replacements, []);
+  assert.equal(readFileSync(path, "utf8"), "1");
+});
+
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 const cases = [
   ["format", '{"n":1.00}', '{\n  "n": 1.00\n}\n'],

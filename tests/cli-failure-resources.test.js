@@ -34,6 +34,57 @@ function run(args, overrides = {}, status = 2) {
   return result;
 }
 
+test("trusted context syntax failures retain their original attribution", () => {
+  const message = "Could not parse provider configuration";
+  const program = `import {runJsonQualityCli} from './src/cli.js';
+    process.exitCode = await runJsonQualityCli(['check', '--ndjson'], () => {
+      throw new SyntaxError(${JSON.stringify(message)});
+    });`;
+  const { stdout, stderr } = run(["--input-type=module", "-e", program]);
+  assert.equal(stderr, "");
+  const event = JSON.parse(stdout);
+  assert.ok(validateJsonQualityEvent(event));
+  assert.equal(event.stage, "input");
+  assert.equal(event.message, message);
+});
+
+test("malformed CLI JSON names its control without exposing its value", () => {
+  const invalid = "sensitive-fixture-value";
+  const check = ["src/cli.js", "check", "--ndjson"];
+  const format = ["src/cli.js", "format", "--dry-run", "--ndjson"];
+  for (const [args, variables, control] of [
+    [[...check, "--stdin", "--raw", "--contract", invalid], {}, "--contract"],
+    [
+      [...format, "--transform-controls", invalid, "--", "a.json"],
+      {},
+      "--transform-controls",
+    ],
+    [
+      [...format, "--", "a.json"],
+      { JSON_QUALITY_TRANSFORM_CONTROLS: invalid },
+      "JSON_QUALITY_TRANSFORM_CONTROLS",
+    ],
+    [
+      check,
+      { JSON_QUALITY_CAPACITY_LIMITS: invalid },
+      "JSON_QUALITY_CAPACITY_LIMITS",
+    ],
+    [
+      ["src/qualification-cli.js", "--request-id", "runtime-syntax"],
+      { JSON_QUALITY_RUNTIME_CONTROLS: invalid },
+      "JSON_QUALITY_RUNTIME_CONTROLS",
+    ],
+  ]) {
+    const { stdout, stderr } = run(args, variables);
+    const event = JSON.parse(stdout);
+    assert.ok(validateJsonQualityEvent(event));
+    assert.equal(stderr, "");
+    assert.match(event.message, /Invalid JSON control/);
+    assert.ok(event.message.includes(control), event.message);
+    assert.ok(!event.message.includes(invalid), event.message);
+  }
+});
+
 test("a native logical source quota classifies a selected preview failure", (t) => {
   const fixture = temporaryDirectory(t, "rewrite-quota-");
   writeFileSync(join(fixture, "a.json"), '{"n":1}');
