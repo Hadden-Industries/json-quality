@@ -34,6 +34,133 @@ function run(args, overrides = {}, status = 2) {
   return result;
 }
 
+for (const [route, args] of [
+  ["main", ["src/cli.js", "check", "--ndjson"]],
+  ["qualification", ["src/qualification-cli.js", "--request-id", "quota"]],
+]) {
+  test(`${route} failure output retains an ambient byte quota when runtime JSON is malformed`, () => {
+    const { stdout, stderr } = run(args, {
+      JSON_QUALITY_CAPACITY_LIMITS: '{"maxToolOutputBytes":1}',
+      JSON_QUALITY_RUNTIME_CONTROLS: "{",
+    });
+    assert.equal(stdout + stderr, "");
+  });
+
+  test(`${route} failure output retains an ambient deadline when capacity JSON is malformed`, () => {
+    const { stdout, stderr } = run(args, {
+      JSON_QUALITY_CAPACITY_LIMITS: "{",
+      JSON_QUALITY_RUNTIME_CONTROLS: '{"maxCheckTimeMs":1}',
+    });
+    assert.equal(stdout + stderr, "");
+  });
+}
+
+test("failure budget precedence is independent across capacity and runtime controls", () => {
+  const { admission, runtime } = resolveExecutionResources();
+  const defaults = [admission.maxToolOutputBytes, runtime.maxCheckTimeMs];
+  const inputs = [
+    [
+      {
+        JSON_QUALITY_CAPACITY_LIMITS: '{"maxToolOutputBytes":1}',
+        JSON_QUALITY_RUNTIME_CONTROLS: "{",
+      },
+      [
+        [[], [1, defaults[1]]],
+        [["--no-capacity-limits"], [null, defaults[1]]],
+        [
+          ["--max-tool-output-bytes", "null"],
+          [null, defaults[1]],
+        ],
+        [
+          ["--max-tool-output-bytes", "30", "--max-check-time-ms", "37"],
+          [30, 37],
+        ],
+        [
+          ["--no-capacity-limits", "--no-capacity-limits"],
+          [1, defaults[1]],
+        ],
+        [
+          ["--no-capacity-limits", "--no-max-source-bytes=2"],
+          [1, defaults[1]],
+        ],
+        [
+          ["--max-tool-output-bytes", "null", "--max-source-bytes", "0"],
+          [1, defaults[1]],
+        ],
+      ],
+    ],
+    [
+      {
+        JSON_QUALITY_CAPACITY_LIMITS: "{",
+        JSON_QUALITY_RUNTIME_CONTROLS: '{"maxCheckTimeMs":1}',
+      },
+      [
+        [[], [defaults[0], 1]],
+        [["--no-runtime-controls"], [defaults[0], null]],
+        [
+          ["--max-check-time-ms", "null"],
+          [defaults[0], null],
+        ],
+        [
+          ["--max-tool-output-bytes", "30", "--max-check-time-ms", "37"],
+          [30, 37],
+        ],
+        [
+          ["--no-runtime-controls", "--no-runtime-controls"],
+          [defaults[0], 1],
+        ],
+        [
+          ["--no-runtime-controls", "--no-max-check-time-ms=20"],
+          [defaults[0], 1],
+        ],
+        [
+          ["--max-check-time-ms", "null", "--termination-grace-ms", "0"],
+          [defaults[0], 1],
+        ],
+      ],
+    ],
+    [
+      {
+        JSON_QUALITY_CAPACITY_LIMITS: "false",
+        JSON_QUALITY_RUNTIME_CONTROLS: "{",
+      },
+      [
+        [[], [null, defaults[1]]],
+        [["--capacity-limits"], defaults],
+        [["--no-runtime-controls"], [null, defaults[1]]],
+      ],
+    ],
+    [
+      {
+        JSON_QUALITY_CAPACITY_LIMITS: "{",
+        JSON_QUALITY_RUNTIME_CONTROLS: "false",
+      },
+      [
+        [[], [defaults[0], null]],
+        [["--runtime-controls"], defaults],
+        [["--no-capacity-limits"], [defaults[0], null]],
+      ],
+    ],
+  ];
+  for (const [variables, cases] of inputs) {
+    const program = `import {failureBudget} from './src/cli-discovery.js';
+      const observed = ${JSON.stringify(cases.map(([flags]) => flags))}.map(flags => {
+        const {admission, runtime} = failureBudget(['check', ...flags]);
+        return [admission.maxToolOutputBytes, runtime.maxCheckTimeMs];
+      });
+      process.stdout.write(JSON.stringify(observed));`;
+    const { stdout } = run(
+      ["--input-type=module", "-e", program],
+      variables,
+      0,
+    );
+    assert.deepEqual(
+      JSON.parse(stdout),
+      cases.map(([, expected]) => expected),
+    );
+  }
+});
+
 test("policy snapshot and resolution refusals preserve typed quota guidance", async () => {
   const { snapshotControl } = await import("../src/control-snapshot.js");
   for (const [controls, code] of [

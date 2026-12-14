@@ -114,8 +114,7 @@ export declare function failureCliResources(
   capacityLimits: any;
   runtimeControls: any;
 };
-/** Keep valid finite reporting limits even if another option invalidated the
- * profile. An ambiguous control cannot enable unlimited failure output. */
+/** Resource admission may fail while either failure budget remains valid. */
 export declare function failureBudget(
   /** @type {string[]} */ args: string[],
   /** @type {*} */ options?: any,

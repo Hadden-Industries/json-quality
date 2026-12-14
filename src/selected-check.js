@@ -7,8 +7,10 @@ import { sourceObservation } from "./source-observation.js";
 import { types } from "node:util";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, posix, resolve, relative, sep } from "node:path";
-import { readControlOptions } from "./control-snapshot.js";
-import { encodeNativeControl } from "./native-control.js";
+import {
+  encodeRequestControl,
+  readControlOptions,
+} from "./control-snapshot.js";
 import { installedNativeComponent } from "./installed-component.js";
 import { NativeSession } from "./native-session.js";
 import { createValueSession, closeOwnedSession } from "./value-session.js";
@@ -163,7 +165,7 @@ async function admitSelectedControl(
     if (exceedsQuota(++points, selected.admission.maxRequestIdCodePoints))
       throw capacityError("request-id-capacity");
   }
-  encodeNativeControl({ requestId }, selected.admission.maxRequestBytes);
+  encodeRequestControl({ requestId }, selected.admission.maxRequestBytes);
   signal.throwIfAborted();
 }
 
@@ -458,7 +460,7 @@ export async function observeSelectedFiles(
     byteLength: owner.controlStateBytes,
   });
   const files = JSON.parse(
-      encodeNativeControl(
+      encodeRequestControl(
         { files: suppliedFiles, requestId: owner.requestId },
         owner.numericResources.admission.maxRequestBytes,
       ).toString("utf8"),

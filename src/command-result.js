@@ -15,6 +15,8 @@ import {
   isStrictJsonPath,
 } from "./json-paths.js";
 import { policyInputsDigest } from "./policy-inputs.js";
+import { createPathDecision } from "./repository-selection.js";
+import { encodeNativeControl } from "./native-control.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
 /** Only final command records have an exit status. Intermediate source
@@ -67,9 +69,28 @@ function diagnosticIdentity(/** @type {*} */ finding) {
   return identity;
 }
 
+/** Ignore transient handles and resource peaks when comparing unchanged bytes. */
+function assessmentDigest(/** @type {*} */ source, /** @type {*} */ terminal) {
+  return source.diagnostics
+    .update(
+      encodeNativeControl([
+        terminal.parserComplete,
+        terminal.presentationSelected,
+        terminal.presentationChecked,
+        terminal.qualityPassed,
+        terminal.expectedMatched,
+        terminal.contractSatisfied,
+        terminal.formatEligible,
+        terminal.normalizeEligible,
+        terminal.findingCount,
+      ]),
+    )
+    .digest();
+}
+
 /** Both physical streams are in UTF-8 path order. Match the candidate
  * originals as a subsequence of the checked census in a single forward pass.
- * The owner charges one digest page before each block of 128 members. */
+ * The owner charges one digest page before each block of 64 members. */
 function checkedInventory() {
   /** @type {Buffer[]} */
   const pages = [];
@@ -79,27 +100,27 @@ function checkedInventory() {
     checked: createHash("sha256"),
     selected: createHash("sha256"),
     remaining: () => BigInt(count - next),
-    needsPage: () => count % 128 === 0,
-    admit(/** @type {string} */ identity) {
-      if (count % 128 === 0) pages.push(Buffer.alloc(4096));
-      fingerprint(identity).copy(
-        pages[Math.floor(count / 128)],
-        (count % 128) * 32,
-      );
+    needsPage: () => count % 64 === 0,
+    admit(/** @type {string} */ identity, /** @type {Buffer} */ assessment) {
+      if (count % 64 === 0) pages.push(Buffer.alloc(4096));
+      const page = pages[Math.floor(count / 64)],
+        start = (count % 64) * 64;
+      fingerprint(identity).copy(page, start);
+      assessment.copy(page, start + 32);
       count++;
     },
     select(/** @type {string} */ identity) {
       const expected = fingerprint(identity);
       while (next < count) {
         const index = next++,
-          start = (index % 128) * 32;
+          start = (index % 64) * 64;
         if (
-          pages[Math.floor(index / 128)]
+          pages[Math.floor(index / 64)]
             .subarray(start, start + 32)
             .equals(expected)
         ) {
           this.selected.update(identity);
-          return;
+          return pages[Math.floor(index / 64)].subarray(start + 32, start + 64);
         }
       }
       throw new Error("Bulk candidate was not checked with this identity.");
@@ -183,12 +204,14 @@ export function commandEvidence(
         : "format-preview-terminal",
     inventory = selectionBasis === "all" ? checkedInventory() : undefined,
     effects = repair && !dryRun ? effectOrder() : undefined,
+    /** @type {Set<string>} */ omissions = new Set(),
     assessments = new Map(),
     linkedInputs =
       full && repair && hasLogicalProviders ? new Map() : undefined,
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
+    /** @type {ReturnType<typeof createPathDecision>|undefined} */ excludedBy,
     observedRoot = root,
     /** @type {string|undefined} */ configurationHash,
     /** @type {string|undefined} */ configurationLength,
@@ -359,6 +382,7 @@ export function commandEvidence(
   };
   function beginSource(/** @type {*} */ event) {
     const candidate = event.scope === "candidate";
+    let unchangedAssessment;
     // The value session projects one scope and the native capture counter.
     // Internal transformations may leave gaps. An old identifier cannot
     // describe a second source, even one whose bytes happen to match.
@@ -399,6 +423,13 @@ export function commandEvidence(
       invalid();
     const target = targets?.get(event.path);
     if (!candidate && full) {
+      // Discovery closes before the ordered census is delivered. A reported
+      // exclusion rule cannot also admit a checked path or its descendant.
+      if (omissions.size) {
+        excludedBy = createPathDecision([...omissions]);
+        omissions.clear();
+      }
+      if (excludedBy?.(event.path)) invalid();
       if (event.inputKind === "physical" || kind === "immutable-git-json") {
         if (
           physicalClosed ||
@@ -443,7 +474,7 @@ export function commandEvidence(
           !ordered(lastCandidate?.path, event.path)
         )
           invalid();
-        inventory?.select(
+        const checked = inventory?.select(
           physicalIdentity(
             event.path,
             event.sourceSha256,
@@ -458,6 +489,10 @@ export function commandEvidence(
             target.originalLength !== event.sourceByteLength)
         )
           invalid();
+        if (!event.changed) {
+          unchangedAssessment = checked ?? target?.assessment;
+          if (!unchangedAssessment) invalid();
+        }
         if (target)
           Object.assign(target, {
             candidate: event.source.sha256,
@@ -507,6 +542,8 @@ export function commandEvidence(
       sha256: event.source.sha256,
       length: event.source.byteLength,
       findings: 0n,
+      diagnostics: repair ? createHash("sha256") : undefined,
+      unchangedAssessment,
       qualityFindings: 0n,
       lines:
         kind === "stdin"
@@ -598,7 +635,13 @@ export function commandEvidence(
         : null;
       if (event.expectedMatched !== expectedMatch) invalid();
     }
+    const assessment = repair ? assessmentDigest(source, event) : undefined;
     if (repair) {
+      if (
+        source.unchangedAssessment &&
+        !source.unchangedAssessment.equals(assessment)
+      )
+        invalid();
       const failures = event.qualityPassed ? 0n : 1n;
       const key = fingerprint(source.path).toString("hex");
       const reference = fingerprint(source.id).toString("hex");
@@ -680,13 +723,15 @@ export function commandEvidence(
       )
         invalid();
       const target = targets?.get(source.path);
-      if (target)
+      if (target) {
+        target.assessment = assessment;
         target.repairable =
           target.physical &&
           !isNpmLockfile(source.path) &&
           event.parserComplete &&
           source.repairable &&
           event.expectedMatched === null;
+      }
       // Streams and byte-pinned documents belong to the checked digest but
       // cannot explain any selected candidate, including an unseen suffix.
       if (
@@ -698,6 +743,7 @@ export function commandEvidence(
       )
         inventory.admit(
           physicalIdentity(source.path, source.sha256, source.length),
+          assessment,
         );
       if (
         repair &&
@@ -848,6 +894,9 @@ export function commandEvidence(
           )
             source.emptyLines = true;
           source.findings++;
+          source.diagnostics
+            ?.update(encodeNativeControl(diagnosticIdentity(event)))
+            .update("\n");
           const presentation = event.phase === "presentation";
           const ordinaryNfc =
             event.phase === "lint" &&
@@ -877,7 +926,15 @@ export function commandEvidence(
         return;
       case "source-excluded":
       case "directory-excluded":
-        if (!full || repositoryDone || source) invalid();
+        if (
+          !full ||
+          repositoryDone ||
+          source ||
+          sources !== 0n ||
+          defaultPolicyOnly
+        )
+          invalid();
+        omissions.add(event.pattern);
         if (event.type === "source-excluded") excluded++;
         else pruned++;
         return;

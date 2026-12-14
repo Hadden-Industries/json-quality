@@ -15,6 +15,10 @@ export declare function resourceCliLimits(
   /** @type {*} */ values: any,
   encoded?: string | undefined,
 ): any;
+export declare function runtimeCliControls(
+  /** @type {*} */ values: any,
+  encoded?: string | undefined,
+): any;
 export declare function resourceCliControls(
   /** @type {*} */ values: any,
   encoded?: string | undefined,

@@ -4,6 +4,11 @@ export declare function capacityError(
 ): Error & {
   code: string;
 };
+/** Attribute request serialization limits at their owner, without matching text. */
+export declare function encodeRequestControl(
+  /** @type {*} */ input: any,
+  /** @type {number|null} */ maximum: number | null,
+): Buffer<ArrayBuffer>;
 /** Copy plain JSON data without invoking input code. Bounds describe encoded
  * UTF-8 bytes, container depth and a conservative managed-workspace estimate;
  * they are not measurements of V8 heap or process RSS.

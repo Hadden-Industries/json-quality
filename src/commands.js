@@ -88,31 +88,36 @@ export function resourceCliLimits(
   if (enabled === true) return Object.keys(merged).length ? merged : true;
   return hasOverrides ? merged : base;
 }
+export function runtimeCliControls(
+  /** @type {*} */ values,
+  encoded = process.env.JSON_QUALITY_RUNTIME_CONTROLS,
+) {
+  const base = parseCliControlJson(encoded, "JSON_QUALITY_RUNTIME_CONTROLS");
+  resolveExecutionResources({}, { runtimeControls: base });
+  const selected = overrides(values, runtimeNames),
+    enabled = values["runtime-controls"];
+  return enabled === false || (enabled === undefined && base === false)
+    ? Object.keys(selected).length
+      ? {
+          ...resolveExecutionResources({}, { runtimeControls: false }).runtime,
+          ...selected,
+        }
+      : false
+    : Object.keys(selected).length
+      ? { ...(typeof base === "object" ? base : {}), ...selected }
+      : enabled === true
+        ? typeof base === "object"
+          ? base
+          : true
+        : base;
+}
+
 export function resourceCliControls(
   /** @type {*} */ values,
   encoded = process.env.JSON_QUALITY_RUNTIME_CONTROLS,
 ) {
   const capacityLimits = resourceCliLimits(values),
-    base = parseCliControlJson(encoded, "JSON_QUALITY_RUNTIME_CONTROLS");
-  resolveExecutionResources({}, { runtimeControls: base });
-  const selected = overrides(values, runtimeNames),
-    enabled = values["runtime-controls"],
-    runtimeControls =
-      enabled === false || (enabled === undefined && base === false)
-        ? Object.keys(selected).length
-          ? {
-              ...resolveExecutionResources({}, { runtimeControls: false })
-                .runtime,
-              ...selected,
-            }
-          : false
-        : Object.keys(selected).length
-          ? { ...(typeof base === "object" ? base : {}), ...selected }
-          : enabled === true
-            ? typeof base === "object"
-              ? base
-              : true
-            : base;
+    runtimeControls = runtimeCliControls(values, encoded);
   resolveExecutionResources({}, { capacityLimits, runtimeControls });
   return { capacityLimits, runtimeControls };
 }

@@ -26,7 +26,7 @@ import {
 } from "./rewrite-eligibility.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { assertRepositoryPath } from "./paths.js";
-import { encodeNativeControl } from "./native-control.js";
+import { encodeRequestControl } from "./control-snapshot.js";
 import { sourceText } from "./retained-transform-source.js";
 import { transformResources } from "./transform-capabilities.js";
 import { assertJsonQualityEvent } from "./events.js";
@@ -125,7 +125,7 @@ async function rawOwner(/** @type {*} */ options) {
       throw capacityError("request-id-capacity");
   }
   const controlStateBytes = String(
-    encodeNativeControl(
+    encodeRequestControl(
       { requestId },
       numericResources.admission.maxRequestBytes,
     ).length *
@@ -261,7 +261,7 @@ export async function executeStdinOperation(
       throw new TypeError(
         "Linked-document obligations require the full repository check.",
       );
-    const encoded = encodeNativeControl(
+    const encoded = encodeRequestControl(
       contract,
       owner.numericResources.admission.maxRequestBytes,
     );

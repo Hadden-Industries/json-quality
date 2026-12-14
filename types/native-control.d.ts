@@ -12,6 +12,7 @@ export declare function chargeStringContents(
 export declare function measureNativeControl(
   /** @type {*} */ input: any,
   /** @type {number | null} */ maximum?: number | null,
+  /** @type {()=>Error} */ overflow?: () => Error,
 ): number;
 /** Encode plain control data within the fixed protocol envelope. The caller
  * owns the input objects; this boundary bounds its additional transport copies.
@@ -19,4 +20,5 @@ export declare function measureNativeControl(
 export declare function encodeNativeControl(
   /** @type {*} */ input: any,
   /** @type {number | null} */ maximum?: number | null,
+  /** @type {(()=>Error)|undefined} */ overflow?: (() => Error) | undefined,
 ): Buffer<ArrayBuffer>;

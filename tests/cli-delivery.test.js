@@ -1436,6 +1436,132 @@ test("early refusal evidence requires the actual cause and the accounted bulk pr
   }
 });
 
+test("public request ID capacity is independent of the number of native commands", (t) => {
+  const root = temporaryRepository(t, "request-sequence-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  for (const args of [
+    ["format", "--dry-run", "a.json"],
+    ["normalize", "--dry-run", "--all"],
+    ["check", "--all"],
+    ["check", "a.json"],
+    ["check", "--stdin"],
+  ]) {
+    const result = run(
+      root,
+      [
+        ...args,
+        "--request-id",
+        "x",
+        "--max-request-id-code-points",
+        "1",
+        "--ndjson",
+      ],
+      "1\n",
+    );
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    for (const event of result.stdout.trim().split("\n").map(JSON.parse)) {
+      assert.equal(event.requestId, "x");
+      if (event.resources)
+        assert.equal(event.resources.admission.maxRequestIdCodePoints, "1");
+    }
+  }
+});
+
+test("oversized literal selections retain the request-byte quota identity", (t) => {
+  const root = temporaryDirectory(t, "request-literal-");
+  const names = Array.from(
+    { length: 12 },
+    (_, i) => i + "z".repeat(100) + ".json",
+  );
+  for (const name of names) writeFileSync(join(root, name), "1\n");
+  for (const args of [["format", "--dry-run"], ["check"]]) {
+    const invoke = (limit) =>
+      run(root, [
+        ...args,
+        "--ndjson",
+        "--max-request-bytes",
+        limit,
+        "--",
+        ...names,
+      ]);
+    const refusal = invoke("1000");
+    assert.equal(refusal.status, 2, refusal.stdout);
+    assert.equal(JSON.parse(refusal.stdout).code, "request-byte-capacity");
+    const good = invoke("4096");
+    assert.equal(good.status, 0, good.stdout);
+  }
+});
+
+test("checked sources cannot be reported as exclusions or pruned under absent policy", (t) => {
+  const root = temporaryRepository(t, "exclusion-overlap-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  writeFileSync(join(root, "excluded.json"), "2\n");
+  const request = { operation: "check", kind: "repository", root };
+  const absent = stream(root, ["check"]);
+  replay(request, absent);
+  writeFileSync(
+    join(root, ".json-quality.json"),
+    JSON.stringify({ exclude: ["excluded.json"] }, null, 2) + "\n",
+  );
+  const result = run(root, ["check", "--request-id", "bind", "--ndjson"]);
+  const present = result.stdout.trim().split("\n").map(JSON.parse);
+  const omit = present.find((e) => e.type === "source-excluded");
+  assert.ok(omit);
+  replay(request, present, result.status);
+  const fake = structuredClone(absent);
+  fake.splice(1, 0, omit);
+  fake.at(-1).excludedSourceCount = "1";
+  assert.throws(() => replay(request, fake));
+  const collision = structuredClone(present);
+  Object.assign(
+    collision.find((e) => e.type === "source-excluded"),
+    { path: "a.json", pattern: "a.json", matchedPath: "a.json" },
+  );
+  assert.throws(() => replay(request, collision, result.status));
+});
+
+test("an unchanged candidate preserves the original assessment even when a remaining finding is allowed", (t) => {
+  const root = temporaryRepository(t, "unchanged-assessment-");
+  const path = join(root, "a.json");
+  for (const all of [false, true]) {
+    const request = {
+      operation: "format",
+      kind: all ? "repository" : "selected-files",
+      files: all ? undefined : ["a.json"],
+      dryRun: true,
+      selectionBasis: all ? "all" : "named",
+    };
+    const preview = () =>
+      stream(root, ["format", "--dry-run", all ? "--all" : "a.json"]);
+    writeFileSync(path, '{\n  "label": "e\u0301"\n}\n');
+    const unresolved = preview();
+    assert.equal(replay(request, unresolved).findingCount, "1");
+    writeFileSync(path, "1\n");
+    const clean = preview();
+    assert.equal(replay(request, clean).changedPathCount, "0");
+    writeFileSync(path, "1");
+    const before = preview();
+    const source = clean.find((e) => e.type === "source");
+    const where = clean.findIndex((e) => e.type === "terminal");
+    Object.assign(clean[where], {
+      formatEligible: false,
+      findingCount: "1",
+      contractSatisfied: false,
+      qualityPassed: false,
+    });
+    clean.splice(where, 0, {
+      ...before.find((e) => e.type === "finding"),
+      source: source.source,
+    });
+    if (all)
+      Object.assign(
+        clean.find((e) => e.type === "execution-terminal"),
+        { qualityPassed: false, contractSatisfied: false },
+      );
+    assert.throws(() => replay(request, clean));
+  }
+});
+
 test("request ID capacity has the same typed result for raw, virtual, selected and repository checks", (t) => {
   const root = temporaryRepository(t, "request-id-quota-");
   writeFileSync(join(root, "a.json"), "1\n");

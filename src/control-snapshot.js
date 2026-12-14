@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Descriptor-only, iterative admission for caller-owned JSON control data.
 import { types } from "node:util";
-import { chargeStringContents } from "./native-control.js";
+import { chargeStringContents, encodeNativeControl } from "./native-control.js";
 
 /** Preserve a quota's stable identity through CLI and SDK delivery. */
 export function capacityError(/** @type {string} */ code) {
   return Object.assign(new Error(code), { code });
+}
+
+/** Attribute request serialization limits at their owner, without matching text. */
+export function encodeRequestControl(
+  /** @type {*} */ input,
+  /** @type {number|null} */ maximum,
+) {
+  return encodeNativeControl(input, maximum, () =>
+    capacityError("request-byte-capacity"),
+  );
 }
 
 /** Copy plain JSON data without invoking input code. Bounds describe encoded

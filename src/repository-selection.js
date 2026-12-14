@@ -37,7 +37,9 @@ export function exclusionReservation(patterns) {
       )
         fail("use one star in the final name or whole * and ** segments");
     }
-    bytes += 256n + 64n * BigInt(parts.length) + 2n * BigInt(pattern.length);
+    // Cover the resolver's index plus the command reader's distinct emitted
+    // patterns and their matcher. Neither retains one row per omitted file.
+    bytes += 576n + 128n * BigInt(parts.length) + 4n * BigInt(pattern.length);
   }
   return bytes;
 }

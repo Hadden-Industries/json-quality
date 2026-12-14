@@ -13,7 +13,10 @@ import {
   commandHelp,
   admitCommand,
   resourceCliControls,
+  resourceCliLimits,
+  runtimeCliControls,
   resourceValue,
+  limitFlag,
   transformCliControls,
 } from "./commands.js";
 
@@ -119,20 +122,94 @@ export function failureCliResources(
   /** @type {*} */ options = CLI_OPTIONS,
   /** @type {ReturnType<typeof tokenize>} */ parsed = tokenize(args, options),
 ) {
-  const tokens = parsed.tokens.filter(
-    (token) =>
-      token.kind === "option" &&
-      (negativeOptions.has(token.rawName) ||
-        (Object.hasOwn(options, token.name) &&
-          (Object.hasOwn(RESOURCE_OPTIONS, token.name) ||
-            Object.hasOwn(RUNTIME_OPTIONS, token.name)))),
-  );
+  const tokens = failureControlTokens(parsed, options, {
+    ...RESOURCE_OPTIONS,
+    ...RUNTIME_OPTIONS,
+  });
   requireOptions({ ...parsed, tokens }, options);
   return resourceCliControls(parsed.values);
 }
 
-/** Keep valid finite reporting limits even if another option invalidated the
- * profile. An ambiguous control cannot enable unlimited failure output. */
+function failureControlTokens(
+  /** @type {ReturnType<typeof tokenize>} */ parsed,
+  /** @type {*} */ options,
+  /** @type {*} */ declared,
+) {
+  return parsed.tokens
+    .filter((token) => token.kind === "option")
+    .filter(({ name, rawName }) => {
+      // An inline value on a negative switch can leave the "no-" in name.
+      // Associate these malformed switches with the group they attempted to set.
+      const option = rawName.startsWith("--no-") ? rawName.slice(5) : name;
+      return Object.hasOwn(options, option) && Object.hasOwn(declared, option);
+    });
+}
+
+const failureControlGroups = /** @type {const} */ ({
+  capacity: {
+    options: RESOURCE_OPTIONS,
+    switchName: "capacity-limits",
+    parse: resourceCliLimits,
+    control: "capacityLimits",
+    resolved: "admission",
+    deliveryLimit: "maxToolOutputBytes",
+  },
+  runtime: {
+    options: RUNTIME_OPTIONS,
+    switchName: "runtime-controls",
+    parse: runtimeCliControls,
+    control: "runtimeControls",
+    resolved: "runtime",
+    deliveryLimit: "maxCheckTimeMs",
+  },
+});
+
+/** Recover each control group without borrowing authority from malformed input. */
+function recoverFailureControls(
+  /** @type {ReturnType<typeof tokenize>} */ parsed,
+  /** @type {*} */ options,
+  /** @type {(typeof failureControlGroups)[keyof typeof failureControlGroups]} */ group,
+) {
+  const tokens = failureControlTokens(parsed, options, group.options);
+  try {
+    requireOptions({ ...parsed, tokens }, options);
+    return group.parse(parsed.values);
+  } catch {
+    // A bare affirmative switch can restore defaults over a disabled ambient
+    // group. Only the valid profile above can grant an explicit disable.
+    const enabled = tokens.some(
+      (token) =>
+        token.rawName === "--" + group.switchName && token.value === undefined,
+    );
+    let profile = resolveExecutionResources()[group.resolved];
+    try {
+      const base = group.parse(enabled ? { [group.switchName]: true } : {});
+      profile = resolveExecutionResources({}, { [group.control]: base })[
+        group.resolved
+      ];
+    } catch {
+      /* Invalid ambient controls cannot authorize higher limits. */
+    }
+    const flag = limitFlag(group.deliveryLimit);
+    for (const token of tokens) {
+      if (token.name !== flag || typeof token.value !== "string") continue;
+      let limit;
+      try {
+        limit = resourceValue(token.value, flag);
+      } catch {
+        continue;
+      }
+      if (limit !== null)
+        profile[group.deliveryLimit] = Math.min(
+          profile[group.deliveryLimit] ?? limit,
+          limit,
+        );
+    }
+    return profile;
+  }
+}
+
+/** Resource admission may fail while either failure budget remains valid. */
 export function failureBudget(
   /** @type {string[]} */ args,
   /** @type {*} */ options = CLI_OPTIONS,
@@ -144,56 +221,20 @@ export function failureBudget(
       failureCliResources(args, options, parsed),
     );
   } catch {
-    // A bare affirmative switch can restore defaults over a disabled ambient
-    // group. Only the valid profile above can grant an explicit disable.
-    const /** @type {Record<string, boolean>} */ enabled = {};
-    for (const token of parsed.tokens)
-      if (
-        token.kind === "option" &&
-        token.value === undefined &&
-        Object.hasOwn(options, token.name) &&
-        (token.rawName === "--capacity-limits" ||
-          token.rawName === "--runtime-controls")
-      )
-        enabled[token.name] = true;
-    let base = resolveExecutionResources();
-    try {
-      base = resolveExecutionResources({}, resourceCliControls(enabled));
-    } catch {
-      /* Invalid ambient controls cannot authorize higher limits. */
-    }
-    const { admission, runtime } = base;
-    for (const token of parsed.tokens) {
-      if (
-        token.kind !== "option" ||
-        typeof token.value !== "string" ||
-        !Object.hasOwn(options, token.name)
-      )
-        continue;
-      const { name, value } = token;
-      if (!["max-tool-output-bytes", "max-check-time-ms"].includes(name))
-        continue;
-      let limit;
-      try {
-        limit = resourceValue(value, name);
-      } catch {
-        continue;
-      }
-      if (limit === null) continue;
-      if (name === "max-tool-output-bytes")
-        admission.maxToolOutputBytes = Math.min(
-          admission.maxToolOutputBytes ?? limit,
-          limit,
-        );
-      else
-        runtime.maxCheckTimeMs = Math.min(
-          runtime.maxCheckTimeMs ?? limit,
-          limit,
-        );
-    }
     return resolveExecutionResources(
       {},
-      { capacityLimits: admission, runtimeControls: runtime },
+      {
+        capacityLimits: recoverFailureControls(
+          parsed,
+          options,
+          failureControlGroups.capacity,
+        ),
+        runtimeControls: recoverFailureControls(
+          parsed,
+          options,
+          failureControlGroups.runtime,
+        ),
+      },
     );
   }
 }

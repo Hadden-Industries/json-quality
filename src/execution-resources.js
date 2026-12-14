@@ -48,10 +48,10 @@ export function resolveExecutionResources(
     admission: Object.freeze(wire(admission)),
     runtime: Object.freeze(wire(runtime)),
   });
-  return {
-    admission,
-    runtime,
-    wire: encoded,
-    native: { ...encoded.admission, ...encoded.runtime },
-  };
+  // Public correlation IDs are checked by the JavaScript entry owners.
+  // The adapter's strictly increasing decimal sequence has its own fixed
+  // 64-digit protocol boundary, independent of the number of public calls.
+  const native = { ...encoded.admission, ...encoded.runtime };
+  native.maxRequestIdCodePoints = null;
+  return { admission, runtime, wire: encoded, native };
 }

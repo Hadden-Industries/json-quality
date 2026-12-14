@@ -42,6 +42,7 @@ export function chargeStringContents(
 export function measureNativeControl(
   /** @type {*} */ input,
   /** @type {number | null} */ maximum = null,
+  /** @type {()=>Error} */ overflow = () => new Error("control-envelope-size"),
 ) {
   const ceiling = maximum === null ? Infinity : maximum;
   if (maximum !== null && (!Number.isSafeInteger(maximum) || maximum < 1))
@@ -50,13 +51,12 @@ export function measureNativeControl(
   const ancestors = new Set();
   const add = (/** @type {*} */ amount) => {
     bytes += amount;
-    if (bytes > ceiling) throw new Error("control-envelope-size");
+    if (bytes > ceiling) throw overflow();
   };
   const string = (/** @type {*} */ value) => {
     add(2);
     // Each code unit costs at least one output byte. Reject giants before scan.
-    if (value.length > ceiling - bytes)
-      throw new Error("control-envelope-size");
+    if (value.length > ceiling - bytes) throw overflow();
     chargeStringContents(value, add);
   };
   const visit = (/** @type {*} */ value, /** @type {*} */ depth) => {
@@ -82,8 +82,7 @@ export function measureNativeControl(
     add(2);
     let count = 0;
     if (array) {
-      if (value.length > ceiling - bytes)
-        throw new Error("control-envelope-size");
+      if (value.length > ceiling - bytes) throw overflow();
       for (let index = 0; index < value.length; index++) {
         const descriptor = Object.getOwnPropertyDescriptor(
           value,
@@ -119,8 +118,9 @@ export function measureNativeControl(
 export function encodeNativeControl(
   /** @type {*} */ input,
   /** @type {number | null} */ maximum = null,
+  /** @type {(()=>Error)|undefined} */ overflow = undefined,
 ) {
-  const bytes = measureNativeControl(input, maximum);
+  const bytes = measureNativeControl(input, maximum, overflow);
   const encoded = Buffer.from(JSON.stringify(input));
   if (encoded.length !== bytes) throw new Error("native-control-serialization");
   return encoded;
