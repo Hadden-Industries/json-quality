@@ -582,6 +582,93 @@ test("stdin transform cancellation settles native storage before refusing output
   assert.deepEqual(readdirSync(root), []);
 });
 
+test("stdin preserves total-source quota when the cancelled native lease settles on close", (t) => {
+  const root = temporaryDirectory(t, "json-cli-stdin-total-quota-");
+  const args = ["format", "--stdin", "--quiet", "--max-total-source-bytes"];
+  const withinQuota = run([...args, "9"], "{}\n", root);
+  assert.equal(withinQuota.status, 0, withinQuota.stderr);
+  assert.equal(withinQuota.stdout, "{}\n");
+  assert.equal(withinQuota.stderr, "");
+
+  const refused = run([...args, "6"], "{}\n", root);
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.equal(refused.stdout, "");
+  assert.match(refused.stderr, /total-source-byte-capacity/u);
+  assert.match(refused.stderr, /applicable resource control/u);
+  assert.doesNotMatch(refused.stderr, /cleanup-failed/u);
+  assert.deepEqual(readdirSync(root), []);
+});
+
+for (const fault of ["owner close", "untyped lease release"])
+  test("stdin quota retains a separate failure for " + fault, async (t) => {
+    const root = temporaryDirectory(t, "stdin-quota-cleanup-root-");
+    const scratch = temporaryDirectory(t, "stdin-quota-cleanup-scratch-");
+    const { NativeSession } = await import("../src/native-session.js");
+    const close = NativeSession.prototype.close;
+    let closes = 0;
+    let settled = false;
+    let injected = false;
+    t.mock.method(NativeSession.prototype, "close", async function () {
+      if (++closes === 1 && fault === "owner close") {
+        injected = true;
+        throw new Error("fixture disposal failure");
+      }
+      await close.call(this);
+      settled = true;
+    });
+    if (fault === "untyped lease release") {
+      const capture = NativeSession.prototype.capture;
+      const command = NativeSession.prototype.command;
+      let quotaRefused = false;
+      t.mock.method(
+        NativeSession.prototype,
+        "capture",
+        async function (...args) {
+          try {
+            return await capture.apply(this, args);
+          } catch (error) {
+            quotaRefused = error?.code === "total-source-byte-capacity";
+            throw error;
+          }
+        },
+      );
+      t.mock.method(NativeSession.prototype, "command", function (name, args) {
+        if (quotaRefused && name === "resize-control-state") {
+          injected = true;
+          throw new Error("cancelled");
+        }
+        return command.call(this, name, args);
+      });
+    }
+
+    await assert.rejects(
+      executeStdinOperation({
+        operation: "format",
+        source: (async function* () {
+          yield Buffer.from("{}\n");
+        })(),
+        temporaryDirectory: scratch,
+        capacityLimits: { maxTotalSourceBytes: 6 },
+      }),
+      (error) => {
+        assert.ok(error instanceof AggregateError);
+        assert.equal(error.code, "cleanup-failed");
+        assert.equal(error.errors[0].code, "total-source-byte-capacity");
+        if (fault === "owner close")
+          assert.ok(
+            error.errors.some((cause) => cause.code === "cleanup-failed"),
+          );
+        else assert.equal(error.errors[1].code, undefined);
+        return true;
+      },
+    );
+    assert.equal(injected, true);
+    assert.equal(settled, true);
+    assert.equal(closes, fault === "owner close" ? 2 : 1);
+    assert.deepEqual(readdirSync(scratch), []);
+    assert.deepEqual(readdirSync(root), []);
+  });
+
 test("broken stdin transform output exits incomplete after genuine native cleanup", async (t) => {
   const root = temporaryDirectory(t, "json-cli-stdin-pipe-root-");
   const scratch = temporaryDirectory(t, "json-cli-stdin-pipe-scratch-");

@@ -689,6 +689,107 @@ test("NFC evidence reconciles every changed span, candidate identity and remaini
   }
 });
 
+test("check-only provider evidence must reference a previous container and distinct paths", (t) => {
+  const root = temporaryRepository(t, "provider-identity-");
+  writeFileSync(join(root, "container.json"), '{\n  "data": "1\\n"\n}\n');
+  const entry = new URL("../src/cli.js", import.meta.url).href;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {runJsonQualityCli} from ${JSON.stringify(entry)};
+    import {createHash} from "node:crypto";
+    const adapter={logicalProviders:[{
+      definition:{id:"embedded",minimumDocuments:2,containerPaths:["container.json"]},
+      async *inventory(){for(const path of ["x.json","y.json"])yield {path,containerPath:"container.json",
+        pointer:"/data",encoding:"utf8",byteLength:"2",
+        sha256:createHash("sha256").update("1\\n").digest("hex")};},
+    }]};
+    process.exitCode = await runJsonQualityCli(["check","--ndjson","--request-id","bind"],adapter);
+  `,
+    ],
+    { cwd: root, windowsHide: true, encoding: "utf8", timeout: 30000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  const records = child.stdout.trim().split("\n").map(JSON.parse);
+  const request = {
+    root,
+    operation: "check",
+    kind: "repository",
+    hasLogicalProviders: true,
+  };
+  replay(request, records);
+  for (const name of ["container.json", "x.json"]) {
+    const copy = structuredClone(records);
+    for (const event of copy) if (event.path === "y.json") event.path = name;
+    assert.throws(() => replay(request, copy));
+  }
+  for (const mode of ["self", "different", "future"]) {
+    const copy = structuredClone(records);
+    const first = copy.find(
+      (e) => e.path === "x.json" && e.type === "terminal",
+    );
+    const second = copy.find(
+      (e) => e.path === "y.json" && e.type === "terminal",
+    );
+    const parent = first.linkage.containerSource;
+    parent.referenceId =
+      mode === "self"
+        ? first.source.referenceId
+        : mode === "future"
+          ? second.source.referenceId
+          : "12345678-0000-0000-0000-000000000000:source:1";
+    assert.throws(() => replay(request, copy));
+  }
+});
+
+test("a normalization write requires an original unnormalized span", (t) => {
+  const root = temporaryRepository(t, "normalization-cause-");
+  for (const all of [false, true]) {
+    writeFileSync(join(root, "a.json"), '"é"\n');
+    const request = {
+      operation: "normalize",
+      kind: all ? "repository" : "selected-files",
+      files: all ? undefined : ["a.json"],
+      selectionBasis: all ? "all" : "named",
+      dryRun: false,
+    };
+    const records = stream(root, [
+      "normalize",
+      "--write",
+      all ? "--all" : "a.json",
+    ]);
+    assert.equal(replay(request, records).changedPathCount, "0");
+    const copy = structuredClone(records);
+    const forged = "7".repeat(64);
+    for (const event of copy) {
+      if (event.scope === "candidate") {
+        event.source.sha256 = forged;
+        if (event.type === "source") {
+          event.changed = true;
+          event.sha256 = forged;
+        }
+        if (event.type === "terminal") event.sourceSha256 = forged;
+      }
+      if (event.changedPathCount !== undefined) event.changedPathCount = "1";
+    }
+    copy.at(-1).writtenPathCount = "1";
+    copy.splice(-1, 0, {
+      schemaVersion: 7,
+      requestId: "bind",
+      type: "written",
+      operation: "normalize",
+      path: "a.json",
+      sha256: forged,
+      byteLength: "5",
+    });
+    assert.throws(() => replay(request, copy));
+  }
+});
+
 test("logical candidates must follow their actual changed parent and cannot replace a physical peer", (t) => {
   const root = temporaryRepository(t, "cli-linked-proof-");
   const embedded = '"e\u0301"\n';

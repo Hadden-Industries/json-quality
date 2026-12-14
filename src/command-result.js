@@ -208,8 +208,9 @@ export function commandEvidence(
     /** @type {Set<string>} */ omissions = new Set(),
     /** @type {Set<string>} */ omittedPaths = new Set(),
     assessments = new Map(),
-    linkedInputs =
-      full && repair && hasLogicalProviders ? new Map() : undefined,
+    providers =
+      kind === "repository" && (hasLogicalProviders || hasNativeProviders),
+    linkedInputs = providers && hasLogicalProviders ? new Map() : undefined,
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
@@ -487,6 +488,11 @@ export function commandEvidence(
           ),
         );
         if (
+          event.changed &&
+          !assessments.get(fingerprint(event.path).toString("hex"))?.needsRepair
+        )
+          invalid();
+        if (
           targets &&
           (!target?.repairable ||
             target.candidate ||
@@ -558,6 +564,7 @@ export function commandEvidence(
       emptyLines: false,
       lastRecord: 0n,
       presentation: false,
+      ordinaryNfc: false,
       mismatch: false,
       repairable: true,
       onlyOrdinaryNfc: true,
@@ -647,7 +654,7 @@ export function commandEvidence(
       if (event.expectedMatched !== expectedMatch) invalid();
     }
     const assessment = repair ? assessmentDigest(source, event) : undefined;
-    if (repair) {
+    if (repair || providers) {
       if (
         source.unchangedAssessment &&
         !source.unchangedAssessment.equals(assessment)
@@ -689,7 +696,7 @@ export function commandEvidence(
           if (!linkedInputs) assessments.delete(key);
         }
       } else if (
-        linkedInputs ||
+        providers ||
         failures ||
         source.findings ||
         parent ||
@@ -704,24 +711,52 @@ export function commandEvidence(
           linkedInputs?.has(reference)
         )
           invalid();
-        const entry = {
-          kind: source.physical ? "physical" : parent ? "logical" : "native",
-          repairable:
-            !isNpmLockfile(source.path) &&
-            event.parserComplete &&
-            source.repairable &&
-            event.expectedMatched === null,
-          parent: owner,
-          encoding: event.linkage?.encoding,
-          sha256: source.sha256,
-          children: 0n,
-          satisfied: event.contractSatisfied,
-          findings: source.findings,
-          failures,
-        };
-        if (owner) owner.children++;
-        assessments.set(key, entry);
-        linkedInputs?.set(reference, entry);
+        if (parent) {
+          const container = event.linkage.containerSource;
+          if (
+            (container.sha256 !== undefined &&
+              container.sha256 !== owner.sha256) ||
+            (container.byteLength !== undefined &&
+              container.byteLength !== owner.length) ||
+            !event.linkage.value.referenceId.startsWith(
+              captureScope + ":value:",
+            )
+          )
+            invalid();
+        }
+        if (!repair) {
+          // Check-only receipts need path uniqueness and backward references,
+          // without retaining the writer's mutable replacement information.
+          assessments.set(key, true);
+          linkedInputs?.set(reference, {
+            sha256: source.sha256,
+            length: source.length,
+          });
+        } else {
+          const entry = {
+            kind: source.physical ? "physical" : parent ? "logical" : "native",
+            repairable:
+              !isNpmLockfile(source.path) &&
+              event.parserComplete &&
+              source.repairable &&
+              event.expectedMatched === null,
+            parent: owner,
+            encoding: event.linkage?.encoding,
+            sha256: source.sha256,
+            length: source.length,
+            needsRepair:
+              operation === "normalize"
+                ? source.ordinaryNfc
+                : source.presentation,
+            children: 0n,
+            satisfied: event.contractSatisfied,
+            findings: source.findings,
+            failures,
+          };
+          if (owner) owner.children++;
+          assessments.set(key, entry);
+          linkedInputs?.set(reference, entry);
+        }
       }
       remainingFindings += source.findings;
       remainingFailures += failures;
@@ -924,6 +959,7 @@ export function commandEvidence(
             event.phase === "lint" &&
             event.ruleId === "json-quality/nfc-strings" &&
             event.messageId === "unnormalized";
+          source.ordinaryNfc ||= ordinaryNfc;
           source.repairable &&= presentation || ordinaryNfc;
           source.onlyOrdinaryNfc &&= ordinaryNfc;
           source.onlyPresentation &&= presentation;
@@ -1191,8 +1227,9 @@ export function commandEvidence(
         // retained originals independently from the later rewrite snapshot.
         return 4096n + 1024n * BigInt(files.length);
       }
-      if (!repair || !full || event.type !== "terminal") return 0n;
-      let growth = linkedInputs
+      if (!full || event.type !== "terminal") return 0n;
+      if (!repair) return linkedInputs ? 768n : providers ? 256n : 0n;
+      let growth = providers
         ? 2048n
         : !event.qualityPassed ||
             !event.contractSatisfied ||

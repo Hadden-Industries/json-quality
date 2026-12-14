@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Scoped stdin operations share native capture, policy and finite transforms.
-import { capacityError } from "./resource-profile.js";
+import { capacityError, isCapacityCode } from "./resource-profile.js";
 import { requireIncluded } from "./repository-selection.js";
 import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
@@ -462,10 +462,11 @@ export async function executeStdinOperation(
     failures.push(error);
   } finally {
     // No success or source payload escapes before every owned resource settles.
+    let /** @type {{error: unknown}|undefined} */ releaseFailure;
     try {
       await transformed?.release();
     } catch (error) {
-      failures.push(error);
+      releaseFailure = { error };
     }
     try {
       if (view) await closeOwnedSession(view);
@@ -476,6 +477,22 @@ export async function executeStdinOperation(
       if (owner) await closeOwnedSession(owner);
     } catch (error) {
       failures.push(error);
+    }
+    if (releaseFailure) {
+      const { error } = releaseFailure;
+      const primary = failures[0];
+      // A refused native quota can cancel the core before its workspace can
+      // be resized. Only a settled owner makes this release refusal harmless.
+      const settledQuotaRefusal =
+        failures.length === 1 &&
+        primary instanceof Error &&
+        "code" in primary &&
+        typeof primary.code === "string" &&
+        isCapacityCode(primary.code) &&
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "cancelled";
+      if (!settledQuotaRefusal) failures.push(error);
     }
   }
   if (failures.length === 1) throw failures[0];
