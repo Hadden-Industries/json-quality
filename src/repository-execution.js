@@ -138,14 +138,24 @@ export async function createRepositoryExecution(
       /** @type {*} */ path,
       /** @type {*} */ source = {},
     ) => {
-      // Native presentation is a producer default. Sparse path contracts keep
+      // Replaying a dependency starts from its frozen census member, without
+      // another inventory call. Resolve the original provider by that identity.
+      let definition = source.definition;
+      if (!definition && source.identity?.kind === "logical") {
+        definition = logicalProviders.find(
+          (/** @type {*} */ provider) =>
+            provider.definition.id === source.identity.provider,
+        )?.definition;
+        if (!definition) throw new Error("Missing logical source provider.");
+      }
+      // Provider presentation is a default. Sparse path contracts keep
       // their established precedence, including exact source-map exceptions.
-      const policy = source.definition?.formatContract
+      const policy = definition?.formatContract
         ? {
             ...admitted.policy,
             defaults: {
               ...admitted.policy.defaults,
-              formatContract: source.definition.formatContract,
+              formatContract: definition.formatContract,
             },
           }
         : admitted.policy;
@@ -154,8 +164,7 @@ export async function createRepositoryExecution(
       });
       if (
         source.identity &&
-        (source.definition ||
-          ["native", "logical"].includes(source.identity.kind))
+        (definition || ["native", "logical"].includes(source.identity.kind))
       ) {
         contract = sourcePresentationContract(
           contract,

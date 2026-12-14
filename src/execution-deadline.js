@@ -2,6 +2,13 @@
 // One monotonic elapsed-time owner, including explicit unlimited selections.
 const maximumTimerDelay = 2147483647;
 
+function deadlineFailure() {
+  return Object.assign(new Error("Execution time quota exceeded."), {
+    name: "TimeoutError",
+    code: "check-time-capacity",
+  });
+}
+
 function duration(/** @type {*} */ value) {
   if (value === null) return null;
   if (typeof value !== "number" && typeof value !== "string")
@@ -33,8 +40,7 @@ export function remainingDuration(
   const selected = duration(maximum);
   if (selected === null) return null;
   const remaining = selected - (now - began);
-  if (remaining <= 0)
-    throw new DOMException("Execution time quota exceeded.", "TimeoutError");
+  if (remaining <= 0) throw deadlineFailure();
   return Math.ceil(remaining);
 }
 
@@ -63,10 +69,7 @@ export function createExecutionDeadline(
     if (timer !== undefined) clear(timer);
     timer = undefined;
   };
-  const expire = () =>
-    controller.abort(
-      new DOMException("Execution time quota exceeded.", "TimeoutError"),
-    );
+  const expire = () => controller.abort(deadlineFailure());
   const tick = () => {
     if (selected === null) return;
     const remaining = selected - (now() - began);

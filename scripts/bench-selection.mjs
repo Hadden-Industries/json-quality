@@ -436,6 +436,8 @@ function validate(sample, spec, variant, manifest, actual) {
   const targets = spec.targets ?? ["a.json"];
   const expectedExit = spec.exit ?? 0;
   const operation = spec.operation ?? "format";
+  if (!Number.isFinite(sample.commandMs) || sample.commandMs < 0)
+    issues.push("Invalid command duration");
   if (sample.exit !== expectedExit)
     issues.push("expected exit " + expectedExit + ", observed " + sample.exit);
   if (!sample.scratchSettled || sample.scratchSampleError)
@@ -977,7 +979,7 @@ try {
           ? null
           : times.length % 2
             ? times[middle]
-            : (times[middle - 1] + times[middle]) / 2,
+            : times[middle - 1] + (times[middle] - times[middle - 1]) / 2,
       maximumMs: times.at(-1) ?? null,
     };
   });

@@ -11,7 +11,10 @@ import { assertRepositoryPath, assertRegularSource } from "./paths.js";
 import { realpath, lstat } from "node:fs/promises";
 import { relative, sep } from "node:path";
 
-import { repositoryMembers } from "./repository-check.js";
+import {
+  repositoryMembers,
+  repositorySourceContract,
+} from "./repository-check.js";
 import { recheckRepositorySource } from "./repository-source.js";
 import { recheckPolicyObservation } from "./policy-bootstrap.js";
 import { recheckNativeAuthorities } from "./native-provider.js";
@@ -30,7 +33,6 @@ import {
   transformResources,
   transformWorkspaceReservation,
 } from "./transform-capabilities.js";
-import { jsonSourceFormat } from "./json-paths.js";
 import {
   localProtection,
   requirePolicyRewriteBytes,
@@ -818,18 +820,6 @@ export async function* rewritePhysicalSources(
         scope: "candidate",
       };
       yield* bindCandidate(member, captured.source);
-      // The core independently binds candidate identity and decides which paths
-      // may reach rename. Inspect access only for a changed physical candidate.
-      if (
-        !options.dryRun &&
-        (captured.sha256 !== member.sha256 ||
-          captured.byteLength !== member.byteLength)
-      )
-        preflightReplacementAccess({
-          root,
-          member,
-          binding: execution.rewriteBinding,
-        });
       if (options.dryRun && operation === "normalize")
         for (const change of transformed.normalizationChanges)
           yield {
@@ -860,16 +850,17 @@ export async function* rewritePhysicalSources(
             value: link.value,
           })
         ).result.value.id,
-        contract = execution.contractFor(member.path, { identity: member }),
+        context = { identity: member },
+        contract = repositorySourceContract(
+          member.path,
+          execution.contractFor(member.path, context),
+          context,
+        ),
         captured = (
           await core.command("begin-linked-source", {
             value,
             encoding: link.encoding,
-            contract: {
-              ...contract,
-              path: member.path,
-              format: jsonSourceFormat(member.path),
-            },
+            contract: { ...contract, allowSourceRewrites: false },
             retainValues: true,
           })
         ).result;
@@ -899,6 +890,25 @@ export async function* rewritePhysicalSources(
       }
     }
     const admitted = (await core.command("rewrite-admit")).result;
+    // The full batch must support creating a private sibling and preserving
+    // access before preflight can be announced. Repeat after any pause and
+    // at the first rename. Preview and unchanged files need no write access.
+    const checkBatchAccess = async () => {
+      for await (const { path } of changedCandidates(
+        core,
+        execution.signal,
+        admitted.changedPathCount,
+      )) {
+        const member = (await core.command("census-get", { path })).result
+          .member;
+        preflightReplacementAccess({
+          root,
+          member,
+          binding: execution.rewriteBinding,
+        });
+      }
+    };
+    if (!options.dryRun) await checkBatchAccess();
     const recheckAdmittedTargets = () =>
       recheckTargets(admitted.selectedPathCount);
     preflightComplete = true;
@@ -978,7 +988,10 @@ export async function* rewritePhysicalSources(
               gitExecutable,
               operation,
             )
-        : recheckAdmittedTargets;
+        : async () => {
+            await recheckAdmittedTargets();
+            await checkBatchAccess();
+          };
       await fresh(root, execution, gitExecutable, afterWrites);
       await recheckPermissions();
       const committed = await replaceObservedSource({

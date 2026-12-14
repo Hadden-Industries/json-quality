@@ -276,6 +276,82 @@ test("mixed repetitions retain rejected timings without including them in the su
   }
 });
 
+for (const [caseName, mutation, values, accepted] of [
+  [
+    "missing and null",
+    "delete samples[0].commandMs; samples[1].commandMs = null;",
+    [undefined, null],
+    [0, 0],
+  ],
+  [
+    "negative and zero",
+    "samples[0].commandMs = -1; samples[1].commandMs = 0;",
+    [-1, 0],
+    [0, 1],
+  ],
+]) {
+  test(
+    "invalid durations receive no benchmark credit: " + caseName,
+    async (t) => {
+      const observer = join(
+        temporaryDirectory(t, "json-selection-invalid-duration-"),
+        "timing.cjs",
+      );
+      const supervisor = fileURLToPath(
+        new URL("../scripts/observe-process-tree.py", import.meta.url),
+      );
+      await writeFile(
+        observer,
+        [
+          'const {spawnSync} = require("node:child_process");',
+          'const result = spawnSync(process.env.PYTHON || "python", [' +
+            JSON.stringify(supervisor) +
+            ', ...process.argv.slice(2)], {stdio:["ignore","pipe","inherit"], encoding:"utf8", windowsHide:true});',
+          "process.exitCode = result.status ?? 1;",
+          'if (result.status !== 0) { process.stdout.write(result.stdout ?? ""); return; }',
+          "const tree = JSON.parse(result.stdout);",
+          'const marker = "@@selection-report@@";',
+          'const lines = tree.stdout.split("\\n");',
+          "const index = lines.findIndex(line => line.startsWith(marker));",
+          "const samples = JSON.parse(lines[index].slice(marker.length));",
+          mutation,
+          "lines[index] = marker + JSON.stringify(samples);",
+          'tree.stdout = lines.join("\\n");',
+          'process.stdout.write(JSON.stringify(tree) + "\\n");',
+        ].join("\n"),
+      );
+      const { child, report } = await trial(t, [
+        "--selected-only",
+        "--python",
+        process.execPath,
+        "--tree-observer",
+        observer,
+      ]);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(report.trials.length, 1);
+      const [measurement] = report.trials;
+      assert.equal(measurement.processDomain.quiescence, "passed");
+      assert.deepEqual(
+        measurement.samples.map((sample) => sample.commandMs),
+        values,
+      );
+      assert.match(
+        measurement.samples[0].issues[0],
+        /Invalid command duration/u,
+      );
+      assert.equal(report.summaries.length, 2);
+      for (const [index, summary] of report.summaries.entries()) {
+        assert.equal(summary.observed, 1);
+        assert.equal(summary.accepted, accepted[index]);
+        assert.deepEqual(
+          timingRange(summary),
+          Array(3).fill(accepted[index] ? 0 : null),
+        );
+      }
+    },
+  );
+}
+
 const tinyCorpus = [
   "--mode",
   "matched",

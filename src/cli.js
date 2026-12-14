@@ -15,16 +15,6 @@ import {
   humanDisplayControls,
 } from "./cli-messages.js";
 
-/** Type the cause at the CLI-owned deadline, without interpreting errors from
- * the trusted context or source providers as operation time exhaustion. */
-function reportDeadlineCause(/** @type {unknown} */ reason) {
-  return reason instanceof DOMException && reason.name === "TimeoutError"
-    ? Object.assign(new Error(reason.message, { cause: reason }), {
-        code: "check-time-capacity",
-      })
-    : reason;
-}
-
 /** Backpressured CLI delivery; a terminal is never a substitute for cleanup. */
 export async function runJsonQualityCli(
   /** @type {string[]} */ args,
@@ -73,7 +63,7 @@ export async function runJsonQualityCli(
       caller.abort(error);
     },
     stop = () => {
-      caller.abort(reportDeadlineCause(reportSignal.reason));
+      caller.abort(reportSignal.reason);
       session?.cancel(caller.signal.reason);
       if (!process.stdin.destroyed) process.stdin.destroy();
     };
@@ -126,16 +116,12 @@ export async function runJsonQualityCli(
       const { createExecutionDeadline, remainingDuration } =
         await import("./execution-deadline.js");
       const maximum = resources.runtime.maxCheckTimeMs;
-      try {
-        reportDeadline = createExecutionDeadline(
-          remainingDuration(maximum === null ? null : Number(maximum), began),
-          // Normal session closure revokes the owner's signal before delivery of
-          // the held terminal. CLI delivery has its own deadline and cancellation.
-          [caller.signal],
-        );
-      } catch (error) {
-        throw reportDeadlineCause(error);
-      }
+      reportDeadline = createExecutionDeadline(
+        remainingDuration(maximum === null ? null : Number(maximum), began),
+        // Normal session closure revokes the owner's signal before delivery of
+        // the held terminal. CLI delivery has its own deadline and cancellation.
+        [caller.signal],
+      );
       reportSignal = reportDeadline.signal;
       reportSignal.addEventListener("abort", stop, { once: true });
       if (reportSignal.aborted) {

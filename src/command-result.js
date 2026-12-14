@@ -215,6 +215,7 @@ export function commandEvidence(
     providers =
       kind === "repository" && (hasLogicalProviders || hasNativeProviders),
     linkedInputs = providers && hasLogicalProviders ? new Map() : undefined,
+    linkedValues = linkedInputs ? new Map() : undefined,
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
@@ -279,6 +280,13 @@ export function commandEvidence(
       invalid();
   };
   const checkSkips = (/** @type {*} */ event) => {
+    if (
+      inventory &&
+      event.skippedPathCounts &&
+      (operation === "format" || defaultPolicyOnly) &&
+      event.skippedPathCounts.preserved !== "0"
+    )
+      invalid();
     if (!inventory || !preflight) return;
     if (
       !isDeepStrictEqual(event.skippedPathCounts, preflight.skippedPathCounts)
@@ -578,6 +586,7 @@ export function commandEvidence(
       emptyLines: false,
       lastRecord: 0n,
       recordsClosed: false,
+      blankRecord: false,
       presentation: false,
       nfcCount: 0n,
       mismatch: false,
@@ -588,19 +597,46 @@ export function commandEvidence(
       diagnosticsMatch: true,
     };
   }
+  function verifyValue(/** @type {*} */ value) {
+    if (
+      value != null &&
+      (value.kind !== "value" ||
+        !value.referenceId.startsWith(captureScope + ":value:"))
+    )
+      invalid();
+  }
   // Both the original and the replacement reference a previously observed
   // container in the same capture scope. Metadata is optional on a handle,
   // but any supplied bytes must describe that exact container.
   function verifyContainer(/** @type {*} */ link, /** @type {*} */ owner) {
-    const container = link.containerSource;
+    const { containerSource: container, value } = link;
+    verifyValue(value);
     if (
-      !owner ||
+      !owner?.parsed ||
       (container.sha256 !== undefined && container.sha256 !== owner.sha256) ||
       (container.byteLength !== undefined &&
         container.byteLength !== owner.length) ||
-      !link.value.referenceId.startsWith(captureScope + ":value:")
+      (value.valueKind !== undefined && value.valueKind !== "string") ||
+      value.closed === false ||
+      value.sha256 === null ||
+      (value.record !== undefined &&
+        (owner.recordCount == null ||
+          BigInt(value.record) > BigInt(owner.recordCount))) ||
+      BigInt(value.sourceByteOffset ?? 0) + BigInt(value.rawByteLength ?? 0) >
+        BigInt(owner.length) ||
+      (link.encoding === "utf8" &&
+        ((value.sha256 !== undefined && value.sha256 !== source.sha256) ||
+          (value.byteLength !== undefined &&
+            value.byteLength !== source.length)))
     )
       invalid();
+    // Two logical names may select the same string, but its source cannot
+    // change when a replacement capture receives a new reference.
+    const key = fingerprint(value.referenceId).toString("hex");
+    const parent = fingerprint(container.referenceId).toString("hex");
+    const bound = linkedValues?.get(key);
+    if (bound !== undefined && bound !== parent) invalid();
+    linkedValues?.set(key, parent);
   }
   function endSource(/** @type {*} */ event) {
     if (kind === "stdin") checkScope(event);
@@ -730,14 +766,28 @@ export function commandEvidence(
           )
             invalid();
           verifyContainer(event.linkage, prior.parent.replacement);
+          if (prior.sha256 === source.sha256) {
+            if (
+              prior.length !== source.length ||
+              !prior.assessment.equals(assessment)
+            )
+              invalid();
+          } else if (operation === "format") invalid();
           outstandingLogical--;
-        }
+        } else if (
+          operation === "format" &&
+          event.formatEligible &&
+          source.nfcCount !== (prior?.nfcCount ?? 0n)
+        )
+          invalid();
         if (prior) {
           if (!prior.satisfied) outstandingContracts--;
           prior.replacement = {
             reference,
             sha256: source.sha256,
             length: source.length,
+            parsed: event.parserComplete,
+            recordCount: event.recordCount,
           };
           prior.changed = prior.sha256 !== source.sha256;
           if (prior.changed) outstandingLogical += prior.children;
@@ -764,6 +814,8 @@ export function commandEvidence(
           linkedInputs?.set(reference, {
             sha256: source.sha256,
             length: source.length,
+            parsed: event.parserComplete,
+            recordCount: event.recordCount,
           });
         } else {
           const entry = {
@@ -774,6 +826,9 @@ export function commandEvidence(
               source.repairable &&
               event.expectedMatched === null,
             parent: owner,
+            assessment: parent ? assessment : undefined,
+            parsed: event.parserComplete,
+            recordCount: event.recordCount,
             encoding: event.linkage?.encoding,
             sha256: source.sha256,
             length: source.length,
@@ -967,6 +1022,24 @@ export function commandEvidence(
           source.path !== event.path
         )
           invalid();
+        for (const reference of [
+          event.reference,
+          event.parent,
+          event.name,
+          event.value,
+          event.priorValue,
+          event.containerValue,
+          event.arguments?.value?.reference,
+          event.arguments?.priorValue,
+          event.arguments?.containerValue,
+        ])
+          verifyValue(reference);
+        if (
+          event.arguments?.value?.reference &&
+          event.arguments.value.reference.referenceId !==
+            event.value?.referenceId
+        )
+          invalid();
         if (source.lines) {
           // A BOM on a later record is local. Whole-stream UTF-8 admission
           // and aggregate diagnostics have no record and close the sequence.
@@ -984,7 +1057,17 @@ export function commandEvidence(
           } else {
             if (source.recordsClosed || event.record === undefined) invalid();
             const record = BigInt(event.record);
-            if (record < source.lastRecord) invalid();
+            const blank =
+              event.phase === "framing" &&
+              event.messageId === "blank-json-line";
+            if (
+              record < source.lastRecord ||
+              (record === source.lastRecord && (blank || source.blankRecord)) ||
+              (blank &&
+                (event.line !== event.record || event.endLine !== event.record))
+            )
+              invalid();
+            source.blankRecord = blank;
             source.lastRecord = record;
           }
         } else if (event.record !== undefined) invalid();
@@ -1121,6 +1204,7 @@ export function commandEvidence(
       invalid();
     if (event.type === "write-preflight") {
       checkScope(event);
+      checkSkips(event);
       closeSequence();
       effects?.close();
       if (!eligible || outstandingLogical !== 0n || outstandingContracts !== 0n)
@@ -1229,6 +1313,7 @@ export function commandEvidence(
     }
     if (event.type !== (dryRun ? preview : "write-terminal")) invalid();
     checkScope(event);
+    checkSkips(event);
     completedRefusal(event);
     if (event.preflightComplete) {
       if (
@@ -1239,7 +1324,6 @@ export function commandEvidence(
         preflight.changedPathCount !== event.changedPathCount
       )
         invalid();
-      checkSkips(event);
       if (dryRun) {
         if (
           changes !== changed ||
@@ -1290,9 +1374,13 @@ export function commandEvidence(
         return 4096n + 1024n * BigInt(files.length);
       }
       if (!full || event.type !== "terminal") return 0n;
-      if (!repair) return linkedInputs ? 768n : providers ? 256n : 0n;
+      // Each linked original can add a value-to-container association and
+      // one more for its candidate. Reserve both before the first insert.
+      const links =
+        linkedInputs && event.linkage ? (repair ? 1024n : 512n) : 0n;
+      if (!repair) return linkedInputs ? 768n + links : providers ? 256n : 0n;
       let growth = providers
-        ? 2048n
+        ? 2048n + links
         : !event.qualityPassed ||
             !event.contractSatisfied ||
             event.findingCount !== "0"

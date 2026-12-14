@@ -2,10 +2,18 @@
 import test from "node:test";
 import contractCohort from "../schemas/contract-cohort.json" with { type: "json" };
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { temporaryDirectory } from "./temporary-directory.js";
+import { temporaryRepository } from "./temporary-repository.js";
+import { fileURLToPath } from "node:url";
 import {
   installMinimalConsumer,
   verifyMinimalInstalledFiles,
@@ -18,6 +26,7 @@ import {
   MINIMAL_CLI_COMMANDS,
   assertInstalledPolicyDigest,
   checkMinimalCliCommands,
+  readInstalledCliEvidence,
 } from "../scripts/consumer-cli-probe.js";
 import { validateMinimalCli } from "../scripts/consumer-layouts.js";
 
@@ -137,6 +146,172 @@ test("the installed execution digest must match the exact packaged default asset
         expected,
       ),
     /different packaged default policy/iu,
+  );
+});
+
+test("installed check proof requires the complete correlated stream and exact requested input", (t) => {
+  const root = temporaryDirectory(t, "json-installed-checked-evidence-");
+  const path = "authored.json";
+  const physical = '{\n  "physical": true\n}\n';
+  const substituted = '{\n  "other": true\n}\n';
+  for (const [kind, policy, args, stdin] of [
+    ["selected-files", "repository", ["--", path], undefined],
+    [
+      "stdin",
+      "explicit-contract",
+      ["--stdin", "--raw", "--stdin-filepath", path],
+      '{\n  "raw": true\n}\n',
+    ],
+    [
+      "stdin",
+      "repository",
+      ["--stdin", "--stdin-filepath", path],
+      '{\n  "virtual": true\n}\n',
+    ],
+  ]) {
+    writeFileSync(join(root, path), physical);
+    const requestId = "fixture-" + kind + "-" + policy;
+    const run = (input) =>
+      spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+          "check",
+          "--ndjson",
+          "--request-id",
+          requestId,
+          ...args,
+        ],
+        {
+          cwd: root,
+          input,
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: 10000,
+        },
+      );
+    const checked = run(stdin);
+    const request = {
+      operation: "check",
+      requestId,
+      kind,
+      policy,
+      ...(stdin === undefined ? { files: [path] } : { stdinPath: path }),
+      ...(policy === "repository" ? { root: realpathSync(root) } : {}),
+    };
+    const evidence = {
+      versions: contractCohort,
+      sources: [[path, stdin ?? physical]],
+      terminal: {
+        type:
+          policy === "explicit-contract" ? "terminal" : "selection-terminal",
+        qualityPassed: true,
+      },
+    };
+    const read = (result) =>
+      readInstalledCliEvidence(result, request, evidence);
+    read(checked);
+    const records = checked.stdout
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const withRecords = (events) => ({
+      ...checked,
+      stdout: events.map((event) => JSON.stringify(event)).join("\n") + "\n",
+    });
+    assert.throws(
+      () => read(withRecords([records.at(-1)])),
+      /command evidence/u,
+    );
+    const wrongRequest = structuredClone(records);
+    wrongRequest[1].requestId = "other-request";
+    assert.throws(() => read(withRecords(wrongRequest)), /command evidence/u);
+    assert.throws(
+      () => read({ ...checked, stdout: checked.stdout.trimEnd() }),
+      /final line ending/u,
+    );
+    if (stdin === undefined) writeFileSync(join(root, path), substituted);
+    const wrongInput = run(stdin === undefined ? undefined : substituted);
+    assert.equal(wrongInput.status, 0, wrongInput.stdout + wrongInput.stderr);
+    assert.throws(() => read(wrongInput), /different inputs|command evidence/u);
+  }
+});
+
+test("installed bulk proof binds the actual candidate, written bytes and named operation", (t) => {
+  const root = temporaryRepository(t, "json-installed-bulk-evidence-");
+  const path = "authored.json";
+  const before = '{"label":"e\\u0301"}';
+  const formatted = '{\n  "label": "e\\u0301"\n}\n';
+  const normalized = '{\n  "label": "é"\n}\n';
+  writeFileSync(join(root, path), before);
+  const request = {
+    operation: "format",
+    requestId: "fixture-bulk",
+    kind: "repository",
+    policy: "repository",
+    selectionBasis: "all",
+    root: realpathSync(root),
+  };
+  const formattedResult = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+      "format",
+      "--write",
+      "--all",
+      "--ndjson",
+      "--request-id",
+      request.requestId,
+    ],
+    { cwd: root, encoding: "utf8", windowsHide: true, timeout: 10000 },
+  );
+  const evidence = {
+    versions: contractCohort,
+    sources: [[path, before]],
+    candidates: [[path, formatted]],
+    writes: [[path, formatted]],
+    terminal: {
+      type: "write-terminal",
+      selectedPathCount: "1",
+      changedPathCount: "1",
+      writtenPathCount: "1",
+      qualityPassed: false,
+    },
+  };
+  readInstalledCliEvidence(formattedResult, request, evidence);
+  assert.equal(readFileSync(join(root, path), "utf8"), formatted);
+  assert.throws(
+    () =>
+      readInstalledCliEvidence(
+        formattedResult,
+        { ...request, operation: "normalize" },
+        evidence,
+      ),
+    /command evidence/u,
+  );
+  assert.throws(
+    () =>
+      readInstalledCliEvidence(formattedResult, request, {
+        ...evidence,
+        candidates: [[path, normalized]],
+      }),
+    /different candidates/u,
+  );
+  assert.throws(
+    () =>
+      readInstalledCliEvidence(formattedResult, request, {
+        ...evidence,
+        writes: [[path, normalized]],
+      }),
+    /different writes/u,
+  );
+  assert.throws(
+    () =>
+      readInstalledCliEvidence(formattedResult, request, {
+        ...evidence,
+        terminal: { ...evidence.terminal, selectedPathCount: "2" },
+      }),
+    /terminal differs/u,
   );
 });
 

@@ -10,6 +10,7 @@ import { resolveExecutionResources } from "../src/execution-resources.js";
 import { validateJsonQualityEvent } from "../src/events.js";
 import { renderHumanEvent } from "../src/cli-messages.js";
 import { temporaryDirectory } from "./temporary-directory.js";
+import { temporaryRepository } from "./temporary-repository.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -32,6 +33,42 @@ function run(args, overrides = {}, status = 2) {
   assert.equal(result.signal, null);
   assert.equal(result.status, status, result.stdout + result.stderr);
   return result;
+}
+
+for (const [selectors, expectedKind, finalType] of [
+  [[], "repository", "execution-terminal"],
+  [["--", "source.json"], "selected-files", "selection-terminal"],
+]) {
+  test(
+    "policy deadlines exhausted during bootstrap retain typed quota guidance for " +
+      expectedKind,
+    (t) => {
+      const fixture = temporaryRepository(t, "cli-early-policy-deadline-");
+      writeFileSync(
+        join(fixture, ".json-quality.json"),
+        '{\n  "runtimeControls": {\n    "maxCheckTimeMs": 1\n  }\n}\n',
+      );
+      writeFileSync(join(fixture, "source.json"), "{}\n");
+      const command = ["src/cli.js", "check", "--root", fixture, "--ndjson"];
+      const success = run(
+        [...command, "--max-check-time-ms", "5000", ...selectors],
+        {},
+        0,
+      );
+      const complete = JSON.parse(success.stdout.trim().split("\n").at(-1));
+      assert.equal(complete.type, finalType);
+      assert.equal(complete.contractSatisfied, true);
+
+      const refused = run([...command, ...selectors]);
+      const event = JSON.parse(refused.stdout);
+      assert.ok(validateJsonQualityEvent(event));
+      assert.equal(event.type, "failure");
+      assert.equal(event.operationScope.kind, expectedKind);
+      assert.equal(event.code, "check-time-capacity");
+      assert.match(event.message, /time quota exceeded/u);
+      assert.equal(refused.stderr, "");
+    },
+  );
 }
 
 test("stdin with withheld EOF reports deadline capacity in machine and human streams", async (t) => {

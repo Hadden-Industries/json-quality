@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cerrno>
+#include <filesystem>
 #include <memory>
 #include <node_api.h>
 #include <stdexcept>
@@ -230,6 +231,22 @@ FileAccess accessAt(const FilePath &path, FileIdentity expected) {
   qualifyFilesystem(file.get());
   return readAccess(file.get());
 }
+
+void requireStageAccess(const FilePath &path) {
+  // An existing readable destination does not prove that the caller can
+  // create a sibling on NTFS. Ask for the actual directory right without
+  // creating an entry or changing the directory observation.
+  auto parent = std::filesystem::path(path).parent_path().native();
+  if (!parent.empty() && parent.back() == L':')
+    parent += L'\\';
+  const auto directory = CreateFileW(
+      parent.c_str(), FILE_ADD_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (directory == INVALID_HANDLE_VALUE)
+    checkWindows(GetLastError(), "Check replacement directory access");
+  const Handle owner(directory);
+  openAccessFile(path, DELETE);
+}
 #else
 using FilePath = std::string;
 constexpr char accessAcl[] = "system.posix_acl_access";
@@ -371,6 +388,14 @@ FileAccess accessAt(const FilePath &path, FileIdentity expected) {
   require(fileIdentity(info) == expected, "Source file identity changed.");
   return readAccess(file.get(), info);
 }
+
+void requireStageAccess(const FilePath &path) {
+  // Use effective credentials and the filesystem's ACL decision. Replacing
+  // a regular file needs write and search access on the containing directory.
+  const auto parent = std::filesystem::path(path).parent_path();
+  checkLinux(::faccessat(AT_FDCWD, parent.c_str(), W_OK | X_OK, AT_EACCESS),
+             "Check replacement directory access");
+}
 #endif
 
 static char accessIdentity;
@@ -417,8 +442,9 @@ napi_value snapshot(napi_env env, napi_callback_info info) {
     require(argc == 4, "Expected path, descriptor identity and retention choice.");
     bool retain = false;
     checked(napi_get_value_bool(env, args[3], &retain));
-    auto access = accessAt(getPath(env, args[0]),
-                           {getIdentityPart(env, args[1]), getIdentityPart(env, args[2])});
+    const auto path = getPath(env, args[0]);
+    auto access = accessAt(path, {getIdentityPart(env, args[1]), getIdentityPart(env, args[2])});
+    requireStageAccess(path);
     if (!retain) {
       checked(napi_get_undefined(env, &result));
       return result;

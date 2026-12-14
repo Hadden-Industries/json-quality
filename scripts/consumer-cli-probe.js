@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { commandEvidence } from "../src/command-result.js";
 import { discoverCli } from "../src/cli-discovery.js";
 
 const name = "@hadden-industries/json-quality";
@@ -53,6 +54,96 @@ const command = (args, exitCode, binary = "json-quality") => ({
       ],
       code,
     );
+
+const machineCommand = ([operation, ...args], requestId) => [
+  operation,
+  "--ndjson",
+  "--request-id",
+  requestId,
+  ...args,
+];
+
+const checkRequests = Object.freeze({
+  literal: {
+    requestId: "installed-literal-check",
+    args: ["check", "--", "--help.json"],
+  },
+  selected: {
+    requestId: "installed-selected-check",
+    args: ["check", "--", "authored.json"],
+  },
+  raw: {
+    requestId: "installed-raw-check",
+    args: ["check", "--stdin", "--raw", "--stdin-filepath", "virtual.json"],
+  },
+  virtual: {
+    requestId: "installed-virtual-check",
+    args: ["check", "--stdin", "--stdin-filepath", "authored.json"],
+  },
+  repository: { requestId: "installed-default-check", args: ["check"] },
+});
+
+const compactInput = '{"label":"e\\u0301"}';
+const formattedInput = '{\n  "label": "e\\u0301"\n}\n';
+const normalizedInput = '{\n  "label": "é"\n}\n';
+const bulkSteps = Object.freeze([
+  {
+    operation: "check",
+    requestId: "installed-bulk-before",
+    input: compactInput,
+    exit: 1,
+  },
+  {
+    operation: "format",
+    requestId: "installed-bulk-format",
+    input: compactInput,
+    output: formattedInput,
+    exit: 0,
+  },
+  {
+    operation: "check",
+    requestId: "installed-bulk-between",
+    input: formattedInput,
+    exit: 1,
+  },
+  {
+    operation: "normalize",
+    requestId: "installed-bulk-normalize",
+    input: formattedInput,
+    output: normalizedInput,
+    exit: 0,
+  },
+  {
+    operation: "check",
+    requestId: "installed-bulk-after",
+    input: normalizedInput,
+    exit: 0,
+  },
+]);
+
+const bulkArgs = ({ operation, requestId, output }) =>
+  machineCommand(
+    [
+      operation,
+      ...(output === undefined ? [] : ["--write"]),
+      "--all",
+      "--root",
+      ".",
+    ],
+    requestId,
+  );
+const checkArgs = ({ args, requestId }) => machineCommand(args, requestId);
+
+const selectedTerminal = {
+  type: "selection-terminal",
+  selectedSourceCount: "1",
+  completedSourceCount: "1",
+  complete: true,
+  contractSatisfied: true,
+  qualityPassed: true,
+  diagnosticsComplete: true,
+};
+
 export const MINIMAL_CLI_COMMANDS = Object.freeze([
   command(["--version"], 0),
   command(["--version"], 0, "json-quality-qualify-git"),
@@ -63,9 +154,9 @@ export const MINIMAL_CLI_COMMANDS = Object.freeze([
   command(["check", "--"], 2),
   command(["format", "--write", "--"], 2),
   command(["normalize", "--dry-run", "--"], 2),
-  command(["check", "--", "--help.json"], 0),
+  command(checkArgs(checkRequests.literal), 0),
   rewriteCommand("format", 0, ["--dry-run", "--ndjson"]),
-  command(["check", "--ndjson", "--", "authored.json"], 0),
+  command(checkArgs(checkRequests.selected), 0),
   checkCommand(1),
   command(
     ["format", "--dry-run", "--preflight=repository", "--", "authored.json"],
@@ -79,21 +170,8 @@ export const MINIMAL_CLI_COMMANDS = Object.freeze([
     ["normalize", "--stdin", "--raw", "--stdin-filepath", "virtual.json"],
     0,
   ),
-  command(
-    [
-      "check",
-      "--stdin",
-      "--raw",
-      "--stdin-filepath",
-      "virtual.json",
-      "--ndjson",
-    ],
-    0,
-  ),
-  command(
-    ["check", "--stdin", "--stdin-filepath", "authored.json", "--ndjson"],
-    0,
-  ),
+  command(checkArgs(checkRequests.raw), 0),
+  command(checkArgs(checkRequests.virtual), 0),
   command(
     ["format", "--stdin", "--root", ".", "--stdin-filepath", "authored.json"],
     0,
@@ -134,12 +212,8 @@ export const MINIMAL_CLI_COMMANDS = Object.freeze([
   checkCommand(0),
   rewriteCommand("normalize", 2),
   checkCommand(0, false),
-  command(["check", "--ndjson"], 0),
-  command(["check", "--all", "--root", "."], 1),
-  command(["format", "--write", "--all", "--root", "."], 0),
-  command(["check", "--all", "--root", "."], 1),
-  command(["normalize", "--write", "--all", "--root", "."], 0),
-  command(["check", "--all", "--root", "."], 0),
+  command(checkArgs(checkRequests.repository), 0),
+  ...bulkSteps.map((step) => command(bulkArgs(step), step.exit)),
   command(["check", "--json"], 2),
   command(["check-files", "--", "authored.json"], 2),
   command(["check-source"], 2),
@@ -166,6 +240,98 @@ export function checkMinimalCliCommands(commands = MINIMAL_CLI_COMMANDS) {
 
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+const byteIdentity = ([path, bytes]) => ({
+  path,
+  sha256: digest(bytes),
+  byteLength: String(Buffer.byteLength(bytes)),
+});
+
+/** Validate a complete installed stream against the known fixture, never against its self-report. */
+export function readInstalledCliEvidence(
+  result,
+  request,
+  { versions, sources, terminal: expected, candidates = [], writes = [] },
+) {
+  assert.ifError(result.error);
+  assert.equal(result.signal, null);
+  assert.equal(result.stderr, "");
+  assert.ok(
+    result.stdout.endsWith("\n"),
+    "Installed CLI stream is missing its final line ending",
+  );
+  const events = result.stdout
+    .slice(0, -1)
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const originalIdentities = sources.map(byteIdentity);
+  const scope = {
+    kind: request.kind,
+    policy: request.policy,
+    completeRepositoryCheck:
+      request.kind === "repository" && request.operation === "check",
+  };
+  const observer = commandEvidence({
+    ...request,
+    cohortVersion: versions.cohortVersion,
+    ...(request.kind === "stdin"
+      ? {
+          stdinIdentity: () => originalIdentities[0],
+          stdinFormat: "json",
+          stdinNormalization: "NFC",
+        }
+      : {}),
+  });
+  for (const event of events) {
+    assert.equal(event.schemaVersion, versions.eventSchemaVersion);
+    if (event.operationScope !== undefined)
+      assert.deepEqual(event.operationScope, scope);
+    observer.accept(event);
+  }
+  const terminal = observer.finish({ status: result.status, complete: true });
+  for (const [field, value] of Object.entries(expected))
+    assert.deepEqual(
+      terminal[field],
+      value,
+      "Installed CLI terminal differs at " + field,
+    );
+  const sourceIdentities = (candidate) =>
+    events
+      .filter(
+        (event) =>
+          event.type === "source" &&
+          (event.scope === "candidate") === candidate,
+      )
+      .map(({ path, source }) => ({
+        path,
+        sha256: source.sha256,
+        byteLength: source.byteLength,
+      }));
+  assert.deepEqual(
+    sourceIdentities(false),
+    originalIdentities,
+    "Installed CLI checked different inputs",
+  );
+  assert.deepEqual(
+    sourceIdentities(true),
+    candidates.map(byteIdentity),
+    "Installed CLI selected different candidates",
+  );
+  assert.deepEqual(
+    events
+      .filter((event) => event.type === "written")
+      .map(({ path, sha256, byteLength }) => ({ path, sha256, byteLength })),
+    writes.map(byteIdentity),
+    "Installed CLI recorded different writes",
+  );
+  if (request.kind === "repository") {
+    const checked = events.find((event) => event.type === "execution-terminal");
+    assert.equal(checked.inventoryMemberCount, String(sources.length));
+    assert.equal(checked.excludedSourceCount, "0");
+    assert.equal(checked.prunedDirectoryCount, "0");
+  }
+  return events[0];
+}
+
 export function assertInstalledPolicyDigest(
   execution,
   expectedDefaultPolicySha256,
@@ -186,7 +352,8 @@ export function qualifyMinimalCli({
   packageVersion,
   versions,
 }) {
-  const metadata = JSON.parse(readFileSync(join(root, "package.json"))),
+  const metadataBytes = readFileSync(join(root, "package.json")),
+    metadata = JSON.parse(metadataBytes),
     installed = join(root, "node_modules", ...name.split("/")),
     installedMetadata = JSON.parse(
       readFileSync(join(installed, "package.json")),
@@ -251,7 +418,7 @@ export function qualifyMinimalCli({
       ],
       {
         cwd: root,
-        env,
+        env: { ...env, NPM_CONFIG_UPDATE_NOTIFIER: "false" },
         windowsHide: true,
         encoding: "utf8",
         timeout,
@@ -287,6 +454,37 @@ export function qualifyMinimalCli({
       code,
     );
   const prepare = (text) => writeFileSync(authored, text);
+  const observedRoot = realpathSync(root);
+  const repositorySources = (text) => [
+    ["authored.json", text],
+    ["package-lock.json", lockBytes],
+    ["package.json", metadataBytes],
+  ];
+  const checkedRepository = (qualityPassed) => ({
+    type: "execution-terminal",
+    qualityPassed,
+    contractSatisfied: qualityPassed,
+    diagnosticsComplete: true,
+    sourceObservationsComplete: true,
+  });
+  const proveCheck = (
+    probe,
+    { kind, policy = "repository", sources, terminal, input },
+  ) =>
+    readInstalledCliEvidence(
+      run(checkArgs(probe), 0, { input }),
+      {
+        operation: "check",
+        requestId: probe.requestId,
+        kind,
+        policy,
+        root: policy === "repository" ? observedRoot : undefined,
+        stdinPath: kind === "stdin" ? sources[0][0] : undefined,
+        files:
+          kind === "selected-files" ? sources.map(([path]) => path) : undefined,
+      },
+      { versions, sources, terminal },
+    );
   try {
     for (const binary of ["json-quality", "json-quality-qualify-git"])
       assert.equal(
@@ -316,7 +514,15 @@ export function qualifyMinimalCli({
     const literal = join(root, "--help.json");
     writeFileSync(literal, "{}\n", { flag: "wx" });
     try {
-      run(["check", "--", "--help.json"], 0);
+      proveCheck(checkRequests.literal, {
+        kind: "selected-files",
+        sources: [["--help.json", "{}\n"]],
+        terminal: {
+          ...selectedTerminal,
+          inputKind: "physical",
+          sourceObservationsComplete: true,
+        },
+      });
     } finally {
       rmSync(literal);
     }
@@ -332,21 +538,15 @@ export function qualifyMinimalCli({
     const peer = join(root, "invalid-peer.json");
     writeFileSync(peer, '{"broken":');
     try {
-      const selected = run(["check", "--ndjson", "--", "authored.json"], 0);
-      const terminal = selected.stdout
-        .trim()
-        .split("\n")
-        .map(JSON.parse)
-        .at(-1);
-      assert.equal(terminal.schemaVersion, versions.eventSchemaVersion);
-      assert.equal(terminal.type, "selection-terminal");
-      assert.equal(terminal.operationScope.kind, "selected-files");
-      assert.equal(terminal.operationScope.completeRepositoryCheck, false);
-      assert.equal(terminal.complete, true);
-      assert.equal(terminal.contractSatisfied, true);
-      assert.equal(terminal.sourceObservationsComplete, true);
-      assert.equal(terminal.selectedSourceCount, "1");
-      assert.equal(terminal.completedSourceCount, "1");
+      proveCheck(checkRequests.selected, {
+        kind: "selected-files",
+        sources: [["authored.json", "{}\n"]],
+        terminal: {
+          ...selectedTerminal,
+          inputKind: "physical",
+          sourceObservationsComplete: true,
+        },
+      });
       check(1);
       run(
         [
@@ -384,42 +584,35 @@ export function qualifyMinimalCli({
       ).stdout,
       '{"n":1.00,"label":"é"}',
     );
-    const raw = run(
-      [
-        "check",
-        "--stdin",
-        "--raw",
-        "--stdin-filepath",
-        "virtual.json",
-        "--ndjson",
-      ],
-      0,
-      { input: "{}\n" },
-    );
-    assert.equal(
-      raw.stdout.trim().split("\n").map(JSON.parse).at(-1).type,
-      "terminal",
-    );
+    const rawInput = '{\n  "raw": true\n}\n';
+    proveCheck(checkRequests.raw, {
+      kind: "stdin",
+      policy: "explicit-contract",
+      input: rawInput,
+      sources: [["virtual.json", rawInput]],
+      terminal: {
+        type: "terminal",
+        contractSatisfied: true,
+        diagnosticsComplete: true,
+        qualityPassed: true,
+        parserComplete: true,
+      },
+    });
     assert.equal(readFileSync(authored, "utf8"), "{}\n");
     assert.equal(existsSync(join(root, "virtual.json")), false);
     cases.push("raw-stdin-transforms-and-check");
-    const virtual = run(
-      ["check", "--stdin", "--stdin-filepath", "authored.json", "--ndjson"],
-      0,
-      { input: "{}\n" },
-    )
-      .stdout.trim()
-      .split("\n")
-      .map(JSON.parse)
-      .at(-1);
-    assert.equal(virtual.schemaVersion, versions.eventSchemaVersion);
-    assert.equal(virtual.type, "selection-terminal");
-    assert.equal(virtual.operationScope.kind, "stdin");
-    assert.equal(virtual.operationScope.completeRepositoryCheck, false);
-    assert.equal(virtual.inputComplete, true);
-    assert.equal(virtual.complete, true);
-    assert.equal(virtual.contractSatisfied, true);
-    assert.equal(Object.hasOwn(virtual, "sourceObservationsComplete"), false);
+    const virtualInput = '{\n  "virtual": true\n}\n';
+    proveCheck(checkRequests.virtual, {
+      kind: "stdin",
+      input: virtualInput,
+      sources: [["authored.json", virtualInput]],
+      terminal: {
+        ...selectedTerminal,
+        inputKind: "stdin",
+        inputComplete: true,
+        sourceObservationsComplete: undefined,
+      },
+    });
     assert.equal(
       run(
         [
@@ -508,19 +701,11 @@ export function qualifyMinimalCli({
     rmSync(policy);
     prepare("{}\n");
     run(["check"], 0);
-    const events = run(["check", "--ndjson"], 0)
-      .stdout.trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    assert.ok(
-      events.every(
-        (event) => event.schemaVersion === versions.eventSchemaVersion,
-      ),
-    );
-    assert.equal(events.at(-1).type, "execution-terminal");
-    assert.equal(events.at(-1).excludedSourceCount, "0");
-    assert.equal(events.at(-1).prunedDirectoryCount, "0");
-    const execution = events.find((event) => event.type === "execution");
+    const execution = proveCheck(checkRequests.repository, {
+      kind: "repository",
+      sources: repositorySources("{}\n"),
+      terminal: checkedRepository(true),
+    });
     assertInstalledPolicyDigest(execution, defaultPolicySha256);
     assert.deepEqual(execution.configurationOrigin, {
       kind: "repository-absence",
@@ -529,12 +714,60 @@ export function qualifyMinimalCli({
     assert.match(execution.policyInputsSha256, /^[a-f0-9]{64}$/u);
     assert.equal(Object.hasOwn(execution, "policySha256"), false);
     cases.push("ndjson-current-cohort");
-    prepare('{"label":"e\u0301"}');
-    run(["check", "--all", "--root", "."], 1);
-    run(["format", "--write", "--all", "--root", "."], 0);
-    run(["check", "--all", "--root", "."], 1);
-    run(["normalize", "--write", "--all", "--root", "."], 0);
-    run(["check", "--all", "--root", "."], 0);
+    prepare(compactInput);
+    for (const step of bulkSteps) {
+      const { operation, requestId, input, output, exit } = step;
+      const writes = output !== undefined;
+      const terminal = writes
+        ? {
+            type: "write-terminal",
+            complete: true,
+            writesComplete: true,
+            preflightComplete: true,
+            sourceObservationsComplete: true,
+            qualityPassed: operation === "normalize",
+            selectedPathCount: "2",
+            changedPathCount: "1",
+            writtenPathCount: "1",
+            skippedPathCounts: {
+              protected: "1",
+              ignored: "0",
+              preserved: "0",
+              stream: "0",
+              nonphysical: "0",
+            },
+          }
+        : checkedRepository(exit === 0);
+      readInstalledCliEvidence(
+        run(bulkArgs(step), exit),
+        {
+          operation,
+          requestId,
+          kind: "repository",
+          policy: "repository",
+          root: observedRoot,
+          selectionBasis: writes ? "all" : undefined,
+        },
+        {
+          versions,
+          sources: repositorySources(input),
+          terminal,
+          candidates: writes
+            ? [
+                ["authored.json", output],
+                ["package.json", metadataBytes],
+              ]
+            : [],
+          writes: writes ? [["authored.json", output]] : [],
+        },
+      );
+      for (const [path, bytes] of repositorySources(output ?? input))
+        assert.deepEqual(
+          readFileSync(join(root, path)),
+          Buffer.from(bytes),
+          "Installed bulk command changed unexpected bytes: " + path,
+        );
+    }
     cases.push("explicit-repository-controls");
     run(["check", "--json"], 2);
     run(["check-files", "--", "authored.json"], 2);

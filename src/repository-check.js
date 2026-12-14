@@ -23,7 +23,7 @@ import { recheckPolicyObservation } from "./policy-bootstrap.js";
 /** Linkage is an execution obligation. The core checks the source byte and
  * diagnostic expectations; this owner discharges the separate indexed linkage.
  */
-function sourceContract(
+export function repositorySourceContract(
   /** @type {*} */ path,
   /** @type {*} */ contract,
   /** @type {*} */ context = undefined,
@@ -165,7 +165,7 @@ export async function* checkRepository(
         session,
         signal,
         buffer,
-        contract: sourceContract(member.path, contract),
+        contract: repositorySourceContract(member.path, contract),
         retainValues: keepValues(member.path, contract),
       });
       yield {
@@ -193,7 +193,7 @@ export async function* checkRepository(
     for (const provider of ["git", "tree"])
       await session.command("census-close-provider", { provider });
     const adaptedContract = (/** @type {*} */ path, /** @type {*} */ context) =>
-      sourceContract(path, contractFor(path, context), context);
+      repositorySourceContract(path, contractFor(path, context), context);
     for (const supplied of nativeProviders)
       for await (const event of checkNativeProvider({
         ...supplied,

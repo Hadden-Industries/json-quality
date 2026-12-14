@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   readFileSync,
   writeFileSync,
   mkdirSync,
@@ -29,6 +30,102 @@ import { selectedAuthority } from "../src/selected-authority.js";
 import { NativeSession } from "../src/native-session.js";
 
 after(restoreSelectionHooks);
+
+test("changed siblings require staging access in every destination directory before admission", async (t) => {
+  if (process.geteuid?.() === 0)
+    return t.skip(
+      "A privileged process bypasses directory write restrictions.",
+    );
+  const root = temporaryDirectory(t, "write-directory-"),
+    directory = join(root, "sub");
+  mkdirSync(directory);
+  const files = ["a.json", "sub/b.json"];
+  for (const path of files) writeFileSync(join(root, path), "1");
+  function stagingAccess(allow) {
+    if (process.platform !== "win32")
+      return chmodSync(directory, allow ? 0o755 : 0o555);
+    // Deny only creating files in the disposable directory. Its existing
+    // file remains readable and its own access metadata does not change.
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "$directory = [IO.DirectoryInfo]::new($env:JSON_QUALITY_TEST_DIRECTORY)",
+      "$acl = $directory.GetAccessControl()",
+      "$user = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+      "$rule = [Security.AccessControl.FileSystemAccessRule]::new($user, 'CreateFiles', 'Deny')",
+      allow
+        ? "$acl.RemoveAccessRuleSpecific($rule)"
+        : "$acl.AddAccessRule($rule)",
+      "$directory.SetAccessControl($acl)",
+    ];
+    childProcess.execFileSync(
+      join(
+        process.env.SystemRoot,
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      ),
+      ["-NoProfile", "-NonInteractive", "-Command", script.join("\n")],
+      {
+        env: { ...process.env, JSON_QUALITY_TEST_DIRECTORY: directory },
+        windowsHide: true,
+        timeout: 30000,
+      },
+    );
+  }
+  const invoke = (dryRun) =>
+    Array.fromAsync(
+      rewriteSelectedFiles({ root, files, operation: "format", dryRun }),
+    );
+  stagingAccess(false);
+  try {
+    const preview = await invoke(true);
+    assert.equal(preview.at(-1).changedPathCount, "2");
+    const refused = await invoke(false);
+    assert.equal(refused.at(-1).type, "write-failure");
+    assert.equal(refused.at(-1).preflightComplete, false);
+    assert.equal(refused.at(-1).writtenPathCount, "0");
+    assert.ok(
+      !refused.some(
+        (e) => e.type === "write-preflight" || e.type === "written",
+      ),
+    );
+    for (const path of files)
+      assert.equal(readFileSync(join(root, path), "utf8"), "1");
+    assert.deepEqual(readdirSync(directory), ["b.json"]);
+  } finally {
+    stagingAccess(true);
+  }
+  // A consumer can pause the writer at preflight. Losing access to a later
+  // member at that boundary must still prevent the first replacement.
+  let final,
+    paused = false;
+  try {
+    for await (const event of rewriteSelectedFiles({
+      root,
+      files,
+      operation: "format",
+      dryRun: false,
+    })) {
+      if (event.type === "write-preflight") {
+        paused = true;
+        stagingAccess(false);
+      }
+      final = event;
+    }
+    assert.ok(paused);
+    assert.equal(final.type, "write-failure");
+    assert.equal(final.writtenPathCount, "0");
+    assert.equal(final.uncertainPath, null);
+    for (const path of files)
+      assert.equal(readFileSync(join(root, path), "utf8"), "1");
+  } finally {
+    stagingAccess(true);
+  }
+  assert.equal((await invoke(false)).at(-1).writtenPathCount, "2");
+  for (const path of files)
+    assert.equal(readFileSync(join(root, path), "utf8"), "1\n");
+});
 
 test("selected Git membership bounds stdout independently of diagnostic output", async (t) => {
   const root = temporaryRepository(t, "membership-output-");

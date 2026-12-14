@@ -10,18 +10,18 @@
   },
   "platform": "linux-x64",
   "nodeApiVersion": 9,
-  "sourceInputsSha256": "76fcb9a6c1683b6aee14fa80240cbdc37efeb647ef4eaa947c16e059b49d6198",
+  "sourceInputsSha256": "b1e3554445d400d004e97c64076ab416f825319a5bf17a05350210bbbe15b607",
   "artifacts": {
     "json-quality.node": {
-      "sha256": "01027fae7b0748bfd029e98fbba416d1a0bbe4f5e8b9675585f4f5318164cb37",
-      "bytes": 68496
+      "sha256": "ceb012af5a209f6178ef9fccbd507fee807bbe8292feb9eaff9d8d029a790171",
+      "bytes": 68512
     },
     "json-quality-native": {
-      "sha256": "f9b98163fba9aa9242a276635978733ac4caa7ea98947f61da2c4f24dac41781",
+      "sha256": "8234ea540f6cad117e38170330bb9618bedbd22e074ff87e4a027923d9d623b1",
       "bytes": 26928
     },
     "json-quality-engine.so": {
-      "sha256": "63a39db90212c5715eb4ff51b55a105a55947d65a7588393ce9cc6e79e47ff82",
+      "sha256": "d8710006da0c7786a2f777070f58a26097614e52c412f8f40226c03645139801",
       "bytes": 3564168
     }
   },

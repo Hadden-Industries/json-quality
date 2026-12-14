@@ -10,19 +10,19 @@
   },
   "platform": "win32-x64",
   "nodeApiVersion": 9,
-  "sourceInputsSha256": "76fcb9a6c1683b6aee14fa80240cbdc37efeb647ef4eaa947c16e059b49d6198",
+  "sourceInputsSha256": "b1e3554445d400d004e97c64076ab416f825319a5bf17a05350210bbbe15b607",
   "artifacts": {
     "json-quality.node": {
-      "sha256": "4575da0950e301d24d60bdab3aac44c9ac9226add25a47da73a09bb93efb7720",
-      "bytes": 184320
+      "sha256": "ae225ab81cc21d79000b7aff9b44b7f04aea264c84d2c7d64ac7f863320554ae",
+      "bytes": 185344
     },
     "json-quality-native.exe": {
-      "sha256": "513dbc5c895105143e1581b69d70d69fed5aa72e504451bf85860c0795027475",
+      "sha256": "99311bd572d31f221ad3d356fac94ab3bca22ff43e3ac8f705dea5df7641e014",
       "bytes": 184320
     },
     "json-quality-engine.dll": {
-      "sha256": "3d0bf0363d19c54aaba6fe00ab03aeaeb28d45d073405164839711d6e95f90b1",
-      "bytes": 2739712
+      "sha256": "58f2617aff473e3733ef9afd3784ab3004e933ac44ab701658ed1ac46cacc45a",
+      "bytes": 2739200
     }
   },
   "configurationSchemaSha256": "7a3f87bfd7d83952aaa051542bbadbf649924eb6e4edb1d3ddf4f00798faa82f",

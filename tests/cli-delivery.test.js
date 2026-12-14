@@ -1003,6 +1003,36 @@ test("logical candidates must follow their actual changed parent and cannot repl
   const isLogical = (event) =>
     event.scope === "candidate" && event.path === "embedded.json";
   assert.ok(list.some(isLogical));
+  const originalValue = list.find(
+    (e) =>
+      e.type === "terminal" &&
+      e.path === "embedded.json" &&
+      e.scope !== "candidate",
+  ).linkage.value;
+  for (const change of [
+    (link) => {
+      link.value = originalValue;
+    },
+    (link) => {
+      link.value.valueKind = "number";
+    },
+    (link) => {
+      link.value.closed = false;
+    },
+    (link) => {
+      link.value.byteLength = "888";
+    },
+    (link) => {
+      link.value.sha256 = "0".repeat(64);
+    },
+  ]) {
+    const records = structuredClone(list);
+    const link = records.find(
+      (e) => isLogical(e) && e.type === "terminal",
+    ).linkage;
+    change(link);
+    assert.throws(() => replay(request, records));
+  }
   for (const candidate of [false, true]) {
     const records = structuredClone(list);
     const parent = records.find(
@@ -1067,6 +1097,76 @@ test("logical candidates must follow their actual changed parent and cannot repl
       }
     }
     assert.throws(() => replay(request, copy));
+  }
+});
+
+test("dependent normalization keeps provider presentation and identical logical assessments", (t) => {
+  const root = temporaryRepository(t, "provider-compact-");
+  const entry = new URL("../src/cli.js", import.meta.url).href;
+  for (const [embedded, before, status] of [
+    [
+      '{\n  "x": 1\n}\n',
+      '{\n  "embedded": "{\\n  \\"x\\": 1\\n}\\n",\n  "label": "e\u0301"\n}\n',
+      1,
+    ],
+    [
+      '{"x":1}',
+      '{\n  "embedded": "{\\"x\\":1}",\n  "label": "e\u0301"\n}\n',
+      0,
+    ],
+  ]) {
+    const file = join(root, "container.json");
+    writeFileSync(file, before);
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+      import {runJsonQualityCli} from ${JSON.stringify(entry)};
+      import {createHash} from "node:crypto";
+      const input=Buffer.from(${JSON.stringify(embedded)});
+      process.exitCode=await runJsonQualityCli(["normalize","--all","--write","--ndjson","--request-id","bind"],{
+        logicalProviders:[{
+          definition:{id:"compact",formatContract:"producer-json-compact-body",minimumDocuments:1,containerPaths:["container.json"]},
+          async *inventory(){yield {path:"embedded.json",containerPath:"container.json",pointer:"/embedded",encoding:"utf8",
+            sha256:createHash("sha256").update(input).digest("hex"),byteLength:String(input.length)};}
+        }]
+      });`,
+      ],
+      { cwd: root, windowsHide: true, encoding: "utf8", timeout: 30000 },
+    );
+    assert.ifError(child.error);
+    assert.equal(child.status, status, child.stderr + child.stdout.slice(-600));
+    assert.equal(
+      readFileSync(file, "utf8"),
+      status === 1 ? before : before.normalize("NFC"),
+    );
+    const records = child.stdout.trim().split("\n").map(JSON.parse);
+    const request = {
+      operation: "normalize",
+      kind: "repository",
+      selectionBasis: "all",
+      hasLogicalProviders: true,
+      dryRun: false,
+    };
+    replay(request, records, status);
+    const ends = records.filter(
+      (e) => e.path === "embedded.json" && e.type === "terminal",
+    );
+    assert.equal(ends.length, 2);
+    assert.equal(ends[0].sourceSha256, ends[1].sourceSha256);
+    assert.equal(ends[1].contractSatisfied, status === 0);
+    if (status === 1) {
+      const finding = records.find(
+        (e) =>
+          e.scope === "candidate" &&
+          e.path === "embedded.json" &&
+          e.type === "finding",
+      );
+      finding.column = "99";
+      assert.throws(() => replay(request, records, status));
+    }
   }
 });
 
@@ -1422,6 +1522,17 @@ test("JSON Lines requires ordered record identities for local findings and none 
   const reversed = structuredClone(events);
   reversed[events.indexOf(findings.at(-1))].record = "2";
   assert.throws(() => replay(request, reversed, 1));
+  const blanks = refusal("0\n\n\n");
+  for (const [index, record] of [
+    [0, "1"],
+    [1, "2"],
+  ]) {
+    const bad = structuredClone(blanks);
+    bad.filter((e) => e.type === "finding")[index].record = record;
+    assert.throws(() => replay(request, bad, 1));
+  }
+  const same = refusal('{"x":"e\u0301","y":"e\u0301"}\n');
+  assert.ok(same.filter((e) => e.record === "1").length >= 2);
   for (const bytes of ["", Buffer.from([255])]) {
     const whole = refusal(bytes);
     const finding = whole.find((e) => e.type === "finding");
@@ -2149,6 +2260,166 @@ test("checked sources cannot be reported as exclusions or pruned under absent po
     { path: "a.json", pattern: "a.json", matchedPath: "a.json" },
   );
   assert.throws(() => replay(request, collision, result.status));
+});
+
+test("collision, argument and value handles belong to the observed capture", async (t) => {
+  const root = temporaryDirectory(t, "command-value-scope-");
+  const request = {
+    operation: "check",
+    kind: "stdin",
+    policy: "explicit-contract",
+  };
+  const foreign = (ref) => {
+    ref.referenceId = "12345678-0000-0000-0000-000000000000:value:1";
+  };
+  for (const [normalization, status] of [
+    ["preserve", 0],
+    ["NFC", 1],
+  ]) {
+    const result = run(
+      root,
+      [
+        "check",
+        "--stdin",
+        "--raw",
+        "--ndjson",
+        "--request-id",
+        "bind",
+        "--contract",
+        JSON.stringify({ normalization }),
+      ],
+      '{\n  "é": 1,\n  "e\u0301": 2\n}\n',
+    );
+    assert.equal(result.status, status, result.stderr + result.stdout);
+    const records = result.stdout.trim().split("\n").map(JSON.parse);
+    const scope = { ...request, stdinNormalization: normalization };
+    replay(scope, records, status);
+    const index = records.findIndex(
+      (e) => e.type === "nfc-key-collision-risk" || e.messageId === "collision",
+    );
+    for (const key of ["value", "containerValue", "priorValue"]) {
+      const copy = structuredClone(records),
+        event = copy[index];
+      foreign(key === "value" ? event.value : (event.arguments ?? event)[key]);
+      assert.ok(validateJsonQualityEvent(event));
+      assert.throws(() => replay(scope, copy, status));
+    }
+  }
+  const { openJsonSourceSession } = await import("../src/sessions.js");
+  const session = await openJsonSourceSession();
+  const list = [];
+  try {
+    for await (const event of session.check(
+      {
+        async *open() {
+          yield Buffer.from('{\n  "a": 1\n}\n');
+        },
+      },
+      {},
+      { requestId: "bind", includeValueEvents: true },
+    )) {
+      list.push(
+        ["source", "terminal"].includes(event.type)
+          ? {
+              ...event,
+              operation: "check",
+              operationScope: {
+                kind: "stdin",
+                policy: "explicit-contract",
+                completeRepositoryCheck: false,
+              },
+            }
+          : event,
+      );
+    }
+  } finally {
+    await session.close();
+  }
+  replay(request, list);
+  for (const key of ["reference", "parent", "name"]) {
+    const copy = structuredClone(list);
+    const event = copy.find((e) => e.type === "value" && e[key]);
+    foreign(event[key]);
+    assert.ok(validateJsonQualityEvent(event));
+    assert.throws(() => replay(request, copy));
+  }
+});
+
+test("formatting cannot erase ordinary NFC findings or change their value scope", (t) => {
+  const root = temporaryRepository(t, "format-nfc-");
+  for (const all of [false, true]) {
+    writeFileSync(join(root, "a.json"), '{"label":"e\u0301"}');
+    const records = stream(root, [
+      "format",
+      "--write",
+      all ? "--all" : "a.json",
+    ]);
+    const request = {
+      operation: "format",
+      kind: all ? "repository" : "selected-files",
+      files: all ? undefined : ["a.json"],
+      dryRun: false,
+      selectionBasis: all ? "all" : "named",
+    };
+    assert.equal(replay(request, records).findingCount, "1");
+    const index = records.findIndex(
+      (e) => e.type === "finding" && e.scope === "candidate",
+    );
+    assert.equal(records[index].messageId, "unnormalized");
+    const copy = structuredClone(records);
+    copy.splice(index, 1);
+    Object.assign(
+      copy.find((e) => e.type === "terminal" && e.scope === "candidate"),
+      {
+        qualityPassed: true,
+        contractSatisfied: true,
+        normalizeEligible: true,
+        findingCount: "0",
+      },
+    );
+    Object.assign(copy.at(-1), { qualityPassed: true, findingCount: "0" });
+    assert.throws(() => replay(request, copy));
+    for (const field of [(e) => e.value, (e) => e.arguments.value.reference]) {
+      const altered = structuredClone(records);
+      field(altered[index]).referenceId =
+        "12345678-0000-0000-0000-000000000000:value:1";
+      assert.throws(() => replay(request, altered));
+    }
+  }
+});
+
+test("formatting cannot skip a physical file for normalization preservation", (t) => {
+  const root = temporaryRepository(t, "skip-preserved-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  writeFileSync(join(root, ".gitignore"), "a.json\n");
+  const request = {
+    operation: "format",
+    kind: "repository",
+    selectionBasis: "all",
+    dryRun: true,
+  };
+  for (const status of [0, 1]) {
+    if (status) writeFileSync(join(root, "bad.jsonl"), "{");
+    const result = run(root, [
+      "format",
+      "--all",
+      "--dry-run",
+      "--ndjson",
+      "--request-id",
+      "bind",
+    ]);
+    assert.equal(result.status, status, result.stderr + result.stdout);
+    const records = result.stdout.trim().split("\n").map(JSON.parse);
+    const end = replay(request, records, status);
+    assert.equal(end.skippedPathCounts.ignored, "1");
+    for (const event of records)
+      if (event.skippedPathCounts)
+        Object.assign(event.skippedPathCounts, {
+          ignored: "0",
+          preserved: "1",
+        });
+    assert.throws(() => replay(request, records, status));
+  }
 });
 
 test("an unchanged candidate preserves the original assessment even when a remaining finding is allowed", (t) => {
