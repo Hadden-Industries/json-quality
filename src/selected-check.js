@@ -255,6 +255,7 @@ export async function openSelectedExecution(
       root,
       policy: admitted.policy,
       policyObservation: admitted.observation,
+      bootstrapPolicyBytes: bootstrap.admission.maxPolicyBytes,
       policyTransformControls: admitted.policy.transformControls,
       rewriteBinding: component.binding,
       decide: admitted.policy.exclude?.length
@@ -328,8 +329,15 @@ export async function observeSelectedFiles(
   const canonicalRoot = realpathSync.native(owner.root);
   for (const path of files) {
     owner.signal.throwIfAborted();
-    let member;
+    let member, actual;
     try {
+      // The JavaScript realpath implementation retains caller case on Windows.
+      // Spellings that evade a policy match must fail before descriptor access.
+      actual = realpathSync.native(assertRegularSource(owner.root, path));
+      if (relative(canonicalRoot, actual).split(sep).join("/") !== path)
+        throw new TypeError(
+          `Selected source path must match filesystem spelling: ${path}`,
+        );
       member = observeRepositorySource(owner.root, path);
     } catch (error) {
       if (
@@ -342,12 +350,7 @@ export async function observeSelectedFiles(
         );
       throw error;
     }
-    const alias = member.observation.split(":").slice(0, 2).join(":"),
-      actual = realpathSync(assertRegularSource(owner.root, path));
-    if (relative(canonicalRoot, actual).split(sep).join("/") !== path)
-      throw new TypeError(
-        `Selected source path must match filesystem spelling: ${path}`,
-      );
+    const alias = member.observation.split(":").slice(0, 2).join(":");
     if (aliases.has(alias) || aliases.has(actual))
       throw new TypeError("Duplicate selected physical source.");
     aliases.add(alias);

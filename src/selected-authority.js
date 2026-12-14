@@ -26,6 +26,16 @@ function marker(/** @type {string} */ directory) {
   );
 }
 
+/** Administrative Git directories can exist without a .git child, including
+ * the separate metadata directory of a linked worktree. */
+function administrative(/** @type {string} */ directory) {
+  return Boolean(
+    lstatSync(join(directory, "HEAD"), { throwIfNoEntry: false }) &&
+    (lstatSync(join(directory, "objects"), { throwIfNoEntry: false }) ||
+      lstatSync(join(directory, "commondir"), { throwIfNoEntry: false })),
+  );
+}
+
 /** Follow real ancestry for boundary detection only. Never look for parent policy. */
 function classify(/** @type {string} */ root, /** @type {string[]} */ files) {
   for (const name of [
@@ -50,12 +60,7 @@ function classify(/** @type {string} */ root, /** @type {string[]} */ files) {
         "Supply the Git worktree root with --root and use root-relative names.",
       );
     // A Git administrative or bare repository has no .git child marker.
-    if (
-      !own &&
-      lstatSync(join(parent, "HEAD"), { throwIfNoEntry: false }) &&
-      (lstatSync(join(parent, "objects"), { throwIfNoEntry: false }) ||
-        lstatSync(join(parent, "commondir"), { throwIfNoEntry: false }))
-    )
+    if (administrative(parent))
       throw new Error(
         "Cannot repair sources inside a Git administrative directory.",
       );
@@ -65,7 +70,7 @@ function classify(/** @type {string} */ root, /** @type {string[]} */ files) {
     let directory = actual;
     for (const part of path.split("/").slice(0, -1)) {
       directory = join(directory, part);
-      if (marker(directory))
+      if (marker(directory) || administrative(directory))
         throw new Error(
           "Intervening Git boundary. Select the nested worktree root explicitly.",
         );

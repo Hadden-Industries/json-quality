@@ -40,6 +40,7 @@ export declare function createRepositoryExecution(
       }> | null)
     | undefined;
   policyObservation: any;
+  bootstrapPolicyBytes: any;
   policyTransformControls: any;
   controlStateBytes: string;
   numericResources: {

@@ -2,7 +2,7 @@
 // Explicit finite file effects after complete peer and candidate preflight.
 import { requireIncluded } from "./repository-selection.js";
 import { assertRepositoryPath, assertRegularSource } from "./paths.js";
-import { realpath } from "node:fs/promises";
+import { realpath, lstat } from "node:fs/promises";
 import { relative, sep } from "node:path";
 import { encodeNativeControl } from "./native-control.js";
 import { repositoryMembers } from "./repository-check.js";
@@ -92,6 +92,8 @@ async function rewriteProtection(
     operation,
   );
   if (protection) return protection;
+  if ((await lstat(assertRegularSource(root, member.path))).nlink !== 1)
+    return "protected";
   // Windows Git/index spelling can differ from the actual directory entry.
   // Permission must also survive matching the canonical filesystem spelling;
   // otherwise an uppercase index alias can evade a pruned/protected ancestor.
@@ -206,6 +208,7 @@ async function selectWritablePaths(
   /** @type {*} */ gitExecutable,
   /** @type {*} */ operation,
   /** @type {*} */ maximumWritePaths,
+  /** @type {string|undefined} */ expectedCount = undefined,
 ) {
   const core = execution.core;
   const skipped = {
@@ -271,6 +274,16 @@ async function selectWritablePaths(
             new Error("Eligible write-path quota exceeded."),
             { code: "rewrite-capacity" },
           );
+        if (expectedCount !== undefined) {
+          const { candidate } = (await core.command("rewrite-get", { path }))
+            .result;
+          if (!candidate)
+            throw Object.assign(
+              new Error("Write permission changed: " + path),
+              { code: "rewrite-stale" },
+            );
+          continue;
+        }
         try {
           await core.command("rewrite-select", { path });
         } catch (error) {
@@ -288,6 +301,11 @@ async function selectWritablePaths(
       }
     },
   );
+  if (expectedCount !== undefined && String(eligible) !== expectedCount)
+    throw Object.assign(
+      new Error("Write permission changed during preflight."),
+      { code: "rewrite-stale" },
+    );
   return Object.freeze(
     Object.fromEntries(
       Object.entries(skipped).map(([reason, total]) => [reason, String(total)]),
@@ -327,9 +345,12 @@ async function fresh(
 ) {
   const core = execution.core;
   await recheckPhysicalSources(root, execution);
-  const policy = (
-    await core.command("rewrite-get", { path: ".json-quality.json" })
-  ).result.candidate;
+  const policy =
+    execution.policyObservation &&
+    (!execution.selectedAuthority || execution.targetsPolicy)
+      ? (await core.command("rewrite-get", { path: ".json-quality.json" }))
+          .result.candidate
+      : null;
   await recheckPolicyObservation({
     root,
     member: policy?.written
@@ -516,6 +537,19 @@ export async function* rewritePhysicalSources(
       // pins. A normalization that changes policy bytes needs a deliberate edit.
       if (
         member.path === ".json-quality.json" &&
+        exceedsQuota(
+          Buffer.byteLength(transformed.text),
+          execution.bootstrapPolicyBytes,
+        )
+      )
+        throw Object.assign(
+          new Error(
+            "The formatted policy exceeds maxPolicyBytes for the next bootstrap.",
+          ),
+          { code: "rewrite-capacity" },
+        );
+      if (
+        member.path === ".json-quality.json" &&
         operation === "normalize" &&
         transformed.text !== text
       )
@@ -630,6 +664,34 @@ export async function* rewritePhysicalSources(
       });
     }
     const admitted = (await core.command("rewrite-admit")).result;
+    // A changed ignore file may neither alter a JSON observation nor change
+    // the index. Replay bulk selection to detect a newly eligible name even
+    // when the original candidate set was empty.
+    const recheckTargets = async () => {
+      if (!selected && skipped.ignored !== "0") {
+        const current = await selectWritablePaths(
+          root,
+          execution,
+          selected,
+          gitExecutable,
+          operation,
+          controls.maximumWritePaths,
+          admitted.selectedPathCount,
+        );
+        for (const [reason, count] of Object.entries(skipped))
+          if (current[reason] !== count)
+            throw Object.assign(new Error("Rewrite eligibility changed."), {
+              code: "rewrite-stale",
+            });
+      } else if (admitted.selectedPathCount !== "0")
+        await assertWritePermissions(
+          root,
+          previewMembers(execution),
+          execution,
+          gitExecutable,
+          operation,
+        );
+    };
     await fresh(root, execution, gitExecutable, false);
     preflightComplete = true;
     yield {
@@ -658,18 +720,10 @@ export async function* rewritePhysicalSources(
             ...execution.implementationIdentity,
           };
         }
-        // Consumers may pause between provisional records. A preview must
-        // still describe fresh repository observations at its final verdict.
-        await fresh(root, execution, gitExecutable, false);
-        if (admitted.selectedPathCount !== "0")
-          await assertWritePermissions(
-            root,
-            previewMembers(execution),
-            execution,
-            gitExecutable,
-            operation,
-          );
       }
+      // Consumers may pause between provisional records of either operation.
+      await fresh(root, execution, gitExecutable, false);
+      await recheckTargets();
       const status = (await core.command("rewrite-status")).result;
       yield {
         type:
@@ -732,6 +786,7 @@ export async function* rewritePhysicalSources(
       };
     }
     await fresh(root, execution, gitExecutable, afterWrites);
+    if (!selected && skipped.ignored !== "0") await recheckTargets();
     const status = (await core.command("rewrite-status")).result;
     if (!status.writesComplete)
       throw new Error("Incomplete repository replacement.");

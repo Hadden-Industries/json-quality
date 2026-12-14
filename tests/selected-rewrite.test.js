@@ -347,3 +347,131 @@ test("a suspended preview rechecks the policy, selected bytes, directory boundar
     );
   }
 });
+
+test("selected preview respects only applicable path and writer ceilings", (t) => {
+  const root = temporaryDirectory(t, "preview-quotas-");
+  writeFileSync(join(root, "a.json"), input);
+  writeFileSync(join(root, "b.json"), input);
+  const status = invoke(
+    root,
+    [
+      "format",
+      "--dry-run",
+      "--max-request-path-code-points",
+      "6",
+      "--",
+      "a.json",
+    ],
+    0,
+  );
+  assert.equal(status.at(-1).changedPathCount, "1");
+  const refusal = invoke(
+    root,
+    [
+      "format",
+      "--dry-run",
+      "--transform-controls",
+      '{"maximumWritePaths":1}',
+      "--",
+      "a.json",
+      "b.json",
+    ],
+    2,
+  );
+  assert.equal(refusal.at(-1).code, "rewrite-capacity");
+});
+
+test("a presentation repair cannot push the policy beyond the next bootstrap allowance", (t) => {
+  const root = temporaryRepository(t, "preview-policy-quota-");
+  const policy = JSON.stringify({
+    exceptions: Array.from({ length: 16 }, (_, i) => ({
+      paths: ["case-" + i + ".json"],
+      owner: "Producer",
+      reason: "Preserve meaning",
+      allowSourceRewrites: false,
+    })),
+  });
+  writeFileSync(join(root, ".json-quality.json"), policy);
+  writeFileSync(join(root, "data.json"), "{}\n");
+  const name = ".json-quality.json";
+  const original = readFileSync(join(root, name));
+  const limit = String(original.length + 256);
+  invoke(root, ["check", "--max-policy-bytes", limit, "--", "data.json"], 0);
+  for (const preflight of [[], ["--preflight=repository"]]) {
+    const allowed = invoke(
+      root,
+      ["format", "--dry-run", ...preflight, "--", name],
+      0,
+    );
+    assert.ok(
+      Number(
+        allowed.find((e) => e.type === "format-preview-change")
+          .candidateByteLength,
+      ) > Number(limit),
+    );
+    const refused = invoke(
+      root,
+      [
+        "format",
+        "--dry-run",
+        "--max-policy-bytes",
+        limit,
+        ...preflight,
+        "--",
+        name,
+      ],
+      2,
+    );
+    assert.equal(refused.at(-1).code, "rewrite-capacity");
+    assert.deepEqual(readFileSync(join(root, name)), original);
+  }
+});
+
+test("hard links, administrative directories and spelling aliases cannot broaden preflight permission", (t) => {
+  const root = temporaryRepository(t, "preview-alias-");
+  const original = join(root, "a.json");
+  writeFileSync(original, "{}\n");
+  if (process.platform === "win32") {
+    const report = invoke(root, ["format", "--dry-run", "--", "A.json"], 2);
+    assert.ok(!report.some((item) => item.type === "source"));
+  }
+  linkSync(original, join(root, "linked.json"));
+  for (const preflight of [[], ["--preflight=repository"]])
+    invoke(root, ["format", "--dry-run", ...preflight, "--", "a.json"], 2);
+  const all = invoke(root, ["format", "--dry-run", "--all"], 0).at(-1);
+  assert.equal(all.selectedPathCount, "0");
+  assert.equal(all.skippedPathCounts.protected, "2");
+  const standalone = temporaryDirectory(t, "preview-bare-");
+  const admin = join(standalone, "archive.git");
+  mkdirSync(admin);
+  mkdirSync(join(admin, "objects"));
+  writeFileSync(join(admin, "HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(join(admin, "data.json"), input);
+  invoke(standalone, ["format", "--dry-run", "--", "archive.git/data.json"], 2);
+});
+
+test("bulk preview rechecks ignored paths even with no selected candidates", async (t) => {
+  const root = temporaryRepository(t, "preview-ignored-");
+  const rules = join(root, ".git", "info", "exclude");
+  mkdirSync(join(root, ".git", "info"), { recursive: true });
+  writeFileSync(rules, "a.json\n");
+  writeFileSync(join(root, "a.json"), "{}\n");
+  const { openJsonRepositorySession } = await import("../src/index.js");
+  const session = await openJsonRepositorySession({ root, retainValues: true });
+  try {
+    await Array.fromAsync(session.check());
+    let terminal;
+    for await (const event of session.rewrite("format", { dryRun: true })) {
+      if (event.type === "write-preflight") {
+        assert.equal(event.selectedPathCount, "0");
+        assert.equal(event.skippedPathCounts.ignored, "1");
+        writeFileSync(rules, "");
+      }
+      terminal = event;
+    }
+    assert.equal(terminal.type, "write-failure");
+    assert.equal(terminal.writtenPathCount, "0");
+  } finally {
+    await session.close();
+  }
+});

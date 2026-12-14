@@ -14,6 +14,37 @@ const finding = {
   messageId: "unnormalized",
 };
 
+test("bulk outcomes summarize rewrite skips independently of discovery exclusions", () => {
+  const skippedPathCounts = {
+    protected: "2",
+    preserved: "3",
+    stream: "4",
+    ignored: "5",
+    nonphysical: "6",
+  };
+  for (const type of [
+    "format-preview-terminal",
+    "normalization-preview-terminal",
+    "write-terminal",
+  ]) {
+    const outcome = {
+      type,
+      complete: true,
+      preflightComplete: true,
+      changedPathCount: "0",
+      selectedPathCount: "0",
+      writtenPathCount: "0",
+      findingCount: "0",
+      skippedPathCounts,
+    };
+    const message = renderHumanEvent(outcome);
+    for (const [reason, count] of Object.entries(skippedPathCounts))
+      assert.ok(message.includes(reason + " " + count));
+    assert.doesNotMatch(message, /excluded|pruned/u);
+    assert.equal(renderHumanEvent(outcome, { quiet: true }), "");
+  }
+});
+
 test("human messages explain concrete native findings and safe repair choices", () => {
   assert.equal(
     renderHumanEvent(finding),

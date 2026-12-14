@@ -113,6 +113,19 @@ function failureAdvice(/** @type {*} */ event) {
   return "Correct the reported cause and rerun; this operation did not establish successful completion.";
 }
 
+/** Only observed ineligible members count here. Discovery omissions are
+ * accounted independently on the enclosing repository preflight. */
+function rewriteSkips(/** @type {*} */ event) {
+  const counts = event.skippedPathCounts;
+  return counts
+    ? ". Skipped targets by reason (" +
+        ["protected", "preserved", "nonphysical", "stream", "ignored"]
+          .map((reason) => reason + " " + escapeHumanText(counts[reason], 24))
+          .join(", ") +
+        ")"
+    : "";
+}
+
 function context(/** @type {*} */ event, /** @type {number | null} */ maximum) {
   const scope = event.operationScope;
   const description =
@@ -255,6 +268,7 @@ export function renderHumanEvent(
         ? ""
         : "; " +
           escapeHumanText(event.message, String(event.message ?? "").length)) +
+      rewriteSkips(event) +
       ". No source files were replaced. Run check for the full repository verdict.\n"
     );
   }
@@ -308,6 +322,7 @@ export function renderHumanEvent(
       escapeHumanText(event.writtenPathCount, 24) +
       "; remaining quality findings " +
       escapeHumanText(event.findingCount, 24) +
+      rewriteSkips(event) +
       ". Run check for the full repository verdict.\n"
     );
   if (event.type === "format-preview-change")

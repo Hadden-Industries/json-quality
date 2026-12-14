@@ -79,7 +79,12 @@ async function* retainedSelection(
     resolveJsonSourceContract(path, policy, {
       tracked: authority.tracked(path),
     });
-  const execution = { ...owner, contractFor, selectedAuthority: authority };
+  const execution = {
+    ...owner,
+    contractFor,
+    selectedAuthority: authority,
+    targetsPolicy: files.includes(".json-quality.json"),
+  };
   // Ignored targets are already ineligible. Do not retain their payloads.
   if (!authority.standalone)
     await assertNotIgnored(
@@ -161,7 +166,9 @@ export async function* rewriteSelectedFiles(
       transformControls,
     );
     if (exceedsQuota(supplied.length, limits.maximumWritePaths))
-      throw new Error("Explicit write-path quota exceeded.");
+      throw Object.assign(new Error("Explicit write-path quota exceeded."), {
+        code: "rewrite-capacity",
+      });
     const { members, files } = await observeSelectedFiles(
       owner,
       supplied,

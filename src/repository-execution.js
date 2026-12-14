@@ -177,6 +177,7 @@ export async function createRepositoryExecution(
       contractFor,
       decide,
       policyObservation: admitted.observation,
+      bootstrapPolicyBytes: bootstrap.admission.maxPolicyBytes,
       policyTransformControls: admitted.policy.transformControls,
       controlStateBytes: admitted.controlStateReservationBytes,
       numericResources: {
