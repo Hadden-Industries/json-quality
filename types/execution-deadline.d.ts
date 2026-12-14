@@ -10,6 +10,12 @@ export declare function remainingDuration(
   /** @type {number} */ began: number,
   now?: number,
 ): number | null;
+/** Native setup can surface its cancellation as a generic native fault.
+ * Restore the owning signal's reason only when that exchange was cancelled. */
+export declare function setupBeforeDeadline(
+  /** @type {AbortSignal} */ signal: AbortSignal,
+  /** @type {() => Promise<unknown>} */ exchange: () => Promise<unknown>,
+): Promise<void>;
 /** A caller-owned lifetime: dispose after settlement, or abort through a parent.
  * Large finite selections use representable timer slices; null creates no timer.
  */

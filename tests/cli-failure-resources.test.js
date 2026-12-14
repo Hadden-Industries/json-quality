@@ -166,13 +166,7 @@ test("the CLI preserves typed causes without attributing a foreign timeout to it
   }
 });
 
-test("a write deadline retains the uncertain destination and reports rewrite capacity", (t) => {
-  const cwd = temporaryDirectory(t, "cli-rewrite-deadline-");
-  const destination = join(cwd, "a.json");
-  writeFileSync(destination, "1");
-  const program = `import { NativeSession } from "./src/native-session.js";
-    import assert from "node:assert/strict";
-    import { runJsonQualityCli } from "./src/cli.js";
+const controlledDeadlineClock = `
     const now = performance.now.bind(performance);
     const schedule = globalThis.setTimeout, clear = globalThis.clearTimeout;
     const timers = new Map();
@@ -187,18 +181,163 @@ test("a write deadline retains the uncertain destination and reports rewrite cap
       timers.delete(handle);
       clear(handle);
     };
+    const expireArmedDeadlines = () => {
+      assert.ok(timers.size);
+      advance = 120000;
+      for (const [handle, tick] of timers) {
+        globalThis.clearTimeout(handle);
+        tick();
+      }
+    };`;
+
+for (const [route, exchange, fault, code] of [
+  ["repository", "configure", "deadline", "check-time-capacity"],
+  ["repository", "adopt-control-state", "deadline", "check-time-capacity"],
+  ["selected", "configure", "deadline", "check-time-capacity"],
+  ["selected", "adopt-control-state", "deadline", "check-time-capacity"],
+  ["selected", "adopt-control-state", "interrupt", "interrupted"],
+  ["repository", "configure", "unrelated", "cancelled"],
+  ["repository", "adopt-control-state", "cleanup", "cleanup-failed"],
+  ["selected", "configure", "cleanup", "cleanup-failed"],
+]) {
+  test(
+    "native setup preserves " + fault + " on " + route + " " + exchange,
+    (t) => {
+      const cwd = temporaryRepository(t, "cli-native-setup-");
+      writeFileSync(join(cwd, "a.json"), "{}\n");
+      const program = `import { NativeSession } from "./src/native-session.js";
+      import assert from "node:assert/strict";
+      import { runJsonQualityCli } from "./src/cli.js";
+      ${controlledDeadlineClock}
+      const [root, route, exchange, fault] = process.argv.slice(1);
+      const { configure, command, close } = NativeSession.prototype;
+      let bootstraps = 0, target, refused, closes = 0, settled = false;
+      async function exchangeAtBoundary(name, invoke) {
+        if (name !== exchange) return invoke();
+        try {
+          if (fault === "interrupt") process.emit("SIGINT");
+          else if (fault === "unrelated")
+            throw Object.assign(new Error("Fixture unrelated cancellation."), { code: "cancelled" });
+          else expireArmedDeadlines();
+          return await invoke();
+        } catch (error) {
+          refused = error.code;
+          throw error;
+        }
+      }
+      NativeSession.prototype.configure = async function (resources) {
+        // The first core bootstraps the policy. Delay the actual exchange on
+        // the next core, whose deadline already has an owner and listener.
+        if (++bootstraps !== 2) return configure.call(this, resources);
+        target = this;
+        return exchangeAtBoundary("configure", () => configure.call(this, resources));
+      };
+      NativeSession.prototype.command = async function (name, args) {
+        if (this !== target || name !== "adopt-control-state") return command.call(this, name, args);
+        return exchangeAtBoundary(name, () => command.call(this, name, args));
+      };
+      NativeSession.prototype.close = async function () {
+        if (this === target && ++closes === 1 && fault === "cleanup")
+          throw new Error("Fixture setup close refused.");
+        await close.call(this);
+        if (this === target) settled = true;
+      };
+      try {
+        process.exitCode = await runJsonQualityCli([
+          "check", "--ndjson", "--root", root, "--max-check-time-ms", "60000",
+          ...(route === "selected" ? ["--", "a.json"] : []),
+        ]);
+        console.error("setup " + JSON.stringify({ refused, closes, settled }));
+      } finally {
+        if (target && !settled) await close.call(target);
+      }`;
+      const result = run([
+        "--input-type=module",
+        "-e",
+        program,
+        cwd,
+        route,
+        exchange,
+        fault,
+      ]);
+      const event = JSON.parse(result.stdout);
+      assert.ok(validateJsonQualityEvent(event));
+      assert.equal(event.type, "failure");
+      assert.equal(event.code, code);
+      if (fault === "deadline")
+        assert.match(event.message, /time quota exceeded/u);
+      if (fault === "interrupt")
+        assert.equal(event.message, "JSON Quality interrupted.");
+      if (fault === "unrelated")
+        assert.equal(event.message, "Fixture unrelated cancellation.");
+      if (fault === "cleanup")
+        assert.equal(event.message, "Fixture setup close refused.");
+      const trace = result.stderr
+        .trim()
+        .split("\n")
+        .find((line) => line.startsWith("setup "));
+      assert.ok(trace, result.stderr);
+      assert.deepEqual(JSON.parse(trace.slice("setup ".length)), {
+        refused: "cancelled",
+        closes: fault === "cleanup" ? 2 : 1,
+        settled: true,
+      });
+    },
+  );
+}
+
+test("selected native setup forwards the caller's exact abort reason", async (t) => {
+  const cwd = temporaryDirectory(t, "selected-parent-setup-");
+  writeFileSync(join(cwd, "a.json"), "{}\n");
+  const { NativeSession } = await import("../src/native-session.js");
+  const { checkJsonFiles } = await import("../src/index.js");
+  const configure = NativeSession.prototype.configure;
+  const controller = new AbortController();
+  const reason = new Error("Caller stopped selected setup.");
+  let configurations = 0,
+    refused;
+  t.mock.method(
+    NativeSession.prototype,
+    "configure",
+    async function (resources) {
+      const selected = ++configurations === 2;
+      if (selected) controller.abort(reason);
+      try {
+        return await configure.call(this, resources);
+      } catch (error) {
+        if (selected) refused = error.code;
+        throw error;
+      }
+    },
+  );
+  await assert.rejects(
+    async () => {
+      for await (const event of checkJsonFiles({
+        root: cwd,
+        files: ["a.json"],
+        signal: controller.signal,
+      }))
+        void event;
+    },
+    (error) => error === reason,
+  );
+  assert.equal(configurations, 2);
+  assert.equal(refused, "cancelled");
+});
+
+test("a write deadline retains the uncertain destination and reports rewrite capacity", (t) => {
+  const cwd = temporaryDirectory(t, "cli-rewrite-deadline-");
+  const destination = join(cwd, "a.json");
+  writeFileSync(destination, "1");
+  const program = `import { NativeSession } from "./src/native-session.js";
+    import assert from "node:assert/strict";
+    import { runJsonQualityCli } from "./src/cli.js";
+    ${controlledDeadlineClock}
     const command = NativeSession.prototype.command;
     NativeSession.prototype.command = async function (name, args) {
       // The rename is real. Advance the clock before acknowledging it, then
       // run the active deadline callbacks rather than waiting on cold startup.
-      if (name === "rewrite-written") {
-        assert.ok(timers.size);
-        advance = 120000;
-        for (const [handle, tick] of timers) {
-          globalThis.clearTimeout(handle);
-          tick();
-        }
-      }
+      if (name === "rewrite-written") expireArmedDeadlines();
       return command.call(this, name, args);
     };
     process.exitCode = await runJsonQualityCli([

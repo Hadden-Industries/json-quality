@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
+  readdir,
   mkdtemp,
   writeFile,
   readFile,
@@ -199,6 +200,99 @@ test("write rechecks apply the same exclusions to new paths without double repor
       },
     );
   }
+});
+
+test("the complete batch proves ownership preservation before the first replacement", async () => {
+  await fixture({ "a.json": "0", "b.json": "1" }, async (root, execution) => {
+    const binding = execution.rewriteBinding;
+    let refused = false;
+    execution.rewriteBinding = new Proxy(
+      {},
+      {
+        get(_target, method) {
+          if (method !== "applyRewriteAccess") return binding[method];
+          return (path, ...args) => {
+            if (path.includes(".b.json.json-quality-")) {
+              refused = true;
+              throw new Error("Cannot preserve replacement ownership");
+            }
+            return binding.applyRewriteAccess(path, ...args);
+          };
+        },
+      },
+    );
+    const events = await Array.fromAsync(
+      rewritePhysicalSources(execution, { root }, "format", { all: true }),
+    );
+    assert.ok(refused);
+    const end = events.at(-1);
+    assert.equal(end.type, "write-failure");
+    assert.equal(end.preflightComplete, false);
+    assert.equal(end.writtenPathCount, "0");
+    assert.equal(end.uncertainPath, null);
+    assert.match(end.message, /preserve replacement ownership/u);
+    assert.equal(await readFile(join(root, "a.json"), "utf8"), "0");
+    assert.equal(await readFile(join(root, "b.json"), "utf8"), "1");
+    assert.deepEqual(
+      (await readdir(root)).filter((name) => name.endsWith(".tmp")),
+      [],
+    );
+  });
+});
+
+test("loss of directory access on a later staged file stops before rename", async () => {
+  await fixture({ "a.json": "0", "b.json": "1" }, async (root, execution) => {
+    const binding = execution.rewriteBinding;
+    let firstWritten = false,
+      secondStaged = false,
+      refused = false;
+    execution.rewriteBinding = new Proxy(
+      {},
+      {
+        get(_target, method) {
+          if (method === "createPrivateRewriteStage")
+            return (path) => {
+              const created = binding.createPrivateRewriteStage(path);
+              if (firstWritten && path.includes(".b.json.json-quality-"))
+                secondStaged = true;
+              return created;
+            };
+          if (method === "observeRewriteAccess")
+            return (path, ...args) => {
+              if (secondStaged && path.endsWith("b.json")) {
+                refused = true;
+                throw new Error("Destination directory no longer writable");
+              }
+              return binding.observeRewriteAccess(path, ...args);
+            };
+          return binding[method];
+        },
+      },
+    );
+    let end;
+    for await (const event of rewritePhysicalSources(
+      execution,
+      { root },
+      "format",
+      { all: true },
+    )) {
+      if (event.type === "written" && event.path === "a.json")
+        firstWritten = true;
+      end = event;
+    }
+    assert.ok(secondStaged);
+    assert.ok(refused);
+    assert.equal(end.type, "write-failure");
+    assert.equal(end.preflightComplete, true);
+    assert.equal(end.writtenPathCount, "1");
+    assert.equal(end.uncertainPath, null);
+    assert.equal(await readFile(join(root, "a.json"), "utf8"), "0\n");
+    assert.equal(await readFile(join(root, "b.json"), "utf8"), "1");
+    assert.deepEqual(
+      (await readdir(root)).filter((name) => name.endsWith(".tmp")),
+      [],
+    );
+  });
 });
 
 test("unsupported access metadata refuses the entire write before its first rename", async () => {

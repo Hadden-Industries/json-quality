@@ -144,6 +144,19 @@ const selectedTerminal = {
   diagnosticsComplete: true,
 };
 
+const formatPreviewRequestId = "installed-format-preview";
+const formatPreviewArgs = [
+  "format",
+  "--root",
+  ".",
+  "--dry-run",
+  "--ndjson",
+  "--request-id",
+  formatPreviewRequestId,
+  "--",
+  "authored.json",
+];
+
 export const MINIMAL_CLI_COMMANDS = Object.freeze([
   command(["--version"], 0),
   command(["--version"], 0, "json-quality-qualify-git"),
@@ -155,7 +168,7 @@ export const MINIMAL_CLI_COMMANDS = Object.freeze([
   command(["format", "--write", "--"], 2),
   command(["normalize", "--dry-run", "--"], 2),
   command(checkArgs(checkRequests.literal), 0),
-  rewriteCommand("format", 0, ["--dry-run", "--ndjson"]),
+  command(formatPreviewArgs, 0),
   command(checkArgs(checkRequests.selected), 0),
   checkCommand(1),
   command(
@@ -250,7 +263,14 @@ const byteIdentity = ([path, bytes]) => ({
 export function readInstalledCliEvidence(
   result,
   request,
-  { versions, sources, terminal: expected, candidates = [], writes = [] },
+  {
+    versions,
+    defaultPolicySha256,
+    sources,
+    terminal: expected,
+    candidates = [],
+    writes = [],
+  },
 ) {
   assert.ifError(result.error);
   assert.equal(result.signal, null);
@@ -288,6 +308,27 @@ export function readInstalledCliEvidence(
     observer.accept(event);
   }
   const terminal = observer.finish({ status: result.status, complete: true });
+  const opening = events[0];
+  if (request.policy === "repository") {
+    assertInstalledPolicyDigest(opening, defaultPolicySha256);
+    assert.deepEqual(
+      opening.configurationOrigin,
+      {
+        kind: "repository-absence",
+        path: ".json-quality.json",
+      },
+      "Installed CLI observed different frozen policy provenance",
+    );
+    assert.equal(opening.configurationBytesSha256, undefined);
+    assert.equal(opening.configurationByteLength, undefined);
+    assert.equal(Object.hasOwn(opening, "policySha256"), false);
+    assert.match(versions.policyInputsSha256, /^[a-f0-9]{64}$/u);
+    assert.equal(
+      opening.policyInputsSha256,
+      versions.policyInputsSha256,
+      "Installed CLI observed different frozen policy inputs",
+    );
+  }
   for (const [field, value] of Object.entries(expected))
     assert.deepEqual(
       terminal[field],
@@ -329,7 +370,7 @@ export function readInstalledCliEvidence(
     assert.equal(checked.excludedSourceCount, "0");
     assert.equal(checked.prunedDirectoryCount, "0");
   }
-  return events[0];
+  return opening;
 }
 
 export function assertInstalledPolicyDigest(
@@ -467,12 +508,24 @@ export function qualifyMinimalCli({
     diagnosticsComplete: true,
     sourceObservationsComplete: true,
   });
+  const prove = (args, exitCode, request, evidence, input) => {
+    const policyAware = request.policy === "repository";
+    if (policyAware) assert.equal(existsSync(policy), false);
+    const result = run(args, exitCode, { input });
+    if (policyAware) assert.equal(existsSync(policy), false);
+    return readInstalledCliEvidence(result, request, {
+      versions,
+      defaultPolicySha256,
+      ...evidence,
+    });
+  };
   const proveCheck = (
     probe,
     { kind, policy = "repository", sources, terminal, input },
   ) =>
-    readInstalledCliEvidence(
-      run(checkArgs(probe), 0, { input }),
+    prove(
+      checkArgs(probe),
+      0,
       {
         operation: "check",
         requestId: probe.requestId,
@@ -483,7 +536,8 @@ export function qualifyMinimalCli({
         files:
           kind === "selected-files" ? sources.map(([path]) => path) : undefined,
       },
-      { versions, sources, terminal },
+      { sources, terminal },
+      input,
     );
   try {
     for (const binary of ["json-quality", "json-quality-qualify-git"])
@@ -497,7 +551,8 @@ export function qualifyMinimalCli({
     assert.match(formatHelp, /--write/u);
     assert.match(formatHelp, /--dry-run/u);
     cases.push("version-and-contextual-help");
-    prepare('{"n":1.00}');
+    const previewInput = '{"n":1.00}';
+    prepare(previewInput);
     const original = readFileSync(authored);
     for (const verb of ["format", "normalize"]) {
       run([verb, "--root", ".", "--", "authored.json"], 2);
@@ -527,11 +582,33 @@ export function qualifyMinimalCli({
       rmSync(literal);
     }
     cases.push("explicit-write-mode-required");
-    const preview = rewrite("format", 0, ["--dry-run", "--ndjson"]);
-    const previewEvents = preview.stdout.trim().split("\n").map(JSON.parse);
-    assert.equal(previewEvents.at(-1).type, "format-preview-terminal");
-    assert.equal(previewEvents.at(-1).complete, true);
-    assert.equal(previewEvents.at(-1).changedPathCount, "1");
+    prove(
+      formatPreviewArgs,
+      0,
+      {
+        operation: "format",
+        requestId: formatPreviewRequestId,
+        kind: "selected-files",
+        policy: "repository",
+        root: observedRoot,
+        selectionBasis: "named",
+        dryRun: true,
+        files: ["authored.json"],
+      },
+      {
+        sources: [["authored.json", previewInput]],
+        candidates: [["authored.json", '{\n  "n": 1.00\n}\n']],
+        terminal: {
+          type: "format-preview-terminal",
+          complete: true,
+          preflightComplete: true,
+          sourceObservationsComplete: true,
+          qualityPassed: true,
+          selectedPathCount: "1",
+          changedPathCount: "1",
+        },
+      },
+    );
     assert.deepEqual(readFileSync(authored), original);
     cases.push("format-preview-zero-writes");
     prepare("{}\n");
@@ -706,13 +783,6 @@ export function qualifyMinimalCli({
       sources: repositorySources("{}\n"),
       terminal: checkedRepository(true),
     });
-    assertInstalledPolicyDigest(execution, defaultPolicySha256);
-    assert.deepEqual(execution.configurationOrigin, {
-      kind: "repository-absence",
-      path: ".json-quality.json",
-    });
-    assert.match(execution.policyInputsSha256, /^[a-f0-9]{64}$/u);
-    assert.equal(Object.hasOwn(execution, "policySha256"), false);
     cases.push("ndjson-current-cohort");
     prepare(compactInput);
     for (const step of bulkSteps) {
@@ -738,8 +808,9 @@ export function qualifyMinimalCli({
             },
           }
         : checkedRepository(exit === 0);
-      readInstalledCliEvidence(
-        run(bulkArgs(step), exit),
+      prove(
+        bulkArgs(step),
+        exit,
         {
           operation,
           requestId,
@@ -749,7 +820,6 @@ export function qualifyMinimalCli({
           selectionBasis: writes ? "all" : undefined,
         },
         {
-          versions,
           sources: repositorySources(input),
           terminal,
           candidates: writes

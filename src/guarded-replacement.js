@@ -42,6 +42,36 @@ export function preflightReplacementAccess(
   );
 }
 
+const stageName = (/** @type {string} */ destination) =>
+  "." + basename(destination) + ".json-quality-" + randomUUID() + ".tmp";
+
+/** Rehearse ownership and access transfer on one empty, private, disposable
+ * sibling. Reading the destination cannot prove the OS will permit the
+ * transfer. No candidate bytes or destination rename belong to this probe. */
+export async function proveReplacementAccess(
+  /** @type {*} */ { root, member, binding },
+) {
+  const { destination, stat } = observeDestination(root, member);
+  const stage = join(dirname(destination), stageName(destination));
+  const access = binding.observeRewriteAccess(
+    toNamespacedPath(destination),
+    ...nativeIdentity(stat),
+    true,
+  );
+  let identity, primary;
+  try {
+    const path = toNamespacedPath(stage);
+    identity = binding.createPrivateRewriteStage(path);
+    binding.applyRewriteAccess(path, identity.dev, identity.ino, access);
+    binding.verifyRewriteAccess(path, identity.dev, identity.ino, access);
+  } catch (error) {
+    primary = error;
+    throw error;
+  } finally {
+    await releaseStage(stage, identity, access, binding, primary, []);
+  }
+}
+
 /** Stage an admitted candidate privately. Verify file identity, bytes and
  * supported access metadata across the per-file rename. Callers own batch
  * admission and accounting. Hostile path substitution between observations
@@ -73,8 +103,7 @@ export async function replaceObservedSource(
   signal?.throwIfAborted();
   await recheckRepositorySource({ root, member, signal });
   const { destination, stat: before } = observeDestination(root, member);
-  const leaf =
-      "." + basename(destination) + ".json-quality-" + randomUUID() + ".tmp",
+  const leaf = stageName(destination),
     stage = join(dirname(destination), leaf),
     stageRelative = posix.join(posix.dirname(member.path), leaf);
   let descriptor,
@@ -161,6 +190,9 @@ export async function replaceObservedSource(
       ...nativeIdentity(before),
       access,
     );
+    // Permission to create the stage could have changed while producing it.
+    // Keep an observed refusal on the known side of the rename boundary.
+    preflightReplacementAccess({ root, member, binding });
     signal?.throwIfAborted();
     onRenameAttempt?.();
     await rename(stage, destination);
@@ -197,41 +229,58 @@ export async function replaceObservedSource(
     } catch (cleanup) {
       cleanupErrors.push(cleanup);
     }
-    if (stageIdentity && !renamed)
-      try {
-        const current = lstatSync(stage, {
-          bigint: true,
-          throwIfNoEntry: false,
-        });
-        if (current) {
-          const [device, inode] = nativeIdentity(current);
-          if (
-            !current.isFile() ||
-            current.nlink !== 1n ||
-            inode !== stageIdentity.ino ||
-            (device !== stageIdentity.dev &&
-              !(process.platform === "win32" && device === 0n))
-          )
-            cleanupErrors.push(
-              new Error("Replacement stage identity changed before cleanup."),
-            );
-          else await rm(stage, { force: true });
-        }
-      } catch (cleanup) {
-        cleanupErrors.push(cleanup);
-      }
-    if (access)
-      try {
-        binding.releaseRewriteAccess(access);
-      } catch (cleanup) {
-        cleanupErrors.push(cleanup);
-      }
-    if (cleanupErrors.length)
-      // Cleanup failure must block success; the primary failure is preserved.
-      // eslint-disable-next-line no-unsafe-finally
-      throw new AggregateError(
-        primary ? [primary, ...cleanupErrors] : cleanupErrors,
-        `Replacement cleanup failed; inspect owned stage ${stage}.`,
-      );
+    await releaseStage(
+      stage,
+      renamed ? undefined : stageIdentity,
+      access,
+      binding,
+      primary,
+      cleanupErrors,
+    );
   }
+}
+
+async function releaseStage(
+  /** @type {string} */ stage,
+  /** @type {*} */ stageIdentity,
+  /** @type {*} */ access,
+  /** @type {*} */ binding,
+  /** @type {unknown} */ primary,
+  /** @type {unknown[]} */ cleanupErrors,
+) {
+  if (stageIdentity)
+    try {
+      const current = lstatSync(stage, {
+        bigint: true,
+        throwIfNoEntry: false,
+      });
+      if (current) {
+        const [device, inode] = nativeIdentity(current);
+        if (
+          !current.isFile() ||
+          current.nlink !== 1n ||
+          inode !== stageIdentity.ino ||
+          (device !== stageIdentity.dev &&
+            !(process.platform === "win32" && device === 0n))
+        )
+          cleanupErrors.push(
+            new Error("Replacement stage identity changed before cleanup."),
+          );
+        else await rm(stage, { force: true });
+      }
+    } catch (cleanup) {
+      cleanupErrors.push(cleanup);
+    }
+  if (access)
+    try {
+      binding.releaseRewriteAccess(access);
+    } catch (cleanup) {
+      cleanupErrors.push(cleanup);
+    }
+  if (cleanupErrors.length)
+    // Cleanup failure must block success; the primary failure is preserved.
+    throw new AggregateError(
+      primary ? [primary, ...cleanupErrors] : cleanupErrors,
+      `Replacement cleanup failed; inspect owned stage ${stage}.`,
+    );
 }

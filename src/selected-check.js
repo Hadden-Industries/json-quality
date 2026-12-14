@@ -24,6 +24,7 @@ import {
   createExecutionDeadline,
   minimumDuration,
   remainingDuration,
+  setupBeforeDeadline,
 } from "./execution-deadline.js";
 import {
   createPathDecision,
@@ -153,12 +154,15 @@ async function admitSelectedControl(
   /** @type {number|null} */ remaining,
   /** @type {AbortSignal} */ signal,
 ) {
-  signal.throwIfAborted();
-  await core.configure({
-    ...selected.native,
-    maxCheckTimeMs: remaining === null ? null : String(remaining),
-  });
-  await core.command("adopt-control-state", { byteLength: controlStateBytes });
+  await setupBeforeDeadline(signal, () =>
+    core.configure({
+      ...selected.native,
+      maxCheckTimeMs: remaining === null ? null : String(remaining),
+    }),
+  );
+  await setupBeforeDeadline(signal, () =>
+    core.command("adopt-control-state", { byteLength: controlStateBytes }),
+  );
   let points = 0;
   for (const point of requestId) {
     void point;
@@ -436,7 +440,7 @@ export async function openSelectedExecution(
       close,
     };
   } catch (error) {
-    await close();
+    await closeOwnedSession({ close });
     throw error;
   }
 }

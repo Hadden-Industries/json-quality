@@ -84,6 +84,18 @@ test("the admitted installed corpus includes the required selection cases indepe
       "--",
       "authored.json",
     ],
+    [
+      0,
+      "format",
+      "--root",
+      ".",
+      "--dry-run",
+      "--ndjson",
+      "--request-id",
+      "installed-format-preview",
+      "--",
+      "authored.json",
+    ],
     [1, "format", "--dry-run", "--preflight=repository", "--", "authored.json"],
     [0, "check", "--ndjson", "--request-id", "installed-default-check"],
     [

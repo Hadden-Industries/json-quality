@@ -27,6 +27,7 @@ import { formatSource } from "./native-formatting.js";
 import { normalizeSource } from "./native-normalization.js";
 import {
   preflightReplacementAccess,
+  proveReplacementAccess,
   replaceObservedSource,
 } from "./guarded-replacement.js";
 import {
@@ -893,7 +894,7 @@ export async function* rewritePhysicalSources(
     // The full batch must support creating a private sibling and preserving
     // access before preflight can be announced. Repeat after any pause and
     // at the first rename. Preview and unchanged files need no write access.
-    const checkBatchAccess = async () => {
+    const checkBatchAccess = async (proveTransfer = false) => {
       for await (const { path } of changedCandidates(
         core,
         execution.signal,
@@ -901,16 +902,22 @@ export async function* rewritePhysicalSources(
       )) {
         const member = (await core.command("census-get", { path })).result
           .member;
-        preflightReplacementAccess({
+        const destination = {
           root,
           member,
           binding: execution.rewriteBinding,
-        });
+        };
+        if (proveTransfer) await proveReplacementAccess(destination);
+        else preflightReplacementAccess(destination);
       }
     };
-    if (!options.dryRun) await checkBatchAccess();
     const recheckAdmittedTargets = () =>
       recheckTargets(admitted.selectedPathCount);
+    const probed = !options.dryRun && admitted.changedPathCount !== "0";
+    if (probed) {
+      await recheckAdmittedTargets();
+      await checkBatchAccess(true);
+    }
     preflightComplete = true;
     yield {
       type: "write-preflight",
@@ -992,7 +999,9 @@ export async function* rewritePhysicalSources(
             await recheckAdmittedTargets();
             await checkBatchAccess();
           };
-      await fresh(root, execution, gitExecutable, afterWrites);
+      // Empty access probes also change directory timestamps. Compare the
+      // actual entries using the same discovery check as staged writes.
+      await fresh(root, execution, gitExecutable, afterWrites || probed);
       await recheckPermissions();
       const committed = await replaceObservedSource({
         root,

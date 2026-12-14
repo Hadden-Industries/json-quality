@@ -44,6 +44,23 @@ export function remainingDuration(
   return Math.ceil(remaining);
 }
 
+/** Native setup can surface its cancellation as a generic native fault.
+ * Restore the owning signal's reason only when that exchange was cancelled. */
+export async function setupBeforeDeadline(
+  /** @type {AbortSignal} */ signal,
+  /** @type {() => Promise<unknown>} */ exchange,
+) {
+  signal.throwIfAborted();
+  try {
+    await exchange();
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "cancelled")
+      signal.throwIfAborted();
+    throw error;
+  }
+  signal.throwIfAborted();
+}
+
 /** A caller-owned lifetime: dispose after settlement, or abort through a parent.
  * Large finite selections use representable timer slices; null creates no timer.
  */

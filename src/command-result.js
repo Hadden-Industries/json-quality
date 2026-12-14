@@ -75,6 +75,7 @@ function assessmentDigest(/** @type {*} */ source, /** @type {*} */ terminal) {
     .update(
       encodeNativeControl([
         terminal.parserComplete,
+        terminal.recordCount ?? null,
         terminal.presentationSelected,
         terminal.presentationChecked,
         terminal.qualityPassed,
@@ -239,6 +240,7 @@ export function commandEvidence(
     sources = 0n,
     physicalInputs = 0n,
     streamInputs = 0n,
+    possiblyPreserved = 0n,
     locks = 0n,
     /** @type {string|undefined} */ previousPhysical,
     physicalClosed = false,
@@ -249,6 +251,7 @@ export function commandEvidence(
     /** @type {string|undefined} */ trustedPolicyBlob,
     /** @type {string|undefined} */ captureScope,
     captureNumber = 0n,
+    highestValue = 0n,
     /** @type {string|undefined} */ icuVersion,
     /** @type {string|undefined} */ unicodeVersion,
     outstandingLogical = 0n,
@@ -283,8 +286,7 @@ export function commandEvidence(
     if (
       inventory &&
       event.skippedPathCounts &&
-      (operation === "format" || defaultPolicyOnly) &&
-      event.skippedPathCounts.preserved !== "0"
+      BigInt(event.skippedPathCounts.preserved) > possiblyPreserved
     )
       invalid();
     if (!inventory || !preflight) return;
@@ -589,6 +591,9 @@ export function commandEvidence(
       blankRecord: false,
       presentation: false,
       nfcCount: 0n,
+      valueFloor: highestValue,
+      firstValue: undefined,
+      lastNfc: undefined,
       mismatch: false,
       repairable: true,
       onlyOrdinaryNfc: true,
@@ -597,11 +602,59 @@ export function commandEvidence(
       diagnosticsMatch: true,
     };
   }
-  function verifyValue(/** @type {*} */ value) {
+  // The core allocates increasing IDs across captures. Diagnostics may be
+  // ordered by location within a capture, so remember a boundary rather
+  // than retaining an ever-growing set of handles.
+  function valueNumber(/** @type {*} */ value) {
+    const prefix = captureScope + ":value:";
     if (
-      value != null &&
-      (value.kind !== "value" ||
-        !value.referenceId.startsWith(captureScope + ":value:"))
+      value?.kind !== "value" ||
+      !value.referenceId.startsWith(prefix) ||
+      !/^[1-9][0-9]{0,19}$/u.test(value.referenceId.slice(prefix.length))
+    )
+      return invalid();
+    return BigInt(value.referenceId.slice(prefix.length));
+  }
+  function verifyValue(/** @type {*} */ value) {
+    if (value == null) return;
+    const number = valueNumber(value);
+    if (number <= source.valueFloor) invalid();
+    if (source.firstValue === undefined || number < source.firstValue)
+      source.firstValue = number;
+    if (number > highestValue) highestValue = number;
+  }
+  function verifyEventValues(/** @type {*} */ event) {
+    for (const reference of [
+      event.reference,
+      event.parent,
+      event.name,
+      event.value,
+      event.priorValue,
+      event.containerValue,
+      event.arguments?.value?.reference,
+      event.arguments?.priorValue,
+      event.arguments?.containerValue,
+    ])
+      verifyValue(reference);
+    const collision =
+      event.type === "nfc-key-collision-risk"
+        ? event
+        : event.ruleId === "json-quality/nfc-strings" &&
+            event.messageId === "collision"
+          ? event.arguments
+          : undefined;
+    if (
+      collision &&
+      !(
+        valueNumber(collision.containerValue) <
+          valueNumber(collision.priorValue) &&
+        valueNumber(collision.priorValue) < valueNumber(event.value)
+      )
+    )
+      invalid();
+    if (
+      event.arguments?.value?.reference &&
+      event.arguments.value.reference.referenceId !== event.value?.referenceId
     )
       invalid();
   }
@@ -610,9 +663,17 @@ export function commandEvidence(
   // but any supplied bytes must describe that exact container.
   function verifyContainer(/** @type {*} */ link, /** @type {*} */ owner) {
     const { containerSource: container, value } = link;
-    verifyValue(value);
+    const number = valueNumber(value);
+    const decoded = BigInt(source.length);
+    const length =
+      link.encoding === "base64" ? 4n * ((decoded + 2n) / 3n) : decoded;
+    // The string token includes its quotes. Each decoded UTF-8 byte needs
+    // at least one source byte and at most one six-byte escape.
+    const span = BigInt(value.rawByteLength ?? length + 2n);
     if (
       !owner?.parsed ||
+      number <= owner.valueFloor ||
+      (source.firstValue !== undefined && number >= source.firstValue) ||
       (container.sha256 !== undefined && container.sha256 !== owner.sha256) ||
       (container.byteLength !== undefined &&
         container.byteLength !== owner.length) ||
@@ -622,21 +683,51 @@ export function commandEvidence(
       (value.record !== undefined &&
         (owner.recordCount == null ||
           BigInt(value.record) > BigInt(owner.recordCount))) ||
-      BigInt(value.sourceByteOffset ?? 0) + BigInt(value.rawByteLength ?? 0) >
-        BigInt(owner.length) ||
+      span < length + 2n ||
+      span > 6n * length + 2n ||
+      BigInt(value.sourceByteOffset ?? 0) + span > BigInt(owner.length) ||
+      (value.byteLength !== undefined && BigInt(value.byteLength) !== length) ||
       (link.encoding === "utf8" &&
-        ((value.sha256 !== undefined && value.sha256 !== source.sha256) ||
-          (value.byteLength !== undefined &&
-            value.byteLength !== source.length)))
+        value.sha256 !== undefined &&
+        value.sha256 !== source.sha256)
     )
       invalid();
     // Two logical names may select the same string, but its source cannot
     // change when a replacement capture receives a new reference.
     const key = fingerprint(value.referenceId).toString("hex");
     const parent = fingerprint(container.referenceId).toString("hex");
-    const bound = linkedValues?.get(key);
-    if (bound !== undefined && bound !== parent) invalid();
-    linkedValues?.set(key, parent);
+    const bound = linkedValues?.get(key) ?? { parent, length };
+    if (
+      bound.parent !== parent ||
+      bound.length !== length ||
+      (bound[link.encoding] !== undefined &&
+        bound[link.encoding] !== source.sha256)
+    )
+      invalid();
+    bound[link.encoding] = source.sha256;
+    for (const field of [
+      "rawByteLength",
+      "sourceByteOffset",
+      "record",
+      "ordinal",
+      "sha256",
+    ]) {
+      const observed =
+        field === "sha256" && link.encoding === "utf8"
+          ? source.sha256
+          : value[field];
+      if (observed === undefined) continue;
+      if (bound[field] !== undefined && bound[field] !== observed) invalid();
+      bound[field] = observed;
+    }
+    if (
+      BigInt(bound.sourceByteOffset ?? 0) +
+        BigInt(bound.rawByteLength ?? span) >
+      BigInt(owner.length)
+    )
+      invalid();
+    linkedValues?.set(key, bound);
+    if (number > highestValue) highestValue = number;
   }
   function endSource(/** @type {*} */ event) {
     if (kind === "stdin") checkScope(event);
@@ -683,6 +774,7 @@ export function commandEvidence(
     if (source.lines) {
       if (source.failedByteAdmission) {
         if (
+          source.length === "0" ||
           event.recordCount !== null ||
           event.parserComplete ||
           source.lastRecord ||
@@ -694,6 +786,7 @@ export function commandEvidence(
         const records = BigInt(event.recordCount);
         if (
           (records === 0n) !== source.emptyLines ||
+          (records === 0n) !== (source.length === "0") ||
           (source.emptyLines && event.parserComplete) ||
           records < source.lastRecord ||
           records > BigInt(source.length) ||
@@ -784,6 +877,7 @@ export function commandEvidence(
           if (!prior.satisfied) outstandingContracts--;
           prior.replacement = {
             reference,
+            valueFloor: source.valueFloor,
             sha256: source.sha256,
             length: source.length,
             parsed: event.parserComplete,
@@ -812,6 +906,7 @@ export function commandEvidence(
           // without retaining the writer's mutable replacement information.
           assessments.set(key, true);
           linkedInputs?.set(reference, {
+            valueFloor: source.valueFloor,
             sha256: source.sha256,
             length: source.length,
             parsed: event.parserComplete,
@@ -820,6 +915,7 @@ export function commandEvidence(
         } else {
           const entry = {
             kind: source.physical ? "physical" : parent ? "logical" : "native",
+            valueFloor: source.valueFloor,
             repairable:
               !isNpmLockfile(source.path) &&
               event.parserComplete &&
@@ -851,6 +947,17 @@ export function commandEvidence(
       remainingFailures += failures;
     }
     if (source.scope !== "candidate") {
+      if (
+        inventory &&
+        operation === "normalize" &&
+        !defaultPolicyOnly &&
+        source.physical &&
+        !source.lines &&
+        !isNpmLockfile(source.path) &&
+        event.expectedMatched === null &&
+        !event.normalizeEligible
+      )
+        possiblyPreserved++;
       if (
         kind === "repository" &&
         source.physical &&
@@ -1022,25 +1129,26 @@ export function commandEvidence(
           source.path !== event.path
         )
           invalid();
-        for (const reference of [
-          event.reference,
-          event.parent,
-          event.name,
-          event.value,
-          event.priorValue,
-          event.containerValue,
-          event.arguments?.value?.reference,
-          event.arguments?.priorValue,
-          event.arguments?.containerValue,
-        ])
-          verifyValue(reference);
-        if (
-          event.arguments?.value?.reference &&
-          event.arguments.value.reference.referenceId !==
-            event.value?.referenceId
-        )
-          invalid();
+        verifyEventValues(event);
         if (source.lines) {
+          // The framing owner emits fixed one-point locations. Token
+          // positions may advance across carriage returns within a record.
+          if (
+            event.type === "finding" &&
+            ["framing", "bytes", "expectation", "presentation"].includes(
+              event.phase,
+            )
+          ) {
+            const line = event.record ?? "1";
+            if (
+              event.line !== line ||
+              event.endLine !== line ||
+              event.column !== "1" ||
+              event.endColumn !== "1" ||
+              (event.phase === "bytes" && event.record === "1")
+            )
+              invalid();
+          }
           // A BOM on a later record is local. Whole-stream UTF-8 admission
           // and aggregate diagnostics have no record and close the sequence.
           const whole =
@@ -1062,9 +1170,7 @@ export function commandEvidence(
               event.messageId === "blank-json-line";
             if (
               record < source.lastRecord ||
-              (record === source.lastRecord && (blank || source.blankRecord)) ||
-              (blank &&
-                (event.line !== event.record || event.endLine !== event.record))
+              (record === source.lastRecord && (blank || source.blankRecord))
             )
               invalid();
             source.blankRecord = blank;
@@ -1093,7 +1199,28 @@ export function commandEvidence(
             event.phase === "lint" &&
             event.ruleId === "json-quality/nfc-strings" &&
             event.messageId === "unnormalized";
-          if (ordinaryNfc) source.nfcCount++;
+          if (ordinaryNfc) {
+            // One ordinary NFC finding per token in source order. Keep the
+            // previous identity and start coordinate, even across a format.
+            const current = {
+              value: valueNumber(event.value),
+              record: event.record,
+              line: BigInt(event.line),
+              column: BigInt(event.column),
+            };
+            const prior = source.lastNfc;
+            if (
+              prior &&
+              (current.value <= prior.value ||
+                (current.record === prior.record &&
+                  (current.line < prior.line ||
+                    (current.line === prior.line &&
+                      current.column <= prior.column))))
+            )
+              invalid();
+            source.lastNfc = current;
+            source.nfcCount++;
+          }
           source.repairable &&= presentation || ordinaryNfc;
           source.onlyOrdinaryNfc &&= ordinaryNfc;
           source.onlyPresentation &&= presentation;

@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
   existsSync,
 } from "node:fs";
@@ -28,6 +29,8 @@ import {
   checkMinimalCliCommands,
   readInstalledCliEvidence,
 } from "../scripts/consumer-cli-probe.js";
+import { policyProvenance } from "../src/policy-provenance.js";
+import { policyInputsDigest } from "../src/policy-inputs.js";
 import { validateMinimalCli } from "../scripts/consumer-layouts.js";
 
 test("installed CLI preflight admits the maintained corpus without native execution", () => {
@@ -149,6 +152,110 @@ test("the installed execution digest must match the exact packaged default asset
   );
 });
 
+const absencePolicy = policyProvenance(
+  { kind: "repository-absence", path: ".json-quality.json" },
+  null,
+);
+const installedVersions = {
+  ...contractCohort,
+  policyInputsSha256: absencePolicy.policyInputsSha256,
+};
+
+for (const kind of ["selected-files", "stdin"]) {
+  test(
+    "installed " +
+      kind +
+      " check refuses a coherent substitute for the absence policy",
+    (t) => {
+      const root = temporaryDirectory(t, "json-installed-policy-evidence-");
+      const path = "authored.json";
+      const contents = "{}\n";
+      const policyFile = join(root, ".json-quality.json");
+      writeFileSync(join(root, path), contents);
+      const requestId = "fixture-frozen-policy-" + kind;
+      const selected = kind === "selected-files";
+      const args = selected
+        ? ["--", path]
+        : ["--stdin", "--stdin-filepath", path];
+      const run = () =>
+        spawnSync(
+          process.execPath,
+          [
+            fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+            "check",
+            "--ndjson",
+            "--request-id",
+            requestId,
+            ...args,
+          ],
+          {
+            cwd: root,
+            input: selected ? undefined : contents,
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 10000,
+          },
+        );
+      const read = (result) =>
+        readInstalledCliEvidence(
+          result,
+          {
+            operation: "check",
+            requestId,
+            kind,
+            policy: "repository",
+            root: realpathSync(root),
+            ...(selected ? { files: [path] } : { stdinPath: path }),
+          },
+          {
+            versions: installedVersions,
+            defaultPolicySha256: absencePolicy.defaultPolicySha256,
+            sources: [[path, contents]],
+            terminal: { type: "selection-terminal", qualityPassed: true },
+          },
+        );
+      const original = run();
+      assert.equal(original.status, 0, original.stderr);
+      read(original);
+
+      writeFileSync(policyFile, "{}\n", { flag: "wx" });
+      const withConfiguration = run();
+      rmSync(policyFile);
+      assert.equal(withConfiguration.status, 0, withConfiguration.stderr);
+      const configuredOpening = JSON.parse(
+        withConfiguration.stdout.split("\n")[0],
+      );
+      assert.equal(
+        configuredOpening.configurationOrigin.kind,
+        "repository-file",
+      );
+      assert.notEqual(
+        configuredOpening.policyInputsSha256,
+        absencePolicy.policyInputsSha256,
+      );
+      assert.throws(() => read(withConfiguration), /frozen policy provenance/u);
+
+      for (const [field, reason] of [
+        ["defaultPolicySha256", /different packaged default policy/u],
+        ["policyResolverInputsSha256", /different frozen policy inputs/u],
+      ]) {
+        const events = original.stdout
+          .trimEnd()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        events[0][field] = "f".repeat(64);
+        events[0].policyInputsSha256 = policyInputsDigest(
+          contractCohort.cohortVersion,
+          events[0],
+        );
+        const stdout =
+          events.map((event) => JSON.stringify(event)).join("\n") + "\n";
+        assert.throws(() => read({ ...original, stdout }), reason);
+      }
+    },
+  );
+}
+
 test("installed check proof requires the complete correlated stream and exact requested input", (t) => {
   const root = temporaryDirectory(t, "json-installed-checked-evidence-");
   const path = "authored.json";
@@ -200,7 +307,8 @@ test("installed check proof requires the complete correlated stream and exact re
       ...(policy === "repository" ? { root: realpathSync(root) } : {}),
     };
     const evidence = {
-      versions: contractCohort,
+      versions: installedVersions,
+      defaultPolicySha256: absencePolicy.defaultPolicySha256,
       sources: [[path, stdin ?? physical]],
       terminal: {
         type:
@@ -266,7 +374,8 @@ test("installed bulk proof binds the actual candidate, written bytes and named o
     { cwd: root, encoding: "utf8", windowsHide: true, timeout: 10000 },
   );
   const evidence = {
-    versions: contractCohort,
+    versions: installedVersions,
+    defaultPolicySha256: absencePolicy.defaultPolicySha256,
     sources: [[path, before]],
     candidates: [[path, formatted]],
     writes: [[path, formatted]],
@@ -313,6 +422,57 @@ test("installed bulk proof binds the actual candidate, written bytes and named o
       }),
     /terminal differs/u,
   );
+});
+
+test("installed named preview uses the same frozen policy and full candidate evidence", (t) => {
+  const root = temporaryDirectory(t, "json-installed-preview-evidence-");
+  const path = "authored.json";
+  const before = '{"n":1.00}';
+  const after = '{\n  "n": 1.00\n}\n';
+  const requestId = "fixture-named-preview";
+  writeFileSync(join(root, path), before);
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+      "format",
+      "--ndjson",
+      "--request-id",
+      requestId,
+      "--dry-run",
+      "--",
+      path,
+    ],
+    { cwd: root, encoding: "utf8", windowsHide: true, timeout: 10000 },
+  );
+  readInstalledCliEvidence(
+    result,
+    {
+      operation: "format",
+      requestId,
+      kind: "selected-files",
+      policy: "repository",
+      files: [path],
+      root: realpathSync(root),
+      selectionBasis: "named",
+      dryRun: true,
+    },
+    {
+      versions: installedVersions,
+      defaultPolicySha256: absencePolicy.defaultPolicySha256,
+      sources: [[path, before]],
+      candidates: [[path, after]],
+      terminal: {
+        type: "format-preview-terminal",
+        complete: true,
+        preflightComplete: true,
+        sourceObservationsComplete: true,
+        selectedPathCount: "1",
+        changedPathCount: "1",
+      },
+    },
+  );
+  assert.equal(readFileSync(join(root, path), "utf8"), before);
 });
 
 test("native npm binds its dependency-only generated lock and installed bytes to frozen packages", async (t) => {

@@ -7,12 +7,14 @@ import { resolveExecutionResources } from "./execution-resources.js";
 import {
   createExecutionDeadline,
   remainingDuration,
+  setupBeforeDeadline,
 } from "./execution-deadline.js";
 import { repositorySelection } from "./repository-selection.js";
 import { requireWorktreeRoot } from "./repository-discovery.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { sourcePresentationContract } from "./source-presentation.js";
 import { NativeSession } from "./native-session.js";
+import { closeOwnedSession } from "./value-session.js";
 import { checkRepository } from "./repository-check.js";
 import { logicalInventory } from "./logical-inventory.js";
 import { encodeNativeControl } from "./native-control.js";
@@ -60,14 +62,17 @@ export async function createRepositoryExecution(
   const abort = () => core.cancel();
   operationSignal.addEventListener("abort", abort, { once: true });
   try {
-    operationSignal.throwIfAborted();
-    await core.configure({
-      ...selected.native,
-      maxCheckTimeMs: remaining === null ? null : String(remaining),
-    });
-    await core.command("adopt-control-state", {
-      byteLength: admitted.controlStateReservationBytes,
-    });
+    await setupBeforeDeadline(operationSignal, () =>
+      core.configure({
+        ...selected.native,
+        maxCheckTimeMs: remaining === null ? null : String(remaining),
+      }),
+    );
+    await setupBeforeDeadline(operationSignal, () =>
+      core.command("adopt-control-state", {
+        byteLength: admitted.controlStateReservationBytes,
+      }),
+    );
     const decide = repositorySelection(admitted.policy, deadline.remaining);
     operationSignal.throwIfAborted();
     await requireWorktreeRoot(
@@ -255,7 +260,7 @@ export async function createRepositoryExecution(
   } catch (error) {
     deadline.dispose();
     operationSignal.removeEventListener("abort", abort);
-    await core.close();
+    await closeOwnedSession(core);
     throw error;
   }
 }
