@@ -4,11 +4,13 @@
  */
 export declare function writeCliFailure(
   /** @type {*} */ error: any,
-  /** @type {{requestId: string, machine?: boolean, resources?: any, usedOutputBytes?: bigint, code?: string, signal?: AbortSignal}} */ {
+  /** @type {{requestId: string, machine?: boolean, resources?: any, usedOutputBytes?: bigint, code?: string, signal?: AbortSignal, details?: any, writeFailure?: any}} */ {
     requestId,
     machine,
     resources,
     usedOutputBytes,
+    details,
+    writeFailure,
     code,
     signal,
   }: {
@@ -18,5 +20,7 @@ export declare function writeCliFailure(
     usedOutputBytes?: bigint;
     code?: string;
     signal?: AbortSignal;
+    details?: any;
+    writeFailure?: any;
   },
 ): Promise<bigint>;

@@ -934,6 +934,18 @@
           "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
         }
       }
+    },
+    "stage": {
+      "enum": [
+        "admission",
+        "input",
+        "check",
+        "preflight",
+        "candidate",
+        "replacement",
+        "cleanup",
+        "delivery"
+      ]
     }
   },
   "oneOf": [
@@ -955,7 +967,9 @@
           "const": "source"
         },
         "operationScope": true,
-        "operation": true
+        "operation": {
+          "const": "check"
+        }
       },
       "required": [
         "source"
@@ -1075,7 +1089,9 @@
         "formatEligible": true,
         "normalizeEligible": true,
         "operationScope": true,
-        "operation": true
+        "operation": {
+          "const": "check"
+        }
       },
       "required": [
         "source",
@@ -1245,7 +1261,10 @@
         },
         "operationScope": true,
         "operation": true,
-        "selectionBasis": true
+        "selectionBasis": true,
+        "stage": true,
+        "writtenPathCount": true,
+        "uncertainPath": true
       },
       "required": [
         "code",
@@ -1411,7 +1430,8 @@
             "rewrite-incomplete",
             "rewrite-dependency"
           ]
-        }
+        },
+        "stage": true
       },
       "if": {
         "properties": {

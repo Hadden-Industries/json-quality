@@ -162,6 +162,7 @@ export async function* rewriteSelectedFiles(
   )
     throw new TypeError("Expected an explicit selected transform and mode.");
   const owner = await openSelectedExecution(input);
+  /** @type {import("./api-types.js").JsonQualityEvent|undefined} */
   let terminal;
   try {
     const limits = transformResources(
@@ -241,7 +242,18 @@ export async function* rewriteSelectedFiles(
     }
   } finally {
     if (!terminal) owner.core.cancel();
-    await owner.close();
+    await owner.close().catch((/** @type {*} */ cause) => {
+      throw Object.assign(
+        new Error(
+          "Selected transform cleanup failed. Inspect the requested destinations.",
+          { cause },
+        ),
+        {
+          code: "cleanup-failed",
+          uncertainPath: terminal?.uncertainPath ?? null,
+        },
+      );
+    });
   }
   if (!terminal) throw new Error("Missing selected transform terminal.");
   // An abort can race the native acknowledgement after a real rename. Keep

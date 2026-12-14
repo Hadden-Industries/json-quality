@@ -76,8 +76,10 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
         process.stdout.once("error", failed);
         process.stdout.write(text, (error) => {
           process.stdout.removeListener("error", failed);
-          if (error) reject(error);
-          else done(undefined);
+          if (error) {
+            outputError(error);
+            reject(error);
+          } else done(undefined);
         });
       });
       return 0;
@@ -98,7 +100,9 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
   }
   let /** @type {*} */ qualifyGitJsonSources,
     /** @type {*} */ encodeNativeControl,
-    /** @type {*} */ assertJsonQualityEvent;
+    /** @type {*} */ commandEvidence,
+    /** @type {*} */ outcomeExit,
+    /** @type {*} */ evidence;
   const caller = new AbortController(),
     failureCaller = new AbortController(),
     began = performance.now(),
@@ -118,7 +122,8 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
     /** @type {any} */ deadline,
     /** @type {any} */ failureResources = resolveExecutionResources(),
     outputFailed = false,
-    exitCode = 2,
+    exitCode,
+    delivered = false,
     terminal;
   process.stdout.on("error", outputError);
   process.once("SIGINT", interrupt);
@@ -136,10 +141,13 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
           if (error) reject(error);
           else done(undefined);
         });
+      }).catch((error) => {
+        outputError(error);
+        throw error;
       });
     },
     emit = async (/** @type {*} */ event) => {
-      assertJsonQualityEvent(event);
+      evidence.accept(event);
       const bytes = Buffer.concat([
         encodeNativeControl(
           event,
@@ -154,17 +162,18 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
     };
   try {
     const /** @type {Record<string, any>} */ values = parsed.values;
+    requestId = values["request-id"] ?? requestId;
     const controls = resourceCliControls(values),
       resources = resolveExecutionResources({}, controls);
     failureResources = resources;
     [
       { qualifyGitJsonSources },
       { encodeNativeControl },
-      { assertJsonQualityEvent },
+      { commandEvidence, outcomeExit },
     ] = await Promise.all([
       import("./qualification.js"),
       import("./native-control.js"),
-      import("./events.js"),
+      import("./command-result.js"),
     ]);
     if (
       process.env.JSON_QUALITY_TRUSTED_SHA !== undefined ||
@@ -173,7 +182,6 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
       throw new TypeError(
         "Use JSON_QUALITY_TRUSTED_COMMIT_ID and JSON_QUALITY_CANDIDATE_COMMIT_ID.",
       );
-    requestId = values["request-id"] ?? requestId;
     maximumOutput = resources.wire.admission.maxToolOutputBytes;
     deadline = createExecutionDeadline(
       resources.runtime.maxCheckTimeMs,
@@ -181,7 +189,7 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
       { began },
     );
     signal = deadline.signal;
-    for await (const event of qualifyGitJsonSources({
+    const subject = {
       ...controls,
       signal,
       requestId,
@@ -195,7 +203,17 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
       candidateCommitId:
         values["candidate-commit-id"] ??
         process.env.JSON_QUALITY_CANDIDATE_COMMIT_ID,
-    })) {
+    };
+    evidence = commandEvidence({
+      operation: "qualify-git",
+      requestId,
+      kind: "immutable-git-json",
+      policy: "trusted-git",
+      qualification: subject,
+    });
+    for await (const event of qualifyGitJsonSources(subject)) {
+      if (terminal)
+        throw new Error("Unexpected evidence after qualification terminal.");
       if (event.type === "execution") {
         if (!event.resources) throw new Error("execution-resources-missing");
         maximumOutput = event.resources.admission.maxToolOutputBytes;
@@ -209,18 +227,34 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
         signal = deadline.signal;
       }
       if (event.type === "execution-terminal") terminal = event;
-      await emit(event);
+      else await emit(event);
     }
-    if (terminal) exitCode = terminal.contractSatisfied ? 0 : 1;
+    if (!terminal) throw new Error("Incomplete Git qualification.");
+    await emit(terminal);
+    delivered = true;
+    exitCode = outcomeExit(terminal);
+    evidence.finish({
+      status: exitCode,
+      complete: !outputFailed && !signal.aborted,
+    });
   } catch (error) {
     caller.abort(error);
     // A failed/aborted sink is already incomplete. Never retry it or block cleanup.
-    if (!outputFailed && !process.stdout.destroyed) {
+    if (!delivered && !outputFailed && !process.stdout.destroyed) {
       const { writeCliFailure } = await import("./cli-failure.js");
       outputBytes += await writeCliFailure(error, {
         requestId,
         machine: true,
         code: "qualification-failed",
+        details: {
+          stage: "check",
+          operation: "qualify-git",
+          operationScope: {
+            kind: "immutable-git-json",
+            policy: "trusted-git",
+            completeRepositoryCheck: false,
+          },
+        },
         resources: failureResources,
         usedOutputBytes: outputBytes,
         signal: failureCaller.signal,

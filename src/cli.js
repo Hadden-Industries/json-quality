@@ -35,6 +35,12 @@ export async function runJsonQualityCli(
     /** @type {*} */ operationPath,
     /** @type {*} */ pendingTerminal,
     /** @type {*} */ assertEvent,
+    /** @type {*} */ evidence,
+    /** @type {*} */ outcome,
+    /** @type {*} */ details,
+    stage = "admission",
+    confirmed = 0n,
+    failureReported = false,
     /** @type {*} */ encodeControl,
     exitCode = 2;
   const began = performance.now(),
@@ -76,20 +82,27 @@ export async function runJsonQualityCli(
         if (error) reject(error);
         else done(undefined);
       });
+    }).catch((error) => {
+      onOutputError(error);
+      throw error;
     });
     if (outputFailure) throw outputFailure;
   };
   const account = (/** @type {*} */ bytes) => {
     outputBytes += BigInt(bytes.length);
     if (outputCeiling !== null && outputBytes > BigInt(outputCeiling))
-      throw new Error("cli-output-byte-capacity");
+      throw Object.assign(
+        new Error("CLI output exceeded maxToolOutputBytes."),
+        { code: "cli-output-byte-capacity" },
+      );
     return bytes;
   };
   const ready = async (/** @type {*} */ owner) => {
     const resources = owner.resources;
     if (!resources) throw new Error("Missing operation resources.");
     failureResources = resources;
-    if (!reportDeadline) {
+    const opening = !reportDeadline;
+    if (opening) {
       const { createExecutionDeadline, remainingDuration } =
         await import("./execution-deadline.js");
       const maximum = resources.runtime.maxCheckTimeMs;
@@ -103,6 +116,27 @@ export async function runJsonQualityCli(
       reportSignal.addEventListener("abort", stop, { once: true });
     }
     outputCeiling = resources.admission.maxToolOutputBytes;
+    // Virtual checks have their own selection opening. Byte-only transforms
+    // and raw checks need human context before the first read.
+    if (
+      opening &&
+      values.stdin &&
+      !machine &&
+      !values.quiet &&
+      (operation !== "check" || route === "raw")
+    ) {
+      const description = renderHumanEvent(
+        {
+          type: "operation",
+          operation,
+          operationScope: details.operationScope,
+          root: owner.root,
+          ...owner.provenance,
+        },
+        humanDisplayControls(resources),
+      );
+      await write(account(Buffer.from(description)), process.stderr);
+    }
   };
   const scopeEvent = (/** @type {*} */ event) => {
     // The repository SDK exposes a complete check. Inside a CLI repair it
@@ -137,11 +171,22 @@ export async function runJsonQualityCli(
     }
     return event;
   };
+  const hold = (/** @type {*} */ event) => {
+    if (pendingTerminal) throw new Error("Duplicate command terminal.");
+    pendingTerminal = event;
+  };
   const emit = async (/** @type {*} */ original) => {
+    if (pendingTerminal && original !== pendingTerminal)
+      throw new Error("Unexpected event after command terminal.");
     if (original.resources) await ready({ resources: original.resources });
     const event = scopeEvent(original);
     assertEvent ??= (await import("./events.js")).assertJsonQualityEvent;
-    assertEvent(event);
+    if (event.type === "written") confirmed++;
+    if (event.scope === "candidate") stage = "candidate";
+    if (event.type === "write-preflight")
+      stage = values.write ? "replacement" : "candidate";
+    if (evidence) evidence.accept(event);
+    else assertEvent(event);
     let bytes;
     if (machine) {
       encodeControl ??= (await import("./native-control.js"))
@@ -157,6 +202,7 @@ export async function runJsonQualityCli(
       bytes = Buffer.from(
         renderHumanEvent(event, {
           quiet: values.quiet ?? false,
+          mode: values.write ? "write" : "preview",
           level: values["diagnostic-display-level"] ?? "info",
           ...humanDisplayControls(failureResources),
         }),
@@ -165,16 +211,46 @@ export async function runJsonQualityCli(
       await write(account(bytes), machine ? process.stdout : process.stderr);
   };
   const failure = async (/** @type {*} */ error) => {
-    if (outputFailure || caller.signal.aborted) return;
+    if (outputFailure || failureReported) return;
+    failureReported = true;
     try {
       const { writeCliFailure } = await import("./cli-failure.js");
       failureResources ??= failureBudget(args, undefined, parsedTokens);
+      const cleanup = stage === "cleanup" || error?.code === "cleanup-failed";
+      const recovery =
+        pendingTerminal?.type === "write-failure" ? pendingTerminal : undefined;
+      const writeFailure =
+        caller.signal.aborted && !cleanup && recovery
+          ? {
+              ...recovery,
+              stage: recovery.preflightComplete ? "replacement" : "preflight",
+            }
+          : undefined;
       outputBytes += await writeCliFailure(error, {
         requestId,
         machine,
         resources: failureResources,
         usedOutputBytes: outputBytes,
-        signal: caller.signal,
+        // A healthy reporting pipe must survive operation cancellation.
+        // Its own deadline still bounds the single recovery attempt.
+        signal: caller.signal.aborted ? undefined : caller.signal,
+        code: cleanup
+          ? "cleanup-failed"
+          : caller.signal.aborted
+            ? "interrupted"
+            : undefined,
+        writeFailure,
+        details: {
+          ...details,
+          stage: cleanup ? "cleanup" : stage,
+          ...(details?.selectionBasis && values.write
+            ? {
+                writtenPathCount: String(confirmed),
+                uncertainPath:
+                  recovery?.uncertainPath ?? error?.uncertainPath ?? null,
+              }
+            : {}),
+        },
       });
     } catch {
       // Delivery failure cannot become a successful result or a replayed sink.
@@ -222,6 +298,31 @@ export async function runJsonQualityCli(
     const { controls, transformControls } = parsed;
     if (operation !== "check" && !values.stdin)
       selectionBasis = values.all ? "all" : "named";
+    const kind =
+      route === "repository"
+        ? "repository"
+        : route === "selected"
+          ? "selected-files"
+          : "stdin";
+    const policy = route === "raw" ? "explicit-contract" : "repository";
+    details = {
+      operation,
+      operationScope: { kind, policy, completeRepositoryCheck: false },
+      ...(selectionBasis ? { selectionBasis } : {}),
+    };
+    const { commandEvidence, outcomeExit } =
+      await import("./command-result.js");
+    outcome = outcomeExit;
+    if (operation === "check" || !values.stdin)
+      evidence = commandEvidence({
+        operation,
+        requestId,
+        kind,
+        policy,
+        selectionBasis,
+        dryRun: Boolean(values["dry-run"]),
+        files,
+      });
     const { resolveExecutionResources } =
       await import("./execution-resources.js");
     const invocation = resolveExecutionResources({}, controls);
@@ -244,6 +345,7 @@ export async function runJsonQualityCli(
     }
     if (values.stdin && process.stdin.isTTY)
       throw new TypeError("Stdin requires a pipe or redirected file.");
+    stage = "input";
     const supplied = typeof context === "function" ? await context() : context;
     const { readControlOptions } = await import("./control-snapshot.js");
     /** @type {import("./api-types.js").CliContext} */
@@ -262,6 +364,7 @@ export async function runJsonQualityCli(
       throw new TypeError(
         "Selected or raw input cannot replace a trusted repository adapter's obligations.",
       );
+    stage = operation === "check" ? "check" : "preflight";
     if (operation === "check" && route === "raw") {
       const { openJsonSourceSession } = await import("./sessions.js");
       operationPath = contract?.path;
@@ -275,7 +378,7 @@ export async function runJsonQualityCli(
         contract,
         { requestId, retainValues: false },
       )) {
-        if (event.type === "terminal") pendingTerminal = event;
+        if (event.type === "terminal") hold(event);
         else await emit(event);
       }
     } else if (values.stdin) {
@@ -297,8 +400,7 @@ export async function runJsonQualityCli(
         { emit, ready },
       );
       if (result.terminal) {
-        await emit(result.terminal);
-        exitCode = result.terminal.contractSatisfied ? 0 : 1;
+        pendingTerminal = result.terminal;
       } else if (result.refused) {
         await write(
           account(Buffer.from(escapeHumanText(result.message, null) + "\n")),
@@ -349,7 +451,7 @@ export async function runJsonQualityCli(
             "write-failure",
           ].includes(event.type)
         )
-          pendingTerminal = event;
+          hold(event);
         else await emit(event);
       }
     } else {
@@ -372,7 +474,7 @@ export async function runJsonQualityCli(
       await ready(session);
       for await (const event of session.check()) {
         if (event.type === "execution-terminal" && operation === "check")
-          pendingTerminal = event;
+          hold(event);
         else await emit(event);
       }
       if (operation !== "check")
@@ -391,43 +493,40 @@ export async function runJsonQualityCli(
               "format-preview-terminal",
             ].includes(event.type)
           )
-            pendingTerminal = event;
+            hold(event);
           else await emit(event);
         }
     }
     if (pendingTerminal) {
-      await session?.close();
+      stage = "cleanup";
+      const closing = session;
       session = undefined;
+      await closing?.close();
+      stage = "delivery";
+      if (caller.signal.aborted) throw caller.signal.reason;
       await emit(pendingTerminal);
-      if (pendingTerminal.type === "write-failure") {
-        const { isRewriteQualityRefusal } = await import("./events.js");
-        exitCode = isRewriteQualityRefusal(pendingTerminal.code) ? 1 : 2;
-      } else
-        exitCode = [
-          "normalization-preview-terminal",
-          "format-preview-terminal",
-        ].includes(pendingTerminal.type)
-          ? !pendingTerminal.complete
-            ? 2
-            : pendingTerminal.preflightComplete
-              ? 0
-              : 1
-          : pendingTerminal.type === "write-terminal" ||
-              pendingTerminal.contractSatisfied
-            ? 0
-            : 1;
-    } else if (!values.stdin)
+      failureReported = true;
+      exitCode = outcome(pendingTerminal);
+      evidence.finish({
+        status: exitCode,
+        complete: !outputFailure && !caller.signal.aborted,
+      });
+    } else if (!values.stdin || operation === "check")
       throw new Error("Missing complete operation delivery.");
   } catch (error) {
     exitCode = 2;
-    await failure(error);
-  } finally {
+    let cause = error;
     try {
       await session?.close();
-    } catch (error) {
-      exitCode = 2;
-      await failure(error);
+    } catch (cleanup) {
+      stage = "cleanup";
+      cause = new AggregateError(
+        [error, cleanup],
+        "The operation and its cleanup failed. Inspect the selected destinations before retrying.",
+      );
     }
+    await failure(cause);
+  } finally {
     reportSignal?.removeEventListener("abort", stop);
     reportDeadline?.dispose();
     caller.signal.removeEventListener("abort", stopInput);

@@ -857,6 +857,7 @@ export async function* rewritePhysicalSources(
     yield {
       type: "write-failure",
       ...scope,
+      stage: preflightComplete ? "replacement" : "preflight",
       code: cancelled
         ? "rewrite-cancelled"
         : qualityRefused ||

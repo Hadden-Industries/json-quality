@@ -230,6 +230,15 @@ export type JsonQualityEvent = {
     stream: UnsignedIntegerText;
     ignored: UnsignedIntegerText;
   };
+  stage?:
+    | "admission"
+    | "input"
+    | "check"
+    | "preflight"
+    | "candidate"
+    | "replacement"
+    | "cleanup"
+    | "delivery";
 } & (
   | {
       schemaVersion?: unknown;
@@ -242,7 +251,7 @@ export type JsonQualityEvent = {
       sha256?: string;
       type?: "source";
       operationScope?: unknown;
-      operation?: unknown;
+      operation?: "check";
     }
   | {
       schemaVersion?: unknown;
@@ -317,7 +326,7 @@ export type JsonQualityEvent = {
       formatEligible: unknown;
       normalizeEligible: unknown;
       operationScope?: unknown;
-      operation?: unknown;
+      operation?: "check";
     }
   | {
       schemaVersion?: unknown;
@@ -367,6 +376,9 @@ export type JsonQualityEvent = {
       operationScope?: unknown;
       operation?: unknown;
       selectionBasis?: unknown;
+      stage?: unknown;
+      writtenPathCount?: unknown;
+      uncertainPath?: unknown;
     }
   | {
       schemaVersion: unknown;
@@ -432,6 +444,7 @@ export type JsonQualityEvent = {
         | "rewrite-cancelled"
         | "rewrite-incomplete"
         | "rewrite-dependency";
+      stage?: unknown;
     }
   | {
       schemaVersion: unknown;

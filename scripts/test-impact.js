@@ -8,6 +8,16 @@ export const fullFiles = new Set([
 ]);
 export const relations = [
   {
+    dependency: "tests/cli-effect-probe.mjs",
+    consumer: "tests/cli-delivery.test.js",
+    kind: "node-process",
+  },
+  {
+    dependency: "src/cli.js",
+    consumer: "tests/cli-delivery.test.js",
+    kind: "node-process",
+  },
+  {
     dependency: "tests/native/process-observer-cleanup.py",
     consumer: "tests/native/process-observer.test.mjs",
     kind: "python-process",

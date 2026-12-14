@@ -79,6 +79,23 @@ export function validateJsonQualityEvent(event) {
       ? scoped.kind === "stdin" && event.operation === "check"
       : event.operation === undefined;
   }
+  if (event.type === "failure") {
+    const repair =
+      event.operation === "format" || event.operation === "normalize";
+    const physical = repair && scoped?.kind !== "stdin";
+    if (
+      Boolean(scoped) !== Boolean(event.operation) ||
+      (event.operation && !event.stage) ||
+      (event.operation === "qualify-git") !==
+        (scoped?.kind === "immutable-git-json") ||
+      physical !== (event.selectionBasis !== undefined) ||
+      (event.selectionBasis === "all" && scoped?.kind !== "repository") ||
+      (event.writtenPathCount !== undefined) !==
+        (event.uncertainPath !== undefined) ||
+      (!physical && event.writtenPathCount !== undefined)
+    )
+      return false;
+  }
   const transform =
     event.operation === "format" || event.operation === "normalize";
   if (event.type === "execution" || event.type === "execution-terminal") {

@@ -10,17 +10,19 @@ export declare function escapeHumanText(
 ): string;
 /** Render one bounded human event without I/O or changes to machine evidence.
  * @param {*} event
- * @param {{quiet?: boolean, level?: 'info'|'warning'|'error', maxPathCodePoints?: number | null, maxPointerCodePoints?: number | null}} [options]
+ * @param {{quiet?: boolean, mode?: string, level?: 'info'|'warning'|'error', maxPathCodePoints?: number | null, maxPointerCodePoints?: number | null}} [options]
  */
 export declare function renderHumanEvent(
   event: any,
   {
     quiet,
+    mode,
     level,
     maxPathCodePoints,
     maxPointerCodePoints,
   }?: {
     quiet?: boolean;
+    mode?: string;
     level?: "info" | "warning" | "error";
     maxPathCodePoints?: number | null;
     maxPointerCodePoints?: number | null;

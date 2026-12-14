@@ -5,4 +5,4 @@
  */
 export declare function runJsonQualificationCli(
   /** @type {*} */ args: any,
-): Promise<number>;
+): Promise<any>;
