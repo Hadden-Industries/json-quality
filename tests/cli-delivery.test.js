@@ -640,6 +640,225 @@ test("NFC evidence reconciles every changed span, candidate identity and remaini
   }
 });
 
+test("logical candidates must follow their actual changed parent and cannot replace a physical peer", (t) => {
+  const root = temporaryRepository(t, "cli-linked-proof-");
+  const embedded = '"e\u0301"\n';
+  writeFileSync(
+    join(root, "container.json"),
+    JSON.stringify({ embedded }, null, 2) + "\n",
+  );
+  writeFileSync(join(root, "peer.json"), "1\n");
+  const entry = new URL("../src/cli.js", import.meta.url).href;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {runJsonQualityCli} from ${JSON.stringify(entry)};
+    import {createHash} from "node:crypto";
+    const bytes=Buffer.from(${JSON.stringify(embedded)});
+    const adapter={logicalProviders:[{
+      definition:{id:"embedded",minimumDocuments:1,containerPaths:["container.json"]},
+      async *inventory(){yield {path:"embedded.json",containerPath:"container.json",
+        pointer:"/embedded",encoding:"utf8",byteLength:String(bytes.length),
+        sha256:createHash("sha256").update(bytes).digest("hex")};},
+    }]};
+    process.exitCode = await runJsonQualityCli(["normalize","--dry-run","--ndjson",
+      "--request-id","bind","--preflight=repository","container.json"],adapter);
+  `,
+    ],
+    { cwd: root, windowsHide: true, encoding: "utf8", timeout: 30000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  const list = child.stdout.trim().split("\n").map(JSON.parse);
+  const request = {
+    operation: "normalize",
+    kind: "repository",
+    selectionBasis: "named",
+    dryRun: true,
+    files: ["container.json"],
+  };
+  replay(request, list);
+  const isLogical = (event) =>
+    event.scope === "candidate" && event.path === "embedded.json";
+  assert.ok(list.some(isLogical));
+  assert.throws(() =>
+    replay(
+      request,
+      list.filter((e) => !isLogical(e)),
+    ),
+  );
+  for (const field of ["peer", "parent", "encoding"]) {
+    const copy = structuredClone(list);
+    for (const event of copy.filter(isLogical)) {
+      if (field === "peer") event.path = "peer.json";
+      else if (event.type === "terminal") {
+        if (field === "parent")
+          event.linkage.containerSource.referenceId = "unrelated";
+        else event.linkage.encoding = "base64";
+      }
+    }
+    assert.throws(() => replay(request, copy));
+  }
+});
+
+test("completed peer refusals still bind the last NFC preview and well-formed pointer", (t) => {
+  const root = temporaryRepository(t, "cli-refused-nfc-");
+  writeFileSync(join(root, "a.json"), '{"�":"e\u0301"}');
+  writeFileSync(join(root, "bad.json"), "{");
+  const result = run(root, [
+    "normalize",
+    "--dry-run",
+    "--preflight=repository",
+    "--ndjson",
+    "--request-id",
+    "bind",
+    "a.json",
+  ]);
+  const list = result.stdout.trim().split("\n").map(JSON.parse);
+  const request = {
+    operation: "normalize",
+    kind: "repository",
+    selectionBasis: "named",
+    dryRun: true,
+    files: ["a.json"],
+  };
+  assert.equal(replay(request, list, 1).code, "rewrite-peer-preflight-failed");
+  const span = list.find((e) => e.type === "normalization-preview-change");
+  assert.equal(span.pointer, "/�");
+  assert.throws(() =>
+    replay(
+      request,
+      list.filter((e) => e !== span),
+      1,
+    ),
+  );
+  for (const pointer of ["/other", "/\ud800"]) {
+    span.pointer = pointer;
+    assert.throws(() => replay(request, list, 1));
+  }
+  assert.equal(validateJsonQualityEvent(span), false);
+});
+
+test("a complete repair cannot leave a failed contract on an unselected peer", (t) => {
+  const root = temporaryRepository(t, "cli-peer-contract-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  writeFileSync(join(root, "b.json"), "2\n");
+  const list = stream(root, [
+    "format",
+    "--dry-run",
+    "--preflight=repository",
+    "a.json",
+  ]);
+  const request = {
+    operation: "format",
+    kind: "repository",
+    selectionBasis: "named",
+    dryRun: true,
+    files: ["a.json"],
+  };
+  replay(request, list);
+  const peer = list.find((e) => e.type === "terminal" && e.path === "b.json");
+  peer.contractSatisfied = false;
+  list.find((e) => e.type === "execution-terminal").contractSatisfied = false;
+  assert.throws(() => replay(request, list));
+});
+
+test("stdin cannot claim a physical inventory or incomplete rule verdict", (t) => {
+  const root = temporaryDirectory(t, "cli-stdin-rules-");
+  const records = stream(root, ["check", "--stdin"], "1\n");
+  const request = {
+    operation: "check",
+    kind: "stdin",
+    policy: "explicit-contract",
+  };
+  replay(request, records);
+  for (const [type, field, value] of [
+    ["source", "inputKind", "physical"],
+    ["terminal", "rulesComplete", false],
+  ]) {
+    const copy = structuredClone(records);
+    const event = copy.find((e) => e.type === type);
+    event[field] = value;
+    assert.equal(validateJsonQualityEvent(event), false);
+    assert.throws(() => replay(request, copy));
+  }
+});
+
+test("preview identity is consistent from opening through every change and terminal", (t) => {
+  const root = temporaryDirectory(t, "cli-preview-identity-");
+  writeFileSync(join(root, "a.json"), '{"a":"e\u0301"}');
+  for (const operation of ["format", "normalize"]) {
+    const records = stream(root, [operation, "--dry-run", "a.json"]);
+    const request = {
+      operation,
+      kind: "selected-files",
+      files: ["a.json"],
+      dryRun: true,
+      selectionBasis: "named",
+    };
+    replay(request, records);
+    for (const [part, field, value] of [
+      ["terminal", "coreSourceInputsSha256", "0".repeat(64)],
+      ["change", "coreSourceInputsSha256", "f".repeat(64)],
+      ["change", "icuVersion", "1.1"],
+      ["terminal", "unicodeVersion", "1.1"],
+    ]) {
+      const copy = structuredClone(records);
+      copy.find((e) => e.type.endsWith("preview-" + part))[field] = value;
+      assert.throws(() => replay(request, copy));
+    }
+  }
+});
+
+test("repair evidence is reserved alongside the native census before replacement", async (t) => {
+  const { NativeSession } = await import("../src/native-session.js");
+  const { runJsonQualityCli } = await import("../src/cli.js");
+  const root = temporaryRepository(t, "cli-reserve-");
+  const path = join(root, "a.json");
+  writeFileSync(path, "1");
+  const command = NativeSession.prototype.command;
+  let base,
+    charged,
+    refuse = true;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      if (name === "adopt-control-state") base = BigInt(args.byteLength);
+      if (
+        base !== undefined &&
+        name === "resize-control-state" &&
+        BigInt(args.byteLength) === base + 4608n + 1024n
+      ) {
+        charged = true;
+        if (refuse)
+          return command.call(this, name, { byteLength: String(2n ** 40n) });
+      }
+      return command.call(this, name, args);
+    },
+  );
+  const run = () =>
+    runJsonQualityCli([
+      "format",
+      "--quiet",
+      "--root",
+      root,
+      "--write",
+      "--all",
+    ]);
+  assert.equal(await run(), 2);
+  assert.ok(charged);
+  assert.equal(readFileSync(path, "utf8"), "1");
+  refuse = false;
+  charged = false;
+  assert.equal(await run(), 0);
+  assert.ok(charged);
+  assert.equal(readFileSync(path, "utf8"), "1\n");
+});
+
 test("bulk evidence binds physical identities, candidate eligibility and skipped counts", async (t) => {
   const { commandEvidence } = await import("../src/command-result.js");
   const root = temporaryRepository(t, "bulk-stream-");

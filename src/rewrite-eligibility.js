@@ -2,6 +2,23 @@
 // Write permission is stricter than explicit read permission.
 import { isJsonLinesPath } from "./json-paths.js";
 
+/** A path may be protected by the owning container's policy, even when the
+ * document's own contract appears writable. */
+export function requireIndependentTargets(
+  /** @type {*} */ policy,
+  /** @type {Set<string>} */ names,
+) {
+  for (const rule of policy.exceptions)
+    for (const linked of rule.expected?.linkedDocuments ?? [])
+      if (names.has(linked.path))
+        throw Object.assign(
+          new Error(
+            "Linked source needs repository preflight with the owning adapter.",
+          ),
+          { code: "rewrite-dependency" },
+        );
+}
+
 /** Explain a local, policy-owned refusal without querying Git or a provider.
  * Callers separately establish physical membership, spelling, exclusions and
  * provider authority. Ancestor rules deliberately use untracked semantics. */

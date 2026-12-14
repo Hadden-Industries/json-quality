@@ -77,6 +77,7 @@ function context(ctx) {
     assert.ok(sha(ctx.snapshot?.[key]));
   assert.equal(ctx.snapshot.commit, ctx.sha);
   assert.match(ctx.snapshot.defaultPolicySha256, /^[a-f0-9]{64}$/u);
+  assert.match(ctx.snapshot.policyInputsSha256, /^[a-f0-9]{64}$/u);
   assert.match(ctx.snapshot.cliEntrySha256, /^[a-f0-9]{64}$/u);
   for (const platform of ["linux-x64", "win32-x64"]) {
     assert.match(
@@ -333,6 +334,7 @@ function lanes(records, ctx, matrix) {
       ...lane,
       npm: nodeSupport.consumerNpm,
       defaultPolicySha256: ctx.snapshot.defaultPolicySha256,
+      policyInputsSha256: ctx.snapshot.policyInputsSha256,
     });
     const installed = record.consumers.root;
     const platform = installed.nativeComponent.platform;

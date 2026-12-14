@@ -123,7 +123,11 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
     outputBytes = 0n,
     /** @type {any} */ maximumOutput = null,
     /** @type {any} */ deadline,
-    /** @type {any} */ failureResources = resolveExecutionResources(),
+    /** @type {any} */ failureResources = failureBudget(
+      args,
+      qualificationOptions,
+      tokens,
+    ),
     outputFailed = false,
     exitCode,
     delivered = false,

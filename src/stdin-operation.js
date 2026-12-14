@@ -18,7 +18,10 @@ import { resolveExecutionResources } from "./execution-resources.js";
 import { createExecutionDeadline } from "./execution-deadline.js";
 import { stdinContract } from "./stdin-contract.js";
 export { stdinContract } from "./stdin-contract.js";
-import { localProtection } from "./rewrite-eligibility.js";
+import {
+  localProtection,
+  requireIndependentTargets,
+} from "./rewrite-eligibility.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { assertRepositoryPath } from "./paths.js";
 import { encodeNativeControl } from "./native-control.js";
@@ -217,6 +220,7 @@ export async function executeStdinOperation(
     const execution = { ...owner, controlStateBytes: String(baseBytes) };
     if (operation !== "check") {
       const policy = owner.policy;
+      if (policyAware) requireIndependentTargets(policy, new Set([path]));
       const prohibited = policyAware
         ? localProtection(
             path,

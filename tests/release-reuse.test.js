@@ -27,7 +27,11 @@ import {
   auditFrozenLock,
   qualifyReleaseAssurance,
 } from "../scripts/release-assurance.js";
-import { qualifiedCiFixture, standaloneReceipt } from "./ci-proof-fixture.js";
+import {
+  frozenPolicyFixtureFiles,
+  qualifiedCiFixture,
+  standaloneReceipt,
+} from "./ci-proof-fixture.js";
 import { createReceipt } from "../scripts/ci-proof.js";
 import { mkdirSync } from "node:fs";
 import { sha512 } from "../scripts/release-contract.js";
@@ -105,9 +109,13 @@ test("complete reuse admits all original attempts and layouts without invoking a
   };
   const lock = Buffer.from('{"lockfileVersion":3,"packages":{}}\n');
   release.source.lockSha256 = sha256(lock);
-  release.archive.files.find(
-    ({ path }) => path === "assets/default-json-quality-policy.json",
-  ).sha256 = f.ctx.snapshot.defaultPolicySha256;
+  for (const member of frozenPolicyFixtureFiles()) {
+    const prior = release.archive.files.find(
+      ({ path }) => path === member.path,
+    );
+    if (prior) Object.assign(prior, member);
+    else release.archive.files.push(member);
+  }
   const payloads = new Map();
   for (const subject of [
     { package: release.package, archive: release.archive },

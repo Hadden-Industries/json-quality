@@ -11,6 +11,7 @@ import {
 import {
   validateMinimalCli,
   frozenDefaultPolicyDigest,
+  frozenAbsencePolicyInputsSha256,
 } from "./consumer-layouts.js";
 import { isHistorical102 } from "./historical-cli-1-0-2.js";
 import { validateStandaloneCli } from "./standalone-cli-contract.js";
@@ -24,7 +25,7 @@ export function verifyReport(
   lane,
   qualification,
   layout,
-  { historical = false } = {},
+  { historical = false, readPolicyControl } = {},
 ) {
   assert.equal(report.status, "passed");
   assert.equal(report.sourceCommit, release.source.commit);
@@ -96,6 +97,10 @@ export function verifyReport(
       nativeComponent: identity,
       defaultPolicySha256: frozenDefaultPolicyDigest(release.archive.files),
       policyInputsSha256: report.minimalCli?.policyInputsSha256,
+      frozenPolicyInputsSha256: frozenAbsencePolicyInputsSha256(
+        release.archive.files,
+        readPolicyControl,
+      ),
       entrySha256: entry.sha256,
       coreSourceInputsSha256: native[0].sourceInputsSha256,
       generatedLockSha256: report.minimalCli.generatedLockSha256,
@@ -132,7 +137,12 @@ export function verifyLane(
   release,
   lane,
   qualification,
-  { read = readJson, bytes = regularBytes, historical = false } = {},
+  {
+    read = readJson,
+    bytes = regularBytes,
+    historical = false,
+    readPolicyControl,
+  } = {},
 ) {
   for (const layout of ["root", "isolated"]) {
     verifyReport(
@@ -141,7 +151,7 @@ export function verifyLane(
       lane,
       qualification,
       layout,
-      { historical },
+      { historical, readPolicyControl },
     );
     verifyAudit(read(join(directory, `${layout}-audit.json`)));
     const inventory = read(join(directory, `${layout}-inventory.json`));

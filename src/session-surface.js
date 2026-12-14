@@ -372,6 +372,7 @@ export async function createSourceSession(
 export async function createRepositorySession(
   /** @type {*} */ component,
   /** @type {*} */ options = {},
+  /** @type {((event:any)=>bigint)|undefined} */ evidenceGrowth = undefined,
 ) {
   admitOptions(options, repositoryOptions);
   const root = await realpath(resolve(options.root ?? process.cwd())),
@@ -406,6 +407,19 @@ export async function createRepositorySession(
     return surface(values, component, context, {
       events: async function* () {
         for await (const event of execution.events()) {
+          // Discovery has released its temporary controls before the first
+          // source. Keep admitted CLI evidence in the base reservation across
+          // every subsequent transform resize, through session close.
+          const growth = evidenceGrowth?.(event) ?? 0n;
+          if (growth > 0n) {
+            const byteLength = String(
+              BigInt(execution.controlStateBytes) + growth,
+            );
+            await execution.core.command("resize-control-state", {
+              byteLength,
+            });
+            execution.controlStateBytes = byteLength;
+          }
           if (event.type === "execution-terminal") checked = true;
           yield event.type === "execution" ||
           event.type === "execution-terminal"

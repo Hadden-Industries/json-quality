@@ -20,6 +20,7 @@ import test, { after } from "node:test";
 import { temporaryDirectory } from "./temporary-directory.js";
 import { temporaryRepository } from "./temporary-repository.js";
 import { runJsonQualityCli, validateJsonQualityEvent } from "../src/index.js";
+import { matchesSelectedDescriptor } from "../src/source-observation.js";
 
 after(restoreSelectionHooks);
 
@@ -333,6 +334,28 @@ test("unresolved logical preservation blocks selected container changes before a
     assert.deepEqual(seen.replacements, []);
   }
   assert.equal(readFileSync(join(root, "container.json"), "utf8"), body);
+});
+
+test("descriptor admission permits only Windows' zero pathname volume discrepancy", () => {
+  const prior = "0:8:12:34:56:789";
+  assert.ok(matchesSelectedDescriptor(prior, prior, "linux"));
+  assert.ok(matchesSelectedDescriptor(prior, "20:8:12:34:56:789", "win32"));
+  assert.ok(!matchesSelectedDescriptor(prior, "20:8:12:34:56:789", "linux"));
+  assert.ok(
+    !matchesSelectedDescriptor(
+      "1:8:12:34:56:789",
+      "20:8:12:34:56:789",
+      "win32",
+    ),
+  );
+  for (const other of [
+    "20:9:12:34:56:789",
+    "20:8:13:34:56:789",
+    "20:8:12:35:56:789",
+    "20:8:12:34:57:789",
+    "20:8:12:34:56:788",
+  ])
+    assert.ok(!matchesSelectedDescriptor(prior, other, "win32"));
 });
 
 test("authority, links, ignores and byte limits refuse a whole batch before any target descriptor", async (t) => {

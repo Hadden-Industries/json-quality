@@ -2,13 +2,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporaryDirectory } from "./temporary-directory.js";
 import { compactConsumers } from "../scripts/consumer-layouts.js";
 import { createReceipt } from "../scripts/ci-proof.js";
 import { verifyReport } from "../scripts/release-qualification-contract.js";
-import { qualifiedCiFixture } from "./ci-proof-fixture.js";
+import {
+  frozenPolicyFixtureFiles,
+  qualifiedCiFixture,
+} from "./ci-proof-fixture.js";
 
 function laneInput() {
   const fixture = qualifiedCiFixture();
@@ -41,10 +45,7 @@ function laneInput() {
       integrity: root.minimalCli.corePackage.integrity,
       files: [
         { path: "src/cli.js", sha256: "7".repeat(64) },
-        {
-          path: "assets/default-json-quality-policy.json",
-          sha256: fixture.ctx.snapshot.defaultPolicySha256,
-        },
+        ...frozenPolicyFixtureFiles(),
         {
           path: root.nativeComponent.directory + "/component.json",
           sha256: root.nativeComponent.manifestSha256,
@@ -104,6 +105,7 @@ test("package report compaction refuses absent standalone installed proof", () =
         ...record.lane,
         npm: reports[0].npm,
         defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+        policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
       }),
     /Missing standalone CLI proof/u,
   );
@@ -190,6 +192,78 @@ test("agreement between installed and performance evidence cannot replace the co
   await assert.rejects(receive(), /native source differs from committed/u);
 });
 
+test("CI refuses the same substituted policy input digest in both installed layouts", async () => {
+  const { fixture, record } = laneInput();
+  const receive = () =>
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    });
+  assert.equal((await receive()).mode, "FULL");
+  for (const consumer of Object.values(record.consumers)) {
+    consumer.minimalCli.policyInputsSha256 = "f".repeat(64);
+    consumer.standaloneCli.policyInputsSha256 = "f".repeat(64);
+  }
+  await assert.rejects(
+    receive(),
+    /policy inputs differ from frozen absence policy/u,
+  );
+});
+
+test("release refuses matching self-reported policy input digests that differ from the frozen package", () => {
+  const { record, root, release } = laneInput();
+  const verify = (report) =>
+    verifyReport(report, release, record.lane, "transported archive", "root");
+  verify(root);
+  const altered = structuredClone(root);
+  altered.minimalCli.policyInputsSha256 = "f".repeat(64);
+  altered.standaloneCli.policyInputsSha256 = "f".repeat(64);
+  assert.throws(
+    () => verify(altered),
+    /policy inputs differ from frozen absence policy/u,
+  );
+});
+
+test("release derives policy from archive members and accepts exact descriptors from a different controller", () => {
+  const { record, root, release } = laneInput();
+  const verify = (options) =>
+    verifyReport(
+      root,
+      release,
+      record.lane,
+      "transported archive",
+      "root",
+      options,
+    );
+  const resolver = release.archive.files.find(
+    ({ path }) => path === "src/configuration.js",
+  );
+  const original = resolver.sha256;
+  resolver.sha256 = "f".repeat(64);
+  assert.throws(
+    () => verify(),
+    /policy inputs differ from frozen absence policy/u,
+  );
+  resolver.sha256 = original;
+
+  const path = "assets/json-quality-policy-inputs.json";
+  const available = (name) =>
+    readFileSync(new URL("../" + name, import.meta.url));
+  const archived = Buffer.concat([available(path), Buffer.from("\n")]);
+  const member = release.archive.files.find((file) => file.path === path);
+  member.sha256 = createHash("sha256").update(archived).digest("hex");
+  member.size = archived.length;
+  assert.throws(() => verify(), /Policy control differs from frozen archive/u);
+  verify({
+    readPolicyControl: (name) => (name === path ? archived : available(name)),
+  });
+});
+
 test("release refuses a successful report that omitted standalone installed proof", () => {
   const { record, root, release } = laneInput();
   delete root.standaloneCli;
@@ -206,6 +280,7 @@ test("the complete standalone route survives compaction and both acceptance boun
     ...record.lane,
     npm: root.npm,
     defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+    policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
   };
   const compact = compactConsumers(reports, context);
   assert.deepEqual(compact.root.standaloneCli, root.standaloneCli);
@@ -234,6 +309,7 @@ test("current readers refuse substituted or missing standalone observations", ()
     ...record.lane,
     npm: root.npm,
     defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+    policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
   };
   for (const change of [
     (proof) => {

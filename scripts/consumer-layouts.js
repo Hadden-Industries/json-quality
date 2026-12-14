@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import contractCohort from "../schemas/contract-cohort.json" with { type: "json" };
+import { encodeNativeControl } from "../src/native-control.js";
+import { policyInputInventoryPath } from "../src/policy-inputs.js";
 import {
   historical102Cases,
   historical102Commands,
 } from "./historical-cli-1-0-2.js";
 import { validateStandaloneCli } from "./standalone-cli-contract.js";
 import { packageName } from "./release-identity.js";
+import { sha256 } from "./release-records.js";
 import {
   MINIMAL_CLI_CASES,
   MINIMAL_CLI_COMMANDS,
@@ -32,10 +36,7 @@ const fields = [
 ];
 
 /** Two completed installs of exactly the same transported package/runtime tuple. */
-export function compactConsumers(
-  reports,
-  { source, node, npm, os, defaultPolicySha256 },
-) {
+export function compactConsumers(reports, identity) {
   assert.equal(reports.length, requiredLayouts.length);
   const consumers = Object.fromEntries(
     requiredLayouts.map((layout) => {
@@ -49,13 +50,13 @@ export function compactConsumers(
       ];
     }),
   );
-  validateConsumers(consumers, { source, node, npm, os, defaultPolicySha256 });
+  validateConsumers(consumers, identity);
   return consumers;
 }
 
 export function validateConsumers(
   consumers,
-  { source, node, npm, os, defaultPolicySha256 },
+  { source, node, npm, os, defaultPolicySha256, policyInputsSha256 },
 ) {
   assert.deepEqual(
     Object.keys(consumers).sort(),
@@ -90,12 +91,14 @@ export function validateConsumers(
     "native/prebuilt/" + value.nativeComponent.platform,
   );
   assert.match(value.nativeComponent.manifestSha256, /^[a-f0-9]{64}$/u);
+  assert.match(policyInputsSha256, /^[a-f0-9]{64}$/u);
   for (const [layout, consumer] of Object.entries(consumers)) {
     validateStandaloneCli(consumer.standaloneCli, {
       ...consumer,
       layout,
       defaultPolicySha256,
       policyInputsSha256: consumer.minimalCli?.policyInputsSha256,
+      frozenPolicyInputsSha256: policyInputsSha256,
       generatedLockSha256: consumer.minimalCli?.generatedLockSha256,
     });
     validateMinimalCli(
@@ -191,16 +194,92 @@ export function validateMinimalCli(
   else assert.ok(value.specifier.startsWith("file:"));
 }
 
-export function frozenDefaultPolicyDigest(files) {
+function frozenMemberDigest(files, path, description = path) {
   assert.ok(Array.isArray(files), "Missing frozen archive file inventory");
-  const matches = files.filter(
-    ({ path }) => path === "assets/default-json-quality-policy.json",
-  );
-  assert.equal(
-    matches.length,
-    1,
-    "Missing or duplicate frozen default policy asset",
-  );
+  const matches = files.filter((member) => member.path === path);
+  assert.equal(matches.length, 1, `Missing or duplicate frozen ${description}`);
   assert.match(matches[0].sha256, /^[a-f0-9]{64}$/u);
   return matches[0].sha256;
+}
+
+const defaultPolicyPath = "assets/default-json-quality-policy.json";
+
+export function frozenDefaultPolicyDigest(files) {
+  return frozenMemberDigest(files, defaultPolicyPath, "default policy asset");
+}
+
+/** Derive the CLI's repository-absence claim from source or package identities. */
+export function absencePolicyInputsSha256({
+  inventory,
+  cohortVersion,
+  dependencies,
+  memberDigest,
+}) {
+  assert.equal(inventory.schemaVersion, 1);
+  assert.ok(
+    Array.isArray(inventory.files) &&
+      inventory.files.includes(defaultPolicyPath),
+  );
+  assert.ok(Array.isArray(inventory.dependencies));
+  assert.ok(Number.isSafeInteger(cohortVersion) && cohortVersion > 0);
+  const resolverInputs = inventory.files.map((path) => [
+    path,
+    memberDigest(path),
+  ]);
+  const resolverDependencies = inventory.dependencies.map((name) => {
+    const version = dependencies?.[name];
+    assert.ok(
+      typeof version === "string" && version.length,
+      "Missing frozen policy dependency " + name,
+    );
+    return [name, version];
+  });
+  const resolver = sha256(
+    encodeNativeControl([
+      "json-quality-policy-resolver-inputs-v2",
+      resolverInputs,
+      resolverDependencies,
+    ]),
+  );
+  return sha256(
+    encodeNativeControl([
+      "json-quality-policy-inputs-v1",
+      String(cohortVersion),
+      memberDigest(defaultPolicyPath),
+      resolver,
+      "repository-absence",
+      ".json-quality.json",
+      null,
+      null,
+      null,
+      null,
+    ]),
+  );
+}
+
+/** A controller descriptor is interchangeable with archive bytes only at the same digest. */
+export function frozenAbsencePolicyInputsSha256(
+  files,
+  readPolicyControl = (path) =>
+    readFileSync(new URL("../" + path, import.meta.url)),
+) {
+  const readFrozen = (path) => {
+    const bytes = readPolicyControl(path);
+    assert.equal(
+      sha256(bytes),
+      frozenMemberDigest(files, path),
+      `Policy control differs from frozen archive: ${path}`,
+    );
+    return JSON.parse(bytes);
+  };
+  const inventory = readFrozen(policyInputInventoryPath);
+  const { cohortVersion } = readFrozen("schemas/contract-cohort.json");
+  return absencePolicyInputsSha256({
+    inventory,
+    cohortVersion,
+    dependencies: inventory.dependencies.length
+      ? readFrozen("package.json").dependencies
+      : undefined,
+    memberDigest: (path) => frozenMemberDigest(files, path),
+  });
 }

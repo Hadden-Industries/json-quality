@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +29,50 @@ function run(
   assert.equal(result.error, undefined);
   return result;
 }
+
+test("policy-aware editor repairs refuse reverse linked documents before output", (t) => {
+  const root = temporaryDirectory(t, "linked-editor-");
+  const identity = (text) => ({
+    sha256: createHash("sha256").update(text).digest("hex"),
+    byteLength: String(Buffer.byteLength(text)),
+  });
+  writeFileSync(
+    join(root, ".json-quality.json"),
+    JSON.stringify({
+      exceptions: [
+        {
+          paths: ["container.json"],
+          owner: "Producer",
+          reason: "Keep embedded document bytes",
+          allowSourceRewrites: false,
+          expected: {
+            ...identity('{"embedded":"{}"}'),
+            diagnostics: [],
+            linkedDocuments: [
+              {
+                path: "inner.json",
+                pointer: "/embedded",
+                encoding: "utf8",
+                ...identity("{}"),
+              },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  for (const verb of ["format", "normalize"]) {
+    const invoke = (name) =>
+      run([verb, "--stdin", "--stdin-filepath", name], '{"a":"e\u0301"}', root);
+    const control = invoke("ordinary.json");
+    assert.equal(control.status, 0, control.stderr);
+    assert.ok(control.stdout.length);
+    const denied = invoke("inner.json");
+    assert.equal(denied.status, 2, denied.stdout + denied.stderr);
+    assert.equal(denied.stdout, "");
+    assert.match(denied.stderr, /linked|adapter/iu);
+  }
+});
 
 test("stdin filename admission preserves raw contracts and refuses contradictory framing before acquisition", () => {
   assert.deepEqual(stdinContract({}, "source.json"), {

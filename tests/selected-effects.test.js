@@ -186,14 +186,23 @@ test("a collision in the last eligible document blocks normalization and leaves 
   const decomposed = '"e\\u0301"\n';
   const data = {
     "a.json": decomposed,
+    "generated.json": "0\n",
+    "ignored.json": "0\n",
     "preserve.json": decomposed,
     "package-lock.json": "{}\n",
     "z.json": '{"é":1,"e\\u0301":2}\n',
   };
   for (const [name, text] of Object.entries(data))
     writeFileSync(join(root, name), text);
+  writeFileSync(join(root, ".gitignore"), "ignored.json\n");
   const policy = {
     exceptions: [
+      {
+        paths: ["generated.json"],
+        allowSourceRewrites: false,
+        owner: "fixture generator",
+        reason: "Keep producer-owned output.",
+      },
       {
         paths: ["preserve.json"],
         normalization: "preserve",
@@ -222,21 +231,74 @@ test("a collision in the last eligible document blocks normalization and leaves 
       await session.close();
     }
   }
-  const refusal = await bulk(false);
-  assert.equal(refusal.type, "write-failure");
-  assert.equal(refusal.code, "rewrite-unsafe-source");
-  assert.equal(refusal.writtenPathCount, "0");
-  for (const [name, text] of Object.entries(data))
-    assert.equal(readFileSync(join(root, name), "utf8"), text);
+  for (const dryRun of [false, true]) {
+    const refusal = await bulk(dryRun);
+    assert.equal(
+      refusal.type,
+      dryRun ? "normalization-preview-terminal" : "write-failure",
+    );
+    assert.equal(refusal.code, "rewrite-unsafe-source");
+    assert.equal(refusal.preflightComplete, false);
+    if (!dryRun) assert.equal(refusal.writtenPathCount, "0");
+    assert.deepEqual(refusal.skippedPathCounts, {
+      protected: "2",
+      preserved: "1",
+      stream: "0",
+      nonphysical: "0",
+      ignored: "1",
+    });
+    for (const [name, text] of Object.entries(data))
+      assert.equal(readFileSync(join(root, name), "utf8"), text);
+  }
   writeFileSync(join(root, "z.json"), "{}\n");
   const preview = await bulk(true);
   assert.equal(preview.changedPathCount, "1", preview.message);
   assert.equal(preview.skippedPathCounts.preserved, "1");
-  assert.equal(preview.skippedPathCounts.protected, "1");
+  assert.equal(preview.skippedPathCounts.protected, "2");
+  assert.equal(preview.skippedPathCounts.ignored, "1");
   assert.equal((await bulk(false)).writtenPathCount, "1");
   assert.equal(readFileSync(join(root, "a.json"), "utf8"), '"é"\n');
   assert.equal(readFileSync(join(root, "preserve.json"), "utf8"), decomposed);
   assert.equal((await bulk(false)).writtenPathCount, "0");
+});
+
+test("bulk preview refuses a changed ignore selection with identical skip counts", async (t) => {
+  const root = temporaryRepository(t, "bulk-ignore-swap-"),
+    ignore = join(root, ".git", "info", "exclude");
+  for (const path of ["a.json", "b.json"])
+    writeFileSync(join(root, path), "0\n");
+  writeFileSync(ignore, "a.json\n");
+  const session = await openJsonRepositorySession({ root, retainValues: true });
+  try {
+    const checked = await Array.fromAsync(session.check());
+    assert.equal(checked.at(-1).contractSatisfied, true);
+    const command = NativeSession.prototype.command;
+    let enumerations = 0;
+    t.mock.method(NativeSession.prototype, "command", function (name, args) {
+      if (name === "census-next" && args.after === "" && ++enumerations === 2)
+        writeFileSync(ignore, "b.json\n");
+      return command.call(this, name, args);
+    });
+    const events = await Array.fromAsync(
+      session.rewrite("format", { all: true, dryRun: true }),
+    );
+    const terminal = events.at(-1);
+    assert.equal(enumerations, 3);
+    assert.equal(terminal.type, "write-failure");
+    assert.equal(terminal.code, "rewrite-stale");
+    assert.equal(terminal.skippedPathCounts.ignored, "1");
+    assert.equal(terminal.writtenPathCount, "0");
+    assert.deepEqual(
+      events
+        .filter(({ type }) => type === "format-preview-change")
+        .map(({ path }) => path),
+      ["b.json"],
+    );
+    for (const path of ["a.json", "b.json"])
+      assert.equal(readFileSync(join(root, path), "utf8"), "0\n");
+  } finally {
+    await session.close();
+  }
 });
 
 test("a lost acknowledgement identifies the uncertain destination and retains the confirmed prefix", async (t) => {

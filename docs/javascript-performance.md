@@ -65,6 +65,8 @@ Use an existing, empty scratch directory outside Git and a new path for each rep
 The optional baseline is the extracted pre-change source tree with its own embedded components.
 The controller runs that version’s original named preflight and compares it with explicit repository preflight.
 It uses the original selected check command on the baseline only.
+Each trial checks the runtime, native component and measurement files against the recorded digests before and after the command group.
+The worker uses a private home for Git configuration so an operator’s global ignore rules cannot change the measured selection.
 
 ```sh
 node scripts/bench-selection.mjs --candidate . --baseline /path/to/old --scratch /path/to/scratch --output /path/to/control.json

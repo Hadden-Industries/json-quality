@@ -16,11 +16,14 @@ export function normalizationSequence() {
         change.decodedSha256,
         change.normalizedByteLength,
         change.normalizedSha256,
-      ])
+      ]) {
+        if (!value.isWellFormed())
+          throw new TypeError("Ill-formed normalization evidence.");
         hash
           .update(String(Buffer.byteLength(value)))
           .update(":")
           .update(value);
+      }
     },
     digest: () => hash.digest("hex"),
   };
@@ -40,6 +43,21 @@ export function sourceObservation(/** @type {*} */ stat) {
     stat.ctimeNs,
     stat.mode,
   ].join(":");
+}
+
+/** Before opening a selected path only older Windows pathname stats may
+ * report zero instead of the actual volume. All other fields must match. */
+export function matchesSelectedDescriptor(
+  /** @type {string} */ admitted,
+  /** @type {string} */ opened,
+  platform = process.platform,
+) {
+  return (
+    admitted === opened ||
+    (platform === "win32" &&
+      admitted.startsWith("0:") &&
+      opened.slice(opened.indexOf(":")) === admitted.slice(1))
+  );
 }
 
 /** Serialize one ordered physical identity for a bulk SHA-256 comparison.

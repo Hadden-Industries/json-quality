@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Shared native-shaped CI provider fixture for admission and promotion journeys. */
 import contractCohort from "../schemas/contract-cohort.json" with { type: "json" };
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { policyProvenance } from "../src/policy-provenance.js";
+import { policyInputInventoryPath } from "../src/policy-inputs.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
 import { jobNames, repository, workflow } from "../scripts/ci-proof.js";
 import { pythonVersion } from "../scripts/ci-host.js";
@@ -12,6 +16,23 @@ import {
 } from "../scripts/consumer-cli-probe.js";
 const sha = (value) => value.repeat(40);
 const currentImage = `ubuntu${ubuntuRunnerPattern.exec(ubuntuRunner())[1]}`;
+const policyFixture = policyProvenance(
+  { kind: "repository-absence", path: ".json-quality.json" },
+  null,
+);
+
+export function frozenPolicyFixtureFiles() {
+  const read = (path) => readFileSync(new URL("../" + path, import.meta.url));
+  const inventory = JSON.parse(read(policyInputInventoryPath));
+  return [policyInputInventoryPath, ...inventory.files].map((path) => {
+    const bytes = read(path);
+    return {
+      path,
+      size: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+  });
+}
 function performanceFixture(
   source,
   node,
@@ -75,7 +96,8 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
     tree: sha("2"),
     parents: [sha("3"), sha("4")],
     workflow: sha("5"),
-    defaultPolicySha256: "a".repeat(64),
+    defaultPolicySha256: policyFixture.defaultPolicySha256,
+    policyInputsSha256: policyFixture.policyInputsSha256,
     cliEntrySha256: "7".repeat(64),
     nativeManifestSha256: {
       "linux-x64": "d".repeat(64),
@@ -230,8 +252,8 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
                 packageVersion: "1.0.0-rc.1",
                 cohortVersion: contractCohort.cohortVersion,
                 policy: "package-defaults",
-                defaultPolicySha256: "a".repeat(64),
-                policyInputsSha256: "6".repeat(64),
+                defaultPolicySha256: snapshot.defaultPolicySha256,
+                policyInputsSha256: snapshot.policyInputsSha256,
                 command: "npm exec -- json-quality",
                 cases: [...MINIMAL_CLI_CASES],
                 commands: structuredClone(MINIMAL_CLI_COMMANDS),

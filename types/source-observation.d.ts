@@ -8,6 +8,13 @@ export declare function normalizationSequence(): {
  * pathname are compared independently; bytes alone cannot admit a replacement.
  */
 export declare function sourceObservation(/** @type {*} */ stat: any): string;
+/** Before opening a selected path only older Windows pathname stats may
+ * report zero instead of the actual volume. All other fields must match. */
+export declare function matchesSelectedDescriptor(
+  /** @type {string} */ admitted: string,
+  /** @type {string} */ opened: string,
+  platform?: NodeJS.Platform,
+): boolean;
 /** Serialize one ordered physical identity for a bulk SHA-256 comparison.
  * The repository path contract excludes NUL, as do the hash and length. */
 export declare function physicalIdentity(

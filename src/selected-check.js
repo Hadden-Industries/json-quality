@@ -302,6 +302,8 @@ export async function observeSelectedFiles(
 ) {
   const reservation =
     selectionSize(suppliedFiles, owner.numericResources.admission) +
+    // Include the repair reader's fixed assessment rows and effect pages.
+    (authorize ? 4096n + 1024n * BigInt(suppliedFiles.length) : 0n) +
     BigInt(owner.root.length) * BigInt(suppliedFiles.length) * 8n;
   owner.controlStateBytes = String(
     BigInt(owner.controlStateBytes) + reservation,

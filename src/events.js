@@ -25,6 +25,8 @@ export function isRewriteQualityRefusal(/** @type {string} */ code) {
  */
 export function validateJsonQualityEvent(event) {
   if (!validate(event)) return false;
+  for (const name of [event.path, event.uncertainPath, event.pointer])
+    if (typeof name === "string" && !name.isWellFormed()) return false;
   if (
     event.operationScope?.completeRepositoryCheck &&
     !["execution", "execution-terminal"].includes(event.type)
@@ -72,9 +74,20 @@ export function validateJsonQualityEvent(event) {
       return false;
   }
   const scoped = event.operationScope;
+  if (
+    event.type === "terminal" &&
+    !event.rulesComplete &&
+    (event.qualityPassed ||
+      event.contractSatisfied ||
+      event.formatEligible ||
+      event.normalizeEligible)
+  )
+    return false;
   if (event.type === "source") {
     if (!event.source) return false;
     const candidate = event.scope === "candidate";
+    if (event.inputKind !== undefined && (candidate || scoped || !event.path))
+      return false;
     if (candidate !== (event.candidateKind !== undefined)) return false;
     if (event.candidateKind === "physical") {
       if (

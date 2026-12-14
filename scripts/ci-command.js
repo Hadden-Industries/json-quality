@@ -24,7 +24,12 @@ import { resolveQualificationMatrix, nodeSupport } from "./node-matrix.js";
 import { hostIdentity } from "./ci-host.js";
 import { budgets } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
-import { compactConsumers, requiredLayouts } from "./consumer-layouts.js";
+import { policyInputInventoryPath } from "../src/policy-inputs.js";
+import {
+  absencePolicyInputsSha256,
+  compactConsumers,
+  requiredLayouts,
+} from "./consumer-layouts.js";
 
 export function gitSnapshot(directory = process.cwd()) {
   const git = (...args) =>
@@ -57,6 +62,23 @@ export function gitSnapshot(directory = process.cwd()) {
   const headers = git("cat-file", "commit", commit)
     .split("\n\n")[0]
     .split("\n");
+  const defaultPolicyPath = "assets/default-json-quality-policy.json";
+  const cohortPath = "schemas/contract-cohort.json";
+  const defaultPolicySha256 = digest(blob(defaultPolicyPath));
+  const cohortBytes = blob(cohortPath);
+  const inventory = JSON.parse(blob(policyInputInventoryPath));
+  const policyDigests = new Map([
+    [defaultPolicyPath, defaultPolicySha256],
+    [cohortPath, digest(cohortBytes)],
+  ]);
+  const policyInputsSha256 = absencePolicyInputsSha256({
+    inventory,
+    cohortVersion: JSON.parse(cohortBytes).cohortVersion,
+    dependencies: inventory.dependencies.length
+      ? JSON.parse(blob("package.json")).dependencies
+      : undefined,
+    memberDigest: (path) => policyDigests.get(path) ?? digest(blob(path)),
+  });
   return {
     commit,
     tree: git("rev-parse", commit + "^{tree}"),
@@ -64,9 +86,8 @@ export function gitSnapshot(directory = process.cwd()) {
       .filter((line) => line.startsWith("parent "))
       .map((line) => line.slice(7)),
     workflow: git("rev-parse", commit + ":" + workflow),
-    defaultPolicySha256: digest(
-      blob("assets/default-json-quality-policy.json"),
-    ),
+    defaultPolicySha256,
+    policyInputsSha256,
     cliEntrySha256: digest(blob("src/cli.js")),
     nativeManifestSha256,
     nativeSourceInputsSha256,
@@ -228,6 +249,7 @@ async function main(mode) {
         npm: nodeSupport.consumerNpm,
         os: process.env.CI_OS,
         defaultPolicySha256: ctx.snapshot.defaultPolicySha256,
+        policyInputsSha256: ctx.snapshot.policyInputsSha256,
       },
     );
     const transport = await reader()(

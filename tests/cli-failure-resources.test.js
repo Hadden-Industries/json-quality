@@ -173,6 +173,16 @@ test("duplicate or invalid controls do not discard an independent failure output
 });
 
 test("qualification discovery and operational failures use caller output quotas", () => {
+  const invalid = run([
+    "src/qualification-cli.js",
+    "--request-id",
+    "quota-test",
+    "--max-tool-output-bytes",
+    "200",
+    "--max-source-bytes",
+    "0",
+  ]);
+  assert.ok(Buffer.byteLength(invalid.stdout + invalid.stderr) <= 200);
   const marker = "x".repeat(7000);
   const finite = run([
     "src/qualification-cli.js",

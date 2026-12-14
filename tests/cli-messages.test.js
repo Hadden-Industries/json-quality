@@ -45,6 +45,39 @@ test("bulk outcomes summarize rewrite skips independently of discovery exclusion
   }
 });
 
+test("refused bulk preview and write retain observed skips even in quiet mode", () => {
+  const skippedPathCounts = {
+    protected: "1",
+    preserved: "1",
+    stream: "0",
+    nonphysical: "0",
+    ignored: "0",
+  };
+  for (const event of [
+    { type: "normalization-preview-terminal", complete: true },
+    {
+      type: "write-failure",
+      complete: false,
+      writtenPathCount: "0",
+      uncertainPath: null,
+    },
+  ]) {
+    const message = renderHumanEvent(
+      {
+        ...event,
+        preflightComplete: false,
+        code: "rewrite-unsafe-source",
+        message: "rewrite-unsafe-source",
+        skippedPathCounts,
+      },
+      { quiet: true, level: "error" },
+    );
+    assert.match(message, /protected 1/u);
+    assert.match(message, /preserved 1/u);
+    assert.doesNotMatch(message, /excluded|pruned/u);
+  }
+});
+
 test("human messages explain concrete native findings and safe repair choices", () => {
   assert.equal(
     renderHumanEvent(finding),

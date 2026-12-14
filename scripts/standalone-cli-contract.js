@@ -59,6 +59,12 @@ export function validateStandaloneCli(proof, identity) {
   assert.match(proof.generatedLockSha256, /^[a-f0-9]{64}$/u);
   assert.match(proof.policyInputsSha256, /^[a-f0-9]{64}$/u);
   assert.equal(proof.policyInputsSha256, identity.policyInputsSha256);
+  if (identity.frozenPolicyInputsSha256 !== undefined)
+    assert.equal(
+      proof.policyInputsSha256,
+      identity.frozenPolicyInputsSha256,
+      "Standalone CLI policy inputs differ from frozen absence policy",
+    );
   assert.equal(proof.entry.path, "src/cli.js");
   assert.match(proof.entry.sha256, /^[a-f0-9]{64}$/u);
   if (identity.entrySha256 !== undefined)

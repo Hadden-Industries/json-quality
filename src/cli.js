@@ -341,17 +341,6 @@ export async function runJsonQualityCli(
       if (operation !== "check" && contract.format === "jsonl")
         throw new TypeError("JSONL supports checking only.");
     }
-    if (operation === "check" || !values.stdin)
-      evidence = commandEvidence({
-        operation,
-        requestId,
-        kind,
-        policy,
-        selectionBasis,
-        dryRun: Boolean(values["dry-run"]),
-        files,
-        stdinPath: route === "raw" ? contract?.path : values["stdin-filepath"],
-      });
     if (values.stdin && process.stdin.isTTY)
       throw new TypeError("Stdin requires a pipe or redirected file.");
     stage = "input";
@@ -376,6 +365,18 @@ export async function runJsonQualityCli(
         ),
         { code: "trusted-scope-required" },
       );
+    if (operation === "check" || !values.stdin)
+      evidence = commandEvidence({
+        operation,
+        requestId,
+        kind,
+        policy,
+        selectionBasis,
+        dryRun: Boolean(values["dry-run"]),
+        files,
+        hasLogicalProviders: adapter.logicalProviders !== undefined,
+        stdinPath: route === "raw" ? contract?.path : values["stdin-filepath"],
+      });
     stage = operation === "check" ? "check" : "preflight";
     if (operation === "check" && route === "raw") {
       const { openJsonSourceSession } = await import("./sessions.js");
@@ -467,7 +468,7 @@ export async function runJsonQualityCli(
         else await emit(event);
       }
     } else {
-      const { openJsonRepositorySession } = await import("./sessions.js");
+      const { openCommandRepositorySession } = await import("./sessions.js");
       operationRoot = resolve(adapter.root ?? values.root ?? process.cwd());
       if (
         adapter.root !== undefined &&
@@ -475,14 +476,17 @@ export async function runJsonQualityCli(
         resolve(values.root) !== operationRoot
       )
         throw new TypeError("The trusted repository adapter fixes the root.");
-      session = await openJsonRepositorySession({
-        ...adapter,
-        root: operationRoot,
-        ...controls,
-        signal: caller.signal,
-        requestId,
-        retainValues: operation !== "check",
-      });
+      session = await openCommandRepositorySession(
+        {
+          ...adapter,
+          root: operationRoot,
+          ...controls,
+          signal: caller.signal,
+          requestId,
+          retainValues: operation !== "check",
+        },
+        evidence?.reservationGrowth,
+      );
       await ready(session);
       for await (const event of session.check()) {
         if (event.type === "execution-terminal" && operation === "check")

@@ -14,8 +14,14 @@ import {
   captureRepositorySource,
   observeRepositorySource,
 } from "./repository-source.js";
-import { sourceObservation } from "./source-observation.js";
-import { localProtection } from "./rewrite-eligibility.js";
+import {
+  matchesSelectedDescriptor,
+  sourceObservation,
+} from "./source-observation.js";
+import {
+  localProtection,
+  requireIndependentTargets,
+} from "./rewrite-eligibility.js";
 import {
   assertNotIgnored,
   rewritePhysicalSources,
@@ -123,6 +129,11 @@ async function* retainedSelection(
     verify();
     const opened = observeRepositorySource(root, member.path);
     verify();
+    if (!matchesSelectedDescriptor(member.observation, opened.observation))
+      throw Object.assign(
+        new Error("Opened source differs from selected metadata."),
+        { code: "rewrite-stale" },
+      );
     member.observation = opened.observation;
   }
   await core.command("census-provider", {
@@ -208,15 +219,7 @@ export async function* rewriteSelectedFiles(
           requireLocal(owner, path, operation);
         }
         const { policy } = owner;
-        for (const rule of policy.exceptions)
-          for (const linked of rule.expected?.linkedDocuments ?? [])
-            if (names.has(linked.path))
-              throw Object.assign(
-                new Error(
-                  "Linked source needs repository preflight with the owning adapter.",
-                ),
-                { code: "rewrite-dependency" },
-              );
+        requireIndependentTargets(policy, names);
         if (
           policy.nativeSources?.length ||
           policy.preserveSourcePresentation?.length

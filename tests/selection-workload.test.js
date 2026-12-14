@@ -17,6 +17,12 @@ async function trial(t, options = []) {
   let confirmed = false;
   const root = temporaryDirectory(t, "json-selection-run-", () => confirmed);
   const output = join(root, "report.json");
+  const home = temporaryDirectory(t, "json-ambient-home-");
+  await writeFile(
+    join(home, ".gitconfig"),
+    "[core]\n\texcludesFile = ~/ignore\n",
+  );
+  await writeFile(join(home, "ignore"), "a.json\n");
   const project = fileURLToPath(new URL("../", import.meta.url));
   const child = spawnSync(
     process.execPath,
@@ -34,7 +40,13 @@ async function trial(t, options = []) {
       encoding: "utf8",
       windowsHide: true,
       timeout: 360000,
-      env: { ...process.env, GIT_INDEX_FILE: join(root, "ambient-index") },
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        XDG_CONFIG_HOME: home,
+        GIT_INDEX_FILE: join(root, "ambient-index"),
+      },
     },
   );
   assert.ifError(child.error);

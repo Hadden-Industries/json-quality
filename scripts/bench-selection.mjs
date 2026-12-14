@@ -648,6 +648,7 @@ async function runCase(variant, source, spec, repetition) {
   const root = join(scope, "data");
   const scratch = join(scope, "product-temp");
   const wrapperScratch = join(scope, "observer-temp");
+  const home = join(scope, "git-home");
   const run = { variant, case: spec.name, repetition, samples: [], issues: [] };
   let attached = false;
   let safeToRemove = true;
@@ -662,7 +663,12 @@ async function runCase(variant, source, spec, repetition) {
       "\n",
   );
   try {
-    await Promise.all([mkdir(root), mkdir(scratch), mkdir(wrapperScratch)]);
+    await Promise.all([
+      mkdir(root),
+      mkdir(scratch),
+      mkdir(wrapperScratch),
+      mkdir(home),
+    ]);
     const setup = performance.now();
     const unrelated = join(root, "unrelated");
     if (shared) {
@@ -723,6 +729,9 @@ async function runCase(variant, source, spec, repetition) {
     // supervisor scratch; the product sees the private directory below.
     const environment = {
       ...fixtureEnvironment(),
+      HOME: home,
+      USERPROFILE: home,
+      XDG_CONFIG_HOME: home,
       TEMP: wrapperScratch,
       TMP: wrapperScratch,
       TMPDIR: wrapperScratch,

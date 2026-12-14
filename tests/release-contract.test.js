@@ -3233,6 +3233,8 @@ test("release regression: original recipients keep their frozen export and CLI c
   );
   verifyReport(report, release, lane, "public registry", "root", {
     historical: true,
+    readPolicyControl: () =>
+      assert.fail("Legacy proof has no bundled policy identity"),
   });
   for (const [key, value] of Object.entries({
     sourceCommit: "f".repeat(40),
@@ -3566,7 +3568,10 @@ test("consumer reports cannot substitute a source, lane, registry boundary or sc
         integrity: release.platformArchives[1].archive.integrity,
       },
     };
-  verifyReport(report, release, lane, "public registry", "isolated");
+  verifyReport(report, release, lane, "public registry", "isolated", {
+    readPolicyControl: () =>
+      assert.fail("Three-package proof has no bundled policy identity"),
+  });
   for (const mutate of [
     (value) => (value.commands = structuredClone(MINIMAL_CLI_COMMANDS)),
     (value) => delete value.corePackage,

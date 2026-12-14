@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Explicit finite file effects after complete peer and candidate preflight.
 import { createHash } from "node:crypto";
+import { constants as bufferLimits } from "node:buffer";
 import {
   normalizationSequence,
   physicalIdentity,
@@ -140,19 +141,20 @@ async function rewriteProtection(
   return null;
 }
 
-async function withGitIgnoreReservation(
+async function withRewriteReservation(
   /** @type {*} */ execution,
+  /** @type {number} */ bytes,
   /** @type {*} */ operation,
 ) {
-  const limits = gitIgnoreBatchLimits(execution.numericResources);
+  const controlStateBytes = String(
+    BigInt(execution.controlStateBytes) + BigInt(bytes),
+  );
   await execution.core.command("resize-control-state", {
-    byteLength: String(
-      BigInt(execution.controlStateBytes) + BigInt(limits.reservationBytes),
-    ),
+    byteLength: controlStateBytes,
   });
   let operationFailed = false;
   try {
-    return await operation(limits);
+    return await operation(controlStateBytes);
   } catch (error) {
     operationFailed = true;
     throw error;
@@ -185,9 +187,11 @@ async function checkIgnoreBatches(
     for await (const path of input) await apply([path], new Set());
     return;
   }
-  return withGitIgnoreReservation(
+  const limits = gitIgnoreBatchLimits(execution.numericResources);
+  return withRewriteReservation(
     execution,
-    async (/** @type {*} */ limits) => {
+    limits.reservationBytes,
+    async () => {
       let /** @type {string[]} */ paths = [],
         bytes = 0;
       const flush = async () => {
@@ -225,12 +229,14 @@ async function selectWritablePaths(
   /** @type {*} */ gitExecutable,
   /** @type {*} */ operation,
   /** @type {*} */ maximumWritePaths,
-  /** @type {string|undefined} */ expectedCount = undefined,
-  /** @type {*} */ identities = undefined,
+  /** @type {{expectedCount?: string, identities?: any, plan?: {members: number, eligible: Buffer}}} */ {
+    expectedCount,
+    identities,
+    plan,
+  } = {},
 ) {
   const core = execution.core;
-  // Only the pending ignore batch needs its original byte identities. The
-  // closed census and retained candidate iteration share native byte order.
+  // Only the pending ignore batch holds its census slots and byte identities.
   const pending = new Map();
   const skipped = {
     protected: 0n,
@@ -239,7 +245,8 @@ async function selectWritablePaths(
     nonphysical: 0n,
     ignored: 0n,
   };
-  let eligible = 0n;
+  let eligible = 0n,
+    examined = 0;
   const protectedSource = (/** @type {string} */ path) =>
     Object.assign(
       new Error(`Protected or undiscovered write source: ${path}`),
@@ -258,6 +265,8 @@ async function selectWritablePaths(
   async function* eligiblePaths() {
     for await (const member of members()) {
       execution.signal?.throwIfAborted();
+      const slot = examined++;
+      if (plan && slot >= plan.members) throw incompleteEligibilityCensus();
       const reason = await rewriteProtection(
         root,
         member,
@@ -271,7 +280,7 @@ async function selectWritablePaths(
           member.byteLength,
         );
         identities.checked.update(tuple);
-        if (!reason) pending.set(member.path, tuple);
+        if (!reason) pending.set(member.path, { slot, tuple });
       }
       if (!reason) yield member.path;
       else if (selected) {
@@ -294,8 +303,9 @@ async function selectWritablePaths(
     eligiblePaths(),
     async (paths, ignored) => {
       for (const path of paths) {
+        const observed = pending.get(path);
         if (identities) {
-          if (!ignored.has(path)) identities.selected.update(pending.get(path));
+          if (!ignored.has(path)) identities.selected.update(observed.tuple);
           pending.delete(path);
         }
         if (ignored.has(path)) {
@@ -308,6 +318,11 @@ async function selectWritablePaths(
             new Error("Eligible write-path quota exceeded."),
             { code: "rewrite-capacity" },
           );
+        if (plan) {
+          const { slot } = observed;
+          plan.eligible[Math.floor(slot / 8)] |= 1 << (slot % 8);
+          continue;
+        }
         if (expectedCount !== undefined) {
           const { candidate } = (await core.command("rewrite-get", { path }))
             .result;
@@ -318,23 +333,11 @@ async function selectWritablePaths(
             );
           continue;
         }
-        try {
-          await core.command("rewrite-select", { path });
-        } catch (error) {
-          // A physical rewrite selection always retains the checked source.
-          // The native selector also uses this refusal for a parse failure.
-          if (
-            nativeRefusalCode(error) === "source-not-positive-retained-document"
-          )
-            throw Object.assign(
-              new Error("rewrite-unsafe-source", { cause: error }),
-              { code: "rewrite-unsafe-source" },
-            );
-          throw error;
-        }
+        await selectNativeRewrite(core, path);
       }
     },
   );
+  if (plan && examined !== plan.members) throw incompleteEligibilityCensus();
   if (expectedCount !== undefined && String(eligible) !== expectedCount)
     throw Object.assign(
       new Error("Write permission changed during preflight."),
@@ -344,6 +347,83 @@ async function selectWritablePaths(
     Object.fromEntries(
       Object.entries(skipped).map(([reason, total]) => [reason, String(total)]),
     ),
+  );
+}
+
+function incompleteEligibilityCensus() {
+  return Object.assign(new Error("Incomplete rewrite eligibility census."), {
+    code: "rewrite-stale",
+  });
+}
+
+async function selectNativeRewrite(
+  /** @type {*} */ core,
+  /** @type {string} */ path,
+) {
+  try {
+    await core.command("rewrite-select", { path });
+  } catch (error) {
+    // The native selector also uses this refusal for a parse failure.
+    if (nativeRefusalCode(error) === "source-not-positive-retained-document")
+      throw Object.assign(
+        new Error("rewrite-unsafe-source", { cause: error }),
+        { code: "rewrite-unsafe-source" },
+      );
+    throw error;
+  }
+}
+
+async function admitBulkSelection(
+  /** @type {string} */ root,
+  /** @type {*} */ execution,
+  /** @type {*} */ gitExecutable,
+  /** @type {string} */ operation,
+  /** @type {*} */ maximumWritePaths,
+  /** @type {*} */ identities,
+  /** @type {*} */ scope,
+) {
+  const { core, signal } = execution;
+  const { result } = await core.command("census-status");
+  if (!result.complete) throw incompleteEligibilityCensus();
+  const members = Number(result.inventoryMemberCount);
+  const bytes = Math.ceil(members / 8);
+  if (
+    !Number.isSafeInteger(members) ||
+    members < 0 ||
+    bytes > bufferLimits.MAX_LENGTH
+  )
+    throw Object.assign(
+      new Error("Rewrite eligibility reservation exceeded."),
+      {
+        code: "rewrite-capacity",
+      },
+    );
+  await withRewriteReservation(
+    execution,
+    bytes,
+    async (/** @type {string} */ controlStateBytes) => {
+      const reserved = { ...execution, controlStateBytes };
+      // The native index owns membership and its stable order. Retain one bit
+      // per slot under the control-state reservation, never a list of paths.
+      const plan = { members, eligible: Buffer.alloc(bytes) };
+      scope.skippedPathCounts = await selectWritablePaths(
+        root,
+        reserved,
+        null,
+        gitExecutable,
+        operation,
+        maximumWritePaths,
+        { plan, identities },
+      );
+      let slot = 0;
+      for await (const member of repositoryMembers(core, signal)) {
+        if (slot >= members) throw incompleteEligibilityCensus();
+        if (plan.eligible[Math.floor(slot / 8)] & (1 << (slot % 8)))
+          await selectNativeRewrite(core, member.path);
+        slot++;
+      }
+      if (slot !== members) throw incompleteEligibilityCensus();
+    },
   );
 }
 
@@ -531,17 +611,25 @@ export async function* rewritePhysicalSources(
     const identities = selected
       ? undefined
       : { checked: createHash("sha256"), selected: createHash("sha256") };
-    const skipped = await selectWritablePaths(
-      root,
-      execution,
-      selected,
-      gitExecutable,
-      operation,
-      controls.maximumWritePaths,
-      undefined,
-      identities,
-    );
-    if (!selected) scope.skippedPathCounts = skipped;
+    if (identities)
+      await admitBulkSelection(
+        root,
+        execution,
+        gitExecutable,
+        operation,
+        controls.maximumWritePaths,
+        identities,
+        scope,
+      );
+    else
+      await selectWritablePaths(
+        root,
+        execution,
+        selected,
+        gitExecutable,
+        operation,
+        controls.maximumWritePaths,
+      );
     for await (const candidate of candidates(core, execution.signal)) {
       const member = (
           await core.command("census-get", { path: candidate.path })
@@ -730,9 +818,9 @@ export async function* rewritePhysicalSources(
           gitExecutable,
           operation,
           controls.maximumWritePaths,
-          admitted.selectedPathCount,
+          { expectedCount: admitted.selectedPathCount },
         );
-        for (const [reason, count] of Object.entries(skipped))
+        for (const [reason, count] of Object.entries(scope.skippedPathCounts))
           if (current[reason] !== count)
             throw Object.assign(new Error("Rewrite eligibility changed."), {
               code: "rewrite-stale",

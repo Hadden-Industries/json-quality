@@ -86,6 +86,15 @@ Directory pruning avoids child traversal.
 For an excluded tracked file that can also appear in the directory walk, discovery reserves space for its exact identity and releases that space after reconciliation.
 If a quota prevents complete accounting, the operation fails without a successful terminal.
 
+### Repair evidence
+
+The CLI reserves space for the evidence it keeps through preflight and replacement.
+Named operations reserve their selection metadata up front.
+Repository repairs charge original assessments that need reconciliation and reserve pages for the ordered replacement evidence before writing.
+When a logical provider participates, the reader also keeps references between checked containers and dependent candidates.
+These reservations share the managed memory budget with the census and transform workspace.
+If the reservation fails, the operation refuses before replacing files.
+
 ### What the memory quota measures
 
 The managed allocation quota does **not bound whole-process RSS**.

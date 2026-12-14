@@ -263,7 +263,9 @@ export function renderHumanEvent(
     );
   if (event.type === "write-failure" && event.stage === "candidate")
     return (
-      "Preview incomplete. No files replaced. " +
+      "Preview incomplete. No files replaced" +
+      rewriteSkips(event) +
+      ". " +
       escapeHumanText(event.message, null) +
       " " +
       failureAdvice(event) +
@@ -278,6 +280,7 @@ export function renderHumanEvent(
     return (
       "Rewrite preflight failed before any files were replaced: " +
       escapeHumanText(event.message, String(event.message ?? "").length) +
+      rewriteSkips(event) +
       ". " +
       failureAdvice(event) +
       "\n"
@@ -292,6 +295,7 @@ export function renderHumanEvent(
         : "") +
       ": " +
       escapeHumanText(event.message, String(event.message ?? "").length) +
+      rewriteSkips(event) +
       ". Inspect confirmed writes and any uncertain path, then rerun fresh preflight.\n"
     );
   if (event.type === "selection-terminal") {

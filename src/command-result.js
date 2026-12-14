@@ -29,8 +29,11 @@ export function outcomeExit(/** @type {*} */ event) {
   }
 }
 
-const fingerprint = (/** @type {string} */ text) =>
-  createHash("sha256").update(text).digest();
+const fingerprint = (/** @type {string} */ text) => {
+  if (!text.isWellFormed())
+    throw new TypeError("Ill-formed evidence identity.");
+  return createHash("sha256").update(text).digest();
+};
 
 /** Recovery can stop after any acknowledged prefix. Store two fixed digests
  * per changed physical candidate in writer order, never whole paths or bodies.
@@ -85,6 +88,7 @@ export function commandEvidence(
     dryRun,
     files,
     stdinPath,
+    hasLogicalProviders = true,
     qualification,
   },
 ) {
@@ -108,6 +112,8 @@ export function commandEvidence(
         : undefined,
     effects = repair && !dryRun ? effectOrder() : undefined,
     assessments = new Map(),
+    linkedInputs =
+      full && repair && hasLogicalProviders ? new Map() : undefined,
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
@@ -124,6 +130,12 @@ export function commandEvidence(
     physicalInputs = 0n,
     remainingFindings = 0n,
     remainingFailures = 0n,
+    outstandingContracts = 0n,
+    /** @type {string|undefined} */ implementation,
+    /** @type {string|undefined} */ icuVersion,
+    /** @type {string|undefined} */ unicodeVersion,
+    outstandingLogical = 0n,
+    reservedPhysical = 0n,
     eligible = true,
     physical = 0n,
     changed = 0n,
@@ -295,6 +307,7 @@ export function commandEvidence(
     }
     source = {
       path: event.path,
+      physical: !full || event.inputKind === "physical",
       candidateKind: event.candidateKind,
       scope: event.scope ?? "source",
       id: event.source.referenceId,
@@ -316,25 +329,73 @@ export function commandEvidence(
         event.source.byteLength !== source.length) ||
       source.path !== event.path ||
       source.scope !== (event.scope ?? "source") ||
+      !event.rulesComplete ||
       !event.diagnosticsComplete ||
       String(source.findings) !== event.findingCount
     )
       invalid();
     if (repair) {
       const failures = event.qualityPassed ? 0n : 1n;
+      const key = fingerprint(source.path).toString("hex");
+      const reference = fingerprint(source.id).toString("hex");
+      const parent = event.linkage?.containerSource.referenceId;
       if (source.scope === "candidate") {
-        const key = fingerprint(source.path).toString("hex");
         const prior = assessments.get(key);
+        const logical = source.candidateKind === "logical";
+        if (
+          logical !== Boolean(parent) ||
+          (linkedInputs && !prior) ||
+          (prior && (prior.replacement || prior.kind !== source.candidateKind))
+        )
+          invalid();
+        if (logical) {
+          if (
+            !prior?.parent?.changed ||
+            prior.parent.replacement !== fingerprint(parent).toString("hex") ||
+            prior.encoding !== event.linkage.encoding ||
+            outstandingLogical === 0n
+          )
+            invalid();
+          outstandingLogical--;
+        }
         if (prior) {
+          if (!prior.satisfied) outstandingContracts--;
+          prior.replacement = reference;
+          prior.changed = prior.sha256 !== source.sha256;
+          if (prior.changed) outstandingLogical += prior.children;
           remainingFindings -= prior.findings;
           remainingFailures -= prior.failures;
-          assessments.delete(key);
+          if (!linkedInputs) assessments.delete(key);
         }
-      } else if (failures || source.findings) {
-        assessments.set(fingerprint(source.path).toString("hex"), {
+      } else if (
+        linkedInputs ||
+        failures ||
+        source.findings ||
+        parent ||
+        !event.contractSatisfied
+      ) {
+        if (!event.contractSatisfied) outstandingContracts++;
+        const owner =
+          parent && linkedInputs?.get(fingerprint(parent).toString("hex"));
+        if (
+          (parent && (!owner || source.physical)) ||
+          assessments.has(key) ||
+          linkedInputs?.has(reference)
+        )
+          invalid();
+        const entry = {
+          kind: source.physical ? "physical" : parent ? "logical" : "native",
+          parent: owner,
+          encoding: event.linkage?.encoding,
+          sha256: source.sha256,
+          children: 0n,
+          satisfied: event.contractSatisfied,
           findings: source.findings,
           failures,
-        });
+        };
+        if (owner) owner.children++;
+        assessments.set(key, entry);
+        linkedInputs?.set(reference, entry);
       }
       remainingFindings += source.findings;
       remainingFailures += failures;
@@ -367,11 +428,26 @@ export function commandEvidence(
     if (!opened) {
       if (event.type !== first) invalid();
       checkScope(event);
+      implementation = event.coreSourceInputsSha256;
       if (first === "selection" && event.selectedSourceCount !== count)
         invalid();
       opened = true;
     } else if (event.type === "execution" || event.type === "selection")
       invalid();
+    if (
+      event.coreSourceInputsSha256 !== undefined &&
+      event.coreSourceInputsSha256 !== implementation
+    )
+      invalid();
+    if (event.icuVersion !== undefined || event.unicodeVersion !== undefined) {
+      icuVersion ??= event.icuVersion;
+      unicodeVersion ??= event.unicodeVersion;
+      if (
+        icuVersion !== event.icuVersion ||
+        unicodeVersion !== event.unicodeVersion
+      )
+        invalid();
+    }
     if (event.type === "execution" || event.type === "execution-terminal") {
       checkScope(event);
       if (
@@ -465,7 +541,8 @@ export function commandEvidence(
       checkScope(event);
       closeSequence();
       effects?.close();
-      if (!eligible) invalid();
+      if (!eligible || outstandingLogical !== 0n || outstandingContracts !== 0n)
+        invalid();
       if (inventory) {
         const skips = event.skippedPathCounts;
         let skipped = 0n;
@@ -557,6 +634,7 @@ export function commandEvidence(
     }
     if (event.type !== (dryRun ? preview : "write-terminal")) invalid();
     checkScope(event);
+    if (event.code === "rewrite-peer-preflight-failed") closeSequence();
     if (event.preflightComplete) {
       if (
         !preflight ||
@@ -582,6 +660,22 @@ export function commandEvidence(
     terminal = event;
   }
   return {
+    // The CLI repository owner reserves these bytes before yielding each
+    // original terminal. Only provider executions retain a full link index.
+    // A selected operation charges its finite request up front instead.
+    reservationGrowth(/** @type {*} */ event) {
+      if (!repair || !full || event.type !== "terminal") return 0n;
+      let growth = linkedInputs
+        ? 2048n
+        : !event.qualityPassed ||
+            !event.contractSatisfied ||
+            event.findingCount !== "0"
+          ? 1024n
+          : 0n;
+      if (!dryRun && source?.physical && reservedPhysical++ % 64n === 0n)
+        growth += 4608n;
+      return growth;
+    },
     accept(/** @type {unknown} */ event) {
       try {
         accept(event);

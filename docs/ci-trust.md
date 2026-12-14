@@ -103,6 +103,10 @@ Required `CI / acceptance` admits product/native/dependency/CodeQL results and e
 
 Every ordinary and release lane runs the source suite once and qualifies both root and isolated layouts from the same two-platform archive.
 Reference-runtime API/type/tooling checks run in both layouts; minimum-runtime lanes retain native engine checks without producer-only tooling.
+Each standalone probe runs the installed CLI with Git absent from its search path and observes the actual input root, loaded component and file effects.
+CI compares the entry, component manifest and native source identity with the committed tree.
+Both layout reports must also match the expected policy fingerprint for a data root without a local configuration.
+CI derives that fingerprint from committed resolver inputs and the release reader derives it from frozen archive members.
 
 Producer work retains Node and npm as one absolute executable pair when a lane switches to its consumer runtime.
 Fixture packing and release evidence commands use that pair; consumer installation and checks keep their independently selected npm.
