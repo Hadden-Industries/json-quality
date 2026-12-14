@@ -218,6 +218,22 @@ function jsonStageRecord(/** @type {string} */ entry) {
   return JSON_SUFFIX.test(entry);
 }
 
+/** Decode one complete NUL-delimited index record. Both inventory extents
+ * reject merge stages and non-file modes before touching the named body. */
+export function trackedJsonEntry(/** @type {string} */ entry) {
+  const tab = entry.indexOf("\t");
+  const path = entry.slice(tab + 1);
+  assertRepositoryPath(path);
+  const header = entry
+    .slice(0, tab)
+    .match(/^([0-7]{6}) ((?:[a-f0-9]{40}|[a-f0-9]{64})) ([0-3])$/u);
+  if (!header || header[3] !== "0")
+    throw new Error(`Unmerged JSON entry: ${path}`);
+  if (!["100644", "100755"].includes(header[1]))
+    throw new Error(`Nonregular Git JSON entry: ${path}`);
+  return { path, mode: header[1] };
+}
+
 /** Unsupported JSON dialects are obligations that fail admission, not filters. */
 function assertQualified(/** @type {*} */ path) {
   assertRepositoryPath(path);
@@ -362,16 +378,7 @@ export async function* discoverRepositorySources(
       signal,
       { observation: gitHash, include: jsonStageRecord },
     )) {
-      const tab = entry.indexOf("\t");
-      const path = entry.slice(tab + 1);
-      assertRepositoryPath(path);
-      const header = entry
-        .slice(0, tab)
-        .match(/^([0-7]{6}) ([a-f0-9]{40,64}) ([0-3])$/u);
-      if (!header || header[3] !== "0")
-        throw new Error(`Unmerged JSON entry: ${path}`);
-      if (!["100644", "100755"].includes(header[1]))
-        throw new Error(`Nonregular Git JSON entry: ${path}`);
+      const { path, mode } = trackedJsonEntry(entry);
       const match = decide?.(path);
       if (match) {
         const slash = path.lastIndexOf("/");
@@ -399,7 +406,7 @@ export async function* discoverRepositorySources(
         continue;
       }
       assertQualified(path);
-      const absolute = assertRegularSource(root, path, header[1]);
+      const absolute = assertRegularSource(root, path, mode);
       if (decide && process.platform === "win32")
         observedSpelling(root, path, decide, absolute);
       await command("census-add", {

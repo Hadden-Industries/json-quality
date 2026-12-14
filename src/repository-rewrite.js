@@ -24,7 +24,8 @@ import {
   transformResources,
   transformWorkspaceReservation,
 } from "./transform-capabilities.js";
-import { jsonSourceFormat, isJsonLinesPath } from "./json-paths.js";
+import { jsonSourceFormat } from "./json-paths.js";
+import { localProtection } from "./rewrite-eligibility.js";
 import { sourceBytes, sourceText } from "./retained-transform-source.js";
 import { exceedsQuota } from "./resource-profile.js";
 import { isRewriteQualityRefusal } from "./events.js";
@@ -74,28 +75,23 @@ function selection(
   return selected;
 }
 
-async function policyAllowsWrite(
+/** Classify known ineligible members only. A missing observation or an
+ * ambiguous physical identity is an operational failure, never a skip. */
+async function rewriteProtection(
   /** @type {*} */ root,
   /** @type {*} */ member,
   /** @type {*} */ execution,
+  /** @type {string} */ operation,
 ) {
+  if (member.kind !== "physical") return "nonphysical";
   requireIncluded(execution.decide, member.path, "Write target");
-  const contract = execution.contractFor(member.path, {
-    tracked: member.provider === "git",
-  });
-  if (
-    member.kind !== "physical" ||
-    contract.allowSourceRewrites !== true ||
-    isJsonLinesPath(member.path)
-  )
-    return false;
-  const parts = member.path.split("/");
-  for (let length = 1; length < parts.length; length++)
-    if (
-      execution.contractFor(parts.slice(0, length).join("/") + "/")
-        .excludeUntrackedSources
-    )
-      return false;
+  const protection = localProtection(
+    member.path,
+    execution.contractFor(member.path, { tracked: member.provider === "git" }),
+    execution.contractFor,
+    operation,
+  );
+  if (protection) return protection;
   // Windows Git/index spelling can differ from the actual directory entry.
   // Permission must also survive matching the canonical filesystem spelling;
   // otherwise an uppercase index alias can evade a pruned/protected ancestor.
@@ -109,17 +105,10 @@ async function policyAllowsWrite(
       .split(sep)
       .join("/");
     requireIncluded(execution.decide, actual, "Write target");
-    const actualContract = execution.contractFor(actual, {
-      tracked: member.provider === "git",
-    });
-    if (actualContract.allowSourceRewrites !== true) return false;
-    const actualParts = actual.split("/");
-    for (let length = 1; length < actualParts.length; length++)
-      if (
-        execution.contractFor(actualParts.slice(0, length).join("/") + "/")
-          .excludeUntrackedSources
-      )
-        return false;
+    if (actual !== member.path)
+      throw new Error(
+        "Write target does not match filesystem spelling: " + member.path,
+      );
   }
   if (
     (
@@ -128,8 +117,8 @@ async function policyAllowsWrite(
       })
     ).result.authority
   )
-    return false;
-  return true;
+    return "protected";
+  return null;
 }
 
 async function withGitIgnoreReservation(
@@ -173,6 +162,10 @@ async function checkIgnoreBatches(
   /** @type {AsyncIterable<string>} */ input,
   /** @type {(paths: string[], ignored: Set<string>) => Promise<void>} */ apply,
 ) {
+  if (execution.selectedAuthority?.standalone) {
+    for await (const path of input) await apply([path], new Set());
+    return;
+  }
   return withGitIgnoreReservation(
     execution,
     async (/** @type {*} */ limits) => {
@@ -212,16 +205,28 @@ async function selectWritablePaths(
   /** @type {*} */ selected,
   /** @type {*} */ gitExecutable,
   /** @type {*} */ operation,
+  /** @type {*} */ maximumWritePaths,
 ) {
   const core = execution.core;
+  const skipped = {
+    protected: 0n,
+    preserved: 0n,
+    stream: 0n,
+    nonphysical: 0n,
+    ignored: 0n,
+  };
+  let eligible = 0n;
   const protectedSource = (/** @type {string} */ path) =>
-    new Error(`Protected or undiscovered write source: ${path}`);
+    Object.assign(
+      new Error(`Protected or undiscovered write source: ${path}`),
+      { code: "rewrite-protected" },
+    );
   async function* members() {
     if (selected) {
       for (const path of selected) {
         const member = (await core.command("census-get", { path })).result
           .member;
-        if (!member) throw protectedSource(path);
+        if (!member || member.path !== path) throw protectedSource(path);
         yield member;
       }
     } else yield* repositoryMembers(core, execution.signal);
@@ -229,17 +234,24 @@ async function selectWritablePaths(
   async function* eligiblePaths() {
     for await (const member of members()) {
       execution.signal?.throwIfAborted();
-      if (
-        operation === "normalize" &&
-        execution.contractFor(member.path, {
-          tracked: member.provider === "git",
-        }).normalization !== "NFC"
-      )
-        throw new TypeError(
-          `Normalization is forbidden by preservation policy: ${member.path}`,
-        );
-      if (await policyAllowsWrite(root, member, execution)) yield member.path;
-      else if (selected) throw protectedSource(member.path);
+      const reason = await rewriteProtection(
+        root,
+        member,
+        execution,
+        operation,
+      );
+      if (!reason) yield member.path;
+      else if (selected) {
+        if (reason === "preserved")
+          throw Object.assign(
+            new TypeError(
+              "Normalization is forbidden by preservation policy: " +
+                member.path,
+            ),
+            { code: "rewrite-protected" },
+          );
+        throw protectedSource(member.path);
+      } else skipped[reason]++;
     }
   }
   await checkIgnoreBatches(
@@ -251,8 +263,14 @@ async function selectWritablePaths(
       for (const path of paths) {
         if (ignored.has(path)) {
           if (selected) throw protectedSource(path);
+          skipped.ignored++;
           continue;
         }
+        if (exceedsQuota(++eligible, maximumWritePaths))
+          throw Object.assign(
+            new Error("Eligible write-path quota exceeded."),
+            { code: "rewrite-capacity" },
+          );
         try {
           await core.command("rewrite-select", { path });
         } catch (error) {
@@ -269,6 +287,11 @@ async function selectWritablePaths(
         }
       }
     },
+  );
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(skipped).map(([reason, total]) => [reason, String(total)]),
+    ),
   );
 }
 
@@ -314,6 +337,10 @@ async function fresh(
       : execution.policyObservation,
     signal: execution.signal,
   });
+  if (execution.selectedAuthority) {
+    await execution.selectedAuthority.recheck();
+    return;
+  }
   await recheckNativeAuthorities({
     root,
     session: core,
@@ -359,6 +386,25 @@ async function* changedCandidates(
   if (policy) yield policy;
 }
 
+/** Resolve ignores before selected capture and at each final permission check. */
+export async function assertNotIgnored(
+  /** @type {string} */ root,
+  /** @type {*} */ execution,
+  /** @type {AsyncIterable<string>} */ names,
+  /** @type {*} */ gitExecutable,
+  /** @type {(path:string)=>Error} */ refusal,
+) {
+  await checkIgnoreBatches(
+    root,
+    execution,
+    gitExecutable,
+    names,
+    async (batch, ignored) => {
+      for (const path of batch) if (ignored.has(path)) throw refusal(path);
+    },
+  );
+}
+
 /** A preview may batch the final check. Actual writes supply only the member
  * whose replacement immediately follows, even when several files changed.
  */
@@ -367,26 +413,19 @@ async function assertWritePermissions(
   /** @type {Iterable<any> | AsyncIterable<any>} */ members,
   /** @type {*} */ execution,
   /** @type {*} */ gitExecutable,
+  /** @type {string} */ operation,
 ) {
   const changed = (/** @type {string} */ path) =>
     new Error(`Write permission changed: ${path}`);
   async function* paths() {
     for await (const member of members) {
       execution.signal?.throwIfAborted();
-      if (!(await policyAllowsWrite(root, member, execution)))
+      if (await rewriteProtection(root, member, execution, operation))
         throw changed(member.path);
       yield member.path;
     }
   }
-  await checkIgnoreBatches(
-    root,
-    execution,
-    gitExecutable,
-    paths(),
-    async (batch, ignored) => {
-      for (const path of batch) if (ignored.has(path)) throw changed(path);
-    },
-  );
+  await assertNotIgnored(root, execution, paths(), gitExecutable, changed);
 }
 
 async function* previewMembers(/** @type {*} */ execution) {
@@ -399,12 +438,12 @@ function nativeRefusalCode(/** @type {unknown} */ error) {
   return /** @type {NodeJS.ErrnoException} */ (error)?.code ?? "";
 }
 
-/** Internal effect owner for one completed retained repository execution. It
+/** Internal effect owner for one closed physical or repository census. It
  * never collects file bodies/candidates in JS. Policy is formatted last so its
  * frozen observation governs every earlier effect. Failure reports confirmed
  * writes and an uncertain current path; no batch-atomicity claim is made.
  */
-export async function* rewriteRepository(
+export async function* rewritePhysicalSources(
   /** @type {*} */ execution,
   /** @type {*} */ { root, gitExecutable },
   /** @type {*} */ operation,
@@ -416,9 +455,9 @@ export async function* rewriteRepository(
     ),
     selected = selection(operation, options, controls),
     core = execution.core,
-    scope = {
+    /** @type {*} */ scope = {
       operationScope: Object.freeze({
-        kind: "repository",
+        kind: execution.selectedAuthority ? "selected-files" : "repository",
         policy: "repository",
         completeRepositoryCheck: false,
       }),
@@ -434,13 +473,15 @@ export async function* rewriteRepository(
         requireIncluded(execution.decide, path, "Write target");
     await core.command("rewrite-open", { operation });
     await fresh(root, execution, gitExecutable, false);
-    await selectWritablePaths(
+    const skipped = await selectWritablePaths(
       root,
       execution,
       selected,
       gitExecutable,
       operation,
+      controls.maximumWritePaths,
     );
+    if (!selected) scope.skippedPathCounts = skipped;
     for await (const candidate of candidates(core, execution.signal)) {
       const member = (
           await core.command("census-get", { path: candidate.path })
@@ -471,6 +512,14 @@ export async function* rewriteRepository(
               preview: options.dryRun === true,
             },
           );
+      // Whitespace-only formatting preserves the parsed policy, including all
+      // pins. A normalization that changes policy bytes needs a deliberate edit.
+      if (
+        member.path === ".json-quality.json" &&
+        operation === "normalize" &&
+        transformed.text !== text
+      )
+        throw new Error("Cannot change effective policy during a rewrite.");
       // Selected complete policy applies again after transformation. Preflight
       // writer parsing never substitutes for this final source obligation.
       const postReservation =
@@ -618,6 +667,7 @@ export async function* rewriteRepository(
             previewMembers(execution),
             execution,
             gitExecutable,
+            operation,
           );
       }
       const status = (await core.command("rewrite-status")).result;
@@ -649,7 +699,13 @@ export async function* rewriteRepository(
         await core.command("census-get", { path: candidate.path })
       ).result.member;
       await fresh(root, execution, gitExecutable, afterWrites);
-      await assertWritePermissions(root, [member], execution, gitExecutable);
+      await assertWritePermissions(
+        root,
+        [member],
+        execution,
+        gitExecutable,
+        operation,
+      );
       uncertainPath = member.path;
       const committed = await replaceObservedSource({
         root,
@@ -717,7 +773,16 @@ export async function* rewriteRepository(
     yield {
       type: "write-failure",
       ...scope,
-      code: qualityRefused ? code : "rewrite-failed",
+      code:
+        qualityRefused ||
+        [
+          "rewrite-capacity",
+          "rewrite-protected",
+          "rewrite-stale",
+          "rewrite-dependency",
+        ].includes(code)
+          ? code
+          : "rewrite-failed",
       operation,
       complete: false,
       preflightComplete,

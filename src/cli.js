@@ -266,7 +266,9 @@ export async function runJsonQualityCli(
     // effect checks are available. Never widen them to repository work.
     if (
       operation !== "check" &&
-      (route === "selected" || (operation === "normalize" && values.all))
+      ((route === "selected" &&
+        (operation !== "format" || !values["dry-run"])) ||
+        (operation === "normalize" && values.all))
     )
       throw new TypeError(
         "This transform selection is not available in this development build.",
@@ -332,15 +334,33 @@ export async function runJsonQualityCli(
         exitCode = 0;
       }
     } else if (route === "selected") {
-      const { checkJsonFiles } = await import("./selected-check.js");
-      for await (const event of checkJsonFiles({
+      const common = {
         root: resolve(values.root ?? process.cwd()),
         files,
         ...controls,
         signal: caller.signal,
         requestId,
-      })) {
-        if (event.type === "selection-terminal") pendingTerminal = event;
+      };
+      const events =
+        operation === "check"
+          ? (await import("./selected-check.js")).checkJsonFiles(common)
+          : (await import("./selected-rewrite.js")).rewriteSelectedFiles({
+              ...common,
+              operation,
+              transformControls,
+              dryRun: Boolean(values["dry-run"]),
+            });
+      for await (const event of events) {
+        if (
+          [
+            "selection-terminal",
+            "format-preview-terminal",
+            "normalization-preview-terminal",
+            "write-terminal",
+            "write-failure",
+          ].includes(event.type)
+        )
+          pendingTerminal = event;
         else await emit(event);
       }
     } else {

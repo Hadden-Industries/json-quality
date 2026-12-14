@@ -426,8 +426,9 @@ export async function createRepositorySession(
         if (options.retainValues === false)
           throw new Error("repository-rewrite-needs-retained-values");
         return (async function* () {
-          const { rewriteRepository } = await import("./repository-rewrite.js");
-          yield* rewriteRepository(
+          const { rewritePhysicalSources } =
+            await import("./repository-rewrite.js");
+          yield* rewritePhysicalSources(
             execution,
             { root, gitExecutable: options.gitExecutable },
             operation,

@@ -135,6 +135,12 @@ export function validateJsonQualityEvent(event) {
       return false;
     if (event.selectionBasis !== "all" && event.skippedPathCounts !== undefined)
       return false;
+    if (
+      event.selectionBasis === "all" &&
+      event.preflightComplete &&
+      event.skippedPathCounts === undefined
+    )
+      return false;
   }
   if (
     event.type === "selection" ||

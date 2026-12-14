@@ -16,6 +16,7 @@ import { resolveExecutionResources } from "./execution-resources.js";
 import { createExecutionDeadline } from "./execution-deadline.js";
 import { stdinContract } from "./stdin-contract.js";
 export { stdinContract } from "./stdin-contract.js";
+import { localProtection } from "./rewrite-eligibility.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { assertRepositoryPath } from "./paths.js";
 import { encodeNativeControl } from "./native-control.js";
@@ -210,25 +211,19 @@ export async function executeStdinOperation(
     });
     const execution = { ...owner, controlStateBytes: String(baseBytes) };
     if (operation !== "check") {
-      let excluded = policyAware && contract.excludeUntrackedSources;
-      if (policyAware) {
-        const parts = path.split("/");
-        for (let count = 1; count < parts.length; count++)
-          excluded ||= resolveJsonSourceContract(
-            parts.slice(0, count).join("/") + "/",
-            owner.policy,
-          ).excludeUntrackedSources;
-      }
-      if (
-        contract.format === "jsonl" ||
-        excluded ||
-        (policyAware &&
-          (contract.allowSourceRewrites !== true ||
-            contract.formatContract !== "prettier-json")) ||
-        (operation === "normalize" &&
-          (contract.normalization === "preserve" ||
-            contract.nfcExemptStringValues?.length))
-      )
+      const policy = owner.policy;
+      const prohibited = policyAware
+        ? localProtection(
+            path,
+            contract,
+            (directory) => resolveJsonSourceContract(directory, policy),
+            operation,
+          )
+        : contract.format === "jsonl" ||
+          (operation === "normalize" &&
+            (contract.normalization === "preserve" ||
+              contract.nfcExemptStringValues?.length));
+      if (prohibited)
         throw new TypeError(
           "The selected source policy does not permit this stdin transform.",
         );

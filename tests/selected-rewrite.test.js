@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Observe actual CLI delivery and peer access independently of the reported scope.
+import { observeSelection } from "./selection-observer.mjs";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  readFileSync,
+  writeFileSync,
+  readdirSync,
+  mkdirSync,
+  linkSync,
+} from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { temporaryDirectory } from "./temporary-directory.js";
+import { temporaryRepository } from "./temporary-repository.js";
+import { runJsonQualityCli, validateJsonQualityEvent } from "../src/index.js";
+
+const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+const input = '{"n":1.00}',
+  expected = '{\n  "n": 1.00\n}\n';
+const digest = (text) => createHash("sha256").update(text).digest("hex");
+
+test("all-file formatting charges eligible members and counts each protected or ignored peer once", (t) => {
+  const root = temporaryRepository(t, "bulk-eligibility-");
+  for (const [name, text] of Object.entries({
+    "a.json": input,
+    "b.json": "{}\n",
+    "ignored.json": "{}\n",
+    ".gitignore": "ignored.json\n",
+    "records.jsonl": "{}\n",
+    "package-lock.json": "{}\n",
+  }))
+    writeFileSync(join(root, name), text);
+  const args = ["format", "--all", "--dry-run", "--transform-controls"];
+  const refused = invoke(root, [...args, '{"maximumWritePaths":1}'], 2);
+  assert.equal(refused.at(-1).code, "rewrite-capacity");
+  assert.equal(refused.at(-1).writtenPathCount, "0");
+  assert.ok(!refused.some((item) => item.scope === "candidate"));
+  const events = invoke(root, [...args, '{"maximumWritePaths":2}'], 0);
+  for (const item of [
+    events.find((e) => e.type === "write-preflight"),
+    events.at(-1),
+  ]) {
+    assert.equal(item.selectedPathCount, "2");
+    assert.equal(item.changedPathCount, "1");
+    assert.equal(item.selectionBasis, "all");
+    const { skippedPathCounts, ...missing } = item;
+    assert.equal(validateJsonQualityEvent(missing), false);
+    assert.equal(
+      validateJsonQualityEvent({
+        ...item,
+        selectionBasis: "named",
+        skippedPathCounts,
+      }),
+      false,
+    );
+    assert.deepEqual(item.skippedPathCounts, {
+      protected: "1",
+      preserved: "0",
+      nonphysical: "0",
+      ignored: "1",
+      stream: "1",
+    });
+  }
+  assert.equal(readFileSync(join(root, "a.json"), "utf8"), input);
+});
+function git(root, ...args) {
+  execFileSync("git", ["-C", root, ...args], { windowsHide: true });
+}
+function invoke(root, args, exit, withoutGit = false) {
+  const env = { ...process.env };
+  if (withoutGit) {
+    for (const key of Object.keys(env))
+      if (key.toLowerCase() === "path") delete env[key];
+    env.PATH = root;
+  }
+  const result = spawnSync(
+    process.execPath,
+    [cli, args[0], "--ndjson", "--request-id", "repair", ...args.slice(1)],
+    { cwd: root, windowsHide: true, encoding: "utf8", timeout: 30000, env },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, exit, result.stdout + result.stderr);
+  assert.equal(result.stderr, "");
+  const events = result.stdout.trim().split("\n").map(JSON.parse);
+  for (const event of events) {
+    assert.equal(validateJsonQualityEvent(event), true, JSON.stringify(event));
+    assert.equal(event.requestId, "repair");
+  }
+  return events;
+}
+
+/** Keep capture independent from candidate bytes and the command's logging. */
+async function observe(root, args, expectedExit = 0) {
+  const seen = observeSelection(root);
+  try {
+    assert.equal(
+      await runJsonQualityCli([
+        args[0],
+        "--root",
+        root,
+        "--quiet",
+        ...args.slice(1),
+      ]),
+      expectedExit,
+    );
+  } finally {
+    seen.restore();
+  }
+  assert.ok(!seen.opened.includes("peer.json"));
+  assert.deepEqual(seen.directories, []);
+  assert.equal(seen.workers, 0);
+  return seen;
+}
+
+test("standalone selected preview preserves spelling without a Git start, stage or unrelated read", async (t) => {
+  const root = temporaryDirectory(t, "preview-selection-");
+  writeFileSync(join(root, "a.json"), input);
+  writeFileSync(join(root, "peer.json"), "{");
+  const args = ["format", "--dry-run", "--", "./a.json"];
+  const events = invoke(root, args, 0, true);
+  const terminal = events.at(-1);
+  assert.equal(events[0].type, "selection");
+  assert.equal(events[0].operation, "format");
+  assert.equal(events[0].root, root);
+  assert.equal(terminal.type, "format-preview-terminal");
+  assert.equal(terminal.operationScope.kind, "selected-files");
+  assert.equal(terminal.operationScope.completeRepositoryCheck, false);
+  assert.equal(terminal.selectionBasis, "named");
+  assert.equal(terminal.selectedPathCount, "1");
+  assert.equal(terminal.changedPathCount, "1");
+  assert.ok(
+    !events.some(
+      (item) => item.type === "execution-terminal" || item.type === "written",
+    ),
+  );
+  const [change] = events.filter(
+    (item) => item.type === "format-preview-change",
+  );
+  assert.equal(change.path, "a.json");
+  assert.equal(change.sourceSha256, digest(input));
+  assert.equal(change.candidateSha256, digest(expected));
+  assert.equal(change.sourceByteLength, String(Buffer.byteLength(input)));
+  assert.equal(change.candidateByteLength, String(Buffer.byteLength(expected)));
+  const seen = await observe(root, args);
+  assert.ok(seen.opened.includes("a.json"));
+  assert.ok(!seen.opened.some((path) => path.endsWith(".tmp")));
+  assert.deepEqual(seen.processes, []);
+  assert.deepEqual(seen.replacements, []);
+  assert.equal(readFileSync(join(root, "a.json"), "utf8"), input);
+  assert.equal(readFileSync(join(root, "peer.json"), "utf8"), "{");
+  assert.deepEqual(readdirSync(root).sort(), ["a.json", "peer.json"]);
+});
+
+test("selected Git preview admits literal tracked and untracked paths while full preflight sees a failed peer", async (t) => {
+  const root = temporaryRepository(t, "preview-git-");
+  const paths = ["-réel [one].json", "untracked.json"];
+  for (const name of paths) writeFileSync(join(root, name), input);
+  git(root, "--literal-pathspecs", "add", "--", paths[0]);
+  writeFileSync(join(root, "peer.json"), "{");
+  const args = ["format", "--dry-run", "--", ...paths];
+  const preview = invoke(root, args, 0);
+  assert.equal(preview.at(-1).changedPathCount, "2");
+  const calls = await observe(root, args);
+  assert.ok(
+    calls.processes.some((child) => child.spawnargs.includes("ls-files")),
+  );
+  assert.deepEqual(calls.replacements, []);
+  const full = invoke(
+    root,
+    ["format", "--preflight=repository", "--dry-run", "--", ...paths],
+    1,
+  );
+  assert.equal(full.at(-1).code, "rewrite-peer-preflight-failed");
+  assert.equal(full.at(-1).selectionBasis, "named");
+  assert.equal(full.at(-1).operationScope.kind, "repository");
+  assert.ok(
+    full.some((item) => item.type === "finding" && item.path === "peer.json"),
+  );
+  writeFileSync(join(root, "peer.json"), "{}\n");
+  const allowed = invoke(
+    root,
+    ["format", "--preflight", "repository", "--dry-run", "--", ...paths],
+    0,
+  );
+  for (const arm of [allowed, preview])
+    assert.deepEqual(
+      arm
+        .filter((event) => event.type === "format-preview-change")
+        .map((event) => [event.path, event.candidateSha256]),
+      paths.map((name) => [name, digest(expected)]),
+    );
+  invoke(root, args, 2, true);
+  writeFileSync(join(root, ".gitignore"), "untracked.json\n");
+  invoke(root, args, 2);
+  assert.equal(readFileSync(join(root, paths[0]), "utf8"), input);
+});
+
+test("protected, aliased and ambiguous selections refuse without staging a document", (t) => {
+  const root = temporaryDirectory(t, "preview-ambiguous-");
+  const a = join(root, "a.json");
+  writeFileSync(a, input);
+  const args = ["format", "--dry-run", "--", "a.json"];
+  for (const name of ["package-lock.json", "owned.json", "hidden.json"]) {
+    writeFileSync(join(root, name), "{}\n");
+    writeFileSync(
+      join(root, ".json-quality.json"),
+      JSON.stringify({
+        exclude: ["hidden.json"],
+        exceptions: [
+          {
+            paths: ["owned.json"],
+            allowSourceRewrites: false,
+            formatContract: "preserved-bytes",
+            owner: "fixture",
+            reason: "Fixed generator output",
+            expected: {
+              sha256: digest("{}\n"),
+              byteLength: "3",
+              diagnostics: [],
+            },
+          },
+        ],
+      }),
+    );
+    invoke(root, [...args, name], 2);
+  }
+  mkdirSync(join(root, "nested"));
+  writeFileSync(join(root, "nested", ".git"), "gitdir: ../missing\n");
+  writeFileSync(join(root, "nested", "b.json"), input);
+  invoke(root, [...args, "nested/b.json"], 2);
+  linkSync(a, join(root, "alias.json"));
+  invoke(root, args, 2);
+  assert.equal(readFileSync(a, "utf8"), input);
+});
+
+test("selected presentation checks preserve escaped keys, exact exponents and independent NFC findings", (t) => {
+  const root = temporaryDirectory(t, "preview-lossless-");
+  const value = '{"\\u0061":1.2300e+2,"text":"e\\u0301"}';
+  const after = '{\n  "\\u0061": 1.2300e+2,\n  "text": "e\\u0301"\n}\n';
+  writeFileSync(join(root, "authored.json"), value);
+  const args = ["format", "--dry-run", "--", "authored.json"];
+  const events = invoke(root, args, 0);
+  assert.equal(events.at(-1).qualityPassed, false);
+  assert.equal(
+    events.find((event) => event.type === "format-preview-change")
+      .candidateSha256,
+    digest(after),
+  );
+  assert.equal(readFileSync(join(root, "authored.json"), "utf8"), value);
+  for (const bad of ["{", '{"k":1,"\\u006b":2}', "9007199254740992"]) {
+    writeFileSync(join(root, "last.json"), bad);
+    const refused = invoke(root, [...args, "last.json"], 1);
+    assert.equal(refused.at(-1).preflightComplete, false);
+    assert.ok(
+      !refused.some(
+        (item) =>
+          item.type === "written" || item.type === "format-preview-change",
+      ),
+    );
+  }
+});
+
+test("selected authority refuses provider-dependent policy, nested roots, and broken Git markers", async (t) => {
+  const root = temporaryRepository(t, "preview-boundaries-"),
+    child = join(root, "child");
+  mkdirSync(child);
+  writeFileSync(join(child, "a.json"), input);
+  const args = ["format", "--dry-run", "--", "a.json"];
+  invoke(child, args, 2);
+  const named = ["format", "--dry-run", "--", "child/a.json"];
+  invoke(root, named, 0);
+  writeFileSync(join(child, ".git"), "gitdir: ../missing\n");
+  invoke(child, args, 2);
+  invoke(root, named, 2);
+  const local = temporaryDirectory(t, "preview-authority-");
+  writeFileSync(join(local, "a.json"), input);
+  writeFileSync(
+    join(local, ".json-quality.json"),
+    JSON.stringify({
+      nativeSources: [
+        {
+          id: "fixture",
+          provider: "archive",
+          owner: "Fixture provider",
+          reason: "The provider owns its authority.",
+        },
+      ],
+    }),
+  );
+  const refused = invoke(local, args, 2);
+  assert.equal(refused.at(-1).code, "rewrite-dependency");
+  assert.ok(!refused.some((item) => item.type === "source"));
+  const seen = await observe(local, args, 2);
+  assert.ok(!seen.opened.includes("a.json"));
+});
+
+test("a suspended preview rechecks the policy, selected bytes, directory boundary and index", async (t) => {
+  const { rewriteSelectedFiles } = await import("../src/selected-rewrite.js");
+  for (const mutation of [
+    "none",
+    "policy",
+    "bytes",
+    "boundary",
+    "index",
+    "ignore",
+  ]) {
+    const root =
+      mutation === "index" || mutation === "ignore"
+        ? temporaryRepository(t, "preview-recheck-")
+        : temporaryDirectory(t, "preview-recheck-");
+    const path = join(root, "a.json");
+    writeFileSync(path, input);
+    let count = 0,
+      terminal;
+    for await (const item of rewriteSelectedFiles({
+      root,
+      files: ["a.json"],
+      operation: "format",
+      dryRun: true,
+    })) {
+      if (item.type === "format-preview-change") {
+        count++;
+        if (mutation === "policy")
+          writeFileSync(join(root, ".json-quality.json"), "{}\n");
+        if (mutation === "bytes") writeFileSync(path, "{}\n");
+        if (mutation === "boundary") mkdirSync(join(root, ".git"));
+        if (mutation === "index") git(root, "add", "--", "a.json");
+        if (mutation === "ignore")
+          writeFileSync(join(root, ".gitignore"), "a.json\n");
+      }
+      terminal = item;
+    }
+    assert.equal(count, 1);
+    assert.equal(
+      terminal.type,
+      mutation === "none" ? "format-preview-terminal" : "write-failure",
+      mutation,
+    );
+    assert.equal(terminal.complete, mutation === "none");
+    assert.equal(
+      readFileSync(path, "utf8"),
+      mutation === "bytes" ? "{}\n" : input,
+    );
+  }
+});

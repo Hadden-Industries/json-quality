@@ -15,7 +15,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { createRepositoryExecution } from "../../src/repository-execution.js";
-import { rewriteRepository } from "../../src/repository-rewrite.js";
+import { rewritePhysicalSources } from "../../src/repository-rewrite.js";
 import { createRepositorySession } from "../../src/session-surface.js";
 import { nativeTemporaryRoot, verifiedComponent } from "./client.mjs";
 import { fileAccess } from "./file-access-fixture.mjs";
@@ -77,7 +77,7 @@ test("interrupted format preflight leaves every original in place", async () => 
     async (root, execution) => {
       let terminal,
         observed = false;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -124,7 +124,7 @@ async function assertIgnoreBatches(dryRun) {
       });
     subscribe("child_process", observe);
     try {
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -170,7 +170,7 @@ test("write rechecks apply the same exclusions to new paths without double repor
       },
       async (root, execution) => {
         let terminal;
-        for await (const event of rewriteRepository(
+        for await (const event of rewritePhysicalSources(
           execution,
           { root },
           "format",
@@ -204,7 +204,7 @@ test("unsupported access metadata refuses the entire write before its first rena
     async (root, execution) => {
       try {
         let terminal;
-        for await (const event of rewriteRepository(
+        for await (const event of rewritePhysicalSources(
           execution,
           { root },
           "format",
@@ -240,7 +240,7 @@ test("an ignore-rule change after preflight refuses the pending physical write",
     { "a.json": '{"value":1}', ".gitignore": "" },
     async (root, execution) => {
       let terminal;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -269,7 +269,7 @@ test("no-change effects avoid duplicate candidate traversal and retain final fre
         return command(name, args);
       };
       let terminal;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -304,7 +304,7 @@ test("membership batching preserves oversized-path and small-request singleton c
           return command(name, args);
         };
         let terminal;
-        for await (const event of rewriteRepository(
+        for await (const event of rewritePhysicalSources(
           execution,
           { root },
           "format",
@@ -363,7 +363,7 @@ test("one effect traversal still replaces changed policy last", async () => {
     async (root, execution) => {
       const written = [];
       let terminal;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -382,7 +382,7 @@ test("repository formatting admits all peers before replacing multiple sources",
     { "a.json": '{"a":1}', "b.json": '{"b":2}' },
     async (root, execution) => {
       const events = [];
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -441,7 +441,7 @@ test("a bad unselected peer prevents every otherwise valid replacement", async (
     { "a.json": '{"a":1}', "b.json": "9007199254740992\n" },
     async (root, execution) => {
       let terminal;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -471,10 +471,15 @@ test("format preview preserves source observations and matches a fresh writer's 
       ),
       directoryBefore = await stat(root, { bigint: true }),
       events = [];
-    for await (const event of rewriteRepository(execution, { root }, "format", {
-      files: Object.keys(documents),
-      dryRun: true,
-    }))
+    for await (const event of rewritePhysicalSources(
+      execution,
+      { root },
+      "format",
+      {
+        files: Object.keys(documents),
+        dryRun: true,
+      },
+    ))
       events.push(event);
     const terminal = events.at(-1),
       changes = events.filter(
@@ -529,9 +534,14 @@ test("format preview preserves source observations and matches a fresh writer's 
     try {
       for await (const event of fresh.events()) void event;
       const writeEvents = [];
-      for await (const event of rewriteRepository(fresh, { root }, "format", {
-        files: Object.keys(documents),
-      }))
+      for await (const event of rewritePhysicalSources(
+        fresh,
+        { root },
+        "format",
+        {
+          files: Object.keys(documents),
+        },
+      ))
         writeEvents.push(event);
       assert.equal(
         writeEvents.at(-1).type,
@@ -564,9 +574,14 @@ test("format preview preserves source observations and matches a fresh writer's 
 test("format preview without a selection reports every eligible unchanged candidate", async () => {
   await fixture({ "a.json": "{}\n" }, async (root, execution) => {
     const events = [];
-    for await (const event of rewriteRepository(execution, { root }, "format", {
-      dryRun: true,
-    }))
+    for await (const event of rewritePhysicalSources(
+      execution,
+      { root },
+      "format",
+      {
+        dryRun: true,
+      },
+    ))
       events.push(event);
     assert.deepEqual(
       events
@@ -593,7 +608,7 @@ test("format preview retains complete native refusal for an invalid unselected p
     { "a.json": '{"a":1}', "b.json": "9007199254740992\n" },
     async (root, execution) => {
       const events = [];
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -626,7 +641,7 @@ test("format preview cannot transform a protected ignored source", async () => {
     { ".gitignore": "ignored.json\n", "ignored.json": '{"a":1}' },
     async (root, execution) => {
       let terminal;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -648,10 +663,15 @@ test("format preview cannot transform a protected ignored source", async () => {
 test("format preview rechecks freshness after provisional candidate delivery", async () => {
   await fixture({ "a.json": '{"a":1}' }, async (root, execution) => {
     let terminal;
-    for await (const event of rewriteRepository(execution, { root }, "format", {
-      files: ["a.json"],
-      dryRun: true,
-    })) {
+    for await (const event of rewritePhysicalSources(
+      execution,
+      { root },
+      "format",
+      {
+        files: ["a.json"],
+        dryRun: true,
+      },
+    )) {
       if (event.type === "format-preview-change")
         await writeFile(join(root, "a.json"), '{"a":2}');
       terminal = event;
@@ -669,7 +689,7 @@ test("format preview rechecks ignore protection after provisional candidate deli
     async (root, execution) => {
       const delivered = [];
       let terminal;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -707,7 +727,7 @@ test("explicit NFC replacement preserves numeric lexemes and full postconditions
     { "a.json": '{\n  "a": "é",\n  "n": 1.00\n}\n' },
     async (root, execution) => {
       let terminal;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "normalize",
@@ -759,7 +779,7 @@ test("root NFC preflight rechecks actual changed logical JSON before its contain
     async (root, execution) => {
       let logicalComplete = false,
         terminal;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "normalize",
@@ -794,7 +814,7 @@ test("Git ignore protects explicit writes while its JSON remains a checked peer"
           .result.member.source,
       );
       let terminal;
-      for await (const event of rewriteRepository(
+      for await (const event of rewritePhysicalSources(
         execution,
         { root },
         "format",
@@ -812,7 +832,7 @@ test("Git ignore protects explicit writes while its JSON remains a checked peer"
 test("late peer mutation yields truthful partial completion", async () => {
   await fixture({ "a.json": "0", "b.json": "1" }, async (root, execution) => {
     let terminal;
-    for await (const event of rewriteRepository(
+    for await (const event of rewritePhysicalSources(
       execution,
       { root },
       "format",
@@ -832,7 +852,7 @@ test("late peer mutation yields truthful partial completion", async () => {
 test("new JSON membership after an owned rename cannot hide behind changed directory timestamps", async () => {
   await fixture({ "a.json": "0", "b.json": "1" }, async (root, execution) => {
     let terminal;
-    for await (const event of rewriteRepository(
+    for await (const event of rewritePhysicalSources(
       execution,
       { root },
       "format",

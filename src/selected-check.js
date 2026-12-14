@@ -254,6 +254,9 @@ export async function openSelectedExecution(
     return {
       root,
       policy: admitted.policy,
+      policyObservation: admitted.observation,
+      policyTransformControls: admitted.policy.transformControls,
+      rewriteBinding: component.binding,
       decide: admitted.policy.exclude?.length
         ? createPathDecision(admitted.policy.exclude, deadline.remaining)
         : undefined,
@@ -288,6 +291,74 @@ export async function openSelectedExecution(
   }
 }
 
+/** Reserve and snapshot a whole literal batch, then establish exact physical
+ * names before opening any selected body. Checks intentionally allow excluded reads. */
+export async function observeSelectedFiles(
+  /** @type {*} */ owner,
+  /** @type {*} */ suppliedFiles,
+  /** @type {((names:Set<string>)=>void)|undefined} */ authorize = undefined,
+) {
+  const reservation =
+    selectionSize(suppliedFiles, owner.numericResources.admission) +
+    BigInt(owner.root.length) * BigInt(suppliedFiles.length) * 8n;
+  owner.controlStateBytes = String(
+    BigInt(owner.controlStateBytes) + reservation,
+  );
+  await owner.core.command("resize-control-state", {
+    byteLength: owner.controlStateBytes,
+  });
+  const files = JSON.parse(
+      encodeNativeControl(
+        { files: suppliedFiles, requestId: owner.requestId },
+        owner.numericResources.admission.maxRequestBytes,
+      ).toString("utf8"),
+    ).files,
+    names = new Set(),
+    aliases = new Set(),
+    members = [];
+  // Admit the entire literal selection and its physical aliases before any
+  // selected body is read. Discovery exclusions do not remove explicit reads.
+  for (const path of files) {
+    owner.signal.throwIfAborted();
+    if (names.has(path)) throw new TypeError("Duplicate selected source path.");
+    names.add(path);
+    if (!authorize) owner.contractFor(path);
+  }
+  authorize?.(names);
+  const canonicalRoot = realpathSync.native(owner.root);
+  for (const path of files) {
+    owner.signal.throwIfAborted();
+    let member;
+    try {
+      member = observeRepositorySource(owner.root, path);
+    } catch (error) {
+      if (
+        /** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT" &&
+        /[*?[\]{}]/u.test(path)
+      )
+        throw new TypeError(
+          `Missing literal source: ${path}. Wildcards are not expanded; pass existing literal file paths.`,
+          { cause: error },
+        );
+      throw error;
+    }
+    const alias = member.observation.split(":").slice(0, 2).join(":"),
+      actual = realpathSync(assertRegularSource(owner.root, path));
+    if (relative(canonicalRoot, actual).split(sep).join("/") !== path)
+      throw new TypeError(
+        `Selected source path must match filesystem spelling: ${path}`,
+      );
+    if (aliases.has(alias) || aliases.has(actual))
+      throw new TypeError("Duplicate selected physical source.");
+    aliases.add(alias);
+    aliases.add(actual);
+
+    members.push(member);
+  }
+
+  return { files, members };
+}
+
 /** Internal identified-component test/composition seam, never a package export. */
 export async function* checkSelectedFiles(
   /** @type {*} */ input,
@@ -298,57 +369,7 @@ export async function* checkSelectedFiles(
     owner = await openSelectedExecution(executionOptions, component);
   let terminal;
   try {
-    const reservation =
-      selectionSize(suppliedFiles, owner.numericResources.admission) +
-      BigInt(owner.root.length) * BigInt(suppliedFiles.length) * 8n;
-    await owner.core.command("resize-control-state", {
-      byteLength: String(BigInt(owner.controlStateBytes) + reservation),
-    });
-    const files = JSON.parse(
-        encodeNativeControl(
-          { files: suppliedFiles, requestId: owner.requestId },
-          owner.numericResources.admission.maxRequestBytes,
-        ).toString("utf8"),
-      ).files,
-      names = new Set(),
-      aliases = new Set(),
-      members = [];
-    // Admit the entire literal selection and its physical aliases before any
-    // selected body is read. Discovery exclusions do not remove explicit reads.
-    for (const path of files) {
-      owner.signal.throwIfAborted();
-      if (names.has(path))
-        throw new TypeError("Duplicate selected source path.");
-      names.add(path);
-      let member;
-      try {
-        member = observeRepositorySource(owner.root, path);
-      } catch (error) {
-        if (
-          /** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT" &&
-          /[*?[\]{}]/u.test(path)
-        )
-          throw new TypeError(
-            `Missing literal source: ${path}. Wildcards are not expanded; pass existing literal file paths.`,
-            { cause: error },
-          );
-        throw error;
-      }
-      const alias = member.observation.split(":").slice(0, 2).join(":"),
-        actual = realpathSync(assertRegularSource(owner.root, path));
-      if (
-        relative(realpathSync(owner.root), actual).split(sep).join("/") !== path
-      )
-        throw new TypeError(
-          `Selected source path must match filesystem spelling: ${path}`,
-        );
-      if (aliases.has(alias) || aliases.has(actual))
-        throw new TypeError("Duplicate selected physical source.");
-      aliases.add(alias);
-      aliases.add(actual);
-      owner.contractFor(path);
-      members.push(member);
-    }
+    const { files, members } = await observeSelectedFiles(owner, suppliedFiles);
     const event = (/** @type {*} */ value) =>
       assertJsonQualityEvent({
         ...value,

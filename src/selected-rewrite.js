@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// One retained physical selection. It cannot certify repository completeness.
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+import {
+  openSelectedExecution,
+  observeSelectedFiles,
+} from "./selected-check.js";
+import { selectedAuthority } from "./selected-authority.js";
+import { resolveJsonSourceContract } from "./configuration.js";
+import { requireIncluded } from "./repository-selection.js";
+import { captureRepositorySource } from "./repository-source.js";
+import { localProtection } from "./rewrite-eligibility.js";
+import {
+  assertNotIgnored,
+  rewritePhysicalSources,
+} from "./repository-rewrite.js";
+import { transformResources } from "./transform-capabilities.js";
+import { exceedsQuota } from "./resource-profile.js";
+import { assertJsonQualityEvent } from "./events.js";
+import cohort from "../schemas/contract-cohort.json" with { type: "json" };
+
+/** Reject known protections before capturing any body. A distinct trusted
+ * adapter must resolve cross-document obligations, never an implicit scan. */
+function requireLocal(
+  /** @type {*} */ owner,
+  /** @type {string} */ path,
+  /** @type {string} */ operation,
+) {
+  requireIncluded(owner.decide, path, "Write target");
+  const contract = owner.contractFor(path, undefined, true);
+  if (
+    localProtection(
+      path,
+      contract,
+      (directory) => resolveJsonSourceContract(directory, owner.policy),
+      operation,
+    )
+  )
+    throw Object.assign(new Error("Protected write source: " + path), {
+      code: "rewrite-protected",
+    });
+}
+
+/** Freeze the exact inventory before delivery. Bind observed inputs once and
+ * independently verify closed membership before entering shared candidate work. */
+async function* retainedSelection(
+  /** @type {*} */ owner,
+  /** @type {*} */ files,
+  /** @type {*} */ members,
+  /** @type {*} */ operation,
+  /** @type {*} */ options,
+) {
+  const { root, core, signal, policy } = owner,
+    provider = "selection";
+  const { admission } = owner.numericResources;
+  const limits = transformResources(
+    owner.policyTransformControls,
+    options.transformControls,
+  );
+  let aggregate = 0n;
+  for (const member of members) {
+    const size = BigInt(member.byteLength);
+    aggregate += size;
+    if (
+      exceedsQuota(size, limits.maximumSourceBytes) ||
+      exceedsQuota(size, admission.maxSourceBytes) ||
+      exceedsQuota(aggregate, admission.maxTotalSourceBytes)
+    )
+      throw Object.assign(
+        new Error("Selected source byte capacity exceeded."),
+        { code: "rewrite-capacity" },
+      );
+    if (lstatSync(join(root, member.path)).nlink !== 1)
+      throw new Error("Cannot replace a hard-linked source: " + member.path);
+  }
+  const authority = await selectedAuthority(owner, files);
+  const contractFor = (/** @type {string} */ path) =>
+    resolveJsonSourceContract(path, policy, {
+      tracked: authority.tracked(path),
+    });
+  const execution = { ...owner, contractFor, selectedAuthority: authority };
+  // Ignored targets are already ineligible. Do not retain their payloads.
+  if (!authority.standalone)
+    await assertNotIgnored(
+      root,
+      execution,
+      (async function* () {
+        yield* files;
+      })(),
+      undefined,
+      (path) =>
+        Object.assign(new Error("Protected ignored source: " + path), {
+          code: "rewrite-protected",
+        }),
+    );
+  await core.command("census-provider", {
+    id: provider,
+    kind: "physical",
+    minimum: String(files.length),
+  });
+  for (const { path, observation } of members) {
+    signal.throwIfAborted();
+    await core.command("census-add", { provider, path, observation });
+  }
+  await core.command("census-close-inventory", { provider });
+  const buffer = Buffer.alloc(65536);
+  for (const member of members) {
+    const { path } = member;
+    const captured = await captureRepositorySource({
+      root,
+      member,
+      session: core,
+      signal,
+      buffer,
+      contract: { ...contractFor(path), path, format: "json" },
+      retainValues: true,
+    });
+    yield {
+      type: "source",
+      path,
+      source: captured.source,
+      sha256: captured.sha256,
+      byteLength: captured.byteLength,
+      scope: "source",
+    };
+    for await (const event of core.events())
+      yield { ...event, path, scope: "source" };
+    await core.command("census-bind", { path, source: captured.source });
+  }
+  await core.command("census-close-provider", { provider });
+  const status = (await core.command("census-status")).result;
+  if (!status.complete || status.inventoryMemberCount !== String(files.length))
+    throw new Error("Incomplete selected inventory.");
+  // The writer retrieves each requested path from the closed census before
+  // selecting it. Equal cardinality alone would not reject a substitution.
+  yield* rewritePhysicalSources(execution, { root }, operation, {
+    files,
+    ...options,
+  });
+}
+
+/** Internal CLI route only. Keep the decisive event until native cleanup and
+ * every pending source, policy and permission observation have settled. */
+export async function* rewriteSelectedFiles(
+  /** @type {*} */ {
+    operation,
+    files: supplied,
+    dryRun,
+    transformControls,
+    ...input
+  },
+) {
+  if (operation !== "format" || dryRun !== true)
+    throw new TypeError("Expected a selected format preview.");
+  const owner = await openSelectedExecution(input);
+  let terminal;
+  try {
+    const limits = transformResources(
+      owner.policyTransformControls,
+      transformControls,
+    );
+    if (exceedsQuota(supplied.length, limits.maximumWritePaths))
+      throw new Error("Explicit write-path quota exceeded.");
+    const { members, files } = await observeSelectedFiles(
+      owner,
+      supplied,
+      (names) => {
+        for (const path of names) {
+          owner.signal.throwIfAborted();
+          requireLocal(owner, path, operation);
+        }
+        const { policy } = owner;
+        for (const rule of policy.exceptions)
+          for (const linked of rule.expected?.linkedDocuments ?? [])
+            if (names.has(linked.path))
+              throw Object.assign(
+                new Error(
+                  "Linked source needs repository preflight with the owning adapter.",
+                ),
+                { code: "rewrite-dependency" },
+              );
+        if (policy.nativeSources?.length)
+          throw Object.assign(
+            new Error(
+              "Native source ownership requires repository preflight with the trusted provider adapter.",
+            ),
+            { code: "rewrite-dependency" },
+          );
+      },
+    );
+    const project = (/** @type {*} */ item) =>
+      assertJsonQualityEvent({
+        ...item,
+        requestId: owner.requestId,
+        schemaVersion: cohort.eventSchemaVersion,
+      });
+    yield project({
+      type: "selection",
+      operation,
+      selectionBasis: "named",
+      inputKind: "physical",
+      root: owner.root,
+      operationScope: {
+        kind: "selected-files",
+        policy: "repository",
+        completeRepositoryCheck: false,
+      },
+      selectedSourceCount: String(files.length),
+      resources: owner.resources,
+      ...owner.provenance,
+      coreSourceInputsSha256:
+        owner.implementationIdentity.coreSourceInputsSha256,
+    });
+    const raw = retainedSelection(owner, files, members, operation, {
+      dryRun,
+      transformControls,
+    });
+    for await (const item of owner.values.projectRepositoryEvents(raw)) {
+      const event = project(item);
+      if (
+        [
+          "format-preview-terminal",
+          "normalization-preview-terminal",
+          "write-terminal",
+          "write-failure",
+        ].includes(event.type)
+      )
+        terminal = event;
+      else yield event;
+    }
+  } finally {
+    if (!terminal) owner.core.cancel();
+    await owner.close();
+  }
+  if (!terminal) throw new Error("Missing selected transform terminal.");
+  owner.signal.throwIfAborted();
+  yield terminal;
+}

@@ -34,6 +34,12 @@ export declare function gitRecords(
     include?: (entry: string) => boolean;
   },
 ): AsyncGenerator<string, void, unknown>;
+/** Decode one complete NUL-delimited index record. Both inventory extents
+ * reject merge stages and non-file modes before touching the named body. */
+export declare function trackedJsonEntry(/** @type {string} */ entry: string): {
+  path: string;
+  mode: string;
+};
 /** Discover all required physical sources without retaining a JS inventory.
  * The trusted caller supplies policy matching and a configured native session.
  * Provider inventory closure does not assert that any source has been checked.

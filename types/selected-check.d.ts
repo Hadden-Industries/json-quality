@@ -6,6 +6,21 @@ export declare function openSelectedExecution(
   /** @type {*} */ input: any,
   /** @type {*} */ component?: any,
 ): Promise<any>;
+/** Reserve and snapshot a whole literal batch, then establish exact physical
+ * names before opening any selected body. Checks intentionally allow excluded reads. */
+export declare function observeSelectedFiles(
+  /** @type {*} */ owner: any,
+  /** @type {*} */ suppliedFiles: any,
+  /** @type {((names:Set<string>)=>void)|undefined} */ authorize?:
+    ((names: Set<string>) => void) | undefined,
+): Promise<{
+  files: any;
+  members: {
+    path: any;
+    observation: string;
+    byteLength: string;
+  }[];
+}>;
 /** Internal identified-component test/composition seam, never a package export. */
 export declare function checkSelectedFiles(
   /** @type {*} */ input: any,
