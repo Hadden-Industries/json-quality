@@ -323,12 +323,19 @@ function lanes(records, ctx, matrix) {
       npm: nodeSupport.consumerNpm,
       defaultPolicySha256: ctx.snapshot.defaultPolicySha256,
     });
-    for (const operation of ["check", "format"])
+    for (const operation of ["check", "format"]) {
       validatePerformance(record.performance[operation], {
         source: ctx.sha,
         ...lane,
         operation,
       });
+      assert.equal(
+        record.consumers.root.standaloneCli.coreSourceInputsSha256,
+        record.performance[operation].identities[0].nativeIdentity
+          .coreSourceInputsSha256,
+        "Standalone native source differs from the observed performance component",
+      );
+    }
     assert.ok(
       positive(record.transport.id) && positive(record.transport.size_in_bytes),
     );

@@ -952,6 +952,14 @@
         "physical",
         "logical"
       ]
+    },
+    "checkedPhysicalSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "selectedPhysicalSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
     }
   },
   "oneOf": [
@@ -979,7 +987,10 @@
         "candidateKind": true,
         "sourceSha256": true,
         "sourceByteLength": true,
-        "changed": true
+        "changed": true,
+        "inputKind": {
+          "const": "physical"
+        }
       },
       "required": [
         "source"
@@ -1304,7 +1315,9 @@
         },
         "operationScope": true,
         "selectionBasis": true,
-        "skippedPathCounts": true
+        "skippedPathCounts": true,
+        "checkedPhysicalSha256": true,
+        "selectedPhysicalSha256": true
       },
       "required": [
         "schemaVersion",

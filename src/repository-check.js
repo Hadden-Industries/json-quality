@@ -171,6 +171,7 @@ export async function* checkRepository(
       });
       yield {
         type: "source",
+        inputKind: "physical",
         source: captured.source,
         byteLength: captured.byteLength,
         sha256: captured.sha256,

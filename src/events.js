@@ -139,6 +139,14 @@ export function validateJsonQualityEvent(event) {
     )
       return false;
   }
+  if (
+    event.type === "write-preflight" &&
+    ((event.selectionBasis === "all") !==
+      (event.checkedPhysicalSha256 !== undefined) ||
+      (event.selectionBasis === "all") !==
+        (event.selectedPhysicalSha256 !== undefined))
+  )
+    return false;
   if (event.type === "selection" && transform && event.inputKind !== "physical")
     return false;
   if (

@@ -369,8 +369,11 @@ export async function runJsonQualityCli(
       throw new TypeError("Invalid trusted repository CLI context.", { cause });
     }
     if (route !== "repository" && Object.keys(adapter).length)
-      throw new TypeError(
-        "Selected or raw input cannot replace a trusted repository adapter's obligations.",
+      throw Object.assign(
+        new TypeError(
+          "Selected or raw input cannot replace a trusted repository adapter's obligations.",
+        ),
+        { code: "trusted-scope-required" },
       );
     stage = operation === "check" ? "check" : "preflight";
     if (operation === "check" && route === "raw") {

@@ -96,6 +96,7 @@ export function validateConsumers(
       layout,
       defaultPolicySha256,
       policyInputsSha256: consumer.minimalCli?.policyInputsSha256,
+      generatedLockSha256: consumer.minimalCli?.generatedLockSha256,
     });
     validateMinimalCli(
       consumer.minimalCli,

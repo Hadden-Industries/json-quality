@@ -22,6 +22,14 @@ function laneInput() {
   const root = reports.find(({ layout }) => layout === "root");
   const release = {
     schemaVersion: 5,
+    distribution: {
+      native: [
+        {
+          platform: root.nativeComponent.platform,
+          sourceInputsSha256: "d".repeat(64),
+        },
+      ],
+    },
     version: root.packageVersion,
     source: { commit: root.sourceCommit },
     policy: { consumerNpm: root.npm },
@@ -290,4 +298,40 @@ test("observer distinguishes Git absent from a Git start attempt and counts phys
   assert.equal(trace.gitStarts, 1);
   assert.equal(trace.peerBodyOpens, 1);
   assert.equal(trace.targetBodyOpens, 1);
+});
+
+test("native provenance, installation route and minimal lock are independent of standalone self-reports", async () => {
+  const { record, fixture, root, release } = laneInput();
+  const invalid = structuredClone(root);
+  const forged = invalid.standaloneCli;
+  forged.coreSourceInputsSha256 = "b".repeat(64);
+  for (const item of forged.observations)
+    item.coreSourceInputsSha256 = forged.coreSourceInputsSha256;
+  const check = (value) =>
+    verifyReport(value, release, record.lane, "transported archive", "root");
+  assert.throws(() => check(invalid));
+  for (const field of ["installSource", "generatedLockSha256"]) {
+    const copy = structuredClone(root);
+    copy.standaloneCli[field] =
+      field === "installSource" ? "registry" : "c".repeat(64);
+    assert.throws(() => check(copy));
+  }
+  for (const consumer of Object.values(record.consumers)) {
+    const proof = consumer.standaloneCli;
+    proof.coreSourceInputsSha256 = "b".repeat(64);
+    for (const item of proof.observations)
+      item.coreSourceInputsSha256 = proof.coreSourceInputsSha256;
+  }
+  await assert.rejects(
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    }),
+    /native source/iu,
+  );
 });

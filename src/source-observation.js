@@ -14,3 +14,13 @@ export function sourceObservation(/** @type {*} */ stat) {
     stat.mode,
   ].join(":");
 }
+
+/** Serialize one ordered physical identity for a bulk SHA-256 comparison.
+ * The repository path contract excludes NUL, as do the hash and length. */
+export function physicalIdentity(
+  /** @type {string} */ path,
+  /** @type {string} */ sha256,
+  /** @type {string} */ byteLength,
+) {
+  return path + "\0" + sha256 + "\0" + byteLength + "\0";
+}

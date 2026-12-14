@@ -22,6 +22,7 @@ import {
 import { native, budgets } from "./qualification-process.js";
 import { qualifyPublicApi } from "./qualify-api.js";
 import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
+import { validateJsonQualityEvent } from "../src/events.js";
 import { frozenDefaultPolicyDigest } from "./consumer-layouts.js";
 import { installMinimalConsumer } from "./consumer-minimal.js";
 import {
@@ -295,6 +296,11 @@ try {
       },
     );
     const refusals = output.trim().split(/\r?\n/u).map(JSON.parse);
+    for (const event of refusals) {
+      assert.equal(validateJsonQualityEvent(event), true);
+      assert.equal(event.code, "trusted-scope-required");
+      assert.equal(event.operation, "check");
+    }
     assert.deepEqual(
       refusals.map((item) => [
         item.requestId,
@@ -355,6 +361,9 @@ try {
       layout: values.layout,
       sourceCommit: provenance.sourceCommit,
       archiveSha256: provenance.sha256,
+      installSource: values.registry ? "registry" : "producer-archive",
+      generatedLockSha256: minimalCli.generatedLockSha256,
+      coreSourceInputsSha256: direct.sourceInputsSha256,
       node: process.versions.node,
       npm: npmVersion,
       platform: process.platform,

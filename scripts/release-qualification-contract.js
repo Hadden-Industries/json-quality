@@ -81,6 +81,15 @@ export function verifyReport(
       ({ path }) => path === "src/cli.js",
     );
     assert.ok(entry, "Missing frozen CLI entry");
+    const native = release.distribution.native.filter(
+      (subject) => subject.platform === platform,
+    );
+    assert.equal(
+      native.length,
+      1,
+      "A single matching native source is required",
+    );
+    assert.match(native[0].sourceInputsSha256, /^[a-f0-9]{64}$/u);
     validateStandaloneCli(report.standaloneCli, {
       ...report,
       layout,
@@ -88,6 +97,8 @@ export function verifyReport(
       defaultPolicySha256: frozenDefaultPolicyDigest(release.archive.files),
       policyInputsSha256: report.minimalCli?.policyInputsSha256,
       entrySha256: entry.sha256,
+      coreSourceInputsSha256: native[0].sourceInputsSha256,
+      generatedLockSha256: report.minimalCli.generatedLockSha256,
     });
   }
   assert.deepEqual(

@@ -194,6 +194,11 @@ A repository terminal reports `excludedSourceCount` and `prunedDirectoryCount` s
 Known tracked files beneath a prune count once; unseen descendants have no count.
 `inventoryMemberCount` counts checked sources.
 For `--all`, `skippedPathCounts` reports protected, preserved, nonphysical, stream and ignored targets separately.
+Add these counts to `selectedPathCount` to account for every checked inventory member.
+The bulk `write-preflight` carries `checkedPhysicalSha256` for all physical inputs and `selectedPhysicalSha256` for the eligible originals.
+Each digest covers paths in UTF-8 byte order.
+For each path, hash the root-relative name, lowercase SHA-256 and decimal byte length in sequence, with a NUL after each field.
+Use original source records marked `inputKind: "physical"` for the first digest and the original identities on physical candidate records for the second.
 An operational failure identifies the known `stage` and a typed `code`.
 Use the confirmed `writtenPathCount` and inspect any `uncertainPath` before deciding whether another operation is safe.
 

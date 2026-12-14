@@ -304,8 +304,12 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
 }
 
 /** Synthetic standalone observations for reader tests. No installed qualification is claimed. */
-export function standaloneReceipt(consumer, layout) {
-  const entrySha256 = "7".repeat(64);
+export function standaloneReceipt(
+  consumer,
+  layout,
+  entrySha256 = "7".repeat(64),
+  coreSourceInputsSha256 = "d".repeat(64),
+) {
   const scope = {
     kind: "selected-files",
     policy: "repository",
@@ -338,12 +342,14 @@ export function standaloneReceipt(consumer, layout) {
     layout,
     sourceCommit: consumer.sourceCommit,
     archiveSha256: consumer.archiveSha256,
+    installSource: consumer.installSource,
+    generatedLockSha256: consumer.minimalCli.generatedLockSha256,
     node: consumer.node,
     npm: consumer.npm,
     platform: consumer.platform,
     nativeComponent: { ...consumer.nativeComponent },
     entry: { path: "src/cli.js", sha256: entrySha256 },
-    coreSourceInputsSha256: "d".repeat(64),
+    coreSourceInputsSha256,
     defaultPolicySha256: consumer.minimalCli.defaultPolicySha256,
     policyInputsSha256: consumer.minimalCli.policyInputsSha256,
     observations: [
@@ -378,7 +384,7 @@ export function standaloneReceipt(consumer, layout) {
       targetBodyOpens: 1,
       entrySha256,
       manifestSha256: consumer.nativeComponent.manifestSha256,
-      coreSourceInputsSha256: "d".repeat(64),
+      coreSourceInputsSha256,
       scope: { ...scope },
       terminal: "write-terminal",
       requestId: "test-request",

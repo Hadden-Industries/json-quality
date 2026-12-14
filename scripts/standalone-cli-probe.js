@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, parse, toNamespacedPath } from "node:path";
@@ -74,12 +76,21 @@ export function qualifyStandaloneCli({
   const search = Object.fromEntries(
     Object.entries(env).filter(
       ([key]) =>
-        !/^(?:path|node_options|temp|tmp|tmpdir|npm_config_update_notifier)$/iu.test(
+        !/^(?:path|node_options|temp|tmp|tmpdir|npm_config_update_notifier|npm_config_script_shell)$/iu.test(
           key,
         ),
     ),
   );
   const node = realpathSync(process.execPath);
+  // Node's installation directory can also contain Git. Offer only Node
+  // through PATH. npm still needs its host shell to launch the installed bin.
+  const bin = join(standalone, "bin");
+  mkdirSync(bin);
+  const windows = process.platform === "win32";
+  const launcher = join(bin, windows ? "node.exe" : "node");
+  if (windows) copyFileSync(node, launcher);
+  else symlinkSync(node, launcher);
+  assert.equal(fileDigest(launcher), fileDigest(node));
 
   const observations = standaloneRoutes.map((route) => {
     const group = join(standalone, route.name);
@@ -132,7 +143,10 @@ export function qualifyStandaloneCli({
         maxBuffer: 1024 * 1024,
         env: {
           ...search,
-          PATH: dirname(node),
+          PATH: bin,
+          ...(!windows && npmArgv
+            ? { NPM_CONFIG_SCRIPT_SHELL: "/bin/sh" }
+            : {}),
           TEMP: group,
           TMP: group,
           TMPDIR: group,
@@ -169,7 +183,9 @@ export function qualifyStandaloneCli({
     assert.equal(observed.entry, entry);
     assert.deepEqual(observed.argv, childArgv);
     assert.equal(observed.cwd, cwd);
-    assert.equal(realpathSync(observed.node), node);
+    assert.ok(
+      [node, realpathSync(launcher)].includes(realpathSync(observed.node)),
+    );
     // The verified Windows loader can give dlopen an extended-length path.
     assert.deepEqual(observed.loaded.map(toNamespacedPath), [
       toNamespacedPath(addon),
@@ -244,6 +260,25 @@ export function qualifyStandaloneCli({
     const after = readFileSync(target, "utf8");
     const afterSha256 = digest(after);
     assert.equal(after, standaloneAfter);
+    const originals = events.filter(
+      (event) => event.type === "source" && event.scope === "source",
+    );
+    const candidates = events.filter(
+      (event) => event.type === "source" && event.candidateKind === "physical",
+    );
+    assert.equal(originals.length, 1);
+    assert.equal(candidates.length, 1);
+    const beforeLength = String(Buffer.byteLength(standaloneBefore));
+    assert.equal(originals[0].path, standaloneTarget);
+    assert.equal(originals[0].source.sha256, beforeSha256);
+    assert.equal(originals[0].source.byteLength, beforeLength);
+    assert.equal(candidates[0].sourceSha256, beforeSha256);
+    assert.equal(candidates[0].sourceByteLength, beforeLength);
+    assert.equal(candidates[0].source.sha256, afterSha256);
+    assert.equal(
+      candidates[0].source.byteLength,
+      String(Buffer.byteLength(after)),
+    );
     assert.equal(written[0].path, standaloneTarget);
     assert.equal(written[0].sha256, afterSha256);
     assert.equal(written[0].byteLength, String(Buffer.byteLength(after)));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Stream Git and owned-tree discovery into the execution's adaptive census.
+import { capacityError } from "./resource-profile.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
@@ -82,7 +83,7 @@ async function* gitOutput(
       capacities.maxGitOutputBytes !== null &&
       bytes > BigInt(capacities.maxGitOutputBytes)
     )
-      fail(new Error("git-output-byte-capacity"));
+      fail(capacityError("git-output-byte-capacity"));
   };
   const abort = () =>
     fail(signal.reason ?? new Error("Repository discovery cancelled."));
@@ -99,7 +100,7 @@ async function* gitOutput(
     const began = performance.now();
     const expire = () => {
       const remaining = Number(deadline) - (performance.now() - began);
-      if (remaining <= 0) fail(new Error("git-time-capacity"));
+      if (remaining <= 0) fail(capacityError("git-time-capacity"));
       else timer = setTimeout(expire, Math.min(remaining, 2147483647));
     };
     expire();

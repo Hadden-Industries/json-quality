@@ -240,6 +240,8 @@ export type JsonQualityEvent = {
     | "cleanup"
     | "delivery";
   candidateKind?: "physical" | "logical";
+  checkedPhysicalSha256?: string;
+  selectedPhysicalSha256?: string;
 } & (
   | {
       schemaVersion?: unknown;
@@ -257,6 +259,7 @@ export type JsonQualityEvent = {
       sourceSha256?: unknown;
       sourceByteLength?: unknown;
       changed?: unknown;
+      inputKind?: "physical";
     }
   | {
       schemaVersion?: unknown;
@@ -396,6 +399,8 @@ export type JsonQualityEvent = {
       operationScope: unknown;
       selectionBasis: unknown;
       skippedPathCounts?: unknown;
+      checkedPhysicalSha256?: unknown;
+      selectedPhysicalSha256?: unknown;
     }
   | {
       schemaVersion: unknown;

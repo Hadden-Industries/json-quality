@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A command verdict belongs to one correlated, completely delivered stream.
+import { physicalIdentity } from "./source-observation.js";
 import { createHash } from "node:crypto";
 import { assertJsonQualityEvent, isRewriteQualityRefusal } from "./events.js";
 
@@ -55,6 +56,10 @@ export function commandEvidence(
       operation === "normalize"
         ? "normalization-preview-terminal"
         : "format-preview-terminal",
+    inventory =
+      selectionBasis === "all"
+        ? { checked: createHash("sha256"), selected: createHash("sha256") }
+        : undefined,
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
@@ -68,6 +73,8 @@ export function commandEvidence(
     /** @type {string|undefined} */ previousWrite,
     /** @type {string|undefined} */ previousPreview,
     sources = 0n,
+    physicalInputs = 0n,
+    eligible = true,
     physical = 0n,
     changed = 0n,
     written = 0n,
@@ -149,6 +156,16 @@ export function commandEvidence(
     )
       invalid();
     const target = targets?.get(event.path);
+    if (inventory && !candidate && event.inputKind === "physical") {
+      inventory.checked.update(
+        physicalIdentity(
+          event.path,
+          event.source.sha256,
+          event.source.byteLength,
+        ),
+      );
+      physicalInputs++;
+    }
     if (!candidate && target) {
       if (target.original) invalid();
       target.original = event.source.sha256;
@@ -159,6 +176,13 @@ export function commandEvidence(
         if (!full || target) invalid();
       } else {
         if (!ordered(lastCandidate?.path, event.path)) invalid();
+        inventory?.selected.update(
+          physicalIdentity(
+            event.path,
+            event.sourceSha256,
+            event.sourceByteLength,
+          ),
+        );
         if (
           targets &&
           (!target ||
@@ -205,6 +229,7 @@ export function commandEvidence(
     }
     source = {
       path: event.path,
+      candidateKind: event.candidateKind,
       scope: event.scope ?? "source",
       id: event.source.referenceId,
       sha256: event.source.sha256,
@@ -228,6 +253,14 @@ export function commandEvidence(
       sources++;
       quality &&= event.qualityPassed;
       satisfied &&= event.contractSatisfied;
+    } else {
+      eligible &&=
+        source.candidateKind === "physical"
+          ? event.parserComplete &&
+            (operation === "format"
+              ? event.formatEligible
+              : event.normalizeEligible)
+          : event.contractSatisfied;
     }
     source = undefined;
     if (raw) terminal = event;
@@ -340,6 +373,19 @@ export function commandEvidence(
       invalid();
     if (event.type === "write-preflight") {
       checkScope(event);
+      if (!eligible) invalid();
+      if (inventory) {
+        const skips = event.skippedPathCounts;
+        let skipped = 0n;
+        for (const count of Object.values(skips)) skipped += BigInt(count);
+        if (
+          sources !== physical + skipped ||
+          sources - physicalInputs !== BigInt(skips.nonphysical) ||
+          inventory.checked.digest("hex") !== event.checkedPhysicalSha256 ||
+          inventory.selected.digest("hex") !== event.selectedPhysicalSha256
+        )
+          invalid();
+      }
       if (
         preflight ||
         (count !== undefined && count !== event.selectedPathCount) ||

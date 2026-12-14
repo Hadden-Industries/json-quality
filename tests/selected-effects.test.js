@@ -532,3 +532,42 @@ test("a completed preview returns its temporary selection reservation", async (t
     await session.close();
   }
 });
+
+test("cancellation during the final reservation release withholds a successful rewrite", async (t) => {
+  const root = temporaryRepository(t, "release-cancel-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  const controller = new AbortController(),
+    command = NativeSession.prototype.command;
+  let completed = false,
+    aborted = false;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      const result = await command.call(this, name, args);
+      if (name === "rewrite-status") completed = true;
+      if (completed && name === "resize-control-state") {
+        controller.abort(new Error("cancelled during release"));
+        aborted = true;
+      }
+      return result;
+    },
+  );
+  const session = await openJsonRepositorySession({
+    root,
+    retainValues: true,
+    signal: controller.signal,
+  });
+  try {
+    await Array.fromAsync(session.check());
+    await assert.rejects(
+      Array.fromAsync(
+        session.rewrite("format", { files: ["a.json"], dryRun: true }),
+      ),
+      /cancelled during release/u,
+    );
+    assert.equal(aborted, true);
+  } finally {
+    await session.close();
+  }
+});

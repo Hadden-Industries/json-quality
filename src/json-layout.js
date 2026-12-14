@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Only the native checker admits grammar, keys and numbers. This pass copies
 // admitted UTF-8 bytes verbatim except for the four JSON spaces outside strings.
+import { capacityError } from "./resource-profile.js";
 import { constants } from "node:buffer";
 import { setImmediate } from "node:timers/promises";
 import { indentWidth } from "./format-options.js";
@@ -55,7 +56,7 @@ async function walk(
         searchAt = index + count + 64;
         if (count && input[index + count - 1] !== backslash) {
           if (offset + count > maximum)
-            throw new Error("transform-output-capacity");
+            throw capacityError("transform-output-capacity");
           if (output) input.copy(output, offset, index, index + count);
           offset += count;
           index += count - 1;
@@ -84,7 +85,7 @@ async function walk(
       ) {
         const end = offset + 1 + depth * indentWidth;
         if (compare && (index !== end || input[offset] !== 0x0a)) return 0;
-        if (end >= maximum) throw new Error("transform-output-capacity");
+        if (end >= maximum) throw capacityError("transform-output-capacity");
         if (output) {
           output[offset++] = 0x0a;
           while (end - offset > quantum) {
@@ -98,7 +99,7 @@ async function walk(
         offset = end;
       } else if (previous === colon) {
         if (compare && input[offset] !== 0x20) return 0;
-        if (offset >= maximum) throw new Error("transform-output-capacity");
+        if (offset >= maximum) throw capacityError("transform-output-capacity");
         if (output) output[offset] = 0x20;
         offset++;
       }
@@ -108,13 +109,13 @@ async function walk(
       if (quoted) searchAt = index + 64;
       previous = byte;
     }
-    if (offset >= maximum) throw new Error("transform-output-capacity");
+    if (offset >= maximum) throw capacityError("transform-output-capacity");
     if (output) output[offset] = byte;
     offset++;
   }
   deadline.remaining();
   if (compare && offset + 1 !== input.length) return 0;
-  if (offset >= maximum) throw new Error("transform-output-capacity");
+  if (offset >= maximum) throw capacityError("transform-output-capacity");
   if (output) output[offset] = 0x0a;
   return offset + 1;
 }

@@ -526,6 +526,8 @@ export async function createRepositorySession(
             }
           }
           if (cleanupFailure) throw cleanupFailure;
+          if (terminal?.type !== "write-failure")
+            execution.signal.throwIfAborted();
           if (terminal) yield terminal;
         })();
       },

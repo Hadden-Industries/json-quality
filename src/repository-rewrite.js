@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Explicit finite file effects after complete peer and candidate preflight.
+import { createHash } from "node:crypto";
+import { physicalIdentity } from "./source-observation.js";
 import { requireIncluded } from "./repository-selection.js";
 import { assertRepositoryPath, assertRegularSource } from "./paths.js";
 import { realpath, lstat } from "node:fs/promises";
@@ -221,8 +223,12 @@ async function selectWritablePaths(
   /** @type {*} */ operation,
   /** @type {*} */ maximumWritePaths,
   /** @type {string|undefined} */ expectedCount = undefined,
+  /** @type {*} */ identities = undefined,
 ) {
   const core = execution.core;
+  // Only the pending ignore batch needs its original byte identities. The
+  // closed census and retained candidate iteration share native byte order.
+  const pending = new Map();
   const skipped = {
     protected: 0n,
     preserved: 0n,
@@ -255,6 +261,15 @@ async function selectWritablePaths(
         execution,
         operation,
       );
+      if (identities && member.kind === "physical") {
+        const tuple = physicalIdentity(
+          member.path,
+          member.sha256,
+          member.byteLength,
+        );
+        identities.checked.update(tuple);
+        if (!reason) pending.set(member.path, tuple);
+      }
       if (!reason) yield member.path;
       else if (selected) {
         if (reason === "preserved")
@@ -276,6 +291,10 @@ async function selectWritablePaths(
     eligiblePaths(),
     async (paths, ignored) => {
       for (const path of paths) {
+        if (identities) {
+          if (!ignored.has(path)) identities.selected.update(pending.get(path));
+          pending.delete(path);
+        }
         if (ignored.has(path)) {
           if (selected) throw protectedSource(path);
           skipped.ignored++;
@@ -506,6 +525,9 @@ export async function* rewritePhysicalSources(
         requireIncluded(execution.decide, path, "Write target");
     await core.command("rewrite-open", { operation });
     await fresh(root, execution, gitExecutable, false);
+    const identities = selected
+      ? undefined
+      : { checked: createHash("sha256"), selected: createHash("sha256") };
     const skipped = await selectWritablePaths(
       root,
       execution,
@@ -513,6 +535,8 @@ export async function* rewritePhysicalSources(
       gitExecutable,
       operation,
       controls.maximumWritePaths,
+      undefined,
+      identities,
     );
     if (!selected) scope.skippedPathCounts = skipped;
     for await (const candidate of candidates(core, execution.signal)) {
@@ -715,6 +739,12 @@ export async function* rewritePhysicalSources(
     preflightComplete = true;
     yield {
       type: "write-preflight",
+      ...(identities
+        ? {
+            checkedPhysicalSha256: identities.checked.digest("hex"),
+            selectedPhysicalSha256: identities.selected.digest("hex"),
+          }
+        : {}),
       ...scope,
       operation,
       selectedPathCount: admitted.selectedPathCount,

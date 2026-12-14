@@ -35,7 +35,9 @@ if (entry === expectedNpm) {
   const dlopen = process.dlopen;
   process.dlopen = function (module, filename, ...args) {
     const result = Reflect.apply(dlopen, this, [module, filename, ...args]);
-    loaded.push(realpathSync(filename));
+    // Node may supply a Windows namespace path. The JavaScript realpath
+    // implementation can fail on its drive prefix even after a valid load.
+    loaded.push(realpathSync.native(filename));
     return result;
   };
 

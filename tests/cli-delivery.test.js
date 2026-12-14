@@ -491,3 +491,64 @@ test("operational failure can interrupt a candidate but cannot invent dry-run ef
     assert.throws(() => settle(copy, 0));
   }
 });
+
+test("bulk evidence binds physical identities, candidate eligibility and skipped counts", async (t) => {
+  const { commandEvidence } = await import("../src/command-result.js");
+  const root = temporaryRepository(t, "bulk-stream-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  writeFileSync(join(root, "package-lock.json"), "{}\n");
+  const result = run(root, [
+    "format",
+    "--dry-run",
+    "--all",
+    "--ndjson",
+    "--request-id",
+    "bulk",
+  ]);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const records = result.stdout.trim().split("\n").map(JSON.parse);
+  const settle = (list) => {
+    const observer = commandEvidence({
+      requestId: "bulk",
+      operation: "format",
+      kind: "repository",
+      policy: "repository",
+      selectionBasis: "all",
+      dryRun: true,
+    });
+    for (const event of list) observer.accept(event);
+    return observer.finish({ status: 0, complete: true });
+  };
+  assert.equal(settle(records).selectedPathCount, "1");
+  for (const mutate of [
+    (list) => {
+      for (const item of list)
+        if (item.scope === "candidate" || item.type === "format-preview-change")
+          item.path = "renamed.json";
+    },
+    (list) => {
+      for (const item of list)
+        if (item.skippedPathCounts) item.skippedPathCounts.protected = "7";
+    },
+    (list) => {
+      for (const item of list)
+        if (item.scope === "candidate" && item.type === "terminal") {
+          item.parserComplete = false;
+          item.formatEligible = false;
+        }
+    },
+    (list) => {
+      for (const item of list)
+        if (
+          item.type === "source" &&
+          item.scope !== "candidate" &&
+          item.path === "a.json"
+        )
+          item.path = "unseen.json";
+    },
+  ]) {
+    const copy = structuredClone(records);
+    mutate(copy);
+    assert.throws(() => settle(copy));
+  }
+});

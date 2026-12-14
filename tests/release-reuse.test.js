@@ -27,7 +27,7 @@ import {
   auditFrozenLock,
   qualifyReleaseAssurance,
 } from "../scripts/release-assurance.js";
-import { qualifiedCiFixture } from "./ci-proof-fixture.js";
+import { qualifiedCiFixture, standaloneReceipt } from "./ci-proof-fixture.js";
 import { createReceipt } from "../scripts/ci-proof.js";
 import { mkdirSync } from "node:fs";
 import { sha512 } from "../scripts/release-contract.js";
@@ -140,7 +140,7 @@ test("complete reuse admits all original attempts and layouts without invoking a
   for (const lane of f.records) {
     lane.schemaVersion = 5;
     lane.releaseEvidence = { manifestSha256: sha256(manifestBytes) };
-    for (const consumer of Object.values(lane.consumers)) {
+    for (const [layout, consumer] of Object.entries(lane.consumers)) {
       consumer.archiveSha256 = release.archive.sha256;
       const path = consumer.nativeComponent.directory + "/component.json";
       consumer.nativeComponent.manifestSha256 = release.archive.files.find(
@@ -150,6 +150,21 @@ test("complete reuse admits all original attempts and layouts without invoking a
         consumer.nativeComponent.manifestSha256;
       consumer.minimalCli.corePackage.sha256 = release.archive.sha256;
       consumer.minimalCli.corePackage.integrity = release.archive.integrity;
+      const source = release.distribution.native.find(
+        (record) => record.platform === consumer.nativeComponent.platform,
+      ).sourceInputsSha256;
+      consumer.standaloneCli = standaloneReceipt(
+        consumer,
+        layout,
+        release.archive.files.find((member) => member.path === "src/cli.js")
+          .sha256,
+        source,
+      );
+      for (const report of Object.values(lane.performance)) {
+        report.identities[0].nativeIdentity.coreSourceInputsSha256 = source;
+        for (const sample of report.samples)
+          sample.identity.coreSourceInputsSha256 = source;
+      }
     }
   }
   const receipt = await createReceipt({

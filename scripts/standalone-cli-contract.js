@@ -42,6 +42,8 @@ export function validateStandaloneCli(proof, identity) {
     "layout",
     "sourceCommit",
     "archiveSha256",
+    "installSource",
+    "generatedLockSha256",
     "node",
     "npm",
     "platform",
@@ -53,6 +55,8 @@ export function validateStandaloneCli(proof, identity) {
       "Standalone CLI " + key + " mismatch",
     );
   assert.deepEqual(proof.nativeComponent, identity.nativeComponent);
+  assert.ok(["registry", "producer-archive"].includes(proof.installSource));
+  assert.match(proof.generatedLockSha256, /^[a-f0-9]{64}$/u);
   assert.match(proof.policyInputsSha256, /^[a-f0-9]{64}$/u);
   assert.equal(proof.policyInputsSha256, identity.policyInputsSha256);
   assert.equal(proof.entry.path, "src/cli.js");
@@ -64,6 +68,12 @@ export function validateStandaloneCli(proof, identity) {
       "Standalone CLI entry differs from frozen archive",
     );
   assert.match(proof.coreSourceInputsSha256, /^[a-f0-9]{64}$/u);
+  if (identity.coreSourceInputsSha256 !== undefined)
+    assert.equal(
+      proof.coreSourceInputsSha256,
+      identity.coreSourceInputsSha256,
+      "Standalone native source differs from the verified component",
+    );
   assert.equal(
     proof.observations.length,
     standaloneRoutes.length,
