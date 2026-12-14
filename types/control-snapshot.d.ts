@@ -14,6 +14,7 @@ export declare function snapshotControl(
     maximumBytes,
     maximumDepth,
     maximumManagedBytes,
+    request,
     deadline,
     retainedManagedBytes,
   }?: any,

@@ -18,6 +18,7 @@ export function snapshotControl(
     maximumBytes = null,
     maximumDepth = null,
     maximumManagedBytes = null,
+    request = false,
     deadline = Infinity,
     retainedManagedBytes = 0n,
   } = {},
@@ -26,20 +27,23 @@ export function snapshotControl(
     nodes = 0n,
     pendingValueNodes = 1n;
   const byteLimit = maximumBytes === null ? null : BigInt(maximumBytes),
+    byteCode = request ? "request-byte-capacity" : "policy-byte-capacity",
+    memoryCode = request
+      ? "managed-memory-capacity"
+      : "policy-managed-memory-capacity",
     memoryLimit =
       maximumManagedBytes === null ? null : BigInt(maximumManagedBytes),
     ancestors = new Set();
   const checkpoint = () => {
     if (performance.now() > deadline)
       throw capacityError("policy-check-time-capacity");
-    if (byteLimit !== null && bytes > byteLimit)
-      throw capacityError("policy-byte-capacity");
+    if (byteLimit !== null && bytes > byteLimit) throw capacityError(byteCode);
     if (
       memoryLimit !== null &&
       retainedManagedBytes + bytes * 5n + (nodes + pendingValueNodes) * 256n >
         memoryLimit
     )
-      throw capacityError("policy-managed-memory-capacity");
+      throw capacityError(memoryCode);
   };
   const add = (/** @type {number | bigint} */ amount) => {
     bytes += BigInt(amount);
@@ -47,7 +51,7 @@ export function snapshotControl(
   };
   const stringBytes = (/** @type {string} */ value) => {
     if (byteLimit !== null && bytes + BigInt(value.length) + 2n > byteLimit)
-      throw capacityError("policy-byte-capacity");
+      throw capacityError(byteCode);
     if (!value.isWellFormed()) throw new TypeError("policy-control-string");
     add(2);
     chargeStringContents(value, add);
@@ -118,7 +122,7 @@ export function snapshotControl(
           (nodes + pendingValueNodes + BigInt(childCount)) * 256n >
           memoryLimit
       )
-        throw capacityError("policy-managed-memory-capacity");
+        throw capacityError(memoryCode);
       pendingValueNodes += BigInt(childCount);
       add(2 + Math.max(0, childCount - 1));
       // Define own data properties so __proto__ stays an ordinary JSON key.

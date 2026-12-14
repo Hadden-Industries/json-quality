@@ -483,6 +483,7 @@ export async function createRepositorySession(
             ),
           ),
           {
+            request: true,
             maximumBytes: execution.numericResources.admission.maxRequestBytes,
             maximumManagedBytes:
               execution.numericResources.runtime.maxManagedMemoryBytes,

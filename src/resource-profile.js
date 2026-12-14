@@ -102,6 +102,7 @@ const capacityCodes = new Set([
   "temporary-reservation",
   "nesting-depth-capacity",
   "native-tool-output-capacity",
+  "native-tool-time-capacity",
   "native-output-byte-capacity",
   "native-response-byte-capacity",
   "git-output-byte-capacity",

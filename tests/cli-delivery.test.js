@@ -1075,6 +1075,98 @@ test("repair evidence is reserved alongside the native census before replacement
   assert.equal(readFileSync(path, "utf8"), "1\n");
 });
 
+test("a later record BOM preserves JSON Lines framing and a completed negative verdict", (t) => {
+  const root = temporaryRepository(t, "lines-bom-");
+  const data = "{}\n\ufeff{}\n";
+  writeFileSync(join(root, "events.jsonl"), data);
+  for (const args of [
+    ["--stdin", "--raw", "--stdin-filepath", "events.jsonl"],
+    ["--stdin", "--stdin-filepath", "events.jsonl"],
+    ["events.jsonl"],
+    ["--all"],
+  ]) {
+    const result = run(root, ["check", "--ndjson", ...args], data);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    const events = result.stdout.trim().split("\n").map(JSON.parse);
+    assert.equal(
+      events.find(
+        (e) => e.type === "finding" && e.messageId === "invalid-utf8-or-bom",
+      ).record,
+      "2",
+    );
+    assert.equal(events.find((e) => e.type === "terminal").recordCount, "2");
+    assert.equal(events.at(-1).contractSatisfied, false);
+  }
+});
+
+test("ordinary checks cannot omit presentation while a preserved-byte contract can", (t) => {
+  const root = temporaryDirectory(t, "checked-original-");
+  const request = {
+    operation: "check",
+    kind: "stdin",
+    policy: "explicit-contract",
+  };
+  const records = stream(root, ["check", "--stdin"], "1\n");
+  replay(request, records);
+  for (const key of ["presentationSelected", "presentationChecked"]) {
+    const copy = structuredClone(records);
+    copy.at(-1)[key] = false;
+    assert.throws(() => replay(request, copy));
+  }
+  const input = "1",
+    stdinExpected = {
+      byteLength: "1",
+      sha256: createHash("sha256").update(input).digest("hex"),
+      diagnostics: [],
+    };
+  const pinned = stream(
+    root,
+    [
+      "check",
+      "--stdin",
+      "--raw",
+      "--contract",
+      JSON.stringify({
+        allowSourceRewrites: false,
+        formatContract: "preserved-bytes",
+        expected: stdinExpected,
+      }),
+    ],
+    input,
+  );
+  assert.equal(
+    replay({ ...request, stdinExpected }, pinned).presentationChecked,
+    false,
+  );
+});
+
+test("an oversized rewrite options snapshot names the request budget", (t) => {
+  const root = temporaryRepository(t, "options-budget-");
+  const paths = Array.from(
+    { length: 20 },
+    (_, i) => i + "x".repeat(100) + ".json",
+  );
+  for (const path of paths) writeFileSync(join(root, path), "1\n");
+  const invoke = (limit) =>
+    run(root, [
+      "format",
+      "--dry-run",
+      "--ndjson",
+      "--preflight=repository",
+      "--max-request-bytes",
+      limit,
+      "--",
+      ...paths,
+    ]);
+  const refused = invoke("2048");
+  assert.equal(refused.status, 2, refused.stderr);
+  const output = refused.stdout.trim().split("\n").map(JSON.parse);
+  assert.equal(output.at(-2).type, "execution-terminal");
+  assert.equal(output.at(-1).code, "request-byte-capacity");
+  const accepted = invoke("4096");
+  assert.equal(accepted.status, 0, accepted.stderr + accepted.stdout);
+});
+
 test("candidate evidence must include the final presentation assessment", (t) => {
   const root = temporaryDirectory(t, "checked-layout-");
   writeFileSync(join(root, "a.json"), '{"a":"e\u0301"}');

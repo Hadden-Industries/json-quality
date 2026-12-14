@@ -176,6 +176,7 @@ test("quota advice relies on typed resource owner codes", () => {
   for (const code of [
     "source-byte-capacity",
     "logical-count-capacity",
+    "native-tool-time-capacity",
     "temporary-quota",
     "temporary-reservation",
     "control-memory-target",

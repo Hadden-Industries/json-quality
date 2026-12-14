@@ -579,10 +579,14 @@ export function commandEvidence(
       source.emptyLines
     )
       invalid();
+    // Preserved bytes may have a pinned presentation instead of a layout
+    // assessment. Ordinary parsed originals and all physical candidates must
+    // have completed the presentation check before yielding a verdict.
     if (
-      source.candidateKind === "physical" &&
-      (!event.presentationSelected ||
-        (event.parserComplete && !event.presentationChecked))
+      !event.presentationSelected ||
+      (event.parserComplete &&
+        !event.presentationChecked &&
+        (event.expectedMatched === null || source.candidateKind === "physical"))
     )
       invalid();
     if (raw) {
@@ -834,7 +838,8 @@ export function commandEvidence(
           if (source.mismatch) invalid();
           if (
             event.phase === "bytes" &&
-            event.messageId === "invalid-utf8-or-bom"
+            event.messageId === "invalid-utf8-or-bom" &&
+            event.record === undefined
           )
             source.failedByteAdmission = true;
           if (
