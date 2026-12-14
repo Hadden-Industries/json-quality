@@ -261,7 +261,12 @@ export function renderHumanEvent(
       failureAdvice(event) +
       "\n"
     );
-  if (event.type === "write-failure" && event.stage === "candidate")
+  if (
+    event.type === "write-failure" &&
+    event.stage === "candidate" &&
+    event.writtenPathCount === "0" &&
+    event.uncertainPath === null
+  )
     return (
       "Preview incomplete. No files replaced" +
       rewriteSkips(event) +

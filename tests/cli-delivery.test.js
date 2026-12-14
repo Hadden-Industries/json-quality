@@ -370,6 +370,13 @@ test("the stream reader reconciles selected membership, individual verdicts and 
       .map(JSON.parse);
   const good = check();
   assert.equal(settle(good).completedSourceCount, "2");
+  const reused = structuredClone(good);
+  const original = reused.find((event) => event.type === "source").source
+    .referenceId;
+  for (const event of reused)
+    if (event.path === "two.json" && event.source)
+      event.source.referenceId = original;
+  assert.throws(() => settle(reused));
   const shortened = structuredClone(
     good.filter((item) => item.path !== "two.json"),
   );
@@ -566,6 +573,16 @@ test("bulk write failures require the actual acknowledged prefix and pending des
   };
   replay(request, records);
   replay(request, [...prefix, written, failure], 2);
+  for (const stage of ["candidate", "preflight", undefined]) {
+    const changed = { ...failure, stage };
+    if (stage === undefined) delete changed.stage;
+    assert.equal(validateJsonQualityEvent(changed), false);
+    assert.throws(() => replay(request, [...prefix, written, changed], 2));
+  }
+  assert.match(
+    renderHumanEvent({ ...failure, stage: "candidate" }),
+    /confirmed writes 1.*b\.json/u,
+  );
   for (const path of ["unrelated.json", "b.json"])
     assert.throws(() =>
       replay(
@@ -690,10 +707,20 @@ test("logical candidates must follow their actual changed parent and cannot repl
       list.filter((e) => !isLogical(e)),
     ),
   );
-  for (const field of ["peer", "parent", "encoding"]) {
+  for (const field of ["peer", "parent", "encoding", "original", "candidate"]) {
     const copy = structuredClone(list);
+    const alias = copy.find(
+      (e) =>
+        e.type === "source" &&
+        e.path === "container.json" &&
+        (field === "candidate"
+          ? e.scope === "candidate"
+          : e.scope !== "candidate"),
+    ).source.referenceId;
     for (const event of copy.filter(isLogical)) {
       if (field === "peer") event.path = "peer.json";
+      else if (field === "candidate" || field === "original")
+        event.source.referenceId = alias;
       else if (event.type === "terminal") {
         if (field === "parent")
           event.linkage.containerSource.referenceId = "unrelated";
@@ -726,6 +753,38 @@ test("completed peer refusals still bind the last NFC preview and well-formed po
     files: ["a.json"],
   };
   assert.equal(replay(request, list, 1).code, "rewrite-peer-preflight-failed");
+  assert.throws(() =>
+    replay(
+      request,
+      list.filter(
+        (e) =>
+          e.scope !== "candidate" && e.type !== "normalization-preview-change",
+      ),
+      1,
+    ),
+  );
+  const applied = run(root, [
+    "normalize",
+    "--write",
+    "--preflight=repository",
+    "--ndjson",
+    "--request-id",
+    "bind",
+    "a.json",
+  ]);
+  const effect = applied.stdout.trim().split("\n").map(JSON.parse);
+  const applyRequest = { ...request, dryRun: false };
+  assert.equal(
+    replay(applyRequest, effect, 1).code,
+    "rewrite-peer-preflight-failed",
+  );
+  assert.throws(() =>
+    replay(
+      applyRequest,
+      effect.filter((e) => e.scope !== "candidate"),
+      1,
+    ),
+  );
   const span = list.find((e) => e.type === "normalization-preview-change");
   assert.equal(span.pointer, "/�");
   assert.throws(() =>
@@ -764,6 +823,36 @@ test("a complete repair cannot leave a failed contract on an unselected peer", (
   peer.contractSatisfied = false;
   list.find((e) => e.type === "execution-terminal").contractSatisfied = false;
   assert.throws(() => replay(request, list));
+});
+
+test("a malformed raw source cannot pass unpinned quality, its contract or repair eligibility", (t) => {
+  const root = temporaryDirectory(t, "malformed-evidence-");
+  const result = run(
+    root,
+    ["check", "--stdin", "--ndjson", "--request-id", "bind"],
+    "{",
+  );
+  const list = result.stdout.trim().split("\n").map(JSON.parse);
+  const request = {
+    operation: "check",
+    kind: "stdin",
+    policy: "explicit-contract",
+  };
+  assert.equal(replay(request, list, 1).parserComplete, false);
+  for (const prop of [
+    "qualityPassed",
+    "contractSatisfied",
+    "formatEligible",
+    "normalizeEligible",
+    "semanticRulesApplicable",
+  ]) {
+    const copy = structuredClone(list);
+    copy.at(-1)[prop] = true;
+    assert.equal(validateJsonQualityEvent(copy.at(-1)), false);
+    assert.throws(() =>
+      replay(request, copy, prop === "contractSatisfied" ? 0 : 1),
+    );
+  }
 });
 
 test("stdin cannot claim a physical inventory or incomplete rule verdict", (t) => {
@@ -811,6 +900,47 @@ test("preview identity is consistent from opening through every change and termi
       assert.throws(() => replay(request, copy));
     }
   }
+});
+
+test("a named repair reserves replacement pages only for targets and no index for zero providers", async (t) => {
+  const { NativeSession } = await import("../src/native-session.js");
+  const { runJsonQualityCli } = await import("../src/cli.js");
+  const root = temporaryRepository(t, "cli-reserve-named-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  writeFileSync(join(root, "b.json"), "2\n");
+  const command = NativeSession.prototype.command;
+  let base, held;
+  const charged = [];
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      if (name === "adopt-control-state") base = held = BigInt(args.byteLength);
+      if (base !== undefined && name === "resize-control-state")
+        held = BigInt(args.byteLength);
+      if (name === "census-bind") charged.push([args.path, held - base]);
+      return command.call(this, name, args);
+    },
+  );
+  assert.equal(
+    await runJsonQualityCli(
+      [
+        "format",
+        "--quiet",
+        "--root",
+        root,
+        "--preflight=repository",
+        "--write",
+        "b.json",
+      ],
+      { logicalProviders: [] },
+    ),
+    0,
+  );
+  assert.deepEqual(charged, [
+    ["a.json", 0n],
+    ["b.json", 4608n],
+  ]);
 });
 
 test("repair evidence is reserved alongside the native census before replacement", async (t) => {

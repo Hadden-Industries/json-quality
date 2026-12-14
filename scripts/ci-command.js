@@ -28,6 +28,7 @@ import { policyInputInventoryPath } from "../src/policy-inputs.js";
 import {
   absencePolicyInputsSha256,
   compactConsumers,
+  policyControlPaths,
   requiredLayouts,
 } from "./consumer-layouts.js";
 
@@ -63,13 +64,18 @@ export function gitSnapshot(directory = process.cwd()) {
     .split("\n\n")[0]
     .split("\n");
   const defaultPolicyPath = "assets/default-json-quality-policy.json";
-  const cohortPath = "schemas/contract-cohort.json";
+  const [, cohortPath] = policyControlPaths;
   const defaultPolicySha256 = digest(blob(defaultPolicyPath));
   const cohortBytes = blob(cohortPath);
-  const inventory = JSON.parse(blob(policyInputInventoryPath));
+  const inventoryBytes = blob(policyInputInventoryPath);
+  const inventory = JSON.parse(inventoryBytes);
+  const policyControlsSha256 = {
+    [policyInputInventoryPath]: digest(inventoryBytes),
+    [cohortPath]: digest(cohortBytes),
+  };
   const policyDigests = new Map([
     [defaultPolicyPath, defaultPolicySha256],
-    [cohortPath, digest(cohortBytes)],
+    [cohortPath, policyControlsSha256[cohortPath]],
   ]);
   const policyInputsSha256 = absencePolicyInputsSha256({
     inventory,
@@ -88,6 +94,7 @@ export function gitSnapshot(directory = process.cwd()) {
     workflow: git("rev-parse", commit + ":" + workflow),
     defaultPolicySha256,
     policyInputsSha256,
+    policyControlsSha256,
     cliEntrySha256: digest(blob("src/cli.js")),
     nativeManifestSha256,
     nativeSourceInputsSha256,
@@ -250,6 +257,7 @@ async function main(mode) {
         os: process.env.CI_OS,
         defaultPolicySha256: ctx.snapshot.defaultPolicySha256,
         policyInputsSha256: ctx.snapshot.policyInputsSha256,
+        policyControlsSha256: ctx.snapshot.policyControlsSha256,
       },
     );
     const transport = await reader()(

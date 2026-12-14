@@ -456,7 +456,7 @@ export type JsonQualityEvent = {
         | "rewrite-cancelled"
         | "rewrite-incomplete"
         | "rewrite-dependency";
-      stage?: unknown;
+      stage: "preflight" | "candidate" | "replacement";
     }
   | {
       schemaVersion: unknown;

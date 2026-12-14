@@ -74,6 +74,34 @@ export function validateJsonQualityEvent(event) {
       return false;
   }
   const scoped = event.operationScope;
+  if (event.type === "execution-terminal" && event.inventoryMemberCount === "0")
+    return false;
+  if (event.type === "terminal") {
+    if (
+      event.semanticRulesApplicable !== event.parserComplete ||
+      (!event.parserComplete &&
+        (event.qualityPassed ||
+          event.formatEligible ||
+          event.normalizeEligible))
+    )
+      return false;
+    if (
+      event.expectedMatched === null &&
+      (event.contractSatisfied !== event.qualityPassed ||
+        event.qualityPassed !==
+          (event.parserComplete && event.findingCount === "0"))
+    )
+      return false;
+    if (event.expectedMatched === false && event.contractSatisfied)
+      return false;
+  }
+  if (
+    event.type === "failure" &&
+    ((event.writtenPathCount !== undefined && event.writtenPathCount !== "0") ||
+      event.uncertainPath != null) &&
+    !["replacement", "cleanup", "delivery"].includes(event.stage ?? "")
+  )
+    return false;
   if (
     event.type === "terminal" &&
     !event.rulesComplete &&

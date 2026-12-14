@@ -91,6 +91,12 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
   const now = Date.parse("2026-10-27T12:00:00Z"),
     repo = { id: 11, full_name: repository, default_branch: "main" };
   const matrix = nodeMatrixFixture();
+  const policyControls = Object.fromEntries(
+    [policyInputInventoryPath, "schemas/contract-cohort.json"].map((path) => [
+      path,
+      readFileSync(new URL("../" + path, import.meta.url)).toString("base64"),
+    ]),
+  );
   const snapshot = {
     commit: sha("1"),
     tree: sha("2"),
@@ -98,6 +104,12 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
     workflow: sha("5"),
     defaultPolicySha256: policyFixture.defaultPolicySha256,
     policyInputsSha256: policyFixture.policyInputsSha256,
+    policyControlsSha256: Object.fromEntries(
+      Object.entries(policyControls).map(([path, body]) => [
+        path,
+        createHash("sha256").update(Buffer.from(body, "base64")).digest("hex"),
+      ]),
+    ),
     cliEntrySha256: "7".repeat(64),
     nativeManifestSha256: {
       "linux-x64": "d".repeat(64),
@@ -245,6 +257,7 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
               },
               publicExports: 8,
               cliPhysicalFiles: 2,
+              policyControls: { ...policyControls },
               qualification: "transported archive",
               installSource: "producer-archive",
               minimalCli: {

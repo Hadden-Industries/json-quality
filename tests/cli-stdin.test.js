@@ -30,6 +30,50 @@ function run(
   return result;
 }
 
+test("policy-aware editor output cannot bypass unresolved native or logical ownership", (t) => {
+  const root = temporaryDirectory(t, "editor-owner-");
+  const input = '{"embedded":"e\u0301"}';
+  for (const policy of [
+    {
+      preserveSourcePresentation: [
+        {
+          paths: ["logical/*.json"],
+          owner: "Producer",
+          reason: "Keep embedded document bytes",
+        },
+      ],
+    },
+    {
+      nativeSources: [
+        {
+          id: "fixture",
+          provider: "archive",
+          owner: "Producer",
+          reason: "Provider owns its contents",
+        },
+      ],
+    },
+  ]) {
+    writeFileSync(join(root, ".json-quality.json"), JSON.stringify(policy));
+    for (const verb of ["format", "normalize"]) {
+      const flagged = run(
+        [verb, "--stdin", "--stdin-filepath", "container.json"],
+        input,
+        root,
+      );
+      assert.equal(flagged.status, 2, flagged.stdout + flagged.stderr);
+      assert.equal(flagged.stdout, "");
+      assert.match(flagged.stderr, /provider adapter/iu);
+      const raw = run(
+        [verb, "--stdin", "--raw", "--stdin-filepath", "container.json"],
+        input,
+        root,
+      );
+      assert.equal(raw.status, 0, raw.stderr);
+    }
+  }
+});
+
 test("policy-aware editor repairs refuse reverse linked documents before output", (t) => {
   const root = temporaryDirectory(t, "linked-editor-");
   const identity = (text) => ({

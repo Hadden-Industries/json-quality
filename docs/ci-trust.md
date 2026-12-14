@@ -107,6 +107,8 @@ Each standalone probe runs the installed CLI with Git absent from its search pat
 CI compares the entry, component manifest and native source identity with the committed tree.
 Both layout reports must also match the expected policy fingerprint for a data root without a local configuration.
 CI derives that fingerprint from committed resolver inputs and the release reader derives it from frozen archive members.
+Each current layout report carries the exact policy inventory and cohort descriptor bytes.
+The reader checks their hashes against the archived member list before parsing them, so a later controller can replay the report without substituting its own descriptors.
 
 Producer work retains Node and npm as one absolute executable pair when a lane switches to its consumer runtime.
 Fixture packing and release evidence commands use that pair; consumer installation and checks keep their independently selected npm.

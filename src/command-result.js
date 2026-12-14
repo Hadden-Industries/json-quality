@@ -132,6 +132,9 @@ export function commandEvidence(
     remainingFailures = 0n,
     outstandingContracts = 0n,
     /** @type {string|undefined} */ implementation,
+    /** @type {string|undefined} */ trustedPolicyBlob,
+    /** @type {string|undefined} */ captureScope,
+    captureNumber = 0n,
     /** @type {string|undefined} */ icuVersion,
     /** @type {string|undefined} */ unicodeVersion,
     outstandingLogical = 0n,
@@ -177,6 +180,36 @@ export function commandEvidence(
       invalid();
     sequence = undefined;
   };
+  // The native admission decision can reject an unrepaired peer only after
+  // every selected and dependent candidate has been assessed and bound.
+  const completedPeerRefusal = (/** @type {*} */ event) => {
+    if (event.code !== "rewrite-peer-preflight-failed") return;
+    closeSequence();
+    if (
+      preflight ||
+      !full ||
+      !eligible ||
+      outstandingLogical !== 0n ||
+      outstandingContracts === 0n ||
+      (count !== undefined && String(physical) !== count) ||
+      (dryRun && operation === "normalize" && changed !== changes)
+    )
+      invalid();
+    if (inventory) {
+      const skips = event.skippedPathCounts;
+      if (
+        !skips ||
+        sources - physicalInputs !== BigInt(skips.nonphysical) ||
+        physical +
+          Object.values(skips).reduce(
+            (total, value) => total + BigInt(value),
+            0n,
+          ) !==
+          sources
+      )
+        invalid();
+    }
+  };
   const recovery = (/** @type {*} */ event) => {
     const path = event.uncertainPath;
     if (
@@ -210,6 +243,16 @@ export function commandEvidence(
   };
   function beginSource(/** @type {*} */ event) {
     const candidate = event.scope === "candidate";
+    // The value session projects one scope and the native capture counter.
+    // Internal transformations may leave gaps. An old identifier cannot
+    // describe a second source, even one whose bytes happen to match.
+    const ref = /^([^:]+):source:([1-9][0-9]{0,19})$/u.exec(
+      event.source.referenceId,
+    );
+    if (!ref) return invalid();
+    captureScope ??= ref[1];
+    if (ref[1] !== captureScope || BigInt(ref[2]) <= captureNumber) invalid();
+    captureNumber = BigInt(ref[2]);
     if (
       source ||
       preflight ||
@@ -429,6 +472,7 @@ export function commandEvidence(
       if (event.type !== first) invalid();
       checkScope(event);
       implementation = event.coreSourceInputsSha256;
+      trustedPolicyBlob = event.qualification?.trustedPolicyBlobId;
       if (first === "selection" && event.selectedSourceCount !== count)
         invalid();
       opened = true;
@@ -450,6 +494,8 @@ export function commandEvidence(
     }
     if (event.type === "execution" || event.type === "execution-terminal") {
       checkScope(event);
+      if (event.qualification?.trustedPolicyBlobId !== trustedPolicyBlob)
+        invalid();
       if (
         qualification &&
         (event.qualification?.trustedCommitId !==
@@ -499,6 +545,7 @@ export function commandEvidence(
           invalid();
         if (full) {
           if (
+            sources === 0n ||
             event.inventoryMemberCount !== String(sources) ||
             event.excludedSourceCount !== String(excluded) ||
             event.prunedDirectoryCount !== String(pruned)
@@ -523,6 +570,7 @@ export function commandEvidence(
               (!full && String(sources) !== count)))
         )
           invalid();
+        completedPeerRefusal(event);
         recovery(event);
         terminal = event;
         return;
@@ -634,7 +682,7 @@ export function commandEvidence(
     }
     if (event.type !== (dryRun ? preview : "write-terminal")) invalid();
     checkScope(event);
-    if (event.code === "rewrite-peer-preflight-failed") closeSequence();
+    completedPeerRefusal(event);
     if (event.preflightComplete) {
       if (
         !preflight ||
@@ -672,7 +720,12 @@ export function commandEvidence(
             event.findingCount !== "0"
           ? 1024n
           : 0n;
-      if (!dryRun && source?.physical && reservedPhysical++ % 64n === 0n)
+      if (
+        !dryRun &&
+        source?.physical &&
+        (!targets || targets.has(source.path)) &&
+        reservedPhysical++ % 64n === 0n
+      )
         growth += 4608n;
       return growth;
     },

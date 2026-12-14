@@ -129,6 +129,8 @@ Use `--root` on stdin only with a virtual filename and without `--raw`.
 A virtual filename never opens or changes that physical file.
 Its containment, protection, ownership and expectations still apply to policy-aware use.
 An editor repair also refuses a virtual path pinned as a linked document by another source.
+When the policy declares native providers or protects logical document presentation, use the owning adapter for repair.
+The editor route cannot certify that changing the virtual file would leave those obligations intact.
 
 Checks accept strict JSON and supported JSONL/NDJSON framing.
 Transforms accept one strict JSON document.

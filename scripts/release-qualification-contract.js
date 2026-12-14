@@ -25,7 +25,7 @@ export function verifyReport(
   lane,
   qualification,
   layout,
-  { historical = false, readPolicyControl } = {},
+  { historical = false } = {},
 ) {
   assert.equal(report.status, "passed");
   assert.equal(report.sourceCommit, release.source.commit);
@@ -99,7 +99,7 @@ export function verifyReport(
       policyInputsSha256: report.minimalCli?.policyInputsSha256,
       frozenPolicyInputsSha256: frozenAbsencePolicyInputsSha256(
         release.archive.files,
-        readPolicyControl,
+        report.policyControls,
       ),
       entrySha256: entry.sha256,
       coreSourceInputsSha256: native[0].sourceInputsSha256,
@@ -137,12 +137,7 @@ export function verifyLane(
   release,
   lane,
   qualification,
-  {
-    read = readJson,
-    bytes = regularBytes,
-    historical = false,
-    readPolicyControl,
-  } = {},
+  { read = readJson, bytes = regularBytes, historical = false } = {},
 ) {
   for (const layout of ["root", "isolated"]) {
     verifyReport(
@@ -151,7 +146,7 @@ export function verifyLane(
       lane,
       qualification,
       layout,
-      { historical, readPolicyControl },
+      { historical },
     );
     verifyAudit(read(join(directory, `${layout}-audit.json`)));
     const inventory = read(join(directory, `${layout}-inventory.json`));

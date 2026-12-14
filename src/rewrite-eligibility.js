@@ -17,6 +17,13 @@ export function requireIndependentTargets(
           ),
           { code: "rewrite-dependency" },
         );
+  if (policy.nativeSources?.length || policy.preserveSourcePresentation?.length)
+    throw Object.assign(
+      new Error(
+        "Native or logical source ownership requires repository preflight with the trusted provider adapter.",
+      ),
+      { code: "rewrite-dependency" },
+    );
 }
 
 /** Explain a local, policy-owned refusal without querying Git or a provider.

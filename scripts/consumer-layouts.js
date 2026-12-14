@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import contractCohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { encodeNativeControl } from "../src/native-control.js";
 import { policyInputInventoryPath } from "../src/policy-inputs.js";
@@ -33,6 +32,7 @@ const fields = [
   "installSource",
   "minimalCli",
   "standaloneCli",
+  "policyControls",
 ];
 
 /** Two completed installs of exactly the same transported package/runtime tuple. */
@@ -56,7 +56,15 @@ export function compactConsumers(reports, identity) {
 
 export function validateConsumers(
   consumers,
-  { source, node, npm, os, defaultPolicySha256, policyInputsSha256 },
+  {
+    source,
+    node,
+    npm,
+    os,
+    defaultPolicySha256,
+    policyInputsSha256,
+    policyControlsSha256,
+  },
 ) {
   assert.deepEqual(
     Object.keys(consumers).sort(),
@@ -92,6 +100,15 @@ export function validateConsumers(
   );
   assert.match(value.nativeComponent.manifestSha256, /^[a-f0-9]{64}$/u);
   assert.match(policyInputsSha256, /^[a-f0-9]{64}$/u);
+  const readPolicyControl = reportPolicyControlReader(value.policyControls);
+  for (const path of policyControlPaths) {
+    assert.match(policyControlsSha256?.[path], /^[a-f0-9]{64}$/u);
+    assert.equal(
+      sha256(readPolicyControl(path)),
+      policyControlsSha256[path],
+      "Report policy control differs from committed source: " + path,
+    );
+  }
   for (const [layout, consumer] of Object.entries(consumers)) {
     validateStandaloneCli(consumer.standaloneCli, {
       ...consumer,
@@ -202,6 +219,58 @@ function frozenMemberDigest(files, path, description = path) {
   return matches[0].sha256;
 }
 
+// Match archiveInventory's bound for retained JSON controls.
+const maximumPolicyControlBytes = 4_000_000;
+const cohortPolicyPath = "schemas/contract-cohort.json";
+export const policyControlPaths = Object.freeze([
+  policyInputInventoryPath,
+  cohortPolicyPath,
+]);
+
+/** Retain exact archive descriptors so later readers never need controller files. */
+export function archivePolicyControls({ contents }) {
+  return Object.fromEntries(
+    policyControlPaths.map((path) => {
+      const bytes = contents.get(path);
+      assert.ok(
+        Buffer.isBuffer(bytes) &&
+          bytes.length > 0 &&
+          bytes.length <= maximumPolicyControlBytes,
+        "Missing or oversized archive policy control: " + path,
+      );
+      return [path, bytes.toString("base64")];
+    }),
+  );
+}
+
+function reportPolicyControlReader(controls) {
+  assert.ok(
+    controls && typeof controls === "object",
+    "Missing report policy controls",
+  );
+  assert.deepEqual(
+    Object.keys(controls).sort(),
+    policyControlPaths,
+    "Unexpected report policy controls",
+  );
+  return (path) => {
+    const encoded = controls[path];
+    assert.ok(
+      typeof encoded === "string" &&
+        encoded.length > 0 &&
+        encoded.length <= 4 * Math.ceil(maximumPolicyControlBytes / 3),
+      "Missing or oversized report policy control: " + path,
+    );
+    const bytes = Buffer.from(encoded, "base64");
+    assert.ok(
+      bytes.length <= maximumPolicyControlBytes &&
+        bytes.toString("base64") === encoded,
+      "Invalid report policy control encoding: " + path,
+    );
+    return bytes;
+  };
+}
+
 const defaultPolicyPath = "assets/default-json-quality-policy.json";
 
 export function frozenDefaultPolicyDigest(files) {
@@ -257,12 +326,9 @@ export function absencePolicyInputsSha256({
   );
 }
 
-/** A controller descriptor is interchangeable with archive bytes only at the same digest. */
-export function frozenAbsencePolicyInputsSha256(
-  files,
-  readPolicyControl = (path) =>
-    readFileSync(new URL("../" + path, import.meta.url)),
-) {
+/** Authenticate each report-carried archive descriptor before parsing it. */
+export function frozenAbsencePolicyInputsSha256(files, controls) {
+  const readPolicyControl = reportPolicyControlReader(controls);
   const readFrozen = (path) => {
     const bytes = readPolicyControl(path);
     assert.equal(
@@ -273,13 +339,15 @@ export function frozenAbsencePolicyInputsSha256(
     return JSON.parse(bytes);
   };
   const inventory = readFrozen(policyInputInventoryPath);
-  const { cohortVersion } = readFrozen("schemas/contract-cohort.json");
+  const { cohortVersion } = readFrozen(cohortPolicyPath);
+  assert.deepEqual(
+    inventory.dependencies,
+    [],
+    "Report policy controls do not yet support resolver runtime dependencies",
+  );
   return absencePolicyInputsSha256({
     inventory,
     cohortVersion,
-    dependencies: inventory.dependencies.length
-      ? readFrozen("package.json").dependencies
-      : undefined,
     memberDigest: (path) => frozenMemberDigest(files, path),
   });
 }

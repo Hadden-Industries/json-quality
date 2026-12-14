@@ -218,18 +218,7 @@ export async function* rewriteSelectedFiles(
           owner.signal.throwIfAborted();
           requireLocal(owner, path, operation);
         }
-        const { policy } = owner;
-        requireIndependentTargets(policy, names);
-        if (
-          policy.nativeSources?.length ||
-          policy.preserveSourcePresentation?.length
-        )
-          throw Object.assign(
-            new Error(
-              "Native or logical source ownership requires repository preflight with the trusted provider adapter.",
-            ),
-            { code: "rewrite-dependency" },
-          );
+        requireIndependentTargets(owner.policy, names);
       },
     );
     const project = (/** @type {*} */ item) =>

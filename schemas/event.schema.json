@@ -1459,8 +1459,58 @@
             "rewrite-dependency"
           ]
         },
-        "stage": true
+        "stage": {
+          "enum": [
+            "preflight",
+            "candidate",
+            "replacement"
+          ]
+        }
       },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "stage": {
+                "const": "replacement"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "preflightComplete": {
+                "const": true
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "writtenPathCount": {
+                "const": "0"
+              },
+              "uncertainPath": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "stage": {
+                "const": "preflight"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "preflightComplete": {
+                "const": false
+              }
+            }
+          }
+        }
+      ],
       "if": {
         "properties": {
           "code": {
@@ -1490,6 +1540,7 @@
         "preflightComplete",
         "writtenPathCount",
         "uncertainPath",
+        "stage",
         "message",
         "operationScope",
         "selectionBasis",

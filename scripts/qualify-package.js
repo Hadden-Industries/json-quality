@@ -23,7 +23,11 @@ import { native, budgets } from "./qualification-process.js";
 import { qualifyPublicApi } from "./qualify-api.js";
 import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
 import { validateJsonQualityEvent } from "../src/events.js";
-import { frozenDefaultPolicyDigest } from "./consumer-layouts.js";
+import {
+  archivePolicyControls,
+  frozenAbsencePolicyInputsSha256,
+  frozenDefaultPolicyDigest,
+} from "./consumer-layouts.js";
 import { installMinimalConsumer } from "./consumer-minimal.js";
 import {
   checkMinimalCliCommands,
@@ -121,6 +125,11 @@ try {
     },
   ]);
   const coreFiles = inventory.files;
+  const policyControls = archivePolicyControls(inventory);
+  const policyInputsSha256 = frozenAbsencePolicyInputsSha256(
+    coreFiles,
+    policyControls,
+  );
   const sizes = verifyPackageSize(bytes.length, coreFiles);
   if (
     provenance.schemaVersion !== 2 ||
@@ -346,6 +355,11 @@ try {
     timeout: budgets.read,
     packageVersion: provenance.version,
   });
+  assert.equal(
+    minimalCli.policyInputsSha256,
+    policyInputsSha256,
+    "Installed CLI policy inputs differ from frozen absence policy",
+  );
   const standaloneCli = qualifyStandaloneCli({
     root: minimalRoot,
     packageRoot: join(
@@ -438,6 +452,7 @@ try {
     cliPhysicalFiles: 2,
     minimalCli: { ...minimalCli, ...minimalInstallation },
     standaloneCli,
+    policyControls,
   };
   if (values.output)
     writeFileSync(values.output, JSON.stringify(report, null, 2) + "\n", {

@@ -9,7 +9,7 @@ import { validateFrozenMatrix } from "./release-contract.js";
 import { sameJobExecution } from "./github-job-execution.js";
 import { assertHostedPlatform } from "./ci-host.js";
 import { budgets } from "./qualification-budgets.js";
-import { validateConsumers } from "./consumer-layouts.js";
+import { policyControlPaths, validateConsumers } from "./consumer-layouts.js";
 import { securityScans } from "./security-scans.js";
 import { validatePerformance } from "./performance-contract.js";
 import { repository } from "./release-identity.js";
@@ -78,6 +78,8 @@ function context(ctx) {
   assert.equal(ctx.snapshot.commit, ctx.sha);
   assert.match(ctx.snapshot.defaultPolicySha256, /^[a-f0-9]{64}$/u);
   assert.match(ctx.snapshot.policyInputsSha256, /^[a-f0-9]{64}$/u);
+  for (const path of policyControlPaths)
+    assert.match(ctx.snapshot.policyControlsSha256?.[path], /^[a-f0-9]{64}$/u);
   assert.match(ctx.snapshot.cliEntrySha256, /^[a-f0-9]{64}$/u);
   for (const platform of ["linux-x64", "win32-x64"]) {
     assert.match(
@@ -335,6 +337,7 @@ function lanes(records, ctx, matrix) {
       npm: nodeSupport.consumerNpm,
       defaultPolicySha256: ctx.snapshot.defaultPolicySha256,
       policyInputsSha256: ctx.snapshot.policyInputsSha256,
+      policyControlsSha256: ctx.snapshot.policyControlsSha256,
     });
     const installed = record.consumers.root;
     const platform = installed.nativeComponent.platform;

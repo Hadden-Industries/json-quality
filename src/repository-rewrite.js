@@ -229,7 +229,7 @@ async function selectWritablePaths(
   /** @type {*} */ gitExecutable,
   /** @type {*} */ operation,
   /** @type {*} */ maximumWritePaths,
-  /** @type {{expectedCount?: string, identities?: any, plan?: {members: number, eligible: Buffer}}} */ {
+  /** @type {{expectedCount?: string, identities?: any, plan?: {members: number, eligible: Buffer, selected: bigint}}} */ {
     expectedCount,
     identities,
     plan,
@@ -313,7 +313,8 @@ async function selectWritablePaths(
           skipped.ignored++;
           continue;
         }
-        if (exceedsQuota(++eligible, maximumWritePaths))
+        eligible++;
+        if (!plan && exceedsQuota(eligible, maximumWritePaths))
           throw Object.assign(
             new Error("Eligible write-path quota exceeded."),
             { code: "rewrite-capacity" },
@@ -338,6 +339,7 @@ async function selectWritablePaths(
     },
   );
   if (plan && examined !== plan.members) throw incompleteEligibilityCensus();
+  if (plan) plan.selected = eligible;
   if (expectedCount !== undefined && String(eligible) !== expectedCount)
     throw Object.assign(
       new Error("Write permission changed during preflight."),
@@ -405,7 +407,7 @@ async function admitBulkSelection(
       const reserved = { ...execution, controlStateBytes };
       // The native index owns membership and its stable order. Retain one bit
       // per slot under the control-state reservation, never a list of paths.
-      const plan = { members, eligible: Buffer.alloc(bytes) };
+      const plan = { members, eligible: Buffer.alloc(bytes), selected: 0n };
       scope.skippedPathCounts = await selectWritablePaths(
         root,
         reserved,
@@ -415,6 +417,10 @@ async function admitBulkSelection(
         maximumWritePaths,
         { plan, identities },
       );
+      if (exceedsQuota(plan.selected, maximumWritePaths))
+        throw Object.assign(new Error("Eligible write-path quota exceeded."), {
+          code: "rewrite-capacity",
+        });
       let slot = 0;
       for await (const member of repositoryMembers(core, signal)) {
         if (slot >= members) throw incompleteEligibilityCensus();

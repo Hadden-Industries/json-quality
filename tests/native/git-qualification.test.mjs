@@ -266,6 +266,29 @@ test("qualification CLI delivers NDJSON for the immutable source scope", async (
       assert.equal(validateJsonQualityEvent(event), true);
       assert.equal(event.requestId, "git-cli-fixture");
     }
+    const { commandEvidence } = await import("../../src/command-result.js");
+    const settle = (records) => {
+      const reader = commandEvidence({
+        requestId: "git-cli-fixture",
+        operation: "qualify-git",
+        kind: "immutable-git-json",
+        policy: "trusted-git",
+        qualification: options,
+      });
+      for (const event of records) reader.accept(event);
+      return reader.finish({ status: 0, complete: true });
+    };
+    settle(events);
+    const substituted = structuredClone(events);
+    substituted.at(-1).qualification.trustedPolicyBlobId = "a".repeat(40);
+    assert.throws(() => settle(substituted));
+    if (events[0].qualification.trustedPolicyBlobId) {
+      delete substituted.at(-1).qualification.trustedPolicyBlobId;
+      assert.throws(() => settle(substituted));
+    }
+    assert.throws(() =>
+      settle([events[0], { ...events.at(-1), inventoryMemberCount: "0" }]),
+    );
   });
 });
 

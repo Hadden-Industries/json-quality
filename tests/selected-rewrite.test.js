@@ -86,6 +86,30 @@ test("all-file formatting charges eligible members and counts each protected or 
   assert.equal(refused.at(-1).writtenPathCount, "0");
   assert.ok(!refused.some((item) => item.scope === "candidate"));
   const events = invoke(root, [...args, '{"maximumWritePaths":2}'], 0);
+  assert.deepEqual(
+    refused.at(-1).skippedPathCounts,
+    events.at(-1).skippedPathCounts,
+  );
+  const writeRefusal = invoke(
+    root,
+    [
+      "format",
+      "--all",
+      "--write",
+      "--transform-controls",
+      '{"maximumWritePaths":1}',
+    ],
+    2,
+  );
+  assert.deepEqual(
+    writeRefusal.at(-1).skippedPathCounts,
+    events.at(-1).skippedPathCounts,
+  );
+  assert.ok(
+    !writeRefusal.some(
+      (item) => item.scope === "candidate" || item.type === "written",
+    ),
+  );
   for (const item of [
     events.find((e) => e.type === "write-preflight"),
     events.at(-1),

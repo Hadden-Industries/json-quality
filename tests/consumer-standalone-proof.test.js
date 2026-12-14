@@ -8,7 +8,10 @@ import { join } from "node:path";
 import { temporaryDirectory } from "./temporary-directory.js";
 import { compactConsumers } from "../scripts/consumer-layouts.js";
 import { createReceipt } from "../scripts/ci-proof.js";
-import { verifyReport } from "../scripts/release-qualification-contract.js";
+import {
+  verifyLane,
+  verifyReport,
+} from "../scripts/release-qualification-contract.js";
 import {
   frozenPolicyFixtureFiles,
   qualifiedCiFixture,
@@ -106,6 +109,7 @@ test("package report compaction refuses absent standalone installed proof", () =
         npm: reports[0].npm,
         defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
         policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
+        policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
       }),
     /Missing standalone CLI proof/u,
   );
@@ -229,39 +233,124 @@ test("release refuses matching self-reported policy input digests that differ fr
   );
 });
 
-test("release derives policy from archive members and accepts exact descriptors from a different controller", () => {
+test("release derives the expected policy from the frozen resolver members", () => {
   const { record, root, release } = laneInput();
-  const verify = (options) =>
-    verifyReport(
-      root,
-      release,
-      record.lane,
-      "transported archive",
-      "root",
-      options,
-    );
   const resolver = release.archive.files.find(
     ({ path }) => path === "src/configuration.js",
   );
-  const original = resolver.sha256;
   resolver.sha256 = "f".repeat(64);
   assert.throws(
-    () => verify(),
+    () =>
+      verifyReport(root, release, record.lane, "transported archive", "root"),
     /policy inputs differ from frozen absence policy/u,
   );
-  resolver.sha256 = original;
+});
 
-  const path = "assets/json-quality-policy-inputs.json";
+test("release receives frozen policy descriptors in both installed report paths", () => {
+  const { record, root, release } = laneInput();
+  release.policy.reference = record.lane.node;
+  const inventory = "assets/json-quality-policy-inputs.json";
+  const cohort = "schemas/contract-cohort.json";
   const available = (name) =>
     readFileSync(new URL("../" + name, import.meta.url));
-  const archived = Buffer.concat([available(path), Buffer.from("\n")]);
-  const member = release.archive.files.find((file) => file.path === path);
+  const archived = Buffer.concat([available(inventory), Buffer.from("\n")]);
+  const member = release.archive.files.find(({ path }) => path === inventory);
   member.sha256 = createHash("sha256").update(archived).digest("hex");
   member.size = archived.length;
-  assert.throws(() => verify(), /Policy control differs from frozen archive/u);
-  verify({
-    readPolicyControl: (name) => (name === path ? archived : available(name)),
-  });
+  for (const [qualification, installSource] of [
+    ["transported archive", "producer-archive"],
+    ["public registry", "registry"],
+  ]) {
+    const report = structuredClone(root);
+    report.qualification = qualification;
+    report.installSource = installSource;
+    report.standaloneCli.installSource = installSource;
+    if (installSource === "registry") {
+      report.minimalCli.specifier = report.packageVersion;
+      report.minimalCli.routing = "anonymous-registry";
+    }
+    report.policyControls = {
+      [inventory]: archived.toString("base64"),
+      [cohort]: available(cohort).toString("base64"),
+    };
+    const lock = Buffer.from('{"lockfileVersion":3,"packages":{}}');
+    const lockSha256 = createHash("sha256").update(lock).digest("hex");
+    const files = Object.fromEntries(
+      ["root", "isolated"].flatMap((layout) => [
+        [
+          `${layout}-result.json`,
+          {
+            ...report,
+            layout,
+            standaloneCli: { ...report.standaloneCli, layout },
+          },
+        ],
+        [
+          `${layout}-audit.json`,
+          {
+            auditReportVersion: 2,
+            vulnerabilities: {},
+            metadata: { vulnerabilities: { total: 0 } },
+          },
+        ],
+        [
+          `${layout}-inventory.json`,
+          { layout, node: record.lane.node, lockSha256, signatures: true },
+        ],
+        [`${layout}-locations.json`, [{}]],
+        [`${layout}.cdx.json`, { bomFormat: "CycloneDX" }],
+        [`${layout}-signatures.json`, {}],
+      ]),
+    );
+    const verify = () =>
+      verifyLane("", release, record.lane, qualification, {
+        read: (path) => {
+          assert.ok(Object.hasOwn(files, path));
+          return files[path];
+        },
+        bytes: (path) => {
+          assert.match(path, /^(?:root|isolated)-lock\.json$/u);
+          return lock;
+        },
+      });
+    verify();
+    report.policyControls[inventory] = available(inventory).toString("base64");
+    assert.throws(verify, /Policy control differs from frozen archive/u);
+  }
+});
+
+test("CI refuses matching altered policy descriptor bytes in both installed layouts", async () => {
+  const { record, fixture } = laneInput();
+  const path = "schemas/contract-cohort.json";
+  for (const consumer of Object.values(record.consumers)) {
+    const control = Buffer.from(consumer.policyControls[path], "base64");
+    consumer.policyControls[path] = Buffer.concat([
+      control,
+      Buffer.from("\n"),
+    ]).toString("base64");
+  }
+  await assert.rejects(
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    }),
+    /Report policy control differs from committed source/u,
+  );
+});
+
+test("current release refuses to replace omitted report policy descriptors with controller files", () => {
+  const { record, root, release } = laneInput();
+  delete root.policyControls;
+  assert.throws(
+    () =>
+      verifyReport(root, release, record.lane, "transported archive", "root"),
+    /Missing report policy controls/u,
+  );
 });
 
 test("release refuses a successful report that omitted standalone installed proof", () => {
@@ -281,6 +370,7 @@ test("the complete standalone route survives compaction and both acceptance boun
     npm: root.npm,
     defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
     policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
+    policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
   };
   const compact = compactConsumers(reports, context);
   assert.deepEqual(compact.root.standaloneCli, root.standaloneCli);
@@ -310,6 +400,7 @@ test("current readers refuse substituted or missing standalone observations", ()
     npm: root.npm,
     defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
     policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
+    policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
   };
   for (const change of [
     (proof) => {
