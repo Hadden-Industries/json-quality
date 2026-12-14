@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Prove the existing physical census can admit one closed selection without Git.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { formatSource } from "../../src/native-formatting.js";
+import { sourceBytes } from "../../src/retained-transform-source.js";
+import {
+  replaceObservedSource,
+  preflightReplacementAccess,
+} from "../../src/guarded-replacement.js";
+import {
+  captureRepositorySource,
+  observeRepositorySource,
+} from "../../src/repository-source.js";
+import {
+  openSelectedExecution,
+  checkJsonFiles,
+} from "../../src/selected-check.js";
+import { temporaryDirectory } from "../temporary-directory.js";
+import { temporaryRepository } from "../temporary-repository.js";
+import { openJsonRepositorySession } from "../../src/index.js";
+import { observeSelection } from "../selection-observer.mjs";
+import { verifiedComponent } from "./client.mjs";
+
+const original = '{"n":1.00}',
+  expected = '{\n  "n": 1.00\n}\n';
+const digest = (text) => createHash("sha256").update(text).digest("hex");
+
+test("full preflight sees the unrelated body and agrees on the eligible candidate", async (t) => {
+  const root = temporaryRepository(t, "selected-control-");
+  await writeFile(join(root, "a.json"), original);
+  await writeFile(join(root, "b.json"), "{");
+  for (const valid of [false, true]) {
+    if (valid) await writeFile(join(root, "b.json"), "{}\n");
+    const session = await openJsonRepositorySession({
+      root,
+      retainValues: true,
+    });
+    const observer = observeSelection(root);
+    try {
+      const checked = await Array.fromAsync(session.check());
+      assert.equal(checked.at(-1).type, "execution-terminal");
+      assert.ok(observer.opened.includes("b.json"));
+      assert.ok(
+        observer.processes.some((child) =>
+          child.spawnargs.includes("ls-files"),
+        ),
+      );
+      const preview = await Array.fromAsync(
+        session.rewrite("format", { files: ["a.json"], dryRun: true }),
+      );
+      const terminal = preview.at(-1);
+      assert.equal(terminal.type, "format-preview-terminal");
+      assert.equal(terminal.preflightComplete, valid);
+      if (valid)
+        assert.equal(
+          preview.find((event) => event.type === "format-preview-change")
+            .candidateSha256,
+          digest(expected),
+        );
+      assert.deepEqual(observer.replacements, []);
+    } finally {
+      observer.restore();
+      await session.close();
+    }
+  }
+});
+
+/** Vary registration and delivery independently of the frozen request. */
+async function inventory(owner, requested, registered, omitBinding) {
+  const { root, core } = owner,
+    provider = "selection";
+  await core.command("census-provider", {
+    id: provider,
+    kind: "physical",
+    minimum: String(requested.length),
+  });
+  for (const path of registered) {
+    const { observation } = observeRepositorySource(root, path);
+    await core.command("census-add", { provider, path, observation });
+  }
+  await core.command("census-close-inventory", { provider });
+  const membership = (
+    await core.command("census-check-members", { paths: requested })
+  ).result;
+  if (
+    membership.missingIndex !== null ||
+    (await core.command("census-status")).result.inventoryMemberCount !==
+      String(requested.length)
+  )
+    throw new Error("Requested selection differs from inventory");
+  for (const path of requested) {
+    const member = (await core.command("census-get", { path })).result.member;
+    const captured = await captureRepositorySource({
+      root,
+      member,
+      session: core,
+      contract: owner.contractFor(path),
+      retainValues: true,
+    });
+    for await (const event of core.events())
+      if (event.type === "terminal")
+        assert.equal(event.diagnosticsComplete, true);
+    if (path !== omitBinding)
+      await core.command("census-bind", { path, source: captured.source });
+  }
+  await core.command("census-close-provider", { provider });
+  assert.equal((await core.command("census-status")).result.complete, true);
+}
+
+test("closed physical selection verifies a lossless candidate and replaces only the named document", async (t) => {
+  const root = temporaryDirectory(t, "selected-native-"),
+    path = "a.json",
+    a = join(root, path),
+    b = join(root, "b.json");
+  await writeFile(a, original);
+  await writeFile(b, "{");
+  const before = await stat(a, { bigint: true });
+  const observation = observeSelection(root);
+  try {
+    assert.equal(await readFile(b, "utf8"), "{");
+    assert.deepEqual(observation.opened.splice(0), ["b.json"]);
+    const selected = await Array.fromAsync(
+      checkJsonFiles({ root, files: [path] }),
+    );
+    assert.equal(selected.at(-1).type, "selection-terminal");
+    assert.equal(
+      selected.find((event) => event.type === "source").source.sha256,
+      digest(original),
+    );
+    assert.ok(observation.opened.includes(path));
+    observation.opened.length = 0;
+    const owner = await openSelectedExecution({ root }, verifiedComponent);
+    try {
+      const { core, controlStateBytes } = owner;
+      await inventory(owner, Object.freeze([path]), [path]);
+      const member = (await core.command("census-get", { path })).result.member;
+      assert.equal(member.sha256, digest(original));
+      await core.command("rewrite-open", { operation: "format" });
+      await core.command("rewrite-select", { path });
+      const result = await formatSource(original, {
+        core,
+        controlStateBytes,
+        parentSource: member.source,
+      });
+      assert.equal(result.text, expected);
+      await core.command("rewrite-bind", {
+        path,
+        source: result.capture.source,
+      });
+      await result.release();
+      const admitted = (await core.command("rewrite-admit")).result;
+      assert.equal(admitted.selectedPathCount, "1");
+      assert.equal(admitted.changedPathCount, "1");
+      const candidate = (await core.command("rewrite-next", { after: "" }))
+        .result.candidate;
+      assert.equal(candidate.sha256, digest(expected));
+      assert.equal(candidate.byteLength, String(Buffer.byteLength(expected)));
+      await owner.recheck();
+      const options = { root, member, binding: verifiedComponent.binding };
+      preflightReplacementAccess(options);
+      const written = await replaceObservedSource({
+        ...options,
+        candidate,
+        chunks: sourceBytes(core, candidate.source),
+      });
+      await core.command("rewrite-written", {
+        path,
+        observation: written.observation,
+      });
+      assert.equal(
+        (await core.command("rewrite-status")).result.writesComplete,
+        true,
+      );
+      await owner.recheck();
+    } finally {
+      await owner.close();
+    }
+  } finally {
+    observation.restore();
+  }
+  assert.deepEqual(observation.replacements, [path]);
+  assert.ok(observation.opened.includes(path));
+  assert.ok(!observation.opened.includes("b.json"));
+  assert.deepEqual(observation.processes, []);
+  assert.deepEqual(observation.directories, []);
+  assert.notEqual((await stat(a, { bigint: true })).ino, before.ino);
+  assert.equal(await readFile(a, "utf8"), expected);
+  assert.equal(await readFile(b, "utf8"), "{");
+  assert.deepEqual((await readdir(root)).sort(), ["a.json", "b.json"]);
+});
+
+test("incomplete registration, substituted membership and unbound peers cannot admit a rewrite", async (t) => {
+  const root = temporaryDirectory(t, "selected-incomplete-");
+  const requested = Object.freeze(["a.json", "b.json"]);
+  for (const path of [...requested, "other.json"])
+    await writeFile(join(root, path), original);
+  for (const [registered, omit, reason] of [
+    [["a.json"], undefined, /differs from inventory/],
+    [["a.json", "other.json"], undefined, /differs from inventory/],
+    [requested, "b.json", /census-member-missing/],
+  ]) {
+    const owner = await openSelectedExecution({ root }, verifiedComponent);
+    try {
+      await assert.rejects(
+        inventory(owner, requested, registered, omit),
+        reason,
+      );
+    } finally {
+      await owner.close();
+    }
+  }
+  for (const path of requested)
+    assert.equal(await readFile(join(root, path), "utf8"), original);
+});
