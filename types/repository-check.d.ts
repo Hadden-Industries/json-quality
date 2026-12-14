@@ -15,6 +15,7 @@ export declare function checkRepository(
     root,
     session,
     capacities,
+    terminationGraceMs,
     contractFor,
     hasLinkedDocuments,
     requiredOutputs,

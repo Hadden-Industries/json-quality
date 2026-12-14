@@ -3,7 +3,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, open, statfs, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  lstat,
+  mkdir,
+  open,
+  opendir,
+  statfs,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 
 export const targetNames = ["a.json", "eligible-peer.json"];
@@ -37,6 +45,106 @@ export const identify = (bytes) => ({
   bytes: bytes.length,
   sha256: sha256(bytes),
 });
+
+function unchanged(before, after) {
+  return ["dev", "ino", "mode", "nlink", "size", "mtimeNs", "ctimeNs"].every(
+    (key) => before[key] === after[key],
+  );
+}
+
+/** Re-read the complete quiescent corpus using one reused fragment buffer. */
+export async function verifyUnrelatedCorpus(directory, manifest) {
+  const expected = new Map(manifest.map((member) => [member.path, member]));
+  assert.equal(
+    expected.size,
+    manifest.length,
+    "Duplicate unrelated manifest path",
+  );
+  assert.ok(expected.has(sentinelName), "Missing unrelated sentinel identity");
+  const top = await lstat(directory, { bigint: true });
+  assert.ok(top.isDirectory(), "Unrelated corpus is not a regular directory");
+  const handle = await opendir(directory);
+  const buffer = Buffer.alloc(65536);
+  let bytes = 0,
+    sentinel;
+  for await (const entry of handle) {
+    const path = "unrelated/" + entry.name;
+    const wanted = expected.get(path);
+    assert.ok(wanted, "Unexpected unrelated corpus member: " + path);
+    assert.ok(entry.isFile(), "Nonregular unrelated corpus member: " + path);
+    const absolute = join(directory, entry.name);
+    const before = await lstat(absolute, { bigint: true });
+    assert.ok(
+      before.isFile() && before.nlink === 1n,
+      "Nonregular unrelated corpus member: " + path,
+    );
+    assert.equal(
+      before.size,
+      BigInt(wanted.bytes),
+      "Unrelated corpus bytes differ: " + path,
+    );
+    const file = await open(
+      absolute,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+    );
+    try {
+      const observed = await file.stat({ bigint: true });
+      assert.ok(
+        observed.isFile() &&
+          observed.nlink === 1n &&
+          before.ino === observed.ino &&
+          (before.dev === observed.dev ||
+            (process.platform === "win32" && before.dev === 0n)) &&
+          before.size === observed.size &&
+          before.mtimeNs === observed.mtimeNs &&
+          before.ctimeNs === observed.ctimeNs,
+        "Unrelated corpus member changed while opening: " + path,
+      );
+      const hash = createHash("sha256");
+      let length = 0;
+      while (true) {
+        const { bytesRead } = await file.read(
+          buffer,
+          0,
+          Math.min(buffer.length, wanted.bytes - length + 1),
+          null,
+        );
+        if (!bytesRead) break;
+        length += bytesRead;
+        assert.ok(
+          length <= wanted.bytes,
+          "Unrelated corpus bytes differ: " + path,
+        );
+        hash.update(buffer.subarray(0, bytesRead));
+      }
+      const digest = hash.digest("hex");
+      assert.ok(
+        length === wanted.bytes && digest === wanted.sha256,
+        "Unrelated corpus bytes differ: " + path,
+      );
+      assert.ok(
+        unchanged(observed, await file.stat({ bigint: true })) &&
+          unchanged(before, await lstat(absolute, { bigint: true })),
+        "Unrelated corpus member changed during verification: " + path,
+      );
+      if (path === sentinelName) sentinel = { bytes: length, sha256: digest };
+      bytes += length;
+    } finally {
+      await file.close();
+    }
+    expected.delete(path);
+  }
+  assert.equal(
+    expected.size,
+    0,
+    "Missing unrelated corpus member: " + expected.keys().next().value,
+  );
+  assert.ok(
+    unchanged(top, await lstat(directory, { bigint: true })),
+    "Unrelated directory changed during verification",
+  );
+  return { files: manifest.length, bytes, sentinel };
+}
 
 /** The exact original and candidate come from the published no-token-change layout. */
 export function targetFixture(

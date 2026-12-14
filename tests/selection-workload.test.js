@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -10,6 +10,7 @@ import {
   makeSelectionFixture,
   requiredStorage,
   targetFixture,
+  verifyUnrelatedCorpus,
 } from "../scripts/selection-workload.mjs";
 import { temporaryDirectory } from "./temporary-directory.js";
 
@@ -91,6 +92,7 @@ test("a failed supervisor cannot authorize deletion of an unconfirmed process do
   assert.equal(report.trials.length, 1);
   const [failed] = report.trials;
   assert.ok(failed.issues.length);
+  assert.equal(failed.corpusVerification.status, "unobserved");
   assert.equal(dirname(failed.retainedScratch), root);
   assert.equal(
     await readFile(join(failed.retainedScratch, "data", "stub.done"), "utf8"),
@@ -183,6 +185,112 @@ test("a changed measurement input invalidates the trial and its accepted counts"
     assert.equal(summary.observed, 1);
     assert.equal(summary.accepted, 0);
   }
+});
+
+const tinyCorpus = [
+  "--mode",
+  "matched",
+  "--unrelated-bytes",
+  "192",
+  "--unrelated-files",
+  "3",
+];
+
+test("unchanged corpus is verified before reuse and separately from measurement", async (t) => {
+  const { child, report } = await trial(t, [...tinyCorpus, "--selected-only"]);
+  assert.equal(child.status, 0, child.stderr + JSON.stringify(report.stopped));
+  assert.ok(report.trials.length > 1);
+  for (const result of report.trials) {
+    assert.equal(result.fixture.reusedCorpus, true);
+    assert.equal(result.corpusVerification.status, "passed");
+    assert.equal(result.corpusVerification.files, 4);
+    assert.ok([193, 194].includes(result.corpusVerification.bytes));
+    assert.ok(Number.isFinite(result.corpusVerification.elapsedMs));
+  }
+});
+
+for (const [effect, shared, mutation, reason] of [
+  [
+    "altered",
+    true,
+    "const original = fs.readFileSync(path); original[1] = 90; fs.writeFileSync(path, original);",
+    /Unrelated corpus bytes differ/u,
+  ],
+  [
+    "missing",
+    false,
+    "fs.unlinkSync(path);",
+    /Missing unrelated corpus member/u,
+  ],
+]) {
+  test(
+    "corpus verification stops credit when an unrelated member is " + effect,
+    async (t) => {
+      const observer = join(
+        temporaryDirectory(t, "json-selection-corpus-fault-"),
+        "changed.cjs",
+      );
+      const supervisor = fileURLToPath(
+        new URL("../scripts/observe-process-tree.py", import.meta.url),
+      );
+      // Mutate only after the actual supervised command has settled. The
+      // acceptance check must catch the fault even without an observed open.
+      await writeFile(
+        observer,
+        [
+          'const fs = require("node:fs");',
+          'const {spawnSync} = require("node:child_process");',
+          'const result = spawnSync(process.env.PYTHON || "python", [' +
+            JSON.stringify(supervisor) +
+            ', ...process.argv.slice(2)], {stdio:"inherit", windowsHide:true});',
+          'const path = "unrelated/000000.json";',
+          "if (result.status === 0) { " + mutation + " }",
+          "process.exitCode = result.status ?? 1;",
+        ].join("\n"),
+      );
+      const { child, report } = await trial(t, [
+        ...tinyCorpus,
+        ...(shared ? ["--selected-only"] : []),
+        "--python",
+        process.execPath,
+        "--tree-observer",
+        observer,
+      ]);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(report.trials.length, 1);
+      assert.equal(report.trials[0].processDomain.quiescence, "passed");
+      assert.equal(report.trials[0].corpusVerification.status, "failed");
+      assert.match(report.trials[0].issues[0], reason);
+      assert.equal(report.trials[0].samples.length, 2);
+      assert.equal(report.summaries.length, 2);
+      assert.ok(report.summaries.every(({ accepted }) => accepted === 0));
+    },
+  );
+}
+
+test("the unrelated corpus verifier rejects extra names and nonregular members", async (t) => {
+  const root = temporaryDirectory(t, "json-unrelated-members-");
+  const { manifest } = await makeSelectionFixture(root, {
+    git: false,
+    unrelatedBytes: 64,
+    unrelatedFiles: 1,
+  });
+  const directory = join(root, "unrelated");
+  const members = manifest.filter(({ path }) => path.startsWith("unrelated/"));
+  const extra = join(directory, "000001.json");
+  await writeFile(extra, "{}\n");
+  await assert.rejects(
+    verifyUnrelatedCorpus(directory, members),
+    /Unexpected unrelated corpus member: unrelated\/000001\.json/u,
+  );
+  await unlink(extra);
+  const changed = join(directory, "000000.json");
+  await unlink(changed);
+  await mkdir(changed);
+  await assert.rejects(
+    verifyUnrelatedCorpus(directory, members),
+    /Nonregular unrelated corpus member: unrelated\/000000\.json/u,
+  );
 });
 
 test("the tiny benchmark oracle preserves exact number spelling", () => {

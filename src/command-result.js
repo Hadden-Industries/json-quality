@@ -9,7 +9,11 @@ import { isDeepStrictEqual } from "node:util";
 import { assertJsonQualityEvent, isRewriteQualityRefusal } from "./events.js";
 import { transformResources } from "./transform-capabilities.js";
 import { exceedsQuota } from "./resource-profile.js";
-import { isJsonLinesPath } from "./json-paths.js";
+import {
+  isJsonLinesPath,
+  isNpmLockfile,
+  isStrictJsonPath,
+} from "./json-paths.js";
 import { policyInputsDigest } from "./policy-inputs.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
@@ -158,6 +162,8 @@ export function commandEvidence(
     dryRun,
     files,
     stdinPath,
+    stdinFormat,
+    stdinRecordCount,
     stdinExpected,
     transformControls,
     hasLogicalProviders = false,
@@ -200,6 +206,7 @@ export function commandEvidence(
     sources = 0n,
     physicalInputs = 0n,
     streamInputs = 0n,
+    locks = 0n,
     /** @type {string|undefined} */ previousPhysical,
     physicalClosed = false,
     remainingFindings = 0n,
@@ -272,6 +279,7 @@ export function commandEvidence(
       if (
         !skips ||
         sources - physicalInputs !== BigInt(skips.nonphysical) ||
+        locks > BigInt(skips.protected) ||
         streamInputs !== BigInt(skips.stream)
       )
         invalid();
@@ -400,6 +408,7 @@ export function commandEvidence(
           invalid();
         previousPhysical = event.path;
         if (isJsonLinesPath(event.path)) streamInputs++;
+        if (isNpmLockfile(event.path)) locks++;
       } else {
         if (!hasNativeProviders && !hasLogicalProviders) invalid();
         physicalClosed = true;
@@ -429,7 +438,8 @@ export function commandEvidence(
         if (!full || target) invalid();
       } else {
         if (
-          isJsonLinesPath(event.path) ||
+          !isStrictJsonPath(event.path) ||
+          isNpmLockfile(event.path) ||
           !ordered(lastCandidate?.path, event.path)
         )
           invalid();
@@ -498,6 +508,13 @@ export function commandEvidence(
       length: event.source.byteLength,
       findings: 0n,
       qualityFindings: 0n,
+      lines:
+        kind === "stdin"
+          ? stdinFormat === "jsonl"
+          : isJsonLinesPath(event.path),
+      failedByteAdmission: false,
+      emptyLines: false,
+      lastRecord: 0n,
       presentation: false,
       mismatch: false,
       repairable: true,
@@ -531,6 +548,41 @@ export function commandEvidence(
       (event.expectedMatched === true &&
         event.contractSatisfied === source.presentation) ||
       String(source.findings) !== event.findingCount
+    )
+      invalid();
+    if (source.lines) {
+      if (source.failedByteAdmission) {
+        if (
+          event.recordCount !== null ||
+          event.parserComplete ||
+          source.lastRecord ||
+          source.emptyLines
+        )
+          invalid();
+      } else {
+        if (typeof event.recordCount !== "string") invalid();
+        const records = BigInt(event.recordCount);
+        if (
+          (records === 0n) !== source.emptyLines ||
+          (source.emptyLines && event.parserComplete) ||
+          records < source.lastRecord ||
+          records > BigInt(source.length) ||
+          (kind === "stdin" &&
+            stdinRecordCount &&
+            records !== stdinRecordCount())
+        )
+          invalid();
+      }
+    } else if (
+      event.recordCount !== undefined ||
+      source.lastRecord ||
+      source.emptyLines
+    )
+      invalid();
+    if (
+      source.candidateKind === "physical" &&
+      (!event.presentationSelected ||
+        (event.parserComplete && !event.presentationChecked))
     )
       invalid();
     if (raw) {
@@ -597,6 +649,7 @@ export function commandEvidence(
         const entry = {
           kind: source.physical ? "physical" : parent ? "logical" : "native",
           repairable:
+            !isNpmLockfile(source.path) &&
             event.parserComplete &&
             source.repairable &&
             event.expectedMatched === null,
@@ -626,6 +679,7 @@ export function commandEvidence(
       if (target)
         target.repairable =
           target.physical &&
+          !isNpmLockfile(source.path) &&
           event.parserComplete &&
           source.repairable &&
           event.expectedMatched === null;
@@ -634,6 +688,7 @@ export function commandEvidence(
       if (
         inventory &&
         source.physical &&
+        !isNpmLockfile(source.path) &&
         !isJsonLinesPath(source.path) &&
         event.expectedMatched === null
       )
@@ -643,6 +698,7 @@ export function commandEvidence(
       if (
         repair &&
         source.physical &&
+        !isNpmLockfile(source.path) &&
         !isJsonLinesPath(source.path) &&
         event.expectedMatched === null &&
         (!targets || targets.has(source.path)) &&
@@ -770,8 +826,22 @@ export function commandEvidence(
           source.path !== event.path
         )
           invalid();
+        if (event.record !== undefined) {
+          const record = BigInt(event.record);
+          if (record > source.lastRecord) source.lastRecord = record;
+        }
         if (event.type === "finding") {
           if (source.mismatch) invalid();
+          if (
+            event.phase === "bytes" &&
+            event.messageId === "invalid-utf8-or-bom"
+          )
+            source.failedByteAdmission = true;
+          if (
+            event.phase === "framing" &&
+            event.messageId === "empty-json-lines"
+          )
+            source.emptyLines = true;
           source.findings++;
           const presentation = event.phase === "presentation";
           const ordinaryNfc =
@@ -874,6 +944,7 @@ export function commandEvidence(
         if (
           sources !== physical + skipped ||
           sources - physicalInputs !== BigInt(skips.nonphysical) ||
+          locks > BigInt(skips.protected) ||
           streamInputs !== BigInt(skips.stream) ||
           inventory.checked.digest("hex") !== event.checkedPhysicalSha256 ||
           inventory.selected.digest("hex") !== event.selectedPhysicalSha256
@@ -1015,6 +1086,7 @@ export function commandEvidence(
           : 0n;
       const possible =
         source?.physical &&
+        !isNpmLockfile(source.path) &&
         event.expectedMatched === null &&
         !isJsonLinesPath(source.path);
       if (inventory && possible && inventory.needsPage()) growth += 4608n;

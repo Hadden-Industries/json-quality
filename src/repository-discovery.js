@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Stream Git and owned-tree discovery into the execution's adaptive census.
 import { capacityError } from "./resource-profile.js";
+import { runBoundedTool } from "./bounded-process.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
@@ -139,6 +140,7 @@ export async function requireWorktreeRoot(
   /** @type {*} */ capacities,
   /** @type {*} */ gitExecutable,
   /** @type {*} */ signal,
+  /** @type {number | null | undefined} */ terminationGraceMs = undefined,
 ) {
   const actual = repositoryRoot(root, gitExecutable);
   const marker = lstatSync(resolve(actual, ".git"), { throwIfNoEntry: false });
@@ -157,16 +159,42 @@ export async function requireWorktreeRoot(
     throw failure();
   const expected = Buffer.from("\ntrue\n");
   let offset = 0;
-  for await (const { chunk } of gitOutput(
-    gitExecutable ?? "git",
-    actual,
-    ["rev-parse", "--show-prefix", "--is-inside-work-tree"],
-    capacities,
-    signal,
-  )) {
-    if (!chunk.equals(expected.subarray(offset, offset + chunk.length)))
-      throw failure();
-    offset += chunk.length;
+  try {
+    await runBoundedTool(
+      gitExecutable ?? "git",
+      ["-C", actual, "rev-parse", "--show-prefix", "--is-inside-work-tree"],
+      {
+        cwd: actual,
+        env: gitReadEnvironment(),
+        signal,
+        timeout:
+          capacities.maxGitTimeMs === null
+            ? null
+            : Number(capacities.maxGitTimeMs),
+        terminationGraceMs,
+        maximumOutputBytes:
+          capacities.maxGitOutputBytes === null
+            ? null
+            : Number(capacities.maxGitOutputBytes),
+        onStdout(/** @type {Buffer} */ chunk) {
+          if (!chunk.equals(expected.subarray(offset, offset + chunk.length)))
+            throw failure();
+          offset += chunk.length;
+        },
+      },
+    );
+  } catch (error) {
+    if (!signal?.aborted && error instanceof Error && "code" in error) {
+      if (error.code === "native-tool-output-capacity")
+        throw Object.assign(capacityError("git-output-byte-capacity"), {
+          cause: error,
+        });
+      if (error.code === "native-tool-time-capacity")
+        throw Object.assign(capacityError("git-time-capacity"), {
+          cause: error,
+        });
+    }
+    throw error;
   }
   if (offset !== expected.length) throw failure();
 }
@@ -520,10 +548,24 @@ export async function* discoverRepositorySources(
  * before publishing overall success; census membership alone is insufficient.
  */
 export async function recheckRepositoryDiscovery(
-  /** @type {*} */ { root, session, capacities, gitExecutable, signal },
+  /** @type {*} */ {
+    root,
+    session,
+    capacities,
+    gitExecutable,
+    signal,
+    terminationGraceMs,
+  },
 ) {
   root = repositoryRoot(root, gitExecutable);
-  await recheckGitInventory(root, session, capacities, gitExecutable, signal);
+  await recheckGitInventory(
+    root,
+    session,
+    capacities,
+    gitExecutable,
+    signal,
+    terminationGraceMs,
+  );
   let after = null;
   while (true) {
     signal?.throwIfAborted();
@@ -552,9 +594,16 @@ async function recheckGitInventory(
   /** @type {*} */ capacities,
   /** @type {*} */ gitExecutable,
   /** @type {*} */ signal,
+  /** @type {number | null | undefined} */ terminationGraceMs,
 ) {
   try {
-    await requireWorktreeRoot(root, capacities, gitExecutable, signal);
+    await requireWorktreeRoot(
+      root,
+      capacities,
+      gitExecutable,
+      signal,
+      terminationGraceMs,
+    );
   } catch (error) {
     if (
       error instanceof Error &&
@@ -594,12 +643,20 @@ export async function recheckRepositoryWriteDiscovery(
     capacities,
     gitExecutable,
     signal,
+    terminationGraceMs,
     contractFor,
     decide,
   },
 ) {
   root = repositoryRoot(root, gitExecutable);
-  await recheckGitInventory(root, session, capacities, gitExecutable, signal);
+  await recheckGitInventory(
+    root,
+    session,
+    capacities,
+    gitExecutable,
+    signal,
+    terminationGraceMs,
+  );
   let after = null;
   while (true) {
     signal?.throwIfAborted();

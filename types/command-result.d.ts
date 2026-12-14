@@ -15,6 +15,8 @@ export declare function commandEvidence(
     dryRun,
     files,
     stdinPath,
+    stdinFormat,
+    stdinRecordCount,
     stdinExpected,
     transformControls,
     hasLogicalProviders,

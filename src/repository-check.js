@@ -105,6 +105,7 @@ export async function* checkRepository(
     root,
     session,
     capacities,
+    terminationGraceMs,
     contractFor,
     hasLinkedDocuments = true,
     requiredOutputs,
@@ -242,6 +243,7 @@ export async function* checkRepository(
       root,
       session,
       capacities,
+      terminationGraceMs,
       gitExecutable,
       signal,
     });

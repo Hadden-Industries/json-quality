@@ -15,6 +15,8 @@ export declare function requireWorktreeRoot(
   /** @type {*} */ capacities: any,
   /** @type {*} */ gitExecutable: any,
   /** @type {*} */ signal: any,
+  /** @type {number | null | undefined} */ terminationGraceMs?:
+    number | null | undefined,
 ): Promise<void>;
 /** Decode one pipe chunk at a time. Each process owns its decoder because a
  * UTF-8 character can span chunks, even when two inventories run concurrently.
@@ -69,7 +71,14 @@ export declare function discoverRepositorySources(
  * before publishing overall success; census membership alone is insufficient.
  */
 export declare function recheckRepositoryDiscovery(
-  /** @type {*} */ { root, session, capacities, gitExecutable, signal }: any,
+  /** @type {*} */ {
+    root,
+    session,
+    capacities,
+    gitExecutable,
+    signal,
+    terminationGraceMs,
+  }: any,
 ): Promise<void>;
 /** After explicit owned replacements, mtime changes are expected. Re-enumerate
  * every original directory with bounded reads, verify its object identity and
@@ -83,6 +92,7 @@ export declare function recheckRepositoryWriteDiscovery(
     capacities,
     gitExecutable,
     signal,
+    terminationGraceMs,
     contractFor,
     decide,
   }: any,

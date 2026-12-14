@@ -3,6 +3,11 @@
 import { types } from "node:util";
 import { chargeStringContents } from "./native-control.js";
 
+/** Preserve a quota's stable identity through CLI and SDK delivery. */
+export function capacityError(/** @type {string} */ code) {
+  return Object.assign(new Error(code), { code });
+}
+
 /** Copy plain JSON data without invoking input code. Bounds describe encoded
  * UTF-8 bytes, container depth and a conservative managed-workspace estimate;
  * they are not measurements of V8 heap or process RSS.
@@ -26,15 +31,15 @@ export function snapshotControl(
     ancestors = new Set();
   const checkpoint = () => {
     if (performance.now() > deadline)
-      throw new Error("policy-check-time-capacity");
+      throw capacityError("policy-check-time-capacity");
     if (byteLimit !== null && bytes > byteLimit)
-      throw new Error("policy-byte-capacity");
+      throw capacityError("policy-byte-capacity");
     if (
       memoryLimit !== null &&
       retainedManagedBytes + bytes * 5n + (nodes + pendingValueNodes) * 256n >
         memoryLimit
     )
-      throw new Error("policy-managed-memory-capacity");
+      throw capacityError("policy-managed-memory-capacity");
   };
   const add = (/** @type {number | bigint} */ amount) => {
     bytes += BigInt(amount);
@@ -42,7 +47,7 @@ export function snapshotControl(
   };
   const stringBytes = (/** @type {string} */ value) => {
     if (byteLimit !== null && bytes + BigInt(value.length) + 2n > byteLimit)
-      throw new Error("policy-byte-capacity");
+      throw capacityError("policy-byte-capacity");
     if (!value.isWellFormed()) throw new TypeError("policy-control-string");
     add(2);
     chargeStringContents(value, add);
@@ -87,7 +92,7 @@ export function snapshotControl(
       )
         throw new TypeError("policy-control-prototype");
       if (maximumDepth !== null && depth > maximumDepth)
-        throw new Error("policy-nesting-capacity");
+        throw capacityError("policy-nesting-capacity");
       for (
         let current = value;
         current;
@@ -113,7 +118,7 @@ export function snapshotControl(
           (nodes + pendingValueNodes + BigInt(childCount)) * 256n >
           memoryLimit
       )
-        throw new Error("policy-managed-memory-capacity");
+        throw capacityError("policy-managed-memory-capacity");
       pendingValueNodes += BigInt(childCount);
       add(2 + Math.max(0, childCount - 1));
       // Define own data properties so __proto__ stays an ordinary JSON key.

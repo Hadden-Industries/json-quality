@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { isMainModule } from "./module-entry.js";
 import { cliRequestId, discoverCli, failureBudget } from "./cli-discovery.js";
 import { parseCliControlJson } from "./commands.js";
+import { jsonSourceFormat } from "./json-paths.js";
 
 import {
   renderHumanEvent,
@@ -35,6 +36,9 @@ export async function runJsonQualityCli(
     /** @type {*} */ values = {},
     /** @type {*} */ operationRoot,
     /** @type {*} */ operationPath,
+    /** @type {string|undefined} */ stdinFormat,
+    lineBreaks = 0n,
+    trailingRecord = false,
     /** @type {*} */ pendingTerminal,
     /** @type {*} */ assertEvent,
     /** @type {*} */ evidence,
@@ -274,6 +278,11 @@ export async function runJsonQualityCli(
       caller.signal.throwIfAborted();
       if (!(chunk instanceof Uint8Array))
         throw new TypeError("Stdin must supply raw UTF-8 bytes.");
+      if (stdinFormat === "jsonl" && chunk.length) {
+        for (let i = chunk.indexOf(10); i !== -1; i = chunk.indexOf(10, i + 1))
+          lineBreaks++;
+        trailingRecord = chunk.at(-1) !== 10;
+      }
       yield chunk;
     }
     caller.signal.throwIfAborted();
@@ -346,6 +355,11 @@ export async function runJsonQualityCli(
     }
     if (values.stdin && process.stdin.isTTY)
       throw new TypeError("Stdin requires a pipe or redirected file.");
+    if (values.stdin)
+      stdinFormat =
+        route === "virtual"
+          ? jsonSourceFormat(values["stdin-filepath"])
+          : (contract?.format ?? "json");
     stage = "input";
     const supplied = typeof context === "function" ? await context() : context;
     const { readControlOptions } = await import("./control-snapshot.js");
@@ -395,6 +409,8 @@ export async function runJsonQualityCli(
         transformControls,
         stdinExpected: route === "raw" ? contract?.expected : undefined,
         stdinPath: route === "raw" ? contract?.path : values["stdin-filepath"],
+        stdinFormat,
+        stdinRecordCount: () => lineBreaks + (trailingRecord ? 1n : 0n),
       });
     stage = operation === "check" ? "check" : "preflight";
     if (operation === "check" && route === "raw") {

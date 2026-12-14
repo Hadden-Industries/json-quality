@@ -20,9 +20,4 @@ export declare function resolveResourceProfile(
 export declare function isCapacityCode(
   /** @type {string} */ code: string,
 ): boolean;
-/** Preserve a quota's stable identity through CLI and SDK delivery. */
-export declare function capacityError(
-  /** @type {string} */ code: string,
-): Error & {
-  code: string;
-};
+export { capacityError } from "./control-snapshot.js";

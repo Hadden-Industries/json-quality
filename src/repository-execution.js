@@ -75,6 +75,7 @@ export async function createRepositoryExecution(
       selected.admission,
       gitExecutable,
       operationSignal,
+      selected.runtime.terminationGraceMs,
     );
     if (
       Object.keys(nativeProviders).some(
@@ -224,6 +225,7 @@ export async function createRepositoryExecution(
           decide,
           controlStateBytes: this.controlStateBytes,
           capacities: selected.wire.admission,
+          terminationGraceMs: selected.runtime.terminationGraceMs,
           nativeProviders: supplied,
           logicalProviders,
           requiredOutputs,

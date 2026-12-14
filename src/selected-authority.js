@@ -140,7 +140,13 @@ async function metadata(
     );
   };
   try {
-    await requireWorktreeRoot(root, admission, undefined, signal);
+    await requireWorktreeRoot(
+      root,
+      admission,
+      undefined,
+      signal,
+      runtime.terminationGraceMs,
+    );
   } catch (error) {
     if (
       previous &&

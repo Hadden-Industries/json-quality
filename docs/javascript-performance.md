@@ -66,6 +66,8 @@ The optional baseline is the extracted pre-change source tree with its own embed
 The controller runs that version’s original named preflight and compares it with explicit repository preflight.
 It uses the original selected check command on the baseline only.
 Each trial checks the runtime, native component and measurement files against the recorded digests before and after the command group.
+After the supervisor confirms that all children have stopped, the controller verifies the membership, lengths and digests of the unrelated files.
+The report records this independent readback under `corpusVerification`, outside the timed interval and the product’s access counters.
 The worker uses a private home for Git configuration so an operator’s global ignore rules cannot change the measured selection.
 
 ```sh

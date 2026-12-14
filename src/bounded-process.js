@@ -20,6 +20,7 @@ export async function runBoundedTool(
     cwd,
     captureOutput = false,
     discardStderr = false,
+    onStdout,
     env,
   },
 ) {
@@ -67,9 +68,12 @@ export async function runBoundedTool(
       stop(
         signal?.aborted
           ? (signal.reason ?? new Error("Native tool cancelled."))
-          : new Error("Native tool time capacity exceeded.", {
-              cause: deadline.signal.reason,
-            }),
+          : Object.assign(
+              new Error("Native tool time capacity exceeded.", {
+                cause: deadline.signal.reason,
+              }),
+              { code: "native-tool-time-capacity" },
+            ),
       );
   deadline.signal.addEventListener("abort", abort, { once: true });
   if (deadline.signal.aborted) abort();
@@ -97,8 +101,14 @@ export async function runBoundedTool(
               );
             error.code = "native-tool-output-capacity";
             stop(error);
-          } else if (fromStdout) stdoutChunks?.push(chunk);
-          else stderrChunks?.push(chunk);
+          } else if (fromStdout) {
+            try {
+              onStdout?.(chunk);
+              stdoutChunks?.push(chunk);
+            } catch (error) {
+              stop(error);
+            }
+          } else stderrChunks?.push(chunk);
         });
       child.once("close", (code) => {
         try {

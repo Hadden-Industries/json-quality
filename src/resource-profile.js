@@ -82,6 +82,9 @@ const capacityCodes = new Set([
   "logical-count-capacity",
   "total-source-byte-capacity",
   "policy-byte-capacity",
+  "policy-managed-memory-capacity",
+  "policy-check-time-capacity",
+  "policy-nesting-capacity",
   "policy-control-object-capacity",
   "request-byte-capacity",
   "request-path-capacity",
@@ -116,7 +119,4 @@ const capacityCodes = new Set([
 export function isCapacityCode(/** @type {string} */ code) {
   return capacityCodes.has(code);
 }
-/** Preserve a quota's stable identity through CLI and SDK delivery. */
-export function capacityError(/** @type {string} */ code) {
-  return Object.assign(new Error(code), { code });
-}
+export { capacityError } from "./control-snapshot.js";

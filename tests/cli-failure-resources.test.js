@@ -34,6 +34,55 @@ function run(args, overrides = {}, status = 2) {
   return result;
 }
 
+test("policy snapshot and resolution refusals preserve typed quota guidance", async () => {
+  const { snapshotControl } = await import("../src/control-snapshot.js");
+  for (const [controls, code] of [
+    [{ maximumBytes: 1 }, "policy-byte-capacity"],
+    [{ maximumDepth: 1 }, "policy-nesting-capacity"],
+    [{ maximumManagedBytes: 1 }, "policy-managed-memory-capacity"],
+    [{ deadline: 0 }, "policy-check-time-capacity"],
+  ]) {
+    assert.throws(() => snapshotControl({ nested: { a: 1 } }, controls), {
+      code,
+    });
+    assert.match(
+      renderHumanEvent({ type: "failure", message: "Limit reached", code }),
+      /resource control/iu,
+    );
+  }
+  const args = [
+    "src/cli.js",
+    "check",
+    "--root",
+    "assets",
+    "--max-policy-bytes",
+    "1",
+  ];
+  const limited = run([
+    ...args,
+    "--ndjson",
+    "--",
+    "default-json-quality-policy.json",
+  ]);
+  assert.equal(JSON.parse(limited.stdout).code, "policy-byte-capacity");
+  assert.match(
+    run([...args, "--", "default-json-quality-policy.json"]).stderr,
+    /resource control/iu,
+  );
+  run(
+    [
+      "src/cli.js",
+      "check",
+      "--root",
+      "assets",
+      "--",
+      "default-json-quality-policy.json",
+    ],
+    {},
+    0,
+  );
+});
+
 test("trusted context syntax failures retain their original attribution", () => {
   const message = "Could not parse provider configuration";
   const program = `import {runJsonQualityCli} from './src/cli.js';

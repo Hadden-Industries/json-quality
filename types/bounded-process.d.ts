@@ -12,6 +12,7 @@ export declare function runBoundedTool(
     cwd,
     captureOutput,
     discardStderr,
+    onStdout,
     env,
   }: any,
 ): Promise<any>;

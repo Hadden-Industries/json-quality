@@ -497,6 +497,7 @@ async function fresh(
     root,
     session: core,
     capacities: execution.resources.admission,
+    terminationGraceMs: execution.numericResources.runtime.terminationGraceMs,
     gitExecutable,
     signal: execution.signal,
     contractFor: execution.contractFor,

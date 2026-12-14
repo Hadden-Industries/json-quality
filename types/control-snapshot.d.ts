@@ -1,3 +1,9 @@
+/** Preserve a quota's stable identity through CLI and SDK delivery. */
+export declare function capacityError(
+  /** @type {string} */ code: string,
+): Error & {
+  code: string;
+};
 /** Copy plain JSON data without invoking input code. Bounds describe encoded
  * UTF-8 bytes, container depth and a conservative managed-workspace estimate;
  * they are not measurements of V8 heap or process RSS.

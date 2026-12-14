@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import childProcess, { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import {
   discoverRepositorySources as discover,
   gitRecords,
   recheckRepositoryDiscovery,
+  requireWorktreeRoot,
 } from "../../src/repository-discovery.js";
 import {
   captureRepositorySource,
@@ -16,6 +18,101 @@ import {
 } from "../../src/repository-source.js";
 import { NativeSession, nativeTemporaryRoot } from "./client.mjs";
 import { temporaryRepository } from "../temporary-repository.js";
+
+const probeLimits = { maxGitTimeMs: null, maxGitOutputBytes: null };
+
+function replaceWorktreeProbe(t, start) {
+  const spawn = childProcess.spawn;
+  const fixture = t.mock.method(
+    childProcess,
+    "spawn",
+    (tool, args, options) => {
+      if (tool !== "git" || args[2] !== "rev-parse")
+        return spawn(tool, args, options);
+      return start((script) =>
+        spawn(process.execPath, ["-e", script], options),
+      );
+    },
+  );
+  syncBuiltinESMExports();
+  t.after(() => {
+    fixture.mock.restore();
+    syncBuiltinESMExports();
+  });
+}
+
+test("the worktree probe admits its exact reply with bounded combined diagnostics", async (t) => {
+  const root = temporaryRepository(t, "worktree-reply-");
+  await requireWorktreeRoot(root, { ...probeLimits, maxGitOutputBytes: 6 });
+  let program =
+    "process.stdout.write('\\ntrue\\n'); process.stderr.write('x'.repeat(8192));";
+  replaceWorktreeProbe(t, (start) => start(program));
+  await requireWorktreeRoot(root, probeLimits);
+  await requireWorktreeRoot(root, { ...probeLimits, maxGitOutputBytes: 8198 });
+  await assert.rejects(
+    requireWorktreeRoot(root, { ...probeLimits, maxGitOutputBytes: 8197 }),
+    { code: "git-output-byte-capacity" },
+  );
+  program = "process.stdout.write('\\ntrue\\ntrailing');";
+  await assert.rejects(requireWorktreeRoot(root, probeLimits), {
+    code: "worktree-root-required",
+  });
+});
+
+test("a worktree probe timeout settles an owned process after the configured grace", async (t) => {
+  const root = temporaryRepository(t, "worktree-timeout-");
+  const signals = [];
+  replaceWorktreeProbe(t, (start) => {
+    const child = start("setTimeout(() => {}, 800);");
+    const kill = child.kill.bind(child);
+    child.kill = (signal) => {
+      signals.push({ signal: signal ?? "SIGTERM", at: performance.now() });
+      return signal === "SIGKILL" ? kill(signal) : true;
+    };
+    return child;
+  });
+  const grace = 40;
+  await assert.rejects(
+    requireWorktreeRoot(
+      root,
+      { ...probeLimits, maxGitTimeMs: 200 },
+      undefined,
+      undefined,
+      grace,
+    ),
+    { code: "git-time-capacity" },
+  );
+  assert.deepEqual(
+    signals.map(({ signal }) => signal),
+    ["SIGTERM", "SIGKILL"],
+  );
+  assert.ok(signals[1].at - signals[0].at >= grace - 1);
+});
+
+test(
+  "cancelling a worktree probe kills a POSIX child that ignores SIGTERM",
+  {
+    skip: process.platform === "win32",
+  },
+  async (t) => {
+    const root = temporaryRepository(t, "worktree-cancel-");
+    const controller = new AbortController();
+    const reason = new Error("fixture cancelled the worktree probe");
+    let child;
+    replaceWorktreeProbe(t, (start) => {
+      child = start(
+        "process.on('SIGTERM', () => {}); process.stdout.write('\\n'); setTimeout(() => {}, 800);",
+      );
+      child.stdout.once("data", () => controller.abort(reason));
+      return child;
+    });
+    await assert.rejects(
+      requireWorktreeRoot(root, probeLimits, undefined, controller.signal, 40),
+      (error) => error === reason,
+    );
+    assert.equal(child.signalCode, "SIGKILL");
+  },
+);
 
 // These fixtures exercise census admission with no configured exclusions.
 async function discoverRepositorySources(options) {

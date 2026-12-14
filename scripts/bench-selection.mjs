@@ -28,6 +28,7 @@ import {
   protectedName,
   sentinelName,
   targetFixture,
+  verifyUnrelatedCorpus,
 } from "./selection-workload.mjs";
 
 const { values } = parseArgs({
@@ -649,7 +650,14 @@ async function runCase(variant, source, spec, repetition) {
   const scratch = join(scope, "product-temp");
   const wrapperScratch = join(scope, "observer-temp");
   const home = join(scope, "git-home");
-  const run = { variant, case: spec.name, repetition, samples: [], issues: [] };
+  const run = {
+    variant,
+    case: spec.name,
+    repetition,
+    samples: [],
+    issues: [],
+    corpusVerification: { status: "unobserved" },
+  };
   let attached = false;
   let safeToRemove = true;
   report.trials.push(run);
@@ -785,7 +793,6 @@ async function runCase(variant, source, spec, repetition) {
           "a.json",
           "eligible-peer.json",
           protectedName,
-          sentinelName,
           ".json-quality.json",
         ].map(async (path) => [
           path,
@@ -849,6 +856,20 @@ async function runCase(variant, source, spec, repetition) {
       });
     }
     assert.equal(inherited.size, 0, "Unmatched inherited output");
+    // The supervisor has proved quiescence. Read unrelated data only after
+    // the timed calls, and require full readback before credit or reuse.
+    const verification = performance.now();
+    run.corpusVerification.status = "failed";
+    try {
+      const { sentinel, ...verified } = await verifyUnrelatedCorpus(
+        unrelated,
+        manifest.manifest.filter(({ path }) => path.startsWith("unrelated/")),
+      );
+      actual[sentinelName] = sentinel;
+      Object.assign(run.corpusVerification, verified, { status: "passed" });
+    } finally {
+      run.corpusVerification.elapsedMs = performance.now() - verification;
+    }
     await verifyInputs(variant, source);
   } catch (error) {
     run.issues.push(error.message);

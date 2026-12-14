@@ -1075,6 +1075,116 @@ test("repair evidence is reserved alongside the native census before replacement
   assert.equal(readFileSync(path, "utf8"), "1\n");
 });
 
+test("candidate evidence must include the final presentation assessment", (t) => {
+  const root = temporaryDirectory(t, "checked-layout-");
+  writeFileSync(join(root, "a.json"), '{"a":"e\u0301"}');
+  for (const operation of ["format", "normalize"]) {
+    const records = stream(root, [operation, "--dry-run", "a.json"]);
+    const request = {
+      operation,
+      kind: "selected-files",
+      files: ["a.json"],
+      dryRun: true,
+      selectionBasis: "named",
+    };
+    replay(request, records);
+    for (const key of ["presentationSelected", "presentationChecked"]) {
+      const copy = structuredClone(records);
+      copy.find((e) => e.scope === "candidate" && e.type === "terminal")[key] =
+        false;
+      assert.throws(() => replay(request, copy));
+    }
+  }
+});
+
+test("document and JSON Lines evidence cannot exchange framing or invent record counts", (t) => {
+  const root = temporaryDirectory(t, "stdin-framing-");
+  for (const [args, stdinPath, stdinFormat, input, status, count] of [
+    [["--stdin-filepath", "a.jsonl"], "a.jsonl", "jsonl", "1\n2", 0, "2"],
+    [["--stdin-filepath", "a.json"], "a.json", "json", "1\n", 0, undefined],
+    [
+      ["--raw", "--contract", '{"format":"jsonl"}'],
+      undefined,
+      "jsonl",
+      "",
+      1,
+      "0",
+    ],
+    [
+      ["--raw", "--stdin-filepath", "a.ndjson"],
+      "a.ndjson",
+      "jsonl",
+      Buffer.from([255]),
+      1,
+      null,
+    ],
+    [
+      ["--raw", "--contract", '{"format":"jsonl"}'],
+      undefined,
+      "jsonl",
+      "{\n",
+      1,
+      "1",
+    ],
+    [
+      ["--raw", "--contract", '{"path":"ordinary.jsonl","format":"json"}'],
+      "ordinary.jsonl",
+      "json",
+      "1\n",
+      0,
+      undefined,
+    ],
+  ]) {
+    const result = run(
+      root,
+      ["check", "--stdin", "--request-id", "bind", "--ndjson", ...args],
+      input,
+    );
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    const records = result.stdout.trim().split("\n").map(JSON.parse);
+    const request = {
+      kind: "stdin",
+      operation: "check",
+      policy: args.includes("--raw") ? "explicit-contract" : "repository",
+      stdinPath,
+      stdinFormat,
+    };
+    replay(request, records, status);
+    const original = records.find((e) => e.type === "terminal");
+    assert.equal(original.recordCount, count);
+    for (const replacement of [undefined, null, "0", "9999"]) {
+      if (replacement === count) continue;
+      const changed = structuredClone(records),
+        terminal = changed.find((e) => e.type === "terminal");
+      if (replacement === undefined) delete terminal.recordCount;
+      else terminal.recordCount = replacement;
+      assert.throws(() => replay(request, changed, status));
+    }
+  }
+});
+
+test("the evidence reader cannot admit an npm-owned lockfile for repair", (t) => {
+  const root = temporaryRepository(t, "cli-lock-proof-");
+  writeFileSync(join(root, "a.json"), "1");
+  const list = stream(root, ["format", "--dry-run", "a.json"]);
+  for (const name of ["package-lock.json", "nested/npm-shrinkwrap.json"]) {
+    const copy = structuredClone(list);
+    for (const item of copy) if (item.path === "a.json") item.path = name;
+    assert.throws(() =>
+      replay(
+        {
+          operation: "format",
+          kind: "selected-files",
+          files: [name],
+          selectionBasis: "named",
+          dryRun: true,
+        },
+        copy,
+      ),
+    );
+  }
+});
+
 test("a typed candidate refusal cannot stand for missing or eligible candidates", (t) => {
   const root = temporaryDirectory(t, "command-refusal-");
   writeFileSync(join(root, "a.json"), "1");

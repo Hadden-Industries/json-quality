@@ -6,6 +6,7 @@ import validators from "./generated/configuration.cjs";
 import { assertNfcPreservationSemantics } from "./nfc-preservation.js";
 import packagedDefaults from "../assets/default-json-quality-policy.json" with { type: "json" };
 import {
+  capacityError,
   freezeControl,
   readControlOptions,
   snapshotControl,
@@ -15,6 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import { posix } from "node:path";
 import {
   isJsonLinesPath,
+  isNpmLockfile,
   jsonLinesPresentationContract,
 } from "./json-paths.js";
 
@@ -98,9 +100,9 @@ export function resolvePolicySnapshot(
     limits.maximumManagedBytes !== null &&
     workspaceReservationBytes > BigInt(limits.maximumManagedBytes)
   )
-    throw new Error("policy-managed-memory-capacity");
+    throw capacityError("policy-managed-memory-capacity");
   if (performance.now() > limits.deadline)
-    throw new Error("policy-check-time-capacity");
+    throw capacityError("policy-check-time-capacity");
   freezeControl(effective.value);
   return {
     policy: effective.value,
@@ -242,13 +244,7 @@ export function resolveJsonSourceContract(
       reason: "Package-owned external source boundary.",
     });
   }
-  const basename =
-    process.platform === "win32"
-      ? (parts.at(-1) ?? "").toLowerCase()
-      : (parts.at(-1) ?? "");
-  const npmLock = ["package-lock.json", "npm-shrinkwrap.json"].includes(
-    basename,
-  );
+  const npmLock = isNpmLockfile(path);
   if (npmLock) {
     contract.formatContract = "producer-json-indent";
     contract.allowSourceRewrites = false;
