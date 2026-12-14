@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Test-only observation of the Node data path, independent of event reporting.
+import { after } from "node:test";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import childProcess from "node:child_process";
 import fs from "node:fs/promises";
@@ -8,29 +9,47 @@ import { syncBuiltinESMExports } from "node:module";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+let active;
+
 /** Trace the Node descriptor, file, directory, rename and child APIs below.
  * The open log records API calls, including nested calls, not OS syscalls.
  * It excludes native internals and other processes. Always restore in finally. */
 export function observeSelection(root) {
-  const opened = [],
-    directories = [],
-    replacements = [],
-    processes = [];
-  const restore = [];
-  // Use native spelling for existing names, including Windows namespace and
-  // case aliases. Keep a lexical record of missing or refused paths too.
-  const canonical = (path) => {
-    const absolute = resolve(
-      path instanceof URL ? fileURLToPath(path) : String(path),
-    );
-    try {
-      return syncFs.realpathSync.native(absolute);
-    } catch {
-      return absolute;
-    }
+  if (active) throw new Error("Overlapping selection observations.");
+  const observation = {
+    opened: [],
+    directories: [],
+    replacements: [],
+    processes: [],
+    visited: new WeakSet(),
+    base: canonical(root),
+    restore() {
+      if (active === observation) active = undefined;
+    },
   };
-  const base = canonical(root);
-  const local = (path) => relative(base, canonical(path)).replaceAll("\\", "/");
+  active = observation;
+  return observation;
+}
+
+// Use native spelling for existing names, including Windows namespace and
+// case aliases. Keep a lexical record of missing or refused paths too.
+const canonical = (path) => {
+  const absolute = resolve(
+    path instanceof URL ? fileURLToPath(path) : String(path),
+  );
+  try {
+    return syncFs.realpathSync.native(absolute);
+  } catch {
+    return absolute;
+  }
+};
+// Install once at module evaluation. Between serial trials the wrappers
+// delegate unchanged, including references captured at subject import.
+installObserver();
+function installObserver() {
+  const restore = [];
+  const local = (path) =>
+    relative(active.base, canonical(path)).replaceAll("\\", "/");
   function intercept(target, name, observe) {
     const action = target[name];
     if (typeof action !== "function") return;
@@ -38,7 +57,7 @@ export function observeSelection(root) {
       target[name] = action;
     });
     target[name] = function (...args) {
-      observe.apply(this, args);
+      if (active) observe.apply(this, args);
       return Reflect.apply(action, this, args);
     };
   }
@@ -48,7 +67,7 @@ export function observeSelection(root) {
       Buffer.isBuffer(path) ||
       path instanceof URL
     )
-      opened.push(local(path));
+      active.opened.push(local(path));
   };
   // Recursive copies can use a native walker that never creates a JS Dir.
   const copy = (path, _, options) => {
@@ -57,15 +76,15 @@ export function observeSelection(root) {
       options?.recursive &&
       syncFs.statSync(path, { throwIfNoEntry: false })?.isDirectory()
     )
-      directories.push(local(path));
+      active.directories.push(local(path));
   };
   for (const api of [syncFs, fs]) {
     intercept(api, "cp", copy);
     for (const name of ["open", "readFile", "copyFile"])
       intercept(api, name, openedPath);
-    intercept(api, "readdir", (path) => directories.push(local(path)));
+    intercept(api, "readdir", (path) => active.directories.push(local(path)));
     intercept(api, "glob", (_, options) =>
-      directories.push(local(options?.cwd ?? process.cwd())),
+      active.directories.push(local(options?.cwd ?? process.cwd())),
     );
   }
   for (const name of [
@@ -78,23 +97,25 @@ export function observeSelection(root) {
   ])
     intercept(syncFs, name, openedPath);
   intercept(syncFs, "cpSync", copy);
-  intercept(syncFs, "readdirSync", (path) => directories.push(local(path)));
+  intercept(syncFs, "readdirSync", (path) =>
+    active.directories.push(local(path)),
+  );
   intercept(syncFs, "globSync", (_, options) =>
-    directories.push(local(options?.cwd ?? process.cwd())),
+    active.directories.push(local(options?.cwd ?? process.cwd())),
   );
   // Discovery caches its byte-oriented opendir function at import. Observe
   // the handle itself so both early and late module loads are covered.
-  const visited = new WeakSet();
+
   for (const name of ["read", "readSync", "entries", Symbol.asyncIterator])
     intercept(Dir.prototype, name, function () {
-      if (!visited.has(this)) {
-        visited.add(this);
-        directories.push(local(this.path));
+      if (!active.visited.has(this)) {
+        active.visited.add(this);
+        active.directories.push(local(this.path));
       }
     });
   for (const name of ["execSync", "execFileSync", "spawnSync"])
     intercept(childProcess, name, (file, args) =>
-      processes.push({
+      active.processes.push({
         spawnfile: file,
         spawnargs: [file, ...(Array.isArray(args) ? args : [])],
       }),
@@ -105,33 +126,32 @@ export function observeSelection(root) {
     move = syncFs.rename;
   syncFs.renameSync = (from, to) => {
     moveSync(from, to);
-    replacements.push(local(to));
+    if (active) active.replacements.push(local(to));
   };
-  syncFs.rename = (from, to, callback) =>
-    move(from, to, (error) => {
-      if (!error) replacements.push(local(to));
+  syncFs.rename = (from, to, callback) => {
+    const owner = active;
+    return move(from, to, (error) => {
+      if (!error && owner && owner === active)
+        owner.replacements.push(local(to));
       callback(error);
     });
+  };
   fs.rename = async (from, to) => {
+    const owner = active;
     await rename(from, to);
-    replacements.push(local(to));
+    if (owner && owner === active) owner.replacements.push(local(to));
   };
   syncBuiltinESMExports();
   // The diagnostics channel precedes spawn, so the filename can still be unset.
-  const child = ({ process }) => processes.push(process);
+  const child = ({ process }) => active?.processes.push(process);
   subscribe("child_process", child);
-  return {
-    opened,
-    directories,
-    replacements,
-    processes,
-    restore() {
-      unsubscribe("child_process", child);
-      fs.rename = rename;
-      syncFs.renameSync = moveSync;
-      syncFs.rename = move;
-      for (const reset of restore) reset();
-      syncBuiltinESMExports();
-    },
-  };
+  after(() => {
+    active = undefined;
+    unsubscribe("child_process", child);
+    fs.rename = rename;
+    syncFs.renameSync = moveSync;
+    syncFs.rename = move;
+    for (const reset of restore) reset();
+    syncBuiltinESMExports();
+  });
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Prove the existing physical census can admit one closed selection without Git.
+// Install the observer before any subject can cache a built-in function.
+import { observeSelection } from "../selection-observer.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -37,9 +39,11 @@ import {
 import { temporaryDirectory } from "../temporary-directory.js";
 import { temporaryRepository } from "../temporary-repository.js";
 import { createRepositorySession } from "../../src/session-surface.js";
-import { observeSelection } from "../selection-observer.mjs";
 import { verifiedComponent } from "./client.mjs";
 
+const cachedRead = readFile,
+  cachedSync = readFileSync,
+  cachedChild = execFileSync;
 const original = '{"n":1.00}',
   expected = '{\n  "n": 1.00\n}\n';
 const digest = (text) => createHash("sha256").update(text).digest("hex");
@@ -51,7 +55,9 @@ test("selection observer detects alternate Node input, traversal and child paths
   await writeFile(path, "{");
   const observer = observeSelection(root);
   try {
-    assert.equal(readFileSync(path, "utf8"), "{");
+    assert.equal(await cachedRead(path, "utf8"), "{");
+    assert.ok(observer.opened.splice(0).includes("peer.json"));
+    assert.equal(cachedSync(path, "utf8"), "{");
     assert.ok(observer.opened.splice(0).includes("peer.json"));
     if (process.platform === "win32") {
       for (const alias of [toNamespacedPath(path), join(root, "PEER.JSON")]) {
@@ -86,7 +92,7 @@ test("selection observer detects alternate Node input, traversal and child paths
     renameSync(path, moved);
     await promisify(rename)(moved, path);
     assert.deepEqual(observer.replacements, ["moved.json", "peer.json"]);
-    execFileSync("git", ["--version"], { windowsHide: true });
+    cachedChild("git", ["--version"], { windowsHide: true });
     assert.ok(
       observer.processes.some((child) => child.spawnargs.includes("--version")),
     );
@@ -125,12 +131,28 @@ test("full preflight sees the unrelated body and agrees on the eligible candidat
       const terminal = preview.at(-1);
       assert.equal(terminal.type, "format-preview-terminal");
       assert.equal(terminal.preflightComplete, valid);
-      if (valid)
-        assert.equal(
-          preview.find((event) => event.type === "format-preview-change")
-            .candidateSha256,
-          digest(expected),
+      const changes = preview.filter(
+        (event) => event.type === "format-preview-change",
+      );
+      if (valid) {
+        assert.equal(terminal.selectedPathCount, "1");
+        assert.equal(terminal.changedPathCount, "1");
+        assert.deepEqual(
+          changes.map((item) => item.path),
+          ["a.json"],
         );
+        assert.equal(changes[0].changed, true);
+        assert.equal(changes[0].sourceSha256, digest(original));
+        assert.equal(changes[0].candidateSha256, digest(expected));
+      } else {
+        assert.equal(terminal.message, "rewrite-peer-preflight-failed");
+        assert.deepEqual(changes, []);
+      }
+      assert.equal(await readFile(join(root, "a.json"), "utf8"), original);
+      assert.equal(
+        await readFile(join(root, "b.json"), "utf8"),
+        valid ? "{}\n" : "{",
+      );
       assert.deepEqual(observer.replacements, []);
     } finally {
       observer.restore();
@@ -140,7 +162,13 @@ test("full preflight sees the unrelated body and agrees on the eligible candidat
 });
 
 /** Vary registration and delivery independently of the frozen request. */
-async function inventory(owner, requested, registered, omitBinding) {
+async function inventory(
+  owner,
+  requested,
+  registered,
+  omitBinding,
+  leaveOpen = false,
+) {
   const { root, core } = owner,
     provider = "selection";
   await core.command("census-provider", {
@@ -177,6 +205,7 @@ async function inventory(owner, requested, registered, omitBinding) {
     if (path !== omitBinding)
       await core.command("census-bind", { path, source: captured.source });
   }
+  if (leaveOpen) return;
   await core.command("census-close-provider", { provider });
   assert.equal((await core.command("census-status")).result.complete, true);
 }
@@ -239,6 +268,12 @@ test("closed physical selection verifies a lossless candidate and replaces only 
       assert.equal(admitted.changedPathCount, "1");
       const candidate = (await core.command("rewrite-next", { after: "" }))
         .result.candidate;
+      assert.equal(candidate.path, path);
+      assert.equal(candidate.changed, true);
+      assert.equal(
+        (await core.command("rewrite-next", { after: path })).result.candidate,
+        null,
+      );
       assert.equal(candidate.sha256, digest(expected));
       assert.equal(candidate.byteLength, String(Buffer.byteLength(expected)));
       await owner.recheck();
@@ -294,6 +329,19 @@ test("incomplete registration, substituted membership and unbound peers cannot a
     } finally {
       await owner.close();
     }
+  }
+  const owner = await openSelectedExecution({ root }, verifiedComponent);
+  try {
+    await inventory(owner, requested, requested, "b.json", true);
+    const status = (await owner.core.command("census-status")).result;
+    assert.equal(status.complete, false);
+    assert.equal(status.missing, "1");
+    await assert.rejects(
+      owner.core.command("rewrite-open", { operation: "format" }),
+      /rewrite-needs-complete-census/,
+    );
+  } finally {
+    await owner.close();
   }
   for (const path of requested)
     assert.equal(await readFile(join(root, path), "utf8"), original);
