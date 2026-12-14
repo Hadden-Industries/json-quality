@@ -99,6 +99,9 @@ Run the following combinations sequentially.
 Compare the same operation and process state across rows.
 The selected route and full preflight provide different guarantees.
 Read the range and median alongside open counts, Git output bytes, retained native bytes, replacements and digests.
+The report keeps every observation and counts accepted samples separately.
+Only accepted samples contribute to the range and median.
+If none pass, all three timing statistics are `null`.
 Command timing includes instrumentation and excludes fixture setup and process launch.
 Warm calls reuse imports and filesystem caches are uncontrolled.
 Scratch sampling gives a lower bound.

@@ -960,20 +960,25 @@ try {
         JSON.stringify([sample.variant, sample.case, sample.temperature]),
     ),
   ).map((group) => {
-    const times = group.map((sample) => sample.commandMs).sort((a, b) => a - b);
+    const times = group
+      .filter((sample) => sample.passed)
+      .map((sample) => sample.commandMs)
+      .sort((a, b) => a - b);
     const middle = Math.floor(times.length / 2);
     return {
       variant: group[0].variant,
       case: group[0].case,
       temperature: group[0].temperature,
-      observed: times.length,
-      accepted: group.filter((sample) => sample.passed).length,
-      minimumMs: times[0],
+      observed: group.length,
+      accepted: times.length,
+      minimumMs: times[0] ?? null,
       medianMs:
-        times.length % 2
-          ? times[middle]
-          : (times[middle - 1] + times[middle]) / 2,
-      maximumMs: times.at(-1),
+        times.length === 0
+          ? null
+          : times.length % 2
+            ? times[middle]
+            : (times[middle - 1] + times[middle]) / 2,
+      maximumMs: times.at(-1) ?? null,
     };
   });
   await writeFile(output, JSON.stringify(report, null, 2) + "\n", {

@@ -577,6 +577,7 @@ export function commandEvidence(
       failedByteAdmission: false,
       emptyLines: false,
       lastRecord: 0n,
+      recordsClosed: false,
       presentation: false,
       nfcCount: 0n,
       mismatch: false,
@@ -587,11 +588,26 @@ export function commandEvidence(
       diagnosticsMatch: true,
     };
   }
+  // Both the original and the replacement reference a previously observed
+  // container in the same capture scope. Metadata is optional on a handle,
+  // but any supplied bytes must describe that exact container.
+  function verifyContainer(/** @type {*} */ link, /** @type {*} */ owner) {
+    const container = link.containerSource;
+    if (
+      !owner ||
+      (container.sha256 !== undefined && container.sha256 !== owner.sha256) ||
+      (container.byteLength !== undefined &&
+        container.byteLength !== owner.length) ||
+      !link.value.referenceId.startsWith(captureScope + ":value:")
+    )
+      invalid();
+  }
   function endSource(/** @type {*} */ event) {
     if (kind === "stdin") checkScope(event);
     else if (event.operationScope) invalid();
     if (
       !source ||
+      (event.linkage && (!linkedInputs || source.physical)) ||
       (defaultPolicyOnly && event.expectedMatched !== null) ||
       source.id !== event.source.referenceId ||
       source.sha256 !== event.sourceSha256 ||
@@ -707,16 +723,22 @@ export function commandEvidence(
         if (logical) {
           if (
             !prior?.parent?.changed ||
-            prior.parent.replacement !== fingerprint(parent).toString("hex") ||
+            prior.parent.replacement?.reference !==
+              fingerprint(parent).toString("hex") ||
             prior.encoding !== event.linkage.encoding ||
             outstandingLogical === 0n
           )
             invalid();
+          verifyContainer(event.linkage, prior.parent.replacement);
           outstandingLogical--;
         }
         if (prior) {
           if (!prior.satisfied) outstandingContracts--;
-          prior.replacement = reference;
+          prior.replacement = {
+            reference,
+            sha256: source.sha256,
+            length: source.length,
+          };
           prior.changed = prior.sha256 !== source.sha256;
           if (prior.changed) outstandingLogical += prior.children;
           remainingFindings -= prior.findings;
@@ -733,25 +755,8 @@ export function commandEvidence(
         if (!event.contractSatisfied) outstandingContracts++;
         const owner =
           parent && linkedInputs?.get(fingerprint(parent).toString("hex"));
-        if (
-          (parent && (!owner || source.physical)) ||
-          assessments.has(key) ||
-          linkedInputs?.has(reference)
-        )
-          invalid();
-        if (parent) {
-          const container = event.linkage.containerSource;
-          if (
-            (container.sha256 !== undefined &&
-              container.sha256 !== owner.sha256) ||
-            (container.byteLength !== undefined &&
-              container.byteLength !== owner.length) ||
-            !event.linkage.value.referenceId.startsWith(
-              captureScope + ":value:",
-            )
-          )
-            invalid();
-        }
+        if (assessments.has(key) || linkedInputs?.has(reference)) invalid();
+        if (parent) verifyContainer(event.linkage, owner);
         if (!repair) {
           // Check-only receipts need path uniqueness and backward references,
           // without retaining the writer's mutable replacement information.
@@ -962,10 +967,27 @@ export function commandEvidence(
           source.path !== event.path
         )
           invalid();
-        if (event.record !== undefined) {
-          const record = BigInt(event.record);
-          if (record > source.lastRecord) source.lastRecord = record;
-        }
+        if (source.lines) {
+          // A BOM on a later record is local. Whole-stream UTF-8 admission
+          // and aggregate diagnostics have no record and close the sequence.
+          const whole =
+            event.type === "finding" &&
+            (event.phase === "expectation" ||
+              (event.phase === "framing" &&
+                event.messageId === "empty-json-lines") ||
+              (event.phase === "bytes" &&
+                event.messageId === "invalid-utf8-or-bom" &&
+                event.record === undefined));
+          if (whole) {
+            if (event.record !== undefined) invalid();
+            source.recordsClosed = true;
+          } else {
+            if (source.recordsClosed || event.record === undefined) invalid();
+            const record = BigInt(event.record);
+            if (record < source.lastRecord) invalid();
+            source.lastRecord = record;
+          }
+        } else if (event.record !== undefined) invalid();
         if (event.type === "finding") {
           if (source.mismatch) invalid();
           if (

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { failureCliResources } from "../src/cli-discovery.js";
@@ -33,6 +33,154 @@ function run(args, overrides = {}, status = 2) {
   assert.equal(result.status, status, result.stdout + result.stderr);
   return result;
 }
+
+test("stdin with withheld EOF reports deadline capacity in machine and human streams", async (t) => {
+  const cwd = temporaryDirectory(t, "cli-stdin-deadline-");
+  async function check(machine, eof) {
+    const child = spawn(
+      process.execPath,
+      [
+        join(root, "src/cli.js"),
+        "check",
+        "--stdin",
+        "--max-check-time-ms",
+        eof ? "5000" : machine ? "600" : "3000",
+        ...(machine ? ["--ndjson"] : []),
+      ],
+      {
+        cwd,
+        env: environment(),
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+    let stdout = "",
+      stderr = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.stdin.on("error", () => {});
+    const completed = new Promise((done, reject) => {
+      child.once("error", reject);
+      child.once("close", (status, signal) => done({ status, signal }));
+    });
+    const watchdog = setTimeout(() => child.kill(), 10000);
+    try {
+      if (eof) child.stdin.end("{}\n");
+      else child.stdin.write("{}\n");
+      const { status, signal } = await completed;
+      assert.equal(signal, null, stderr);
+      return { status, stdout, stderr };
+    } finally {
+      clearTimeout(watchdog);
+      child.stdin.destroy();
+    }
+  }
+
+  const complete = await check(true, true);
+  assert.equal(complete.status, 0, complete.stderr);
+  assert.equal(
+    JSON.parse(complete.stdout.trim().split("\n").at(-1)).type,
+    "terminal",
+  );
+  const machine = await check(true, false);
+  assert.equal(machine.status, 2, machine.stderr);
+  const event = JSON.parse(machine.stdout);
+  assert.ok(validateJsonQualityEvent(event));
+  assert.equal(event.type, "failure");
+  assert.equal(event.code, "check-time-capacity");
+  assert.match(event.message, /time quota exceeded/u);
+  assert.equal(machine.stderr, "");
+
+  const human = await check(false, false);
+  assert.equal(human.status, 2);
+  assert.equal(human.stdout, "");
+  assert.match(human.stderr, /Stdin check; policy explicit contract/u);
+  assert.match(human.stderr, /check-time-capacity/u);
+  assert.match(human.stderr, /applicable resource control/u);
+  assert.doesNotMatch(human.stderr, /Premature close|changed destinations/u);
+});
+
+test("the CLI preserves typed causes without attributing a foreign timeout to its own deadline", () => {
+  const program = `import { runJsonQualityCli } from "./src/cli.js";
+    const mode = process.argv[1];
+    process.exitCode = await runJsonQualityCli(["check", "--stdin", "--ndjson"], () => {
+      if (mode === "interrupt") process.emit("SIGINT");
+      if (mode === "deadline")
+        throw Object.assign(new Error("Deadline from resource owner."), { code: "check-time-capacity" });
+      if (mode === "foreign-timeout") throw new DOMException("Execution time quota exceeded.", "TimeoutError");
+      throw new Error("Execution time quota exceeded.");
+    });`;
+  for (const [mode, code, message] of [
+    ["deadline", "check-time-capacity", "Deadline from resource owner."],
+    ["foreign-timeout", "operation-failed", "Execution time quota exceeded."],
+    ["lookalike", "operation-failed", "Execution time quota exceeded."],
+    ["interrupt", "interrupted", "JSON Quality interrupted."],
+  ]) {
+    const result = run(["--input-type=module", "-e", program, mode]);
+    const event = JSON.parse(result.stdout);
+    assert.ok(validateJsonQualityEvent(event));
+    assert.equal(event.code, code);
+    assert.equal(event.message, message);
+    assert.equal(result.stderr, "");
+  }
+});
+
+test("a write deadline retains the uncertain destination and reports rewrite capacity", (t) => {
+  const cwd = temporaryDirectory(t, "cli-rewrite-deadline-");
+  const destination = join(cwd, "a.json");
+  writeFileSync(destination, "1");
+  const program = `import { NativeSession } from "./src/native-session.js";
+    import assert from "node:assert/strict";
+    import { runJsonQualityCli } from "./src/cli.js";
+    const now = performance.now.bind(performance);
+    const schedule = globalThis.setTimeout, clear = globalThis.clearTimeout;
+    const timers = new Map();
+    let advance = 0;
+    Object.defineProperty(performance, "now", { value: () => now() + advance });
+    globalThis.setTimeout = (tick, delay, ...args) => {
+      const handle = schedule(tick, delay, ...args);
+      if (delay >= 30000) timers.set(handle, () => tick(...args));
+      return handle;
+    };
+    globalThis.clearTimeout = (handle) => {
+      timers.delete(handle);
+      clear(handle);
+    };
+    const command = NativeSession.prototype.command;
+    NativeSession.prototype.command = async function (name, args) {
+      // The rename is real. Advance the clock before acknowledging it, then
+      // run the active deadline callbacks rather than waiting on cold startup.
+      if (name === "rewrite-written") {
+        assert.ok(timers.size);
+        advance = 120000;
+        for (const [handle, tick] of timers) {
+          globalThis.clearTimeout(handle);
+          tick();
+        }
+      }
+      return command.call(this, name, args);
+    };
+    process.exitCode = await runJsonQualityCli([
+      "format", "--write", "--ndjson", "--root", process.argv[1],
+      "--max-check-time-ms", "60000", "--", "a.json",
+    ]);`;
+  const result = run(["--input-type=module", "-e", program, cwd]);
+  const events = result.stdout.trim().split("\n").map(JSON.parse);
+  assert.equal(readFileSync(destination, "utf8"), "1\n");
+  assert.ok(events.some((event) => event.type === "write-preflight"));
+  const final = events.at(-1);
+  assert.ok(validateJsonQualityEvent(final));
+  assert.equal(final.type, "write-failure");
+  assert.equal(final.code, "rewrite-capacity");
+  assert.equal(final.writtenPathCount, "0");
+  assert.equal(final.uncertainPath, "a.json");
+  assert.equal(final.stage, "replacement");
+  assert.match(final.message, /time quota exceeded/u);
+});
 
 for (const [route, args] of [
   ["main", ["src/cli.js", "check", "--ndjson"]],

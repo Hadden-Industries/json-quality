@@ -828,6 +828,35 @@ test("NFC evidence reconciles every changed span, candidate identity and remaini
   }
 });
 
+test("physical checks and stdin never assert logical provider linkage", (t) => {
+  const root = temporaryRepository(t, "physical-linkage-");
+  writeFileSync(join(root, "data.json"), "1\n");
+  for (const [args, scope] of [
+    [["data.json"], { kind: "selected-files", files: ["data.json"] }],
+    [["--all"], { kind: "repository" }],
+    [["--stdin"], { kind: "stdin", policy: "explicit-contract" }],
+    [
+      ["--stdin", "--stdin-filepath", "data.json"],
+      { kind: "stdin", stdinPath: "data.json" },
+    ],
+  ]) {
+    const records = stream(root, ["check", ...args], "1\n");
+    const request = { ...scope, operation: "check" };
+    replay(request, records);
+    const end = records.find((e) => e.type === "terminal");
+    end.linkage = {
+      containerSource: end.source,
+      encoding: "utf8",
+      value: {
+        kind: "value",
+        referenceId: end.source.referenceId.split(":")[0] + ":value:1",
+      },
+    };
+    assert.ok(validateJsonQualityEvent(end));
+    assert.throws(() => replay(request, records));
+  }
+});
+
 test("check-only provider evidence must reference a previous container and distinct paths", (t) => {
   const root = temporaryRepository(t, "provider-identity-");
   writeFileSync(join(root, "container.json"), '{\n  "data": "1\\n"\n}\n');
@@ -974,6 +1003,43 @@ test("logical candidates must follow their actual changed parent and cannot repl
   const isLogical = (event) =>
     event.scope === "candidate" && event.path === "embedded.json";
   assert.ok(list.some(isLogical));
+  for (const candidate of [false, true]) {
+    const records = structuredClone(list);
+    const parent = records.find(
+      (e) =>
+        e.path === "container.json" &&
+        e.type === "source" &&
+        (e.scope === "candidate") === candidate,
+    );
+    const index = records.findIndex(
+      (e) =>
+        e.path === "embedded.json" &&
+        e.type === "terminal" &&
+        (e.scope === "candidate") === candidate,
+    );
+    const { sha256, byteLength } = parent.source;
+    Object.assign(records[index].linkage.containerSource, {
+      sha256,
+      byteLength,
+    });
+    replay(request, records);
+    for (const change of [
+      (link) => {
+        link.containerSource.sha256 = "0".repeat(64);
+      },
+      (link) => {
+        link.containerSource.byteLength = "999";
+      },
+      (link) => {
+        link.value.referenceId = "12345678-0000-0000-0000-000000000000:value:1";
+      },
+    ]) {
+      const copy = structuredClone(records);
+      change(copy[index].linkage);
+      assert.ok(validateJsonQualityEvent(copy[index]));
+      assert.throws(() => replay(request, copy));
+    }
+  }
   assert.throws(() =>
     replay(
       request,
@@ -1313,6 +1379,89 @@ test("repair evidence is reserved alongside the native census before replacement
   assert.equal(await run(), 0);
   assert.ok(charged);
   assert.equal(readFileSync(path, "utf8"), "1\n");
+});
+
+test("JSON Lines requires ordered record identities for local findings and none for closure", (t) => {
+  const root = temporaryDirectory(t, "delivery-record-");
+  const request = {
+    operation: "check",
+    kind: "stdin",
+    stdinPath: "a.jsonl",
+    stdinFormat: "jsonl",
+  };
+  const refusal = (input) => {
+    const result = run(
+      root,
+      [
+        "check",
+        "--stdin",
+        "--stdin-filepath",
+        "a.jsonl",
+        "--ndjson",
+        "--request-id",
+        "bind",
+      ],
+      input,
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    const events = result.stdout.trim().split("\n").map(JSON.parse);
+    replay(request, events, 1);
+    return events;
+  };
+  const events = refusal("0\n{\n\n{\n");
+  const findings = events.filter((e) => e.type === "finding");
+  assert.deepEqual(
+    findings.map((e) => e.record),
+    ["2", "3", "4"],
+  );
+  for (const finding of findings) {
+    const copy = structuredClone(events);
+    delete copy[events.indexOf(finding)].record;
+    assert.throws(() => replay(request, copy, 1));
+  }
+  const reversed = structuredClone(events);
+  reversed[events.indexOf(findings.at(-1))].record = "2";
+  assert.throws(() => replay(request, reversed, 1));
+  for (const bytes of ["", Buffer.from([255])]) {
+    const whole = refusal(bytes);
+    const finding = whole.find((e) => e.type === "finding");
+    assert.equal(finding.record, undefined);
+    finding.record = "1";
+    assert.throws(() => replay(request, whole, 1));
+  }
+  const expected = {
+    sha256: createHash("sha256").update("1\n").digest("hex"),
+    byteLength: "2",
+    diagnostics: [],
+  };
+  const result = run(
+    root,
+    [
+      "check",
+      "--stdin",
+      "--raw",
+      "--stdin-filepath",
+      "a.jsonl",
+      "--contract",
+      JSON.stringify({ allowSourceRewrites: false, expected }),
+      "--ndjson",
+      "--request-id",
+      "bind",
+    ],
+    "2\n",
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  const list = result.stdout.trim().split("\n").map(JSON.parse);
+  const raw = {
+    ...request,
+    policy: "explicit-contract",
+    stdinExpected: expected,
+  };
+  replay(raw, list, 1);
+  const mismatch = list.find((e) => e.phase === "expectation");
+  assert.equal(mismatch.record, undefined);
+  mismatch.record = "1";
+  assert.throws(() => replay(raw, list, 1));
 });
 
 test("a later record BOM preserves JSON Lines framing and a completed negative verdict", (t) => {

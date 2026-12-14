@@ -15,6 +15,16 @@ import {
   humanDisplayControls,
 } from "./cli-messages.js";
 
+/** Type the cause at the CLI-owned deadline, without interpreting errors from
+ * the trusted context or source providers as operation time exhaustion. */
+function reportDeadlineCause(/** @type {unknown} */ reason) {
+  return reason instanceof DOMException && reason.name === "TimeoutError"
+    ? Object.assign(new Error(reason.message, { cause: reason }), {
+        code: "check-time-capacity",
+      })
+    : reason;
+}
+
 /** Backpressured CLI delivery; a terminal is never a substitute for cleanup. */
 export async function runJsonQualityCli(
   /** @type {string[]} */ args,
@@ -52,15 +62,18 @@ export async function runJsonQualityCli(
     exitCode = 2;
   const began = performance.now(),
     caller = new AbortController(),
-    interrupt = () => caller.abort(new Error("JSON Quality interrupted.")),
+    interrupt = () =>
+      caller.abort(
+        Object.assign(new Error("JSON Quality interrupted."), {
+          code: "interrupted",
+        }),
+      ),
     onOutputError = (/** @type {*} */ error) => {
       outputFailure ??= error;
       caller.abort(error);
     },
     stop = () => {
-      caller.abort(
-        reportSignal?.reason ?? new Error("JSON Quality interrupted."),
-      );
+      caller.abort(reportDeadlineCause(reportSignal.reason));
       session?.cancel(caller.signal.reason);
       if (!process.stdin.destroyed) process.stdin.destroy();
     };
@@ -113,14 +126,22 @@ export async function runJsonQualityCli(
       const { createExecutionDeadline, remainingDuration } =
         await import("./execution-deadline.js");
       const maximum = resources.runtime.maxCheckTimeMs;
-      reportDeadline = createExecutionDeadline(
-        remainingDuration(maximum === null ? null : Number(maximum), began),
-        // Normal session closure revokes the owner's signal before delivery of
-        // the held terminal. CLI delivery has its own deadline and cancellation.
-        [caller.signal],
-      );
+      try {
+        reportDeadline = createExecutionDeadline(
+          remainingDuration(maximum === null ? null : Number(maximum), began),
+          // Normal session closure revokes the owner's signal before delivery of
+          // the held terminal. CLI delivery has its own deadline and cancellation.
+          [caller.signal],
+        );
+      } catch (error) {
+        throw reportDeadlineCause(error);
+      }
       reportSignal = reportDeadline.signal;
       reportSignal.addEventListener("abort", stop, { once: true });
+      if (reportSignal.aborted) {
+        stop();
+        caller.signal.throwIfAborted();
+      }
     }
     outputCeiling = resources.admission.maxToolOutputBytes;
     // Virtual checks have their own selection opening. Byte-only transforms
@@ -224,15 +245,22 @@ export async function runJsonQualityCli(
       const { writeCliFailure } = await import("./cli-failure.js");
       failureResources ??= failureBudget(args, undefined, parsedTokens);
       const cleanup = stage === "cleanup" || error?.code === "cleanup-failed";
+      const deadline = error?.code === "check-time-capacity";
       const recovery =
         pendingTerminal?.type === "write-failure" ? pendingTerminal : undefined;
+      const recoveringWrite =
+        recovery ||
+        (details?.selectionBasis &&
+          values.write &&
+          (stage === "replacement" || confirmed > 0n));
       const writeFailure =
-        caller.signal.aborted && !cleanup && recovery
+        !cleanup && recovery && (deadline || error?.code === "interrupted")
           ? {
               ...recovery,
-              code: "rewrite-cancelled",
-              message:
-                "Operation interrupted. Inspect the reported effects before retrying.",
+              code: deadline ? "rewrite-capacity" : "rewrite-cancelled",
+              message: deadline
+                ? "Execution time quota exceeded. Inspect the reported effects before retrying."
+                : "Operation interrupted. Inspect the reported effects before retrying.",
               stage: recovery.preflightComplete
                 ? values.write
                   ? "replacement"
@@ -250,8 +278,10 @@ export async function runJsonQualityCli(
         signal: caller.signal.aborted ? undefined : caller.signal,
         code: cleanup
           ? "cleanup-failed"
-          : caller.signal.aborted
-            ? "interrupted"
+          : deadline
+            ? recoveringWrite
+              ? "rewrite-capacity"
+              : "check-time-capacity"
             : undefined,
         writeFailure,
         details: {
@@ -577,13 +607,21 @@ export async function runJsonQualityCli(
       throw new Error("Missing complete operation delivery.");
   } catch (error) {
     exitCode = 2;
-    let cause = error;
+    // Closing a pipe can replace the thrown I/O error with premature close.
+    // Preserve the actual abort reason before any further cleanup can run.
+    let cause =
+      caller.signal.aborted &&
+      stage !== "cleanup" &&
+      /** @type {NodeJS.ErrnoException|undefined} */ (error)?.code !==
+        "cleanup-failed"
+        ? caller.signal.reason
+        : error;
     try {
       await session?.close();
     } catch (cleanup) {
       stage = "cleanup";
       cause = new AggregateError(
-        [error, cleanup],
+        [cause, cleanup],
         "The operation and its cleanup failed. Inspect the selected destinations before retrying.",
       );
     }

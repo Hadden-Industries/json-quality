@@ -72,6 +72,10 @@ async function trial(t, options = []) {
   };
 }
 
+function timingRange(summary) {
+  return [summary.minimumMs, summary.medianMs, summary.maximumMs];
+}
+
 test("a failed supervisor cannot authorize deletion of an unconfirmed process domain", async (t) => {
   const observer = join(
     temporaryDirectory(t, "json-selection-failure-"),
@@ -106,6 +110,15 @@ test("tiny selection measurements distinguish full preflight and clean each fres
   const { root, child, report } = await trial(t);
   assert.equal(child.status, 0, child.stderr + JSON.stringify(report.stopped));
   assert.equal(report.trials.length, 10);
+  assert.equal(report.summaries.length, 20);
+  for (const summary of report.summaries) {
+    const sample = report.trials
+      .find((trial) => trial.case === summary.case)
+      .samples.find((sample) => sample.temperature === summary.temperature);
+    assert.equal(summary.observed, 1);
+    assert.equal(summary.accepted, 1);
+    assert.deepEqual(timingRange(summary), Array(3).fill(sample.commandMs));
+  }
   const samples = (name) =>
     report.trials.find((item) => item.case === name).samples;
   const narrow = samples("selected-preview-invalid-peer");
@@ -180,10 +193,86 @@ test("a changed measurement input invalidates the trial and its accepted counts"
   assert.equal(child.status, 1);
   assert.equal(report.trials.length, 1);
   assert.match(report.trials[0].issues[0], /Measurement inputs changed/u);
+  assert.ok(
+    report.trials[0].samples.every((sample) =>
+      Number.isFinite(sample.commandMs),
+    ),
+  );
   assert.equal(report.summaries.length, 2);
   for (const summary of report.summaries) {
     assert.equal(summary.observed, 1);
     assert.equal(summary.accepted, 0);
+    assert.deepEqual(timingRange(summary), [null, null, null]);
+  }
+});
+
+test("mixed repetitions retain rejected timings without including them in the summary", async (t) => {
+  const observer = join(
+    temporaryDirectory(t, "json-selection-summary-"),
+    "timing.cjs",
+  );
+  const supervisor = fileURLToPath(
+    new URL("../scripts/observe-process-tree.py", import.meta.url),
+  );
+  // Keep the real supervisor and use exact timing values to test aggregation.
+  // On the third repetition input drift rejects the entire observed trial.
+  await writeFile(
+    observer,
+    [
+      'const fs = require("node:fs");',
+      'const {spawnSync} = require("node:child_process");',
+      'const result = spawnSync(process.env.PYTHON || "python", [' +
+        JSON.stringify(supervisor) +
+        ', ...process.argv.slice(2)], {stdio:["ignore","pipe","inherit"], encoding:"utf8", windowsHide:true});',
+      "process.exitCode = result.status ?? 1;",
+      'if (result.status !== 0) { process.stdout.write(result.stdout ?? ""); return; }',
+      "const tree = JSON.parse(result.stdout);",
+      'const marker = "@@selection-report@@";',
+      'const lines = tree.stdout.split("\\n");',
+      "const index = lines.findIndex(line => line.startsWith(marker));",
+      "const samples = JSON.parse(lines[index].slice(marker.length));",
+      'const repetition = Number(samples[0].id.split("-").at(-2));',
+      "for (const sample of samples) sample.commandMs = [20, 10, 1000][repetition];",
+      "lines[index] = marker + JSON.stringify(samples);",
+      'tree.stdout = lines.join("\\n");',
+      'if (repetition === 2) fs.appendFileSync(__filename, "\\n");',
+      'process.stdout.write(JSON.stringify(tree) + "\\n");',
+    ].join("\n"),
+  );
+  const { child, report } = await trial(t, [
+    "--mode",
+    "matched",
+    "--selected-only",
+    "--repetitions",
+    "3",
+    "--python",
+    process.execPath,
+    "--tree-observer",
+    observer,
+  ]);
+  assert.equal(child.status, 1, child.stderr);
+  const name = "selected-check-invalid-peer";
+  assert.deepEqual(
+    report.stopped,
+    { variant: "candidate", case: name, repetition: 2 },
+    JSON.stringify(report.trials.at(-1)?.issues),
+  );
+  const mixed = report.trials.filter((trial) => trial.case === name);
+  assert.match(mixed[2].issues[0], /Measurement inputs changed/u);
+  assert.deepEqual(
+    mixed.map((trial) => trial.samples.map((sample) => sample.commandMs)),
+    [
+      [20, 20],
+      [10, 10],
+      [1000, 1000],
+    ],
+  );
+  const summaries = report.summaries.filter((summary) => summary.case === name);
+  assert.equal(summaries.length, 2);
+  for (const summary of summaries) {
+    assert.equal(summary.observed, 3);
+    assert.equal(summary.accepted, 2);
+    assert.deepEqual(timingRange(summary), [10, 15, 20]);
   }
 });
 
