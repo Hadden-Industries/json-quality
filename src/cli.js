@@ -4,8 +4,12 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { isMainModule } from "./module-entry.js";
-import { discoverCli, failureCliResources } from "./cli-discovery.js";
-import { resourceCliControls, transformCliControls } from "./commands.js";
+import {
+  cliRequestId,
+  discoverCli,
+  failureCliResources,
+} from "./cli-discovery.js";
+
 import {
   renderHumanEvent,
   escapeHumanText,
@@ -17,10 +21,11 @@ export async function runJsonQualityCli(
   /** @type {string[]} */ args,
   /** @type {import("./api-types.js").CliContext | (() => import("./api-types.js").CliContext | Promise<import("./api-types.js").CliContext>)} */ context = {},
 ) {
-  let machine = args
-      .slice(0, args.indexOf("--") < 0 ? args.length : args.indexOf("--"))
-      .includes("--ndjson"),
-    requestId = randomUUID(),
+  let machine = false,
+    /** @type {*} */ parsedTokens,
+    /** @type {*} */ route,
+    /** @type {*} */ selectionBasis,
+    /** @type {string} */ requestId = randomUUID(),
     /** @type {*} */ session,
     /** @type {*} */ outputFailure,
     /** @type {*} */ reportDeadline,
@@ -104,21 +109,27 @@ export async function runJsonQualityCli(
     outputCeiling = resources.admission.maxToolOutputBytes;
   };
   const scopeEvent = (/** @type {*} */ event) => {
-    if (event.operationScope) return event;
-    if (operation === "check-source") {
+    // The repository SDK exposes a complete check. Inside a CLI repair it
+    // is subordinate to the requested preview or write, even on success.
+    if (event.type === "execution" || event.type === "execution-terminal")
       return {
         ...event,
-        ...([
-          "source",
-          "value",
-          "finding",
-          "terminal",
-          "nfc-key-collision-risk",
-        ].includes(event.type) && operationPath !== undefined
-          ? { path: operationPath }
-          : {}),
+        root: operationRoot,
+        operation,
+        ...(selectionBasis ? { selectionBasis } : {}),
+        operationScope: {
+          kind: "repository",
+          policy: "repository",
+          completeRepositoryCheck: operation === "check",
+        },
+      };
+    if (route === "raw" && operation === "check") {
+      return {
+        ...event,
+        ...(operationPath !== undefined ? { path: operationPath } : {}),
         ...(["source", "terminal"].includes(event.type)
           ? {
+              operation,
               operationScope: {
                 kind: "stdin",
                 policy: "explicit-contract",
@@ -128,28 +139,6 @@ export async function runJsonQualityCli(
           : {}),
       };
     }
-    if (
-      [
-        "execution",
-        "execution-terminal",
-        "write-terminal",
-        "write-failure",
-        "format-preview-terminal",
-        "normalization-preview-terminal",
-      ].includes(event.type)
-    )
-      return {
-        ...event,
-        ...(["execution", "execution-terminal"].includes(event.type) &&
-        operationRoot
-          ? { root: operationRoot }
-          : {}),
-        operationScope: {
-          kind: "repository",
-          policy: "repository",
-          completeRepositoryCheck: operation === "check",
-        },
-      };
     return event;
   };
   const emit = async (/** @type {*} */ original) => {
@@ -190,7 +179,7 @@ export async function runJsonQualityCli(
         try {
           failureResources = resolveExecutionResources(
             {},
-            failureCliResources(args),
+            failureCliResources(args, undefined, parsedTokens),
           );
         } catch {
           /* Malformed controls cannot relax the default allowance. */
@@ -221,7 +210,16 @@ export async function runJsonQualityCli(
     caller.signal.throwIfAborted();
   }
   try {
-    const parsed = discoverCli(args);
+    const parsed = discoverCli(args, (tokens) => {
+      parsedTokens = tokens;
+      requestId = cliRequestId(tokens) ?? requestId;
+      machine = tokens.tokens.some(
+        (t) =>
+          t.kind === "option" &&
+          t.rawName === "--ndjson" &&
+          t.value === undefined,
+      );
+    });
     ({ command: operation, values } = parsed);
     machine = values.ndjson ?? false;
     if (parsed.discovery !== undefined) {
@@ -236,41 +234,10 @@ export async function runJsonQualityCli(
       return 0;
     }
     const files = parsed.positionals;
-    if (values["request-id"] !== undefined) {
-      requestId = values["request-id"];
-      if (!requestId || !requestId.isWellFormed())
-        throw new TypeError("Expected a well-formed request ID.");
-    }
-    if (typeof context === "function") context = await context();
-    if (
-      !context ||
-      typeof context !== "object" ||
-      Array.isArray(context) ||
-      Object.keys(context).some(
-        (name) =>
-          ![
-            "root",
-            "requiredOutputs",
-            "nativeProviders",
-            "logicalProviders",
-          ].includes(name),
-      )
-    )
-      throw new TypeError("Invalid trusted repository CLI context.");
-    if (
-      (["check-files", "check-source"].includes(operation) || values.stdin) &&
-      Object.keys(context).length
-    )
-      throw new TypeError(
-        "Scoped or raw source checking cannot replace a trusted repository adapter's obligations.",
-      );
-    const controls = resourceCliControls(values),
-      transformControls = transformCliControls(values);
-    if (
-      ["check", "check-files", "check-source"].includes(operation) &&
-      transformControls !== undefined
-    )
-      throw new TypeError("Transform controls belong to format/normalize.");
+    route = parsed.route;
+    const { controls, transformControls } = parsed;
+    if (operation !== "check" && !values.stdin)
+      selectionBasis = values.all ? "all" : "named";
     const { resolveExecutionResources } =
       await import("./execution-resources.js");
     const invocation = resolveExecutionResources({}, controls);
@@ -281,16 +248,48 @@ export async function runJsonQualityCli(
       Buffer.byteLength(values.contract) > invocation.admission.maxRequestBytes
     )
       throw new Error("source-contract-capacity");
-    if (operation === "check-source") {
-      if (process.stdin.isTTY)
-        throw new TypeError("check-source requires piped or redirected stdin.");
-      const { openJsonSourceSession } = await import("./sessions.js"),
-        { stdinContract } = await import("./stdin-contract.js"),
-        contract = stdinContract(
-          values.contract === undefined ? {} : JSON.parse(values.contract),
-          values["stdin-filepath"],
-        );
-      operationPath = contract.path;
+    let contract;
+    if (route === "raw") {
+      const { stdinContract } = await import("./stdin-contract.js");
+      contract = stdinContract(
+        values.contract === undefined ? {} : JSON.parse(values.contract),
+        values["stdin-filepath"],
+      );
+      if (operation !== "check" && contract.format === "jsonl")
+        throw new TypeError("JSONL supports checking only.");
+    }
+    if (values.stdin && process.stdin.isTTY)
+      throw new TypeError("Stdin requires a pipe or redirected file.");
+    const supplied = typeof context === "function" ? await context() : context;
+    const { readControlOptions } = await import("./control-snapshot.js");
+    /** @type {import("./api-types.js").CliContext} */
+    let adapter;
+    try {
+      adapter = readControlOptions(supplied, [
+        "root",
+        "requiredOutputs",
+        "nativeProviders",
+        "logicalProviders",
+      ]);
+    } catch (cause) {
+      throw new TypeError("Invalid trusted repository CLI context.", { cause });
+    }
+    if (route !== "repository" && Object.keys(adapter).length)
+      throw new TypeError(
+        "Selected or raw input cannot replace a trusted repository adapter's obligations.",
+      );
+    // Refuse pending transform routes until their independent selection and
+    // effect checks are available. Never widen them to repository work.
+    if (
+      operation !== "check" &&
+      (route === "selected" || (operation === "normalize" && values.all))
+    )
+      throw new TypeError(
+        "This transform selection is not available in this development build.",
+      );
+    if (operation === "check" && route === "raw") {
+      const { openJsonSourceSession } = await import("./sessions.js");
+      operationPath = contract?.path;
       session = await openJsonSourceSession({
         ...controls,
         signal: caller.signal,
@@ -305,19 +304,16 @@ export async function runJsonQualityCli(
         else await emit(event);
       }
     } else if (values.stdin) {
-      if (process.stdin.isTTY)
-        throw new TypeError("Stdin requires a pipe or redirected file.");
       const { executeStdinOperation } = await import("./stdin-operation.js");
       const result = await executeStdinOperation(
         {
           operation,
           source: input(),
           path: values["stdin-filepath"],
-          ...(operation === "check-files" || values.root !== undefined
+          ...(route === "virtual"
             ? { root: resolve(values.root ?? process.cwd()) }
             : {}),
-          contract:
-            values.contract === undefined ? {} : JSON.parse(values.contract),
+          contract,
           ...controls,
           transformControls,
           signal: caller.signal,
@@ -351,7 +347,7 @@ export async function runJsonQualityCli(
           );
         exitCode = 0;
       }
-    } else if (operation === "check-files") {
+    } else if (route === "selected") {
       const { checkJsonFiles } = await import("./selected-check.js");
       for await (const event of checkJsonFiles({
         root: resolve(values.root ?? process.cwd()),
@@ -365,15 +361,15 @@ export async function runJsonQualityCli(
       }
     } else {
       const { openJsonRepositorySession } = await import("./sessions.js");
-      operationRoot = resolve(context.root ?? values.root ?? process.cwd());
+      operationRoot = resolve(adapter.root ?? values.root ?? process.cwd());
       if (
-        context.root !== undefined &&
+        adapter.root !== undefined &&
         values.root !== undefined &&
         resolve(values.root) !== operationRoot
       )
         throw new TypeError("The trusted repository adapter fixes the root.");
       session = await openJsonRepositorySession({
-        ...context,
+        ...adapter,
         root: operationRoot,
         ...controls,
         signal: caller.signal,
@@ -410,7 +406,7 @@ export async function runJsonQualityCli(
       await emit(pendingTerminal);
       if (pendingTerminal.type === "write-failure") {
         const { isRewriteQualityRefusal } = await import("./events.js");
-        exitCode = isRewriteQualityRefusal(pendingTerminal.message) ? 1 : 2;
+        exitCode = isRewriteQualityRefusal(pendingTerminal.code) ? 1 : 2;
       } else
         exitCode = [
           "normalization-preview-terminal",

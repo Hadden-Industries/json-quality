@@ -4,14 +4,19 @@
 
 ## From 1.0.2 to 2.0.0
 
-The JSON rules, document formats and two Node CLI names are unchanged.
-Existing configurations retain their selection behavior.
-Direct native hosts and consumers of the installation verifier must update their integration.
+Update command arguments, event readers, repository rewrite calls and installation verification for 2.0.0.
+The installed binaries are still `json-quality` and `json-quality-qualify-git`.
+Existing configuration applies to the inputs selected by each command.
 Read [the release summary](support-and-release.md#changes-since-102) and [the changelog](../CHANGELOG.md#200) for the changes.
 
 ### Update event readers and repository selection
 
-Upgrade closed event readers to [event schema 6](cli.md) before upgrading the checker.
+Upgrade closed event readers to [event schema 7](cli.md) before upgrading the checker.
+Validate the requested operation, request ID, scope, complete terminal and process status.
+Only a complete repository check claims repository completion.
+A transform with repository preflight completes when its own final result settles.
+Read `selectionBasis` on filesystem transform results and the typed write-failure `code` separately from its human message.
+Keep historical reports with the original package and reader when restoring an earlier release.
 Handle `source-excluded` and `directory-excluded` and read the decimal strings `excludedSourceCount` and `prunedDirectoryCount` on the execution terminal.
 The first counts known files and the second counts pruned directories.
 A prune gives no count of undiscovered descendants.
@@ -57,7 +62,11 @@ Replace uses of `native.name`, `native.version` and `native.integrity` with the 
 const installation = await verifyJsonQualityInstallation({ toolingRoot });
 const { selectedPlatform, components } = installation.native;
 const local = components[selectedPlatform];
-console.log(installation.coordinate.version, local.directory, local.manifestSha256);
+console.log(
+  installation.coordinate.version,
+  local.directory,
+  local.manifestSha256,
+);
 ```
 
 Each component records its source digest, artifact sizes and hashes and a file count within the total.
@@ -73,22 +82,46 @@ Require component schema 5 and verify the executable, addon and engine as a sing
 Copying just the executable or addon will fail.
 Restore the complete matching tree when upgrading or rolling back.
 Preserve the framed protocol, session supervision and the single absolute scratch-directory argument.
-Upgrade strict HISEW readers before switching their stored installation to cohort 9.
+Upgrade strict HISEW readers before switching their stored installation to cohort 10.
 To downgrade, restore the previous exact dependency, lockfile, compatible reader and original cohort-6 installation.
 Historical core and companion versions stay available.
 
-### Keep repair selections explicit
+### Update command arguments and repair selections
 
-For a repair limited to named files, put them after `--`:
+Replace the old check commands and implicit repair selections.
+
+| Previous invocation                                           | 2.0.0 invocation                                  |
+| ------------------------------------------------------------- | ------------------------------------------------- |
+| `check-files -- A.json`                                       | `check -- A.json`                                 |
+| `check-files --stdin --stdin-filepath A.json`                 | `check --stdin --stdin-filepath A.json`           |
+| `check-source`                                                | `check --stdin`                                   |
+| `check-source --stdin-filepath A.json`                        | `check --stdin --raw --stdin-filepath A.json`     |
+| `format --stdin --stdin-filepath A.json` used for raw input   | `format --stdin --raw --stdin-filepath A.json`    |
+| `format --write` for all eligible files                       | `format --write --all`                            |
+| `format --write -- A.json` with complete repository preflight | `format --write --preflight=repository -- A.json` |
+
+Use `--stdin --raw --contract JSON` for an explicit raw contract with any of the three operations.
+A filename on stdin selects policy unless you pass `--raw`.
+Both `format` and `normalize` need an explicit mode and selection for filesystem inputs.
+For example:
 
 ```sh
 npm exec -- json-quality format --dry-run --root . -- authored.json
-npm exec -- json-quality format --write --root . -- authored.json
+npm exec -- json-quality normalize --write --root . -- authored.json
+npm exec -- json-quality format --write --all --root .
+npm exec -- json-quality check --all --root .
 ```
 
-An unqualified filesystem format command selects all eligible writable files.
-This is an existing contract clarified in the documentation, not a new behavior in 2.0.0.
-Formatting preserves JSON meaning and exact number spellings; Unicode normalization remains a separate explicit operation with collision checks.
+Named repairs use only the selected inputs by default.
+Keep `--preflight=repository` where a maintainer relies on full repository checks before a named replacement.
+Pass literal filenames as arguments.
+Preserve an empty `--` list so the command refuses it, or stop in the wrapper before invoking the command.
+Keep preview and write choices explicit when wrapping commands.
+A wrapper that adds `--write` should expose a separate preview command.
+
+For the repository SDK, replace omitted options with `session.rewrite("format", { all: true })` for all eligible files, or pass `{ files: ["authored.json"] }` for named targets.
+Both rewrite verbs require exactly one of nonempty `files` and `all: true`, after the retained repository check.
+Keep `checkJsonFiles` and `openJsonSourceSession` for their respective selected and raw read contracts.
 
 ### Adapt release automation
 

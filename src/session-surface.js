@@ -403,7 +403,18 @@ export async function createRepositorySession(
       events: async function* () {
         for await (const event of execution.events()) {
           if (event.type === "execution-terminal") checked = true;
-          yield event;
+          yield event.type === "execution" ||
+          event.type === "execution-terminal"
+            ? {
+                ...event,
+                operation: "check",
+                operationScope: {
+                  kind: "repository",
+                  policy: "repository",
+                  completeRepositoryCheck: true,
+                },
+              }
+            : event;
         }
       },
       rewrite: (

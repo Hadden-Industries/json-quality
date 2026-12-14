@@ -119,8 +119,8 @@ const session = await openJsonSourceSession({
 json-quality check --root . --ndjson --max-source-bytes 134217728
 json-quality check --root . --ndjson --no-capacity-limits
 json-quality check --root . --ndjson --no-capacity-limits --no-runtime-controls
-json-quality check-source --ndjson --no-capacity-limits --no-runtime-controls --max-source-bytes 1024
-json-quality check-source --ndjson --max-managed-memory-bytes 16777216
+json-quality check --stdin --ndjson --no-capacity-limits --no-runtime-controls --max-source-bytes 1024
+json-quality check --stdin --ndjson --max-managed-memory-bytes 16777216
 ```
 
 CLI names are the schema names converted to kebab case.
@@ -147,8 +147,8 @@ The former hidden one-second qualification reporting timeout and 2,048-character
 Invalid or conflicting invocation controls cannot authorize unlimited reporting, and resource-looking filenames after `--` remain literal data.
 Failed sinks are never retried; failure-report delivery cannot turn operational exit 2 into success.
 
-The version-6 event schema admits complete diagnostic messages within the selected output budget and continues to accept historical `truncated: true` failure events.
-Consumers using an older schema copy must refresh it before accepting extended messages and the extended resource snapshot.
+Event schema 7 admits complete diagnostic messages within the selected output budget and retains the `truncated` indicator.
+Use the matching schema and semantic validator for the producer's cohort.
 
 `maxHumanPathCodePoints` and `maxHumanPointerCodePoints` select terminal display excerpts before control-character escaping; `null` keeps the full text.
 They are presentation controls: complete machine events and all integrity decisions retain their existing meaning.

@@ -2,16 +2,17 @@
 
 # Support and release
 
-JSON Quality 2.0.0 changes package distribution and installation verification from 1.0.2.
+JSON Quality 2.0.0 changes command selection, event delivery contracts, repository rewrite options, package distribution and installation verification from 1.0.2.
 Start with [upgrade instructions](migration-guide.md#from-102-to-200) for an existing installation, or [install and run a first check](../README.md#install-and-first-check).
 Release maintainers should follow the [release runbook](release-operations.md).
 
 ## Compatibility
 
-The two Node CLI names, source checking and existing configurations remain compatible with 1.0.2.
+The installed binaries are `json-quality` and `json-quality-qualify-git`.
+Update arguments, event readers and repository rewrite calls when upgrading.
 The optional [repository exclusion list](configuration.md#exclude-files-and-directories) applies to tracked and untracked paths.
-[Upgrade event readers](migration-guide.md#update-event-readers-and-repository-selection) for the new omission records and terminal counters.
-This release uses contract cohort 9, event schema 6, configuration/source-contract schema 4, native protocol 5 and Node-API 9.
+[Upgrade event readers](migration-guide.md#update-event-readers-and-repository-selection) for scope, selection, refusal codes and omission counts.
+This release uses contract cohort 10, event schema 7, configuration/source-contract schema 4, native protocol 5 and Node-API 9.
 The consumer minimum is Node.js 22.13.0.
 The native components support Windows x64 and Linux x64 with glibc.
 
@@ -25,7 +26,7 @@ For vulnerability reports and support expectations, see the [security policy](..
 ## Changes since 1.0.2
 
 The `v1.0.2` Git tag defines the source baseline.
-The [changelog](../CHANGELOG.md#200) records the packaging and API changes.
+The [changelog](../CHANGELOG.md#200) records the command, packaging and API changes.
 The addon and standalone program share one private engine per platform.
 Native ICU common retains the required Unicode tables without linking the full data archive.
 The one npm subject still requires two independently verified production records.
@@ -33,7 +34,8 @@ The one npm subject still requires two independently verified production records
 ## Upgrade and verify
 
 Follow the [consumer upgrade](migration-guide.md#from-102-to-200), commit npm's updated lockfile and run the project's normal checks.
-Use explicit filenames for a limited repair: a filesystem `format --write` command without a selection targets all eligible writable files.
+Pass literal filenames for a limited repair, or pass `--all` for all eligible targets in the repository.
+Use `--preflight=repository` if repository obligations need to settle before a named replacement.
 See [CLI selection and repair behavior](../README.md#preview-and-apply-a-repair).
 
 ## Release operations

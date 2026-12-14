@@ -39,14 +39,14 @@
     "native/core/wire_integer.hpp": "8040ee6b11266c12127fc6d64f4013fb1c631c9e50749b83b95bc6128f037415",
     "native/bindings/engine.cpp": "c09c16d7aeb0100cd12661793c6abf1c091f19d1499c22df6c75359b9e0824fb",
     "native/bindings/framed_stdio.cpp": "73b4225510973d7db8a75267dbeb26d36a40029e54b35c2de73f0099ba3e36ea",
-    "native/bindings/node_api.cpp": "97f8accfd8b87012fbd297d5e7b863e39ca8c61a157fe62521e90e1a3f0d4f26",
+    "native/bindings/node_api.cpp": "51a536873a0834ba721785db4638ad6cb325a5c80dc9fd84d065746005abf143",
     "native/bindings/rewrite_access.cpp": "45aeefcb12bb7c9ba7d72410268c65515067edb31f7a9c4d0dab1a8ebe0885cf",
     "assets/native-packages.json": "613a5746a8ee525a7e526ae5f0b9bb515898acca9d9dd83dcfecc0e6623cb352",
     "schemas/configuration.schema.json": "7a3f87bfd7d83952aaa051542bbadbf649924eb6e4edb1d3ddf4f00798faa82f",
     "schemas/source-contract.schema.json": "53af09247162d3eb8edf5a434936f575ef0307c7a35426812dab8193b4fcda2a",
-    "schemas/contract-cohort.json": "5ebd3839ae4017876572089d9fb714e0abc6e84e7c0dbe41664d1e80133e505d"
+    "schemas/contract-cohort.json": "e59d83850fda219c4280556efd74e0542b44b5f8a03b3c7919a21fe535dfa53d"
   },
-  "sourceInputsSha256": "45e3a8338fd04da45dd49020b7efe8977a4f5a0e2ddb0d82241585c567bbb97b",
+  "sourceInputsSha256": "76fcb9a6c1683b6aee14fa80240cbdc37efeb647ef4eaa947c16e059b49d6198",
   "platform": "win32-x64",
   "dependencies": [
     {
@@ -121,16 +121,16 @@
     }
   ],
   "generatedFiles": {
-    "contract_cohort.hpp": "258cf77166e3dbbfcc22624aeea88c7dcfcdc3be99ae3b580ea17135262f8bc8",
-    "engine_identity.hpp": "e22b18a83e36fe893038d174543ddd270e39c9001f825a6f79bffc9aa8de55fc",
+    "contract_cohort.hpp": "e381d99af818f3ee23b05867f696b23b947c3457ed7eafb0297c4a8166106cbb",
+    "engine_identity.hpp": "fe1394663eae975667fad955b6b1299223a6302dd9b6939082871096c75203d0",
     "resource_defaults.hpp": "6f8f259c2d2d4ccbef977f9eaa59ca03c759937215e8bcffdd9fa8ea865ac300",
     "source_contract_enums.hpp": "8b2b94f3a745266f232e779ba3681b29c7eecddcd9732c020ec632ee17288262"
   },
   "artifactFiles": {
-    "component.json": "575f24fc0da11d6476f683c7ff8de02981c36b0abf3bd2d45f0cce9fd505db69",
-    "json-quality-engine.dll": "382533d63f810f0dbf6623906794ea692bd05d4f3a350f33c03e55310ad1aa85",
-    "json-quality-native.exe": "67938ff2b21645c1a639946f3ec098fe22135ad154380bd012c02d8864cae0cd",
-    "json-quality.node": "506e7053716cdbf3d52dfb6658908a950752810a20e6c838763278c381f5ab38",
+    "component.json": "12c24f4e26684216b874b478dd4c9604e3228de3afa9d69f67029bc9959a1fc4",
+    "json-quality-engine.dll": "3d0bf0363d19c54aaba6fe00ab03aeaeb28d45d073405164839711d6e95f90b1",
+    "json-quality-native.exe": "513dbc5c895105143e1581b69d70d69fed5aa72e504451bf85860c0795027475",
+    "json-quality.node": "4575da0950e301d24d60bdab3aac44c9ac9226add25a47da73a09bb93efb7720",
     "notice-inventory.json": "5d560021f63c12ed400b19db90fb3bb057d0cd2e9d9deece8ec435165b296ee0",
     "notices/boost/LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "notices/doubleConversion/AUTHORS": "02f8e5babc63a87d460219a74b97e15046d198ed3bab061e3d46b4f44ea77a9d",

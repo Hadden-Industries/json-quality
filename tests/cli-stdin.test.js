@@ -57,8 +57,17 @@ test("CLI mode admission refuses legacy writes and mixed stdin reporting without
     ["format", "--stdin", "--write"],
     ["normalize", "--stdin", "--dry-run"],
     ["format", "--stdin", "--ndjson"],
-    ["check-files", "--stdin"],
-    ["check", "--", "source.json"],
+    ["check", "--stdin", "--", "source.json"],
+    ["check", "--stdin", "--contract", "{}"],
+    [
+      "check",
+      "--stdin",
+      "--raw",
+      "--root",
+      root,
+      "--stdin-filepath",
+      "source.json",
+    ],
   ]) {
     const result = run(args, bytes, root);
     assert.equal(result.status, 2, result.stderr);
@@ -71,7 +80,7 @@ test("raw stdin transforms preserve numeric lexemes and keep formatting separate
   const root = temporaryDirectory(t, "json-cli-stdin-raw-");
   const input = '{"z":1.2300,"a":"e\u0301"}\n';
   const formatted = run(
-    ["format", "--stdin", "--stdin-filepath", "virtual.json"],
+    ["format", "--stdin", "--raw", "--stdin-filepath", "virtual.json"],
     input,
     root,
   );
@@ -80,6 +89,7 @@ test("raw stdin transforms preserve numeric lexemes and keep formatting separate
     [
       "format",
       "--stdin",
+      "--raw",
       "--contract",
       JSON.stringify({
         normalization: "preserve",
@@ -95,7 +105,7 @@ test("raw stdin transforms preserve numeric lexemes and keep formatting separate
   assert.equal(preserved.stdout, formatted.stdout);
   assert.equal(formatted.stdout, '{\n  "z": 1.2300,\n  "a": "e\u0301"\n}\n');
   const normalized = run(
-    ["normalize", "--stdin", "--stdin-filepath", "virtual.json"],
+    ["normalize", "--stdin", "--raw", "--stdin-filepath", "virtual.json"],
     input,
     root,
   );
@@ -120,6 +130,7 @@ test("stdin transforms refuse malformed values, NFC collisions and expected-byte
     [
       "format",
       "--stdin",
+      "--raw",
       "--contract",
       JSON.stringify({
         expected: {
@@ -142,26 +153,21 @@ test("policy-aware stdin checks virtual bytes without reading or rewriting a bad
   writeFileSync(join(root, "virtual.json"), "invalid target\n");
   writeFileSync(join(root, "peer.json"), "invalid peer\n");
   const checked = run(
-    [
-      "check-files",
-      "--stdin",
-      "--stdin-filepath",
-      "virtual.json",
-      "--root",
-      root,
-      "--ndjson",
-    ],
+    ["check", "--stdin", "--stdin-filepath", "virtual.json", "--ndjson"],
     "{}\n",
     root,
   );
   assert.equal(checked.status, 0, checked.stderr);
   const terminal = JSON.parse(checked.stdout.trim().split("\n").at(-1));
   assert.equal(terminal.type, "selection-terminal");
+  assert.equal(terminal.schemaVersion, 7);
   assert.equal(terminal.inputComplete, true);
   assert.equal(Object.hasOwn(terminal, "sourceObservationsComplete"), false);
+  assert.equal(terminal.operationScope.kind, "stdin");
+  assert.equal(terminal.operationScope.policy, "repository");
   assert.equal(terminal.operationScope.completeRepositoryCheck, false);
   const formatted = run(
-    ["format", "--stdin", "--root", root, "--stdin-filepath", "virtual.json"],
+    ["format", "--stdin", "--stdin-filepath", "virtual.json"],
     '{"value":1}\n',
     root,
   );
@@ -187,7 +193,13 @@ test("stdin output cannot acquire protected producer paths or bypass writer quot
       "--stdin-filepath",
       "package-lock.json",
     ],
-    ["normalize", "--stdin", "--contract", '{"normalization":"preserve"}'],
+    [
+      "normalize",
+      "--stdin",
+      "--raw",
+      "--contract",
+      '{"normalization":"preserve"}',
+    ],
     [
       "format",
       "--stdin",
@@ -233,13 +245,21 @@ test("stdin transform rechecks policy absence before exposing a derived source",
 test("raw source filename context keeps terminal scope distinct from repository acceptance", (t) => {
   const root = temporaryDirectory(t, "json-cli-source-name-");
   const result = run(
-    ["check-source", "--stdin-filepath", "virtual.json", "--ndjson"],
+    [
+      "check",
+      "--stdin",
+      "--raw",
+      "--stdin-filepath",
+      "virtual.json",
+      "--ndjson",
+    ],
     "{}\n",
     root,
   );
   assert.equal(result.status, 0, result.stderr);
   const terminal = JSON.parse(result.stdout.trim().split("\n").at(-1));
   assert.equal(terminal.type, "terminal");
+  assert.equal(terminal.schemaVersion, 7);
   assert.equal(terminal.path, "virtual.json");
   assert.deepEqual(terminal.operationScope, {
     kind: "stdin",
@@ -247,6 +267,21 @@ test("raw source filename context keeps terminal scope distinct from repository 
     completeRepositoryCheck: false,
   });
   assert.deepEqual(readdirSync(root), []);
+});
+
+test("unnamed stdin checking uses the raw default contract", (t) => {
+  const root = temporaryDirectory(t, "json-cli-stdin-unnamed-");
+  writeFileSync(join(root, ".json-quality.json"), "{");
+  const result = run(["check", "--stdin", "--ndjson"], "0\n", root);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(result.stderr, "");
+  const terminal = JSON.parse(result.stdout.trim().split("\n").at(-1));
+  assert.equal(terminal.type, "terminal");
+  assert.equal(terminal.contractSatisfied, true);
+  assert.equal(Object.hasOwn(terminal, "path"), false);
+  assert.equal(terminal.operationScope.kind, "stdin");
+  assert.equal(terminal.operationScope.policy, "explicit-contract");
+  assert.equal(readFileSync(join(root, ".json-quality.json"), "utf8"), "{");
 });
 
 test("stdin transform cancellation settles native storage before refusing output", async (t) => {

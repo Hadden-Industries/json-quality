@@ -49,7 +49,7 @@ test("installed CLI preflight refuses stale positive commands while retaining ne
   // A native collision/refusal can still follow syntactically valid arguments.
   checkMinimalCliCommands([
     command(["normalize", "--write", "--", "authored.json"], 2),
-    command(["format", "--dry-run"], 1),
+    command(["format", "--dry-run", "--", "authored.json"], 1),
     command(["format", "--stdin", "--stdin-filepath", "input.json"]),
     command(["format", "--help"]),
   ]);

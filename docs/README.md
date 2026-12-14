@@ -2,7 +2,7 @@
 
 # JSON Quality documentation
 
-These guides describe JSON Quality 2.0.0 and contract cohort 9.
+These guides describe JSON Quality 2.0.0 and contract cohort 10.
 Start with [installation and the first check](../README.md#install-and-first-check), or [upgrade from 1.0.2](migration-guide.md#from-102-to-200).
 Read [support and release](support-and-release.md) for compatibility and the complete change summary.
 
@@ -11,7 +11,7 @@ Read [support and release](support-and-release.md) for compatibility and the com
 - [Choose a CLI command](cli.md) for a Git repository, selected files or stdin.
   Look up [exit codes](cli.md#exit-status) when a check fails.
 - [Read a number without losing its spelling](consumer-guide.md#stream-a-source-and-read-lossless-values) or [run the source-session example](../examples/source-session.mjs).
-- [Preview and apply a repair](../README.md#preview-and-apply-a-repair) to format a file or normalize Unicode.
+- [Preview and apply a repair](../README.md#preview-and-apply-a-repair) to format files or normalize Unicode in a standalone directory or Git repository.
 - [Check immutable Git inputs in CI](ci-trust.md) using a trusted policy and a separate candidate commit.
 
 ## Look up a contract

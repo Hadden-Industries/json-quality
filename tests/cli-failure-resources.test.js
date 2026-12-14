@@ -35,7 +35,8 @@ test("independent failure controls reject malformed authority and ignore literal
   const selected = resolveExecutionResources(
     {},
     failureCliResources([
-      "check-source",
+      "check",
+      "--stdin",
       "--no-capacity-limits",
       "--max-check-time-ms",
       "37",
@@ -47,7 +48,7 @@ test("independent failure controls reject malformed authority and ignore literal
   assert.notEqual(
     resolveExecutionResources(
       {},
-      failureCliResources(["check-files", "--", "--no-capacity-limits"]),
+      failureCliResources(["check", "--", "--no-capacity-limits"]),
     ).admission.maxToolOutputBytes,
     null,
   );
@@ -68,7 +69,9 @@ test("independent failure controls reject malformed authority and ignore literal
 test("early CLI failures honor finite output refusal and full null or unlimited diagnostics", () => {
   const finite = run([
     "src/cli.js",
-    "check-source",
+    "check",
+    "--stdin",
+    "--raw",
     "--ndjson",
     "--max-tool-output-bytes",
     "1",
@@ -85,12 +88,14 @@ test("early CLI failures honor finite output refusal and full null or unlimited 
   ]) {
     const result = run([
       "src/cli.js",
-      "check-source",
+      "check",
+      "--stdin",
       "--ndjson",
       ...controls,
       "--unknown-" + marker,
     ]);
     const event = JSON.parse(result.stdout);
+    assert.equal(event.schemaVersion, 7);
     assert.equal(event.truncated, false);
     assert.ok(event.message.includes(marker));
     assert.ok(validateJsonQualityEvent(event));
@@ -98,7 +103,7 @@ test("early CLI failures honor finite output refusal and full null or unlimited 
   }
   const literal = run([
     "src/cli.js",
-    "check-files",
+    "check",
     "--max-tool-output-bytes",
     "1",
     "--contract",
@@ -107,6 +112,42 @@ test("early CLI failures honor finite output refusal and full null or unlimited 
     "--no-capacity-limits",
   ]);
   assert.equal(literal.stdout + literal.stderr, "");
+});
+
+test("argument rejection chooses NDJSON only for a parsed machine option", () => {
+  for (const args of [
+    ["check", "--invalid-option", "--", "--ndjson"],
+    ["check", "--root", "--ndjson", "--invalid-option"],
+    ["check", "--no-ndjson"],
+  ]) {
+    const result = run(["src/cli.js", ...args]);
+    assert.equal(result.stdout, "", args.join(" "));
+    assert.ok(result.stderr, args.join(" "));
+  }
+  const machine = run([
+    "src/cli.js",
+    "check",
+    "--request-id",
+    "early",
+    "--ndjson",
+    "--invalid-option",
+  ]);
+  const event = JSON.parse(machine.stdout);
+  assert.equal(event.requestId, "early");
+  assert.equal(Object.hasOwn(event, "operationScope"), false);
+  const repeated = run([
+    "src/cli.js",
+    "check",
+    "--ndjson",
+    "--all",
+    "--all",
+    "--max-tool-output-bytes",
+    "1",
+  ]);
+  assert.equal(repeated.stdout + repeated.stderr, "");
+  assert.equal(event.schemaVersion, 7);
+  assert.equal(event.type, "failure");
+  assert.equal(machine.stderr, "");
 });
 
 test("qualification discovery and operational failures use caller output quotas", () => {
@@ -207,7 +248,7 @@ function blockedProgram(kind, duration) {
     duration,
   ];
   if (kind === "main")
-    return `import {runJsonQualityCli} from './src/cli.js'; process.exitCode=await runJsonQualityCli(${JSON.stringify(["check-source", ...controls])},()=>{throw new Error('blocked-'+ 'x'.repeat(2*1024*1024));});`;
+    return `import {runJsonQualityCli} from './src/cli.js'; process.exitCode=await runJsonQualityCli(${JSON.stringify(["check", ...controls])},()=>{throw new Error('blocked-'+ 'x'.repeat(2*1024*1024));});`;
   return `import {runJsonQualificationCli} from './src/qualification-cli.js'; process.exitCode=await runJsonQualificationCli([...${JSON.stringify(controls)},'--trusted-root',process.cwd()+'/'+'x'.repeat(2*1024*1024),'--candidate-root',process.cwd(),'--trusted-commit-id','a'.repeat(40),'--candidate-commit-id','b'.repeat(40)]);`;
 }
 

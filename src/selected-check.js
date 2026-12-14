@@ -357,6 +357,7 @@ export async function* checkSelectedFiles(
       });
     yield event({
       type: "selection",
+      operation: "check",
       operationScope,
       inputKind: "physical",
       root: owner.root,
@@ -414,6 +415,7 @@ export async function* checkSelectedFiles(
     await owner.recheck();
     terminal = event({
       type: "selection-terminal",
+      operation: "check",
       operationScope,
       inputKind: "physical",
       selectedSourceCount: String(files.length),

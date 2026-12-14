@@ -8,14 +8,14 @@ Use the Node.js CLI or typed library to check files, format a document or normal
 
 This guide covers **JSON Quality 2.0.0**.
 Read the [release notes](CHANGELOG.md#200).
-For changes to installation verification and direct executable discovery since 1.0.2, see the [upgrade guide](docs/migration-guide.md#from-102-to-200).
+For CLI, SDK and installation changes since 1.0.2, see the [upgrade guide](docs/migration-guide.md#from-102-to-200).
 
 ## Install and first check
 
 Use Node.js on **Windows x64** or **Linux x64 with glibc**.
 [Supported Node and npm versions](docs/node-runtime-compatibility.md)
 
-From an existing Git repository, install version 2.0.0 (contract cohort 9).
+From an existing Git repository, install version 2.0.0 (contract cohort 10).
 The package includes both native components, has no required runtime npm dependencies and supports installation with `--ignore-scripts --omit=optional`.
 On each platform the Node addon and standalone executable use one bundled checker library.
 ESLint is an optional peer for the ESLint integration.
@@ -37,17 +37,18 @@ To repeat the check with `npm run check:json`, add `"check:json": "json-quality 
 
 Run the local binary with `npm exec -- json-quality` followed by one of these commands.
 
-- **Whole Git repository** — `check --root .` checks the declared inventory, including provider sources and required outputs.
-- **Selected files** — `check-files --root . -- authored.json` checks the named files under root policy, including outside Git.
-- **Raw input** — `check-source --stdin-filepath input.json` reads UTF-8 bytes from stdin under a source contract.
+- **Whole Git repository** — `check` and `check --all` check the declared inventory, including provider sources and required outputs.
+- **Selected files** — `check --root . -- authored.json` checks the named files under root policy, including outside Git.
+- **Raw input** — `check --stdin` reads UTF-8 bytes from stdin under the default source contract.
 
 Pass literal filenames after `--` and quote names containing spaces.
 A selected-file check covers only those files.
 
 ### Editor and pipeline input
 
-For editor input that needs the root policy, use `check-files --stdin --stdin-filepath authored.json`.
-The virtual filename identifies the input and its framing.
+For editor input that needs the root policy, use `check --stdin --stdin-filepath authored.json`.
+The virtual filename identifies the input and framing and does not open that path.
+For a raw named stream, use `check --stdin --raw --stdin-filepath authored.json`.
 The [CLI reference](docs/cli.md) covers stdin, policy selection, machine output and exit status.
 
 ### Preview and apply a repair
@@ -70,8 +71,12 @@ npm exec -- json-quality format --write --root . -- authored.json
 npm exec -- json-quality check --root .
 ```
 
-For NFC repair, use `normalize` in place of `format` and always name the files.
-Omitting both `--` and filenames from a filesystem `format` (for example, `format --write --root .`) selects **all eligible writable files**; a trailing `--` with no filenames is rejected.
+Both operations accept named files outside Git, including when Git is unavailable.
+Use `normalize` in place of `format` for NFC repair.
+Use `--all` with either command and an explicit mode for repository-wide repair.
+Use `--preflight=repository` with named files to check repository obligations before repairing only those targets.
+A filesystem repair requires either named files or `--all`.
+An empty list after `--` is refused.
 Each write rechecks its inputs.
 If a batch fails partway, inspect the confirmed writes and any path reported as uncertain.
 A successful repair can leave findings for the other operation.
@@ -121,7 +126,7 @@ To skip a whole directory and an individual file, add [repository exclusions](do
 ```
 
 This applies to both tracked and untracked paths.
-Use `check-files -- tests/broken.json` to check the file deliberately.
+Use `check -- tests/broken.json` to check the file deliberately.
 Named repairs refuse excluded files.
 
 If a protocol requires exact decoded Unicode sequences for every source, use this policy.
@@ -141,7 +146,7 @@ Human findings go to stderr.
 Request `--ndjson` for machine-readable events on stdout.
 Stdin transforms reserve stdout for the transformed bytes.
 A complete repository check ends with `execution-terminal`, a selection ends with `selection-terminal`, and a raw source ends with `terminal`.
-If the final event is missing, the result is incomplete.
+Require the final event, matching request ID and scope, and the expected process exit before accepting a result.
 See the [CLI exit statuses](docs/cli.md#exit-status).
 
 ## Library use

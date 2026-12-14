@@ -182,7 +182,9 @@ static napi_value exchange(napi_env env, napi_callback_info info) {
             if (!output && !task->error.empty() &&
                 napi_create_string_utf8(env, task->error.c_str(), task->error.size(), &text) ==
                     napi_ok &&
-                napi_create_error(env, nullptr, text, &specific) == napi_ok) {
+                // The engine reports a fault identifier. Keep it as a code so
+                // control flow never has to interpret diagnostic prose.
+                napi_create_error(env, text, text, &specific) == napi_ok) {
               output = specific;
             }
             if (!output)

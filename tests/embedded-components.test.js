@@ -69,7 +69,7 @@ test("the public platform map locates the active executable without npm resoluti
     "json-quality-qualify-git",
   ]);
   assert.equal(manifest.jsonQuality.layout, "embedded-v2");
-  assert.equal(manifest.jsonQuality.cohortVersion, 9);
+  assert.equal(manifest.jsonQuality.cohortVersion, 10);
   const map = JSON.parse(
     readFileSync(join(root, manifest.exports["./native-platforms"])),
   );

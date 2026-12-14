@@ -66,7 +66,7 @@ If a known omission leaves only the root policy after provider delivery, the com
 Narrow the patterns to restore coverage.
 Pruning alone gives no information about files inside a directory.
 
-Use `check-files -- tests/broken.json` for a deliberate read.
+Use `check -- tests/broken.json` for a deliberate read.
 Automatic formatting skips excluded paths.
 A named repair, preview or policy-aware stdin transform refuses them.
 See [CLI scope](cli.md#root-and-path-selection) and [trusted Git policy](ci-trust.md#policy-and-source-boundaries).
@@ -142,7 +142,7 @@ JSON Quality ships its own precompiled validators.
 | `configuration-schema`    | `https://github.com/Hadden-Industries/json-quality/schema/configuration/v4`    |
 | `effective-policy-schema` | `https://github.com/Hadden-Industries/json-quality/schema/effective-policy/v4` |
 | `source-contract-schema`  | `https://github.com/Hadden-Industries/json-quality/schema/source-contract/v4`  |
-| `event-schema`            | `https://github.com/Hadden-Industries/json-quality/schema/event/v6`            |
+| `event-schema`            | `https://github.com/Hadden-Industries/json-quality/schema/event/v7`            |
 
 These are logical identities, not HTTP download endpoints.
 Retrieve the actual files through package exports and register them locally:
@@ -224,7 +224,9 @@ The top-level `exclude` list has a broader scope and is never inferred from an o
 Their restrictions, pin bytes and tracked-source protections remain.
 
 Public policy admission is now `resolveJsonQualityPolicy`, selected path contracts use `resolveJsonSourceContract`, and input/effective schemas and types have distinct roles.
-CLI output uses `--ndjson`; raw stdin uses `check-source`; repository sessions use `check()`.
+CLI machine output uses `--ndjson`.
+Use `check --stdin` for unnamed raw input, or add `--raw` for a named stream that needs raw framing and contract selection.
+Repository sessions use `check()`.
 See [resource migration examples](resource-limits.md#migrating-earlier-controls) for quota renames and split overrides.
 
 Diagnostic identities change without broadening their detection predicates:

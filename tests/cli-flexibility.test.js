@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { temporaryRepository } from "./temporary-repository.js";
+import { temporaryDirectory } from "./temporary-directory.js";
 import * as api from "../src/index.js";
 import { repositoryEvents } from "./repository-fixture.js";
 import { validateJsonQualityEvent } from "../src/events.js";
@@ -94,9 +95,15 @@ test("public cohort rejects retired aggregate interfaces and document envelopes"
 });
 test("event admission is closed and requires complete terminal evidence", () => {
   const terminal = {
-    schemaVersion: 6,
+    schemaVersion: 7,
     requestId: "fixture",
     type: "execution-terminal",
+    operation: "check",
+    operationScope: {
+      kind: "repository",
+      policy: "repository",
+      completeRepositoryCheck: true,
+    },
     inventoryComplete: true,
     linkedExpectationsComplete: true,
     sourceObservationsComplete: true,
@@ -111,7 +118,7 @@ test("event admission is closed and requires complete terminal evidence", () => 
   assert.equal(validateJsonQualityEvent(terminal), true);
   assert.equal(validateJsonQualityEvent({ ...terminal, documents: [] }), false);
   assert.equal(
-    validateJsonQualityEvent({ ...terminal, schemaVersion: 1 }),
+    validateJsonQualityEvent({ ...terminal, schemaVersion: 6 }),
     false,
   );
   for (const name of [
@@ -157,11 +164,11 @@ test("an explicit empty format selection never expands to the whole repository",
       events.map((event) => event.type),
       ["failure"],
     );
-    assert.match(events[0].message, /empty format selection/i);
     assert.equal(readFileSync(path, "utf8"), original);
   }
-  assert.equal(run(["format", "--write"], { root }).status, 0);
-  assert.notEqual(readFileSync(path, "utf8"), original);
+  const accepted = run(["format", "--write", "--all"], { root });
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(readFileSync(path, "utf8"), '{\n  "a": 1\n}\n');
 });
 
 test("malformed selected JSON refuses checks, previews and writes with exit 1", (t) => {
@@ -170,11 +177,11 @@ test("malformed selected JSON refuses checks, previews and writes with exit 1", 
     original = '{"invalid":';
   writeFileSync(path, original);
   for (const args of [
-    ["check-files"],
-    ["format", "--dry-run"],
-    ["normalize", "--dry-run"],
-    ["format", "--write"],
-    ["normalize", "--write"],
+    ["check"],
+    ["format", "--dry-run", "--preflight=repository"],
+    ["normalize", "--dry-run", "--preflight=repository"],
+    ["format", "--write", "--preflight=repository"],
+    ["normalize", "--write", "--preflight=repository"],
   ]) {
     const result = run([...args, "--ndjson", "--", "broken.json"], { root });
     assert.equal(result.status, 1, result.stdout + result.stderr);
@@ -182,8 +189,9 @@ test("malformed selected JSON refuses checks, previews and writes with exit 1", 
       terminal = events.at(-1);
     if (args.includes("--write")) {
       assert.equal(terminal.type, "write-failure");
-      assert.equal(terminal.message, "rewrite-unsafe-source");
-      assert.equal(Object.hasOwn(terminal, "code"), false);
+      assert.equal(terminal.code, "rewrite-unsafe-source");
+      assert.equal(terminal.selectionBasis, "named");
+      assert.equal(terminal.operationScope.kind, "repository");
       for (const change of [
         { writtenPathCount: "1" },
         { uncertainPath: "broken.json" },
@@ -201,18 +209,75 @@ test("malformed selected JSON refuses checks, previews and writes with exit 1", 
           : "normalization-preview-terminal",
       );
       assert.equal(terminal.preflightComplete, false);
-    } else assert.equal(terminal.contractSatisfied, false);
+    } else {
+      assert.equal(terminal.type, "selection-terminal");
+      assert.equal(terminal.contractSatisfied, false);
+    }
     assert.equal(readFileSync(path, "utf8"), original);
   }
 });
-test("read-only repository checks retain complete scope and cannot select literal subsets", (t) => {
-  const root = fixture(t),
-    result = run(["check", "--root", root, "--ndjson", "source.json"]);
-  assert.equal(result.status, 2);
-  assert.match(
-    delivered(result).at(-1).message,
-    /check evaluates the complete repository.*check-files/u,
+test("the public check separates one literal file from the complete repository", (t) => {
+  const root = temporaryRepository(t, "json-check-scope-"),
+    selected = join(root, "--help.json"),
+    peer = join(root, "bad-peer.json");
+  writeFileSync(selected, "0\n");
+  writeFileSync(peer, "{");
+
+  const named = run(
+    [
+      "check",
+      "--ndjson",
+      "--request-id",
+      "selected-check",
+      "--",
+      "--help.json",
+    ],
+    { root },
   );
+  assert.ifError(named.error);
+  assert.equal(named.status, 0, named.stderr + named.stdout);
+  assert.equal(named.stderr, "");
+  const selectedEvents = delivered(named);
+  const selection = selectedEvents.at(-1);
+  assert.equal(selection.schemaVersion, 7);
+  assert.ok(
+    selectedEvents.every(({ requestId }) => requestId === "selected-check"),
+  );
+  assert.equal(selection.type, "selection-terminal");
+  assert.equal(selection.operationScope.kind, "selected-files");
+  assert.equal(selection.operationScope.completeRepositoryCheck, false);
+  assert.equal(selection.selectedSourceCount, "1");
+  assert.equal(selection.completedSourceCount, "1");
+  assert.equal(selection.contractSatisfied, true);
+  assert.deepEqual(
+    selectedEvents
+      .filter(({ type }) => type === "source")
+      .map(({ path }) => path),
+    ["--help.json"],
+  );
+
+  for (const selector of [[], ["--all"]]) {
+    const full = run(
+      ["check", "--ndjson", "--request-id", "repository-check", ...selector],
+      { root },
+    );
+    assert.ifError(full.error);
+    assert.equal(full.status, 1, full.stderr + full.stdout);
+    assert.equal(full.stderr, "");
+    const fullEvents = delivered(full);
+    const terminal = fullEvents.at(-1);
+    assert.equal(terminal.schemaVersion, 7);
+    assert.ok(
+      fullEvents.every(({ requestId }) => requestId === "repository-check"),
+    );
+    assert.equal(terminal.type, "execution-terminal");
+    assert.equal(terminal.operationScope.kind, "repository");
+    assert.equal(terminal.operationScope.completeRepositoryCheck, true);
+    assert.equal(terminal.inventoryMemberCount, "2");
+    assert.equal(terminal.contractSatisfied, false);
+  }
+  assert.equal(readFileSync(selected, "utf8"), "0\n");
+  assert.equal(readFileSync(peer, "utf8"), "{");
 });
 
 test("the public repository CLI checks authored JSON with verified configuration absence", (t) => {
@@ -242,6 +307,7 @@ test("normalization preview binds decoded changes and no-change results to Unico
     const result = run([
       "normalize",
       "--dry-run",
+      "--preflight=repository",
       "--root",
       root,
       "--ndjson",
@@ -289,6 +355,7 @@ test("normalization preview reports complete collision refusal without a write t
   const result = run([
     "normalize",
     "--dry-run",
+    "--preflight=repository",
     "--root",
     root,
     "--ndjson",
@@ -322,6 +389,7 @@ test("normalization preview keeps preserved policy and invalid selections as err
     const result = run([
       "normalize",
       "--dry-run",
+      "--preflight=repository",
       "--root",
       root,
       "--ndjson",
@@ -422,13 +490,15 @@ test("CLI refuses retired verbs, flags and whole-document request envelopes", ()
     ["inventory"],
     ["lint"],
     ["source"],
+    ["check-files", "--", "authored.json"],
+    ["check-source"],
     ["check", "--scope", "protected"],
     ["format", "--check"],
-    ["check-source", "--request", "-"],
-    ["check-source", "--contract", '{"contentBase64":"e30="}'],
+    ["check", "--stdin", "--request", "-"],
+    ["check", "--stdin", "--raw", "--contract", '{"contentBase64":"e30="}'],
     ["normalize"],
   ]) {
-    const result = run([...args, "--ndjson"]);
+    const result = run(["--ndjson", ...args]);
     assert.equal(result.status, 2);
     assert.equal(delivered(result).at(-1).type, "failure");
   }
@@ -440,29 +510,85 @@ test("the retired --json flag fails before command effects", () => {
   assert.match(result.stderr, /Unknown option|--json/u);
 });
 test("CLI argument admission and help run before trusted context loading", () => {
-  for (const args of [["--help"], ["check", "--help"]]) {
+  for (const args of [["--help"], ["check", "--help"], ["check", "-h"]]) {
     const result = run(args, { context: {} });
     assert.equal(result.status, 0);
     if (args[0] === "--help")
-      assert.match(
-        result.stdout,
-        /check\|check-files\|check-source\|format\|normalize/u,
-      );
+      assert.match(result.stdout, /check\|format\|normalize/u);
     else {
       assert.match(
         result.stdout,
         /^Usage: json-quality check \[--root PATH\]/u,
       );
-      assert.match(
-        result.stdout,
-        /Use check-files -- A.json for selected inputs/u,
-      );
+      assert.match(result.stdout, /--all \| -- A\.json \.\.\. \| --stdin/u);
     }
     assert.doesNotMatch(result.stderr, /CONTEXT_LOADED/u);
   }
-  const invalid = run(["inventory", "--ndjson"], { context: {} });
-  assert.equal(invalid.status, 2);
-  assert.doesNotMatch(invalid.stderr, /CONTEXT_LOADED/u);
+  for (const args of [
+    ["inventory", "--ndjson"],
+    ["check-files"],
+    ["check-source"],
+    ["check", "--"],
+    ["check", "--all", "authored.json"],
+    ["check", "--root="],
+    ["check", "--help", "--root", "."],
+    ["check", "--max-check-time-ms", "invalid"],
+    ["check", "--", "a.json", "./a.json"],
+    ["check", "--", "../escape.json"],
+    ["check", "--", "bad.json5"],
+    ["check", "--stdin", "--raw", "--contract", "{", "--ndjson"],
+    ["check", "--stdin", "--contract", "{}"],
+    ["check", "--stdin", "--stdin-filepath", "a.json", "--", "b.json"],
+    ["normalize", "--stdin", "--stdin-filepath", "a.jsonl"],
+    ["check", "--no-ndjson"],
+    ["format", "--write"],
+    ["normalize", "--dry-run", "--"],
+  ]) {
+    const invalid = run(args, { context: {} });
+    assert.ifError(invalid.error);
+    assert.equal(invalid.status, 2, args.join(" "));
+    assert.doesNotMatch(invalid.stderr, /CONTEXT_LOADED/u);
+  }
+});
+test("checks ignore transform-only ambient settings while explicit requests are validated", (t) => {
+  const root = temporaryDirectory(t, "check-controls-");
+  writeFileSync(join(root, "a.json"), "{}\n");
+  for (const [args, expected] of [
+    [["check", "--ndjson", "--", "a.json"], 0],
+    [["check", "--transform-controls", "false", "--", "a.json"], 2],
+    [["normalize", "--stdin"], 2],
+  ]) {
+    const result = spawnSync(process.execPath, [cli, ...args], {
+      cwd: root,
+      windowsHide: true,
+      env: { ...process.env, JSON_QUALITY_TRANSFORM_CONTROLS: "{" },
+      input: "{}\n",
+      encoding: "utf8",
+      timeout: budgets.read,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stdout + result.stderr);
+    if (expected === 0)
+      assert.equal(delivered(result).at(-1).type, "selection-terminal");
+  }
+});
+test("trusted obligations refuse every route that would bypass repository preflight", (t) => {
+  const root = fixture(t);
+  for (const args of [
+    ["check", "--", "a.json"],
+    ["check", "--stdin", "--stdin-filepath", "a.json"],
+    ["format", "--dry-run", "--", "a.json"],
+    ["normalize", "--write", "--", "a.json"],
+  ]) {
+    const result = run(["--ndjson", ...args], {
+      context: { root, requiredOutputs: ["a.json"] },
+      input: "{}\n",
+    });
+    assert.equal(result.status, 2);
+    const events = delivered(result);
+    assert.equal(events.length, 1);
+    assert.match(events[0].message, /trusted repository adapter/);
+  }
 });
 test("trusted CLI adapters retain fixed roots and required-output obligations", (t) => {
   const root = fixture(t),
@@ -483,7 +609,7 @@ test("trusted CLI adapters retain fixed roots and required-output obligations", 
 });
 test("raw source checks cannot replace a trusted repository adapter's obligations", (t) => {
   const root = fixture(t);
-  const result = run(["check-source", "--ndjson"], {
+  const result = run(["check", "--stdin", "--ndjson"], {
     input: "{}\n",
     context: { root },
   });

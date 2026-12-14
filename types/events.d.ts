@@ -1,4 +1,4 @@
-/** A native refusal identifier carried in the closed v6 message field. */
+/** Only these typed preflight refusals represent completed quality decisions. */
 export declare function isRewriteQualityRefusal(
   /** @type {string} */ code: string,
 ): boolean;

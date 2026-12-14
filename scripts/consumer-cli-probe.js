@@ -61,13 +61,29 @@ export const MINIMAL_CLI_COMMANDS = Object.freeze([
   command(["format", "--root", ".", "--", "authored.json"], 2),
   command(["normalize", "--root", ".", "--", "authored.json"], 2),
   rewriteCommand("format", 0, ["--dry-run", "--ndjson"]),
-  command(["check-files", "--ndjson", "--", "authored.json"], 0),
+  command(["check", "--ndjson", "--", "authored.json"], 0),
   checkCommand(1),
-  command(["format", "--stdin", "--stdin-filepath", "virtual.json"], 0),
-  command(["normalize", "--stdin", "--stdin-filepath", "virtual.json"], 0),
-  command(["check-source", "--stdin-filepath", "virtual.json", "--ndjson"], 0),
   command(
-    ["check-files", "--stdin", "--stdin-filepath", "authored.json", "--ndjson"],
+    ["format", "--stdin", "--raw", "--stdin-filepath", "virtual.json"],
+    0,
+  ),
+  command(
+    ["normalize", "--stdin", "--raw", "--stdin-filepath", "virtual.json"],
+    0,
+  ),
+  command(
+    [
+      "check",
+      "--stdin",
+      "--raw",
+      "--stdin-filepath",
+      "virtual.json",
+      "--ndjson",
+    ],
+    0,
+  ),
+  command(
+    ["check", "--stdin", "--stdin-filepath", "authored.json", "--ndjson"],
     0,
   ),
   command(
@@ -285,16 +301,13 @@ export function qualifyMinimalCli({
     const peer = join(root, "invalid-peer.json");
     writeFileSync(peer, '{"broken":');
     try {
-      const selected = run(
-        ["check-files", "--ndjson", "--", "authored.json"],
-        0,
-      );
+      const selected = run(["check", "--ndjson", "--", "authored.json"], 0);
       const terminal = selected.stdout
         .trim()
         .split("\n")
         .map(JSON.parse)
         .at(-1);
-      assert.equal(terminal.schemaVersion, 6);
+      assert.equal(terminal.schemaVersion, 7);
       assert.equal(terminal.type, "selection-terminal");
       assert.equal(terminal.operationScope.kind, "selected-files");
       assert.equal(terminal.operationScope.completeRepositoryCheck, false);
@@ -311,19 +324,34 @@ export function qualifyMinimalCli({
     }
     cases.push("selected-check-beside-invalid-peer");
     assert.equal(
-      run(["format", "--stdin", "--stdin-filepath", "virtual.json"], 0, {
-        input: '{"n":1.00,"label":"e\\u0301"}',
-      }).stdout,
+      run(
+        ["format", "--stdin", "--raw", "--stdin-filepath", "virtual.json"],
+        0,
+        {
+          input: '{"n":1.00,"label":"e\\u0301"}',
+        },
+      ).stdout,
       '{\n  "n": 1.00,\n  "label": "e\\u0301"\n}\n',
     );
     assert.equal(
-      run(["normalize", "--stdin", "--stdin-filepath", "virtual.json"], 0, {
-        input: '{"n":1.00,"label":"e\\u0301"}',
-      }).stdout,
+      run(
+        ["normalize", "--stdin", "--raw", "--stdin-filepath", "virtual.json"],
+        0,
+        {
+          input: '{"n":1.00,"label":"e\\u0301"}',
+        },
+      ).stdout,
       '{"n":1.00,"label":"é"}',
     );
     const raw = run(
-      ["check-source", "--stdin-filepath", "virtual.json", "--ndjson"],
+      [
+        "check",
+        "--stdin",
+        "--raw",
+        "--stdin-filepath",
+        "virtual.json",
+        "--ndjson",
+      ],
       0,
       { input: "{}\n" },
     );
@@ -335,13 +363,7 @@ export function qualifyMinimalCli({
     assert.equal(existsSync(join(root, "virtual.json")), false);
     cases.push("raw-stdin-transforms-and-check");
     const virtual = run(
-      [
-        "check-files",
-        "--stdin",
-        "--stdin-filepath",
-        "authored.json",
-        "--ndjson",
-      ],
+      ["check", "--stdin", "--stdin-filepath", "authored.json", "--ndjson"],
       0,
       { input: "{}\n" },
     )
@@ -349,7 +371,7 @@ export function qualifyMinimalCli({
       .split("\n")
       .map(JSON.parse)
       .at(-1);
-    assert.equal(virtual.schemaVersion, 6);
+    assert.equal(virtual.schemaVersion, 7);
     assert.equal(virtual.type, "selection-terminal");
     assert.equal(virtual.operationScope.kind, "stdin");
     assert.equal(virtual.operationScope.completeRepositoryCheck, false);
@@ -449,7 +471,7 @@ export function qualifyMinimalCli({
       .stdout.trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.ok(events.every((event) => event.schemaVersion === 6));
+    assert.ok(events.every((event) => event.schemaVersion === 7));
     assert.equal(events.at(-1).type, "execution-terminal");
     assert.equal(events.at(-1).excludedSourceCount, "0");
     assert.equal(events.at(-1).prunedDirectoryCount, "0");

@@ -78,7 +78,7 @@ async function installation(
     type: "module",
     jsonQuality: {
       layout: "embedded-v2",
-      cohortVersion: 9,
+      cohortVersion: 10,
       platforms: "assets/native-packages.json",
     },
     exports: { "./native-platforms": "./assets/native-packages.json" },

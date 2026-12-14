@@ -39,14 +39,14 @@
     "native/core/wire_integer.hpp": "8040ee6b11266c12127fc6d64f4013fb1c631c9e50749b83b95bc6128f037415",
     "native/bindings/engine.cpp": "c09c16d7aeb0100cd12661793c6abf1c091f19d1499c22df6c75359b9e0824fb",
     "native/bindings/framed_stdio.cpp": "73b4225510973d7db8a75267dbeb26d36a40029e54b35c2de73f0099ba3e36ea",
-    "native/bindings/node_api.cpp": "97f8accfd8b87012fbd297d5e7b863e39ca8c61a157fe62521e90e1a3f0d4f26",
+    "native/bindings/node_api.cpp": "51a536873a0834ba721785db4638ad6cb325a5c80dc9fd84d065746005abf143",
     "native/bindings/rewrite_access.cpp": "45aeefcb12bb7c9ba7d72410268c65515067edb31f7a9c4d0dab1a8ebe0885cf",
     "assets/native-packages.json": "613a5746a8ee525a7e526ae5f0b9bb515898acca9d9dd83dcfecc0e6623cb352",
     "schemas/configuration.schema.json": "7a3f87bfd7d83952aaa051542bbadbf649924eb6e4edb1d3ddf4f00798faa82f",
     "schemas/source-contract.schema.json": "53af09247162d3eb8edf5a434936f575ef0307c7a35426812dab8193b4fcda2a",
-    "schemas/contract-cohort.json": "5ebd3839ae4017876572089d9fb714e0abc6e84e7c0dbe41664d1e80133e505d"
+    "schemas/contract-cohort.json": "e59d83850fda219c4280556efd74e0542b44b5f8a03b3c7919a21fe535dfa53d"
   },
-  "sourceInputsSha256": "45e3a8338fd04da45dd49020b7efe8977a4f5a0e2ddb0d82241585c567bbb97b",
+  "sourceInputsSha256": "76fcb9a6c1683b6aee14fa80240cbdc37efeb647ef4eaa947c16e059b49d6198",
   "platform": "linux-x64",
   "dependencies": [
     {
@@ -107,17 +107,17 @@
     }
   ],
   "generatedFiles": {
-    "contract_cohort.hpp": "f1fb72ce593e2d5056de71134b7704ad56d55cae2ecc6d7a2a692a7d01a5d3dc",
-    "engine_identity.hpp": "c62fa98405132ee23a43200e19ae8f75d8ad647ef6b086150ba06c6df42eb172",
+    "contract_cohort.hpp": "764ae25ce0535a248ce2600ce64b217d7392f81991ed40e9d270c8e606130769",
+    "engine_identity.hpp": "20c3426d9c44c726d987416862ed5bc68e59030f41332fa5d683fa77537c529f",
     "resource_defaults.hpp": "6f8f259c2d2d4ccbef977f9eaa59ca03c759937215e8bcffdd9fa8ea865ac300",
     "source_contract_enums.hpp": "95948dde3b0b965d984e50ae652514324352c4cc19d4f64ea11021449af9c7bc"
   },
   "artifactFiles": {
     "THIRD-PARTY-NOTICES.txt": "0eb3cbd86a354cfee4d3c031ec1f4cd8f3195313ecf3eca41d835030dc20af5d",
-    "component.json": "3e5ffd496ba6fae0af0748c5982dab8486fd3d999331d9fa66e6c23fc9b00cb2",
-    "json-quality-engine.so": "550d3ed6015fc168adcdfa74665f4798ea16fc05039c60da995902a2a927024e",
-    "json-quality-native": "240836d7f2ebdd80461ad308f5912441cef2a01851742a08a52043bdf63f971d",
-    "json-quality.node": "19654f8d274d7db83d401c9e2afb9cdefbe1012477cc5cb847aa74d2fb9d6490",
+    "component.json": "ad58234ddbb53edd7b86d47bc2ebdb91c2965df53dc3a34f092f90855a7b0032",
+    "json-quality-engine.so": "63a39db90212c5715eb4ff51b55a105a55947d65a7588393ce9cc6e79e47ff82",
+    "json-quality-native": "f9b98163fba9aa9242a276635978733ac4caa7ea98947f61da2c4f24dac41781",
+    "json-quality.node": "01027fae7b0748bfd029e98fbba416d1a0bbe4f5e8b9675585f4f5318164cb37",
     "notice-inventory.json": "7186b1c9eb3741cadadd53219dd4ad4d5e485fdba0ce479c0627fd140d6743fb",
     "notices/boost/LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "notices/doubleConversion/AUTHORS": "02f8e5babc63a87d460219a74b97e15046d198ed3bab061e3d46b4f44ea77a9d",
@@ -129,20 +129,20 @@
   },
   "linuxSymbols": {
     "tools": {
-      "objcopy": "f9822587d78b68db3bcdfc6e5b0a640fce8491d48ff628d28d388f64eefe2a7c",
-      "strip": "2f8f43e520d44975358c233ef925fc54fc9fdf5349032c51cc4ec77f0ce85237"
+      "objcopy": "05f4473d24f7330a9b13f43d007d619a2e792e33de453cd7533a2d97c30da770",
+      "strip": "4d2ca6ba80677c3b2975e328306a779cd7bd6590a87948b5ebea9c1b41a049c8"
     },
     "files": {
       "json-quality-engine.so.debug": {
-        "sha256": "c4083bc77c1b83fa7a35f9ea3effa4cec54094c39de497d7be9064ab644c714f",
-        "bytes": 1209424
+        "sha256": "37aa70bdbfc1e93fcb236c4b019d8135504b99b243493586e10ad6ccf65a3545",
+        "bytes": 1208848
       },
       "json-quality.node.debug": {
-        "sha256": "ddbf25422a826069a28e69d8e0278fcf19b1b8ccd6fa9515bc0ae62cc51c1dac",
+        "sha256": "7b0b9e8cda118c6d4a2f02fcb86c67d30e0c87bdcbb19b626f105016d4f2ad4d",
         "bytes": 29136
       },
       "json-quality-native.debug": {
-        "sha256": "35966a8d45dd89b6613c44e582fa14a9ced26a329029d3cf8c9a4458d60660aa",
+        "sha256": "d72925c5adaa616412827ae331b4204bf59be7b5154f25eeafc8ab93263ad1fa",
         "bytes": 13464
       }
     }

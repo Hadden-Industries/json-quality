@@ -45,8 +45,9 @@ Keep historical schemas 2–4 and their original three-package checks for recove
 
 The release version is **{{release.version}}**, selected by [`package.json.version`](../package.json).
 See the [{{release.version}} release notes](../CHANGELOG.md#{{release.versionAnchor}}) for its changes.
-The two Node CLI names and Node.js minimum remain unchanged from {{release.previousVersion}}.
-The package layout, cohort and verification result change.
+The Node.js consumer minimum is {{release.nodeMinimum}}.
+The package exposes `json-quality` and `json-quality-qualify-git`.
+Command selection, event contracts, the package layout and the installation verification result change from {{release.previousVersion}}.
 Use [support and release](support-and-release.md) for the change summary and [migration guidance](migration-guide.md#{{release.migrationAnchor}}) for consumer upgrades.
 
 To prepare the archive, edit that manifest, run `npm run sync:version`, then run `npm run check:version`.
@@ -61,6 +62,10 @@ Its contracts use cohort {{release.cohortVersion}}, events {{release.eventSchema
 The historical `1.0.0-rc.1` release uses configuration/event/native cohort 2.
 Zero-configuration policy resolution remains supported; preparing source does not publish it or select it in consumers.
 Matching new native artifacts and candidate qualification remain required before claiming installed or release acceptance.
+Bind the CLI and SDK results to the same frozen archive, source, component and default policy.
+For each supported lane and both installation layouts, retain evidence for command forwarding in a managed Git fixture and direct and npm invocations against a separate standalone data root with Git unavailable to the installed child.
+Require the layout reports to reach CI and release admission.
+Preserve historical reports with their original command lists and matching readers.
 
 ### Prepare the native payloads
 

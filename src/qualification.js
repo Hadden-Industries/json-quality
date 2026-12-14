@@ -250,6 +250,12 @@ export async function* qualifyGitJsonSources(options) {
       const rawEvents = async function* () {
         yield {
           type: "execution",
+          operation: "qualify-git",
+          operationScope: {
+            kind: "immutable-git-json",
+            policy: "trusted-git",
+            completeRepositoryCheck: false,
+          },
           resources: selected.wire,
           ...admitted.provenance,
           coreSourceInputsSha256: component.manifest.sourceInputsSha256,
@@ -322,6 +328,12 @@ export async function* qualifyGitJsonSources(options) {
           throw new Error("Incomplete immutable Git census.");
         yield {
           type: "execution-terminal",
+          operation: "qualify-git",
+          operationScope: {
+            kind: "immutable-git-json",
+            policy: "trusted-git",
+            completeRepositoryCheck: false,
+          },
           inventoryComplete: true,
           linkedExpectationsComplete: true,
           sourceObservationsComplete: true,

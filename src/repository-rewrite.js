@@ -261,7 +261,10 @@ async function selectWritablePaths(
           if (
             nativeRefusalCode(error) === "source-not-positive-retained-document"
           )
-            throw new Error("rewrite-unsafe-source", { cause: error });
+            throw Object.assign(
+              new Error("rewrite-unsafe-source", { cause: error }),
+              { code: "rewrite-unsafe-source" },
+            );
           throw error;
         }
       }
@@ -393,10 +396,7 @@ async function* previewMembers(/** @type {*} */ execution) {
 }
 
 function nativeRefusalCode(/** @type {unknown} */ error) {
-  return (
-    /** @type {NodeJS.ErrnoException} */ (error)?.code ??
-    (error instanceof Error ? error.message : "")
-  );
+  return /** @type {NodeJS.ErrnoException} */ (error)?.code ?? "";
 }
 
 /** Internal effect owner for one completed retained repository execution. It
@@ -415,7 +415,15 @@ export async function* rewriteRepository(
       options.transformControls,
     ),
     selected = selection(operation, options, controls),
-    core = execution.core;
+    core = execution.core,
+    scope = {
+      operationScope: {
+        kind: "repository",
+        policy: "repository",
+        completeRepositoryCheck: false,
+      },
+      selectionBasis: selected ? "named" : "all",
+    };
   let written = 0n,
     uncertainPath = null,
     preflightComplete = false,
@@ -577,6 +585,7 @@ export async function* rewriteRepository(
     preflightComplete = true;
     yield {
       type: "write-preflight",
+      ...scope,
       operation,
       selectedPathCount: admitted.selectedPathCount,
       changedPathCount: admitted.changedPathCount,
@@ -617,6 +626,7 @@ export async function* rewriteRepository(
           operation === "format"
             ? "format-preview-terminal"
             : "normalization-preview-terminal",
+        ...scope,
         operation,
         ...execution.implementationIdentity,
         selectedPathCount: status.selectedPathCount,
@@ -671,6 +681,7 @@ export async function* rewriteRepository(
       throw new Error("Incomplete repository replacement.");
     yield {
       type: "write-terminal",
+      ...scope,
       operation,
       selectedPathCount: status.selectedPathCount,
       changedPathCount: status.changedPathCount,
@@ -683,8 +694,7 @@ export async function* rewriteRepository(
       sourceObservationsComplete: true,
     };
   } catch (error) {
-    // Native request-refused responses carry a code; direct binding faults
-    // carry the same exact native identity as their Error message.
+    // The verified binding and request-refused frames both carry typed codes.
     const code = nativeRefusalCode(error);
     const qualityRefused = !preflightComplete && isRewriteQualityRefusal(code);
     if (qualityRefused && options.dryRun) {
@@ -693,17 +703,21 @@ export async function* rewriteRepository(
           operation === "format"
             ? "format-preview-terminal"
             : "normalization-preview-terminal",
+        ...scope,
         operation,
         ...execution.implementationIdentity,
         complete: true,
         preflightComplete: false,
         sourceObservationsComplete: true,
+        code,
         message: code,
       };
       return;
     }
     yield {
       type: "write-failure",
+      ...scope,
+      code: qualityRefused ? code : "rewrite-failed",
       operation,
       complete: false,
       preflightComplete,

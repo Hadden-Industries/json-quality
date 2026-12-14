@@ -432,8 +432,8 @@ try {
   }
   for (const args of [
     ["--version"],
-    ["check-source"],
-    ["check-source", "--ndjson"],
+    ["check", "--stdin"],
+    ["check", "--stdin", "--ndjson"],
   ]) {
     await cohort("cli-" + args.join("-"), (variant) => {
       const began = performance.now();

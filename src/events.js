@@ -15,7 +15,7 @@ const validate =
 
 const rewriteQualityRefusals = new Set(schema.$defs.rewriteQualityRefusal.enum);
 
-/** A native refusal identifier carried in the closed v6 message field. */
+/** Only these typed preflight refusals represent completed quality decisions. */
 export function isRewriteQualityRefusal(/** @type {string} */ code) {
   return rewriteQualityRefusals.has(code);
 }
@@ -68,6 +68,83 @@ export function validateJsonQualityEvent(event) {
       event.type === "selection-terminal" &&
       (event.contractSatisfied || event.qualityPassed) &&
       !event.diagnosticsComplete
+    )
+      return false;
+  }
+  const scoped = event.operationScope;
+  const transform =
+    event.operation === "format" || event.operation === "normalize";
+  if (event.type === "execution" || event.type === "execution-terminal") {
+    if (event.qualification) {
+      if (
+        scoped?.kind !== "immutable-git-json" ||
+        event.operation !== "qualify-git"
+      )
+        return false;
+    } else if (
+      scoped?.kind !== "repository" ||
+      scoped.completeRepositoryCheck !== (event.operation === "check") ||
+      event.operation === "qualify-git"
+    )
+      return false;
+  }
+  if (event.type === "selection" && transform && event.inputKind !== "physical")
+    return false;
+  if (
+    event.type === "write-preflight" ||
+    event.type === "write-failure" ||
+    event.type === "write-terminal" ||
+    event.type === "format-preview-terminal" ||
+    event.type === "normalization-preview-terminal"
+  ) {
+    if (
+      !transform ||
+      !["selected-files", "repository"].includes(scoped?.kind ?? "") ||
+      scoped?.completeRepositoryCheck
+    )
+      return false;
+    if (
+      event.selectedPathCount !== undefined &&
+      event.changedPathCount !== undefined &&
+      (BigInt(event.changedPathCount) > BigInt(event.selectedPathCount) ||
+        (event.selectionBasis === "named" && event.selectedPathCount === "0"))
+    )
+      return false;
+    if (
+      event.type === "write-terminal" &&
+      event.writtenPathCount !== event.changedPathCount
+    )
+      return false;
+    if (
+      (event.type === "format-preview-terminal" ||
+        event.type === "normalization-preview-terminal") &&
+      (event.preflightComplete
+        ? event.code !== undefined || event.message !== undefined
+        : event.selectedPathCount !== undefined ||
+          event.changedPathCount !== undefined ||
+          event.qualityPassed !== undefined ||
+          event.findingCount !== undefined)
+    )
+      return false;
+    if (event.selectionBasis !== "all" && event.skippedPathCounts !== undefined)
+      return false;
+  }
+  if (
+    event.type === "selection" ||
+    event.type === "selection-terminal" ||
+    event.type === "execution" ||
+    event.type === "execution-terminal" ||
+    event.type === "write-preflight" ||
+    event.type === "write-terminal" ||
+    event.type === "write-failure" ||
+    event.type === "format-preview-terminal" ||
+    event.type === "normalization-preview-terminal"
+  ) {
+    if (
+      transform !== (event.selectionBasis !== undefined) ||
+      (scoped?.kind === "selected-files" &&
+        transform &&
+        event.selectionBasis !== "named")
     )
       return false;
   }

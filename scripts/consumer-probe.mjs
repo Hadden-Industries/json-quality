@@ -88,7 +88,7 @@ try {
     effectivePolicy.properties.schemaVersion.const,
     cohort.configurationSchemaVersion,
   );
-  assert.equal(cohort.eventSchemaVersion, 6);
+  assert.equal(cohort.eventSchemaVersion, 7);
   for (const name of [
     "runJsonQuality",
     "checkJsonDocument",
@@ -164,7 +164,7 @@ try {
     }
     const selected = spawnSync(
       process.execPath,
-      [cli, "check-files", "--root", root, "--", "generated/invalid.json"],
+      [cli, "check", "--root", root, "--", "generated/invalid.json"],
       { windowsHide: true, timeout: 15000 },
     );
     assert.equal(selected.status, 1);

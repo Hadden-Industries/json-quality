@@ -418,7 +418,7 @@ test("advanced facade delivers versioned candidate and write completion events",
       let terminal;
       for await (const event of session.rewrite("format")) terminal = event;
       assert.equal(terminal.type, "write-terminal", terminal.message);
-      assert.equal(terminal.schemaVersion, 6);
+      assert.equal(terminal.schemaVersion, 7);
       assert.equal(terminal.writtenPathCount, "1");
       assert.throws(() => session.rewrite("format"), /already-consumed/);
     } finally {

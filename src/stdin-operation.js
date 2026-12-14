@@ -167,7 +167,7 @@ export async function executeStdinOperation(
   const policyAware = root !== undefined;
   if (source?.[Symbol.asyncIterator] === undefined)
     throw new TypeError("Expected a raw byte stream.");
-  if (!["check-files", "format", "normalize"].includes(operation))
+  if (!["check", "format", "normalize"].includes(operation))
     throw new TypeError("Unsupported stdin operation.");
   if (policyAware && path === undefined)
     throw new TypeError("Policy-aware stdin requires --stdin-filepath.");
@@ -189,7 +189,7 @@ export async function executeStdinOperation(
     };
     if (policyAware) {
       assertVirtualSourcePath(owner.root, path);
-      if (operation !== "check-files")
+      if (operation !== "check")
         requireIncluded(owner.decide, path, "Stdin transform");
     }
     const contract = policyAware
@@ -209,7 +209,7 @@ export async function executeStdinOperation(
       byteLength: String(baseBytes),
     });
     const execution = { ...owner, controlStateBytes: String(baseBytes) };
-    if (operation !== "check-files") {
+    if (operation !== "check") {
       let excluded = policyAware && contract.excludeUntrackedSources;
       if (policyAware) {
         const parts = path.split("/");
@@ -233,10 +233,11 @@ export async function executeStdinOperation(
           "The selected source policy does not permit this stdin transform.",
         );
     }
-    if (operation === "check-files") {
+    if (operation === "check") {
       await emit?.(
         assertJsonQualityEvent({
           type: "selection",
+          operation,
           schemaVersion: cohort.eventSchemaVersion,
           requestId: owner.requestId,
           root: owner.root,
@@ -263,17 +264,17 @@ export async function executeStdinOperation(
     // With that preflight contract, formatEligible admits ordinary NFC findings
     // for either repair; operation-specific eligibility belongs to the candidate.
     const originalContract =
-      operation === "check-files"
+      operation === "check"
         ? contract
         : { ...contract, checkPresentation: false };
     for await (const event of view.check(source, originalContract, {
-      retainValues: operation !== "check-files",
+      retainValues: operation !== "check",
       signal: owner.signal,
     })) {
       if (event.type === "source") originalSource = event.source;
       if (event.type === "terminal") terminal = event;
       if (
-        operation === "check-files" ||
+        operation === "check" ||
         event.type === "finding" ||
         event.type === "nfc-key-collision-risk"
       )
@@ -283,12 +284,13 @@ export async function executeStdinOperation(
       throw new Error("Incomplete stdin source assessment.");
     if (!terminal.rulesComplete || !terminal.diagnosticsComplete)
       throw new Error("Incomplete stdin source diagnostics.");
-    if (operation === "check-files") {
+    if (operation === "check") {
       if (policyAware) assertVirtualSourcePath(owner.root, path);
       await owner.recheck();
       result = {
         terminal: assertJsonQualityEvent({
           type: "selection-terminal",
+          operation,
           schemaVersion: cohort.eventSchemaVersion,
           requestId: owner.requestId,
           operationScope: scope,

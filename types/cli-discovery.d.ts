@@ -1,56 +1,22 @@
 export declare function packageVersion(): string;
-/** Strict syntactic parsing with conflicting singleton options rejected. */
-export declare function parseCliArguments(
+/** Retain native token boundaries even on malformed requests. This lets
+ * failure delivery distinguish a switch from a consumed value or a literal. */
+declare function tokenize(
   /** @type {string[]} */ args: string[],
   /** @type {*} */ options: any,
-  allowPositionals?: boolean,
-  strict?: boolean,
 ): {
   values:
     | {
+        [longOption: string]: string | boolean | undefined;
+      }
+    | ({
+        [longOption: string]: string | boolean | undefined;
+      } & {
         [x: string]: (string | boolean | (string | boolean)[] | undefined) &
           (string | boolean | (string | boolean)[]);
-      }
-    | {};
-  positionals: string[] | [];
+      });
+  positionals: string[];
   tokens: (
-    | {
-        kind: "option";
-        index: number;
-        name: string;
-        rawName: string;
-        value: string;
-        inlineValue: boolean;
-      }
-    | {
-        kind: "option";
-        index: number;
-        name: never;
-        rawName: string;
-        value: string;
-        inlineValue: boolean;
-      }
-    | {
-        kind: "option";
-        index: number;
-        name: string;
-        rawName: string;
-        value: undefined;
-        inlineValue: undefined;
-      }
-    | {
-        kind: "option";
-        index: number;
-        name: never;
-        rawName: string;
-        value: undefined;
-        inlineValue: undefined;
-      }
-    | {
-        kind: "positional";
-        index: number;
-        value: string;
-      }
     | {
         kind: "positional";
         index: number;
@@ -78,68 +44,102 @@ export declare function parseCliArguments(
             inlineValue: undefined;
           }
       )
-    | ((
-        | {
-            kind: "option";
-            index: number;
-            name: string;
-            rawName: string;
-            value: string;
-            inlineValue: boolean;
-          }
-        | {
-            kind: "option";
-            index: number;
-            name: string;
-            rawName: string;
-            value: undefined;
-            inlineValue: undefined;
-          }
-      ) & {
-        name: string;
-      })
-    | ((
-        | {
-            kind: "option";
-            index: number;
-            name: string;
-            rawName: string;
-            value: string;
-            inlineValue: boolean;
-          }
-        | {
-            kind: "option";
-            index: number;
-            name: string;
-            rawName: string;
-            value: undefined;
-            inlineValue: undefined;
-          }
-      ) & {
-        name: never;
-      })
   )[];
 };
-/** Admit independent caller quotas even when command discovery fails. Unknown
- * options cannot supply authority, and tokens after -- remain literal paths. */
+/** Qualification shares the main command's syntactic admission. */
+export declare function parseCliArguments(
+  /** @type {string[]} */ args: string[],
+  /** @type {*} */ options: any,
+  allowPositionals?: boolean,
+  /** @type {(parsed:ReturnType<typeof tokenize>)=>void} */ onTokens?: (
+    parsed: ReturnType<typeof tokenize>,
+  ) => void,
+): {
+  values:
+    | {
+        [longOption: string]: string | boolean | undefined;
+      }
+    | ({
+        [longOption: string]: string | boolean | undefined;
+      } & {
+        [x: string]: (string | boolean | (string | boolean)[] | undefined) &
+          (string | boolean | (string | boolean)[]);
+      });
+  positionals: string[];
+  tokens: (
+    | {
+        kind: "positional";
+        index: number;
+        value: string;
+      }
+    | {
+        kind: "option-terminator";
+        index: number;
+      }
+    | (
+        | {
+            kind: "option";
+            index: number;
+            name: string;
+            rawName: string;
+            value: string;
+            inlineValue: boolean;
+          }
+        | {
+            kind: "option";
+            index: number;
+            name: string;
+            rawName: string;
+            value: undefined;
+            inlineValue: undefined;
+          }
+      )
+  )[];
+};
+/** Recover only an unambiguous correlation token before admission. A string
+ * option consumes its following value even if that value resembles a switch. */
+export declare function cliRequestId(
+  /** @type {ReturnType<typeof tokenize>} */ parsed: ReturnType<
+    typeof tokenize
+  >,
+): string | undefined;
+/** Invalid resource authority never relaxes the independent failure allowance. */
 export declare function failureCliResources(
   /** @type {string[]} */ args: string[],
   /** @type {*} */ options?: any,
+  /** @type {ReturnType<typeof tokenize>} */ parsed?: ReturnType<
+    typeof tokenize
+  >,
 ): {
   capacityLimits: any;
   runtimeControls: any;
 };
-/** Positionals contains file arguments only; command is removed. */
-export declare function discoverCli(/** @type {string[]} */ args: string[]):
+/** Resolve an invocation to exactly one command, input and preflight scope. */
+export declare function discoverCli(
+  /** @type {string[]} */ args: string[],
+  /** @type {(parsed:ReturnType<typeof tokenize>)=>void} */ onTokens?: (
+    parsed: ReturnType<typeof tokenize>,
+  ) => void,
+):
   | {
       command: string;
       values: Record<string, any>;
-      positionals: string[];
+      positionals: never[];
       discovery: string;
+      route?: undefined;
+      controls?: undefined;
+      transformControls?: undefined;
     }
   | {
       discovery?: undefined;
       command: string;
       values: Record<string, any>;
       positionals: string[];
+      route: string;
+      controls: {
+        capacityLimits: any;
+        runtimeControls: any;
+      };
+      transformControls: any;
     };
+export {};

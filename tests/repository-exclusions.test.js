@@ -133,7 +133,7 @@ test("discovery counts known files once, prunes unseen children and keeps a bad 
   assert.equal(terminal.inventoryMemberCount, "2");
   assert.equal(terminal.excludedSourceCount, "3");
   assert.equal(terminal.prunedDirectoryCount, "1");
-  assert.equal(terminal.schemaVersion, 6);
+  assert.equal(terminal.schemaVersion, 7);
   put("vendor-old/bad.json", "{");
   assert.equal(
     (await repositoryEvents({ root })).at(-1).contractSatisfied,
@@ -289,13 +289,13 @@ test("excluded dialects and large files bypass body admission, never an explicit
     last = e;
   assert.equal(last.type, "selection-terminal");
   assert.equal(last.contractSatisfied, false);
-  assert.equal(run(["check-files", "--", "data/bad.json"]).status, 1);
-  assert.equal(run(["check-files", "--", "data/bad.jsonc"]).status, 2);
+  assert.equal(run(["check", "--", "data/bad.json"]).status, 1);
+  assert.equal(run(["check", "--", "data/bad.jsonc"]).status, 2);
   policy([]);
   await assert.rejects(repositoryEvents({ root }), /dialect/iu);
 });
 
-test("bulk repair skips exclusions while a named or virtual repair fails before any write", async (t) => {
+test("bulk repair skips exclusions while a named or virtual repair fails before any write", (t) => {
   const { root, run } = fixture(
     t,
     ["raw/**"],
@@ -304,24 +304,37 @@ test("bulk repair skips exclusions while a named or virtual repair fails before 
   );
   for (const operation of ["format", "normalize"])
     for (const mode of ["--dry-run", "--write"]) {
-      const r = run([operation, mode, "--", "a.json", "raw/bad.json"]);
+      const r = run([
+        operation,
+        mode,
+        "--preflight=repository",
+        "--",
+        "a.json",
+        "raw/bad.json",
+      ]);
       assert.equal(r.status, 2, r.stderr);
       assert.match(r.stderr, /raw\/bad\.json/);
       assert.match(r.stderr, /raw\/\*\*/);
       assert.equal(readFileSync(join(root, "a.json"), "utf8"), "[1]");
     }
   const input = ["--stdin", "--stdin-filepath", "raw/bad.json"];
-  assert.equal(run(["check-files", ...input], "0\n").status, 0);
-  assert.equal(run(["check-files", ...input], "{").status, 1);
-  assert.equal(run(["format", ...input], "0").stdout, "0\n");
+  assert.equal(run(["check", ...input], "0\n").status, 0);
+  assert.equal(run(["check", ...input], "{").status, 1);
+  const raw = run(["format", "--raw", ...input], "0");
+  assert.equal(raw.status, 0, raw.stderr);
+  assert.equal(raw.stdout, "0\n");
   for (const op of ["format", "normalize"]) {
-    const r = run([op, "--root", ".", ...input], "0");
+    const r = run([op, ...input], "0");
     assert.equal(r.status, 2);
     assert.equal(r.stdout, "");
     assert.match(r.stderr, /raw\/\*\*/);
   }
-  const terminal = (await repositoryEvents({ root }, "format")).at(-1);
+  const bulk = run(["format", "--write", "--all", "--ndjson"]);
+  assert.equal(bulk.status, 0, bulk.stderr + bulk.stdout);
+  const terminal = JSON.parse(bulk.stdout.trim().split("\n").at(-1));
   assert.equal(terminal.type, "write-terminal", terminal.message);
+  assert.equal(terminal.operationScope.kind, "repository");
+  assert.equal(terminal.selectionBasis, "all");
   assert.equal(terminal.writtenPathCount, "2");
   assert.equal(readFileSync(join(root, "a.json"), "utf8"), "[\n  1\n]\n");
   assert.equal(readFileSync(join(root, "raw/bad.json"), "utf8"), "{");
@@ -532,9 +545,15 @@ test("locks are ordinarily checked, intentionally excludable and never generic w
   const terminal = (await repositoryEvents({ root })).at(-1);
   assert.equal(terminal.excludedSourceCount, "2");
   assert.equal(terminal.contractSatisfied, true);
-  assert.equal(run(["check-files", "--", "package-lock.json"]).status, 1);
+  assert.equal(run(["check", "--", "package-lock.json"]).status, 1);
   assert.equal(
-    run(["format", "--write", "--", "x/npm-shrinkwrap.json"]).status,
+    run([
+      "format",
+      "--write",
+      "--preflight=repository",
+      "--",
+      "x/npm-shrinkwrap.json",
+    ]).status,
     2,
   );
   policy([]);

@@ -8,6 +8,7 @@ import {
   resourceCliControls,
 } from "./commands.js";
 import {
+  cliRequestId,
   packageVersion,
   parseCliArguments,
   failureCliResources,
@@ -27,27 +28,22 @@ const qualificationOptions = {
   "candidate-commit-id": { type: "string" },
 };
 
-/** Stream cohort-4 NDJSON with backpressure and a final cleaned-up verdict.
+/** Stream immutable Git NDJSON with backpressure and a final cleaned-up verdict.
  * Output failure, cancellation or missing execution-terminal returns 2. The
  * source-only scope is declared in execution events; no candidate code runs.
  */
 export async function runJsonQualificationCli(/** @type {*} */ args) {
-  let parsed;
+  let parsed,
+    /** @type {ReturnType<typeof parseCliArguments> | undefined} */ tokens;
   const usage =
     "Usage: json-quality-qualify-git --trusted-root PATH --candidate-root PATH --trusted-commit-id COMMIT --candidate-commit-id COMMIT\n";
   try {
-    parsed = parseCliArguments(args, qualificationOptions, false);
+    parsed = parseCliArguments(args, qualificationOptions, false, (value) => {
+      tokens = value;
+    });
     const /** @type {Record<string, any>} */ values = parsed.values;
-    if (
-      values.version &&
-      (values.help ||
-        parsed.tokens.some(
-          (token) => token.kind === "option" && token.name !== "version",
-        ))
-    )
-      throw new TypeError(
-        "--version accepts no other options; use json-quality-qualify-git --version.",
-      );
+    if ((values.help || values.version) && parsed.tokens.length !== 1)
+      throw new TypeError("Use --help or --version alone.");
     const environmentKeys = [
       "JSON_QUALITY_TRUSTED_ROOT",
       "JSON_QUALITY_CANDIDATE_ROOT",
@@ -68,7 +64,7 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
           "Checks immutable Git JSON under trusted commit policy; emits versioned NDJSON.\n" +
           "No candidate scripts, installs, native/logical providers or domain validation.\n" +
           "Discovery: --help (-h), --version (-v). --request-id ID identifies events.\n" +
-          "Roots and commit IDs may instead be supplied by JSON_QUALITY_TRUSTED_ROOT, JSON_QUALITY_CANDIDATE_ROOT, JSON_QUALITY_TRUSTED_COMMIT_ID and JSON_QUALITY_CANDIDATE_COMMIT_ID.\n" +
+          "With no arguments, qualification runs when supplied by JSON_QUALITY_TRUSTED_ROOT, JSON_QUALITY_CANDIDATE_ROOT, JSON_QUALITY_TRUSTED_COMMIT_ID and JSON_QUALITY_CANDIDATE_COMMIT_ID.\n" +
           "Resource options: " +
           Object.keys({ ...RESOURCE_OPTIONS, ...RUNTIME_OPTIONS })
             .map((name) => "--" + name)
@@ -96,7 +92,7 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
     try {
       resources = resolveExecutionResources(
         {},
-        failureCliResources(args, qualificationOptions),
+        failureCliResources(args, qualificationOptions, tokens),
       );
     } catch {
       /* Malformed controls cannot relax the default allowance. */
@@ -105,7 +101,10 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
       new Error(
         String(error instanceof Error ? error.message : error) + "\n" + usage,
       ),
-      { requestId: randomUUID(), resources },
+      {
+        requestId: (tokens && cliRequestId(tokens)) ?? randomUUID(),
+        resources,
+      },
     );
     return 2;
   }
@@ -152,15 +151,6 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
       });
     },
     emit = async (/** @type {*} */ event) => {
-      if (event.type === "execution" || event.type === "execution-terminal")
-        event = {
-          ...event,
-          operationScope: {
-            kind: "immutable-git-json",
-            policy: "trusted-git",
-            completeRepositoryCheck: false,
-          },
-        };
       assertJsonQualityEvent(event);
       const bytes = Buffer.concat([
         encodeNativeControl(

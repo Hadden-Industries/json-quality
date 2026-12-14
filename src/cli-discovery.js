@@ -1,14 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Metadata discovery never loads an operational owner or inspects environment controls.
+// Discovery is metadata-only. Operational validation precedes context and input.
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { assertRepositoryPath } from "./paths.js";
+import { jsonSourceFormat } from "./json-paths.js";
 import {
   CLI_OPTIONS,
+  RESOURCE_OPTIONS,
+  RUNTIME_OPTIONS,
   COMMANDS,
   commandHelp,
   admitCommand,
   resourceCliControls,
+  transformCliControls,
 } from "./commands.js";
+
+/** Only the two quota groups support negative boolean flags. */
+const negativeOptions = new Set([
+  "--no-capacity-limits",
+  "--no-runtime-controls",
+]);
 
 export function packageVersion() {
   return (
@@ -18,57 +29,136 @@ export function packageVersion() {
   );
 }
 
-/** Strict syntactic parsing with conflicting singleton options rejected. */
-export function parseCliArguments(
-  /** @type {string[]} */ args,
-  /** @type {*} */ options,
-  allowPositionals = true,
-  strict = true,
-) {
-  const parsed = parseArgs({
+/** Retain native token boundaries even on malformed requests. This lets
+ * failure delivery distinguish a switch from a consumed value or a literal. */
+function tokenize(/** @type {string[]} */ args, /** @type {*} */ options) {
+  return parseArgs({
     args,
     options,
-    allowPositionals,
+    allowPositionals: true,
     allowNegative: true,
     tokens: true,
-    strict,
+    strict: false,
   });
-  const seen = new Map();
+}
+
+/** Check the typed declarations against the same tokens used for delivery.
+ * With native strict mode, an unknown option would discard those boundaries. */
+function requireOptions(
+  /** @type {ReturnType<typeof tokenize>} */ parsed,
+  /** @type {*} */ options,
+  allowPositionals = true,
+) {
+  const seen = new Set();
   for (const token of parsed.tokens) {
-    if (token.kind !== "option") continue;
-    const name = token.name.startsWith("no-")
-      ? token.name.slice(3)
-      : token.name;
-    const value = token.name.startsWith("no-") ? false : (token.value ?? true);
-    if (seen.has(name) && seen.get(name) !== value)
+    if (token.kind !== "option") {
+      if (!allowPositionals)
+        throw new TypeError("Unexpected qualification operand or terminator.");
+      continue;
+    }
+    const { name, rawName, value } = token;
+    if (
+      !Object.hasOwn(options, name) ||
+      (rawName.startsWith("--no-") && !negativeOptions.has(rawName))
+    )
+      throw new TypeError("Unknown option " + rawName + ".");
+    if (seen.has(name))
+      throw new TypeError("Repeated option --" + name + ". Supply it once.");
+    seen.add(name);
+    if (options[name].type === "boolean") {
+      if (value !== undefined)
+        throw new TypeError("Unexpected value for " + rawName + ".");
+    } else if (
+      typeof value !== "string" ||
+      !value ||
+      !value.isWellFormed() ||
+      (!token.inlineValue && value.startsWith("-") && value !== "-")
+    )
       throw new TypeError(
-        "Conflicting repeated option --" + name + "; provide one value.",
+        "Supply a value for " + rawName + ". Use = for a leading hyphen.",
       );
-    seen.set(name, value);
-    if (name === "stdin-filepath" && seen.get("virtual-filename-seen"))
-      throw new TypeError(
-        "--stdin-filepath accepts exactly one virtual filename.",
-      );
-    if (name === "stdin-filepath") seen.set("virtual-filename-seen", true);
   }
   return parsed;
 }
 
-/** Admit independent caller quotas even when command discovery fails. Unknown
- * options cannot supply authority, and tokens after -- remain literal paths. */
+/** Qualification shares the main command's syntactic admission. */
+export function parseCliArguments(
+  /** @type {string[]} */ args,
+  /** @type {*} */ options,
+  allowPositionals = true,
+  /** @type {(parsed:ReturnType<typeof tokenize>)=>void} */ onTokens = () => {},
+) {
+  const parsed = tokenize(args, options);
+  onTokens(parsed);
+  return requireOptions(parsed, options, allowPositionals);
+}
+
+/** Recover only an unambiguous correlation token before admission. A string
+ * option consumes its following value even if that value resembles a switch. */
+export function cliRequestId(
+  /** @type {ReturnType<typeof tokenize>} */ parsed,
+) {
+  const ids = parsed.tokens.filter(
+    (token) => token.kind === "option" && token.name === "request-id",
+  );
+  const id = ids.length === 1 ? ids[0] : undefined;
+  if (
+    id?.kind === "option" &&
+    id.value?.trim() &&
+    id.value.isWellFormed() &&
+    (id.inlineValue || !id.value.startsWith("-") || id.value === "-")
+  )
+    return id.value;
+}
+
+/** Invalid resource authority never relaxes the independent failure allowance. */
 export function failureCliResources(
   /** @type {string[]} */ args,
   /** @type {*} */ options = CLI_OPTIONS,
+  /** @type {ReturnType<typeof tokenize>} */ parsed = tokenize(args, options),
 ) {
-  const parsed = parseCliArguments(args, options, true, false);
+  const seen = new Set();
+  for (const token of parsed.tokens) {
+    if (token.kind !== "option" || !Object.hasOwn(options, token.name))
+      continue;
+    if (
+      !Object.hasOwn(RESOURCE_OPTIONS, token.name) &&
+      !Object.hasOwn(RUNTIME_OPTIONS, token.name)
+    )
+      continue;
+    if (seen.has(token.name)) throw new TypeError("Repeated failure control.");
+    seen.add(token.name);
+  }
   return resourceCliControls(parsed.values);
 }
 
-/** Positionals contains file arguments only; command is removed. */
-export function discoverCli(/** @type {string[]} */ args) {
+/** CLI conveniences stop here. SDK and evidence identities remain canonical. */
+function literal(/** @type {string} */ input, writer = false) {
+  let path = process.platform === "win32" ? input.replaceAll("\\", "/") : input;
+  if (path.startsWith("./")) path = path.slice(2);
+  if (!path || !path.isWellFormed())
+    throw new TypeError("Invalid literal path encoding.");
+  try {
+    assertRepositoryPath(path);
+  } catch (cause) {
+    throw new TypeError(
+      "Invalid repository-relative path. Supply literal root-relative names without parent segments.",
+      { cause },
+    );
+  }
+  if (jsonSourceFormat(path) !== "json" && writer)
+    throw new TypeError("JSONL and NDJSON support checking only.");
+  return path;
+}
+
+/** Resolve an invocation to exactly one command, input and preflight scope. */
+export function discoverCli(
+  /** @type {string[]} */ args,
+  /** @type {(parsed:ReturnType<typeof tokenize>)=>void} */ onTokens = () => {},
+) {
   let parsed;
   try {
-    parsed = parseCliArguments(args, CLI_OPTIONS);
+    parsed = parseCliArguments(args, CLI_OPTIONS, true, onTokens);
   } catch (error) {
     throw new TypeError(
       String(error instanceof Error ? error.message : error) +
@@ -79,50 +169,59 @@ export function discoverCli(/** @type {string[]} */ args) {
     );
   }
   const /** @type {Record<string, any>} */ values = parsed.values;
-  const [command, ...positionals] = parsed.positionals;
-  if (command && !Object.hasOwn(COMMANDS, command))
+  const [command, ...operands] = parsed.positionals;
+  if (!args.length)
+    return { command, values, positionals: [], discovery: commandHelp() };
+  if (command !== undefined && !Object.hasOwn(COMMANDS, command)) {
+    const guidance =
+      command === "check-files"
+        ? "Use check -- A.json or check --stdin --stdin-filepath A.json."
+        : command === "check-source"
+          ? "Use check --stdin or check --stdin --raw --contract JSON."
+          : "Use json-quality --help to choose a command.";
     throw new TypeError(
-      "Unknown command " +
-        JSON.stringify(command) +
-        ".\n" +
-        commandHelp().split("\n")[0] +
-        "\nUse json-quality --help to choose a command.",
+      "Unknown command " + JSON.stringify(command) + ". " + guidance,
     );
-  if (values.version) {
+  }
+  if (values.help || values.version) {
     if (
-      command ||
-      values.help ||
-      parsed.tokens.some(
-        (token) => token.kind === "option" && token.name !== "version",
+      !(args.length === 1 && parsed.tokens.length === 1) &&
+      !(
+        values.help &&
+        args.length === 2 &&
+        command &&
+        args[0] === command &&
+        ["-h", "--help"].includes(args[1])
       )
     )
-      throw new TypeError(
-        "--version accepts no command or other options. Use json-quality --version.",
-      );
-    return { command, values, positionals, discovery: packageVersion() };
+      throw new TypeError("Use --help, COMMAND --help or --version alone.");
+    return {
+      command,
+      values,
+      positionals: [],
+      discovery: values.version ? packageVersion() : commandHelp(command),
+    };
   }
-  if (values.help) {
-    if (values.ndjson)
-      throw new TypeError(
-        "Help cannot be combined with --ndjson; use json-quality " +
-          (command ? command + " " : "") +
-          "--help.",
-      );
-    return { command, values, positionals, discovery: commandHelp(command) };
-  }
-  if (!command) {
-    if (args.length) throw new TypeError("Choose a command.\n" + commandHelp());
-    return { command, values, positionals, discovery: commandHelp() };
-  }
-  admitCommand(command, values, positionals);
   if (
-    command === "format" &&
-    !values.stdin &&
-    !positionals.length &&
-    parsed.tokens.some((token) => token.kind === "option-terminator")
+    !command ||
+    parsed.tokens.find((t) => t.kind !== "option")?.kind !== "positional"
   )
     throw new TypeError(
-      "Empty format selection after --. Supply literal files, or omit -- to format all eligible files.",
+      "Choose a command first.\n" + commandHelp().split("\n")[0],
     );
-  return { command, values, positionals };
+  const delimiter = parsed.tokens.find(
+    (token) => token.kind === "option-terminator",
+  );
+  if (delimiter && delimiter.index === args.length - 1)
+    throw new TypeError("Empty selection after --. Supply literal files.");
+  const route = admitCommand(command, values, operands, Boolean(delimiter));
+  const writer = command !== "check";
+  const positionals = operands.map((path) => literal(path, writer));
+  if (new Set(positionals).size !== positionals.length)
+    throw new TypeError("Duplicate literal file path.");
+  if (values["stdin-filepath"] !== undefined)
+    values["stdin-filepath"] = literal(values["stdin-filepath"], writer);
+  const controls = resourceCliControls(values),
+    transformControls = writer ? transformCliControls(values) : undefined;
+  return { command, values, positionals, route, controls, transformControls };
 }

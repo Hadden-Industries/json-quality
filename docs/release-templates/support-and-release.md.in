@@ -1,14 +1,15 @@
 # Support and release
 
-JSON Quality {{release.version}} changes package distribution and installation verification from {{release.previousVersion}}.
+JSON Quality {{release.version}} changes command selection, event delivery contracts, repository rewrite options, package distribution and installation verification from {{release.previousVersion}}.
 Start with [upgrade instructions](migration-guide.md#{{release.migrationAnchor}}) for an existing installation, or [install and run a first check](../README.md#install-and-first-check).
 Release maintainers should follow the [release runbook](release-operations.md).
 
 ## Compatibility
 
-The two Node CLI names, source checking and existing configurations remain compatible with {{release.previousVersion}}.
+The installed binaries are `json-quality` and `json-quality-qualify-git`.
+Update arguments, event readers and repository rewrite calls when upgrading.
 The optional [repository exclusion list](configuration.md#exclude-files-and-directories) applies to tracked and untracked paths.
-[Upgrade event readers](migration-guide.md#update-event-readers-and-repository-selection) for the new omission records and terminal counters.
+[Upgrade event readers](migration-guide.md#update-event-readers-and-repository-selection) for scope, selection, refusal codes and omission counts.
 This release uses contract cohort {{release.cohortVersion}}, event schema {{release.eventSchemaVersion}}, configuration/source-contract schema {{release.configurationSchemaVersion}}, native protocol {{release.nativeProtocolVersion}} and Node-API {{release.nodeApiVersion}}.
 The consumer minimum is Node.js {{release.nodeMinimum}}.
 The native components support Windows x64 and Linux x64 with glibc.
@@ -23,7 +24,7 @@ For vulnerability reports and support expectations, see the [security policy](..
 ## Changes since {{release.previousVersion}}
 
 The `v{{release.previousVersion}}` Git tag defines the source baseline.
-The [changelog](../CHANGELOG.md#{{release.versionAnchor}}) records the packaging and API changes.
+The [changelog](../CHANGELOG.md#{{release.versionAnchor}}) records the command, packaging and API changes.
 The addon and standalone program share one private engine per platform.
 Native ICU common retains the required Unicode tables without linking the full data archive.
 The one npm subject still requires two independently verified production records.
@@ -31,7 +32,8 @@ The one npm subject still requires two independently verified production records
 ## Upgrade and verify
 
 Follow the [consumer upgrade](migration-guide.md#{{release.migrationAnchor}}), commit npm's updated lockfile and run the project's normal checks.
-Use explicit filenames for a limited repair: a filesystem `format --write` command without a selection targets all eligible writable files.
+Pass literal filenames for a limited repair, or pass `--all` for all eligible targets in the repository.
+Use `--preflight=repository` if repository obligations need to settle before a named replacement.
 See [CLI selection and repair behavior](../README.md#preview-and-apply-a-repair).
 
 ## Release operations

@@ -47,8 +47,9 @@ Keep historical schemas 2–4 and their original three-package checks for recove
 
 The release version is **2.0.0**, selected by [`package.json.version`](../package.json).
 See the [2.0.0 release notes](../CHANGELOG.md#200) for its changes.
-The two Node CLI names and Node.js minimum remain unchanged from 1.0.2.
-The package layout, cohort and verification result change.
+The Node.js consumer minimum is 22.13.0.
+The package exposes `json-quality` and `json-quality-qualify-git`.
+Command selection, event contracts, the package layout and the installation verification result change from 1.0.2.
 Use [support and release](support-and-release.md) for the change summary and [migration guidance](migration-guide.md#from-102-to-200) for consumer upgrades.
 
 To prepare the archive, edit that manifest, run `npm run sync:version`, then run `npm run check:version`.
@@ -59,10 +60,14 @@ Qualify and publish that final coordinate through the existing `pilot` route, th
 Do not qualify an RC and relabel its metadata to produce different final-version bytes.
 Once publication consumes a version, a pilot defect requires a new version and fresh qualification; published archives cannot be replaced.
 
-Its contracts use cohort 9, events 6, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
+Its contracts use cohort 10, events 7, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
 The historical `1.0.0-rc.1` release uses configuration/event/native cohort 2.
 Zero-configuration policy resolution remains supported; preparing source does not publish it or select it in consumers.
 Matching new native artifacts and candidate qualification remain required before claiming installed or release acceptance.
+Bind the CLI and SDK results to the same frozen archive, source, component and default policy.
+For each supported lane and both installation layouts, retain evidence for command forwarding in a managed Git fixture and direct and npm invocations against a separate standalone data root with Git unavailable to the installed child.
+Require the layout reports to reach CI and release admission.
+Preserve historical reports with their original command lists and matching readers.
 
 ### Prepare the native payloads
 

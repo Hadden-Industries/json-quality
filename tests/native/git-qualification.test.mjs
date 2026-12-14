@@ -242,6 +242,26 @@ test("qualification CLI delivers NDJSON for the immutable source scope", async (
       .map((line) => JSON.parse(line));
     assert.equal(events.at(-1).type, "execution-terminal");
     assert.equal(events.at(-1).contractSatisfied, true);
+    for (const boundary of [events[0], events.at(-1)]) {
+      assert.equal(boundary.operation, "qualify-git");
+      assert.equal(boundary.operationScope.kind, "immutable-git-json");
+      assert.equal(boundary.operationScope.completeRepositoryCheck, false);
+      assert.equal(
+        validateJsonQualityEvent({ ...boundary, operation: "check" }),
+        false,
+      );
+      assert.equal(
+        validateJsonQualityEvent({
+          ...boundary,
+          operationScope: {
+            kind: "repository",
+            policy: "repository",
+            completeRepositoryCheck: true,
+          },
+        }),
+        false,
+      );
+    }
     for (const event of events) {
       assert.equal(validateJsonQualityEvent(event), true);
       assert.equal(event.requestId, "git-cli-fixture");

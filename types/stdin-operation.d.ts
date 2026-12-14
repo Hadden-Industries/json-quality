@@ -10,9 +10,9 @@ export declare function executeStdinOperation(
   /** @type {*} */ { emit, ready }?: any,
 ): Promise<
   | {
+      message?: undefined;
       qualityPassed?: undefined;
       findingCount?: undefined;
-      message?: undefined;
       terminal: import("../types/schemas/event.js").JsonQualityEvent;
       refused?: undefined;
       output?: undefined;

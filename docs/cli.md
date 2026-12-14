@@ -1,182 +1,233 @@
 # CLI reference
 
-Run the local binary with `npm exec -- json-quality` followed by a command.
-Command-specific help lists the accepted flags.
-Help and version discovery work outside a repository without reading stdin or loading Git, policy or the embedded native component.
+Run the installed command with `npm exec -- json-quality` followed by a command.
+Use command-specific help for accepted flags.
 
 ```sh
 npm exec -- json-quality --version
 npm exec -- json-quality --help
+npm exec -- json-quality check --help
 npm exec -- json-quality format --help
+npm exec -- json-quality normalize --help
 npm exec -- json-quality-qualify-git --version
 ```
 
-Both binaries print their installed package version with `--version` or `-v`; `--help` and `-h` show contextual usage.
-No arguments shows root help and succeeds.
-The qualification binary retains environment-only execution when all required qualification variables are supplied; partial qualification context fails.
+Both binaries accept `--version` or `-v` and `--help` or `-h`.
+Use help or version on its own, or put help after a main command.
+Discovery runs outside Git without loading policy, stdin, the native payload or a trusted context factory.
+Running `json-quality` without arguments shows help.
+The qualification binary supports a noninteractive invocation using all four qualification variables.
+A partial effective quartet fails.
 
 ## Commands and scope
 
 ### Check a repository, selected files or stdin
 
-| Command                                                    | Scope                                                             | Last event           |
-| ---------------------------------------------------------- | ----------------------------------------------------------------- | -------------------- |
-| `check [--root R]`                                         | Complete Git repository, including providers and required outputs | `execution-terminal` |
-| `check-files [--root R] -- A.json B.json`                  | Named physical files under root policy                            | `selection-terminal` |
-| `check-files --stdin --stdin-filepath A.json [--root R]`   | One virtual file under root policy                                | `selection-terminal` |
-| `check-source [--contract JSON] [--stdin-filepath A.json]` | Raw stdin under a source contract (default `{}`)                  | `terminal`           |
+| Invocation                                    | Coverage                                                                                  | Final event          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------- |
+| `check` or `check --all`                      | Complete Git repository, including configured inventories, providers and required outputs | `execution-terminal` |
+| `check -- A.json B.json`                      | The named physical files and their applicable policy                                      | `selection-terminal` |
+| `check --stdin --stdin-filepath A.json`       | One virtual input under root policy                                                       | `selection-terminal` |
+| `check --stdin`                               | Raw UTF-8 input under the default source contract                                         | `terminal`           |
+| `check --stdin --raw --stdin-filepath A.json` | Raw UTF-8 input with an explicit virtual identity and framing                             | `terminal`           |
 
 ```sh
-npm exec -- json-quality check --root .
-npm exec -- json-quality check-files --root . -- authored.json
+npm exec -- json-quality check --all --root .
+npm exec -- json-quality check --root . -- "data/my file.json" --help.json
+```
+
+In PowerShell, pass arguments individually and capture the process status immediately.
+
+```powershell
+$jsonQualityArgs = @('check', '--root', '.', '--', '.\data\my file.json', '--help.json')
+& .\node_modules\.bin\json-quality.cmd @jsonQualityArgs
+$jsonQualityExit = $LASTEXITCODE
 ```
 
 ### Preview or write files
 
-Choose exactly one of `--dry-run` and `--write`.
-Both modes check the complete repository and actual replacement candidates before the first possible write.
+Choose both a mode (`--dry-run` or `--write`) and a selection (nonempty literal files or `--all`) for either operation.
+A preview computes the actual replacement candidate without modifying source files.
 
-| Command               | Files                             | Last event                       |
-| --------------------- | --------------------------------- | -------------------------------- |
-| `format --dry-run`    | Named files or all eligible files | `format-preview-terminal`        |
-| `format --write`      | Named files or all eligible files | `write-terminal`                 |
-| `normalize --dry-run` | Explicit, nonempty selection      | `normalization-preview-terminal` |
-| `normalize --write`   | Explicit, nonempty selection      | `write-terminal`                 |
+| Invocation                                          | Preflight                                                                   | Possible write targets in write mode |
+| --------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------ |
+| `format --dry-run -- A.json`                        | Selected files and applicable policy                                        | None                                 |
+| `normalize --write -- A.json B.json`                | Selected files and applicable policy                                        | Changed eligible named files         |
+| `format --write --preflight=repository -- A.json`   | Complete repository and the actual candidate                                | `A.json`                             |
+| `normalize --dry-run --all`                         | Complete repository and all eligible normalization candidates               | None                                 |
+| `format --write --all` or `normalize --write --all` | Complete repository and all eligible candidates for the requested operation | Changed eligible files               |
 
-Pass `--root R` to select the repository and list filenames after `--`.
-For repository-wide formatting, omit both the separator and filenames.
-A file-producing script can safely pass `--` followed by its arguments.
-An empty selection after the separator exits 2 before opening the repository.
-For example, preview formatting or Unicode repair for one file, then use `--write` in the chosen command to apply it.
+Use `--preflight=repository` when obligations such as providers, linked documents or required outputs must be assessed across the entire repository.
+It retains the named files as the only possible write targets.
+The separate-value spelling `--preflight repository` also works.
+`--all` requires a Git repository.
 
 ```sh
 npm exec -- json-quality format --dry-run --root . -- authored.json
-npm exec -- json-quality normalize --dry-run --root . -- authored.json
+npm exec -- json-quality normalize --write --root . -- authored.json
+npm exec -- json-quality format --dry-run --preflight=repository --root . -- authored.json
+npm exec -- json-quality normalize --dry-run --all
+```
+
+A missing selection, an empty list after `--` or a combination of selectors exits 2 before operational work.
+Repository-wide repair always requires `--all`.
+
+For this package's scripts, npm consumes the first `--`.
+The second one reaches JSON Quality when used.
+
+```sh
+npm run check:json -- --all
+npm run format:json -- -- "data/my file.json"
+npm run format:json -- --all
+npm run normalize:json -- --all
+```
+
+These format and normalize scripts apply writes.
+For a preview, use the direct command with `--dry-run`.
+Wrappers that accept a potentially empty filename list must keep the selector delimiter or stop before invoking JSON Quality.
+Pass subprocess arguments as an array when invoking from code.
+
+### Root and path selection
+
+The root defaults to the current directory.
+Use `--root R` to choose another root; physical paths are relative to that root.
+Package defaults apply when the root policy is absent.
+Malformed or inaccessible policy refuses the operation.
+
+Named checks and standalone named repairs use the chosen directory's policy or its observed absence.
+Standalone named repairs also work without Git.
+For a filesystem repair inside a Git worktree, use that worktree's actual root and supply root-relative paths.
+A failed Git inspection alone cannot establish standalone write authority.
+
+Pass literal filenames with or without `--`.
+Quote spaces and glob characters, and use `--` for names beginning with a hyphen.
+The CLI accepts ordinary leading `./`, and accepts Windows relative separators on Windows.
+All words after the first real `--` are operands.
+Refusals include absolute or escaping paths, missing or duplicate files, unsupported suffixes, ambiguous aliases and ineligible filesystem objects.
+A directory is never a recursive request.
+
+Repository discovery applies the [root exclusion list](configuration.md#exclude-files-and-directories) before opening candidate bytes.
+A selected check can still read an explicitly named exclusion.
+Excluded, protected or otherwise ineligible named repair targets refuse the batch before writes.
+An all-files repair reports ineligible skips separately from discovery exclusions and pruned directories.
+
+Trusted adapters retain a fixed root and their declared provider or required-output obligations.
+Use a complete check or a transform with repository preflight for those obligations.
+Selected work reports its own observations and leaves unrelated inventory and repository acceptance unassessed.
+
+## Stdin and conflicts
+
+Pass `--stdin` to read raw UTF-8 bytes from a pipe or redirected stream.
+Giving `--stdin-filepath` normally selects root policy and supplies virtual identity and framing.
+An unnamed stream uses the default raw source contract.
+Use `--raw` for a named stream that needs an explicit raw contract or raw framing.
+`--contract JSON` requires `--raw`; the contract path and framing must agree with the virtual filename when both are supplied.
+
+Use `--root` on stdin only with a virtual filename and without `--raw`.
+A virtual filename never opens or changes that physical file.
+Its containment, protection, ownership and expectations still apply to policy-aware use.
+
+Checks accept strict JSON and supported JSONL/NDJSON framing.
+Transforms accept one strict JSON document.
+Stdin transforms reject filesystem modes and selectors, file operands and NDJSON output.
+Checks reject write and preview modes and `--preflight`.
+Stdin requests reject an operand terminator.
+Discovery flags reject operational arguments.
+Unknown or repeated singleton flags, unsupported negations and mixed modes refuse before operational work.
+
+These examples use POSIX shell redirection.
+Keep output separate from input.
+
+```sh
+npm exec -- json-quality check --stdin --ndjson < input.json
+npm exec -- json-quality check --stdin --raw --stdin-filepath input.json --ndjson < input.json
+npm exec -- json-quality format --stdin --stdin-filepath authored.json < input.json > formatted.json
+npm exec -- json-quality normalize --stdin --raw < input.json > normalized.json
 ```
 
 ### Return transformed bytes on stdout
 
-Use `format --stdin` or `normalize --stdin` for a strict single JSON document.
-By default these commands use a raw source contract (`{}`, or an explicit `--contract JSON`).
-Supply both `--root` and `--stdin-filepath` to apply repository policy to the virtual file.
-
-The following examples use POSIX shell redirection.
-Keep the output file separate from the input.
-
-```sh
-npm exec -- json-quality check-source --ndjson --stdin-filepath input.json < input.json
-npm exec -- json-quality format --stdin --stdin-filepath input.json < input.json > formatted.json
-npm exec -- json-quality normalize --stdin --root . --stdin-filepath authored.json < input.json > normalized.json
-```
-
-### Root and path selection
-
-The default root is cwd, with no ancestor policy search.
-Missing root policy selects packaged defaults; malformed or inaccessible policy fails closed.
-Ordinary reports identify effective root and policy origin; raw input identifies explicit-contract scope.
-Trusted adapters retain fixed roots and required outputs and cannot be downgraded to selected/raw operations.
-
-Repository discovery uses the [root exclusion list](configuration.md#exclude-files-and-directories) before opening candidate bytes.
-`check-files` still checks explicitly named or virtual inputs.
-A named format or normalize target outside the policy scope refuses the entire batch with exit 2.
-The same applies to policy-aware stdin transforms.
-Raw stdin operations do not use the list.
-
-Selected paths are literal files, with or without `--`; quote spaces and use `--` for leading-hyphen names.
-No directory traversal, internal glob expansion, ignore-based skipping of explicit selections or alternate JSON dialect is supplied.
-Missing, duplicate, escaping, symlink, nonregular and unsupported selected paths fail operationally.
-
-Selected contracts retain expectations and protection; linked-document obligations require full `check` and refuse selected scope.
-Only selected observations and policy freshness establish selected completion; unrelated files and repository inventories remain unassessed.
-
-## Stdin and conflicts
-
-`--stdin-filepath` supplies virtual identity and framing; it never reads or overwrites that path.
-For raw checking/transforms, a filename alone does not load policy.
-An explicit contract's path/framing must agree with that filename.
-
-For transforms, explicit `--root` selects policy-aware mode and requires a filename; `check-files --stdin` always uses root/cwd policy.
-Policy-aware virtual paths may be new files, but existing ancestors, containment, protection, ownership, expectations and candidate admission still apply.
-Protected locks and producer-owned paths cannot acquire transform authority through stdout.
-
-Checks accept existing strict JSON, JSONL and NDJSON framing; strict JSON filenames include `.json`, `.jsonld` and `.sarif`.
-Generic transforms reject JSONL/NDJSON, JSONC and JSON5.
-Input must be complete raw UTF-8 from non-TTY stdin, without a JSON/base64 envelope.
-Capacity, cancellation, EOF, output delivery and cleanup remain mandatory.
-
-### Incompatible flags
-
-Filesystem transforms require exactly one of `--write` and `--dry-run`.
-Old mode-less invocations fail with exit 2 and migration guidance before effects.
-
-Stdin transforms reject either filesystem mode, file positionals and `--ndjson`.
-`check` rejects files and stdin; check commands reject write/preview modes.
-Raw `check-source` rejects `--root` and `--stdin`; it consumes stdin inherently.
-Policy-aware input rejects `--contract`.
-Unknown flags, conflicting singleton options, extra virtual filenames and mixed input modes fail before work.
+For an editor, send the original input bytes to `format --stdin --stdin-filepath A.json` or to the corresponding `normalize` command.
+Capture both streams and the exit status.
+Replace an editor buffer only after the transformed stream completes successfully.
+A failed sink may have received a prefix.
 
 ## Controls and streams
 
-`--quiet` suppresses routine progress and success summaries; errors and partial-write warnings remain visible.
-`--diagnostic-display-level info|warning|error` filters human diagnostic presentation only (default `info`).
-Both flags preserve every check, finding, exit status and required machine observation; neither is accepted with `--ndjson`.
+`--quiet` suppresses routine progress and successes.
+Actionable errors and partial-write warnings remain visible.
+`--diagnostic-display-level info|warning|error` filters human diagnostics (default `info`).
+These are human display controls and conflict with `--ndjson`.
 
 `--request-id ID` supplies bounded correlation.
-`--capacity-limits`, `--no-capacity-limits`, `--runtime-controls`, `--no-runtime-controls` and projected scalar flags retain their existing resource meanings.
-See [resource controls](resource-limits.md) and contextual help for the complete generated list.
-`JSON_QUALITY_CAPACITY_LIMITS` and `JSON_QUALITY_RUNTIME_CONTROLS` accept `true`, `false` or typed override objects.
-A scalar override alongside a disabled group re-enables only that quota.
+The capacity and runtime groups accept the documented positive and negative forms.
+See [resource controls](resource-limits.md) and contextual help for scalar options, precedence and defaults.
 
-| Mode                               | Stdout                                     | Stderr                                            |
-| ---------------------------------- | ------------------------------------------ | ------------------------------------------------- |
-| Discovery                          | Requested help/version                     | Delivery/argument errors                          |
-| Human check, preview or write      | Empty                                      | Findings, root/policy/scope, progress and summary |
-| `--ndjson` check, preview or write | Complete version-6 events only             | Last-resort operational diagnostics               |
-| Stdin transform                    | One complete transformed UTF-8 source only | Human diagnostics and scoped summary              |
+| Mode             | Stdout                    | Stderr                                  |
+| ---------------- | ------------------------- | --------------------------------------- |
+| Discovery        | Requested help or version | Reporting or argument errors            |
+| Human operations | Empty                     | Findings, scope, progress and summary   |
+| `--ndjson`       | Closed schema 7 events    | Last-resort diagnostics when applicable |
+| Stdin transform  | Transformed UTF-8 bytes   | Human diagnostics                       |
 
-The applicable final terminal is delivered only after cleanup.
-Version 2.0.0 emits closed event schema 6.
+Validate the event schema, matching request ID and requested operation and scope, and check the applicable terminal and process exit before accepting a result.
+Wait for delivery and cleanup to complete.
+Opening and decisive records carry `operationScope`; its `kind` is `selected-files`, `repository`, `stdin` or `immutable-git-json`.
+Policy origin describes the rules applied, separately from the input extent.
+Only a complete repository check claims `completeRepositoryCheck`; repository preflight inside a transform is subordinate to the transform's final outcome.
+
+Format and normalization previews end in `format-preview-terminal` and `normalization-preview-terminal` respectively when the operation reaches a completed result.
+Writes end in `write-terminal` or `write-failure` when the writer delivers its outcome.
+Filesystem transform results identify the operation and report `selectionBasis` as `named` or `all`.
+Known counts are decimal strings, including zero.
+A completed write reports matching written and changed counts, bounded by the selected count.
+A source terminal or successful preflight cannot establish final success.
+Reject inconsistent counts, wrong subjects, duplicate or missing finals, trailing events and incomplete delivery.
+
 `source-excluded` identifies an observed file with `path`, `pattern`, `matchedPath` and `tracked`.
-`directory-excluded` identifies a pruned directory with the same path fields and no tracking claim.
+`directory-excluded` describes a pruned directory without a tracking claim.
 These records carry no source handle or quality verdict.
-The execution terminal reports decimal strings for `excludedSourceCount` and `prunedDirectoryCount`.
-A tracked file beneath a pruned directory counts once from Git metadata.
-Unseen children are never counted.
-`inventoryMemberCount` covers checked sources only.
-Human summaries report nonzero exclusions and prunes without listing every omitted path.
-Missing terminals, broken output, incomplete input and failed cleanup cannot establish success.
-A source terminal inside a repository/selected operation does not complete that enclosing operation.
+A repository terminal reports `excludedSourceCount` and `prunedDirectoryCount` separately.
+Known tracked files beneath a prune count once; unseen descendants have no count.
+`inventoryMemberCount` counts checked sources.
+Rewrite skips are a separate observation.
 
 ### Exit status
 
-| Exit | Meaning                                                                                                                                  |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Requested discovery delivered, complete satisfied check, admissible preview or successful transform/write and delivery                   |
-| `1`  | Complete quality/contract refusal, including invalid JSON at normal EOF or a completed preview collision refusal                         |
-| `2`  | Invalid grammar/selection/policy, operational refusal, capacity exhaustion, cancellation, incomplete transport, failed output or cleanup |
+| Exit | Meaning                                                                                                                                                                                                         |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Discovery delivered, the requested check satisfied its contract, a preview was accepted, or a transform completed and its result was delivered                                                                  |
+| `1`  | Complete quality or candidate refusal, such as malformed JSON at EOF, an unsafe candidate or a normalization collision                                                                                          |
+| `2`  | Invalid grammar or selection, protection, missing inputs, failed authority or policy observation, resource limits, cancellation, stale inputs, incomplete output or cleanup, or operational replacement failure |
 
-A malformed selected JSON document exits 1 for checking, previewing and writing.
-A filesystem write refused on quality grounds emits `write-failure` with zero confirmed writes.
-Its `message` identifies the failed check as `rewrite-unsafe-source`, `rewrite-candidate-not-accepted` or `rewrite-peer-preflight-failed`.
-Protected or missing paths and failures during replacement exit 2.
-Inspect the confirmed write count and any uncertain path before retrying.
+A preview can propose changes and still exit 0.
+A successful transform can leave findings in another dimension.
+A declared expected-negative check can satisfy its contract despite failing intrinsic quality.
+Read the terminal's quality and effect fields separately.
+
+A quality refusal before writing reports zero confirmed writes.
+A typed write-failure `code` identifies the rule independently of the human `message`.
+After a partial failure or lost acknowledgement, inspect confirmed writes, any uncertain path and the actual destination before retrying.
+Batches do not automatically roll back.
+
+Capture the producer's status immediately using `$LASTEXITCODE` in PowerShell, or before filtering in Bash.
+A downstream command's status cannot certify JSON Quality's result.
+Treat an absent terminal after a kill as incomplete.
 
 ## Format and NFC
 
-Format preserves decoded strings, exact numeric lexemes and member order; NFC findings can remain.
-Normalize repairs eligible NFC string/key spans and preserves other token/presentation bytes; presentation findings can remain.
-Either order works for mixed conditions.
-Run complete `check` to establish repository acceptance afterwards.
+Format preserves decoded strings, exact numeric lexemes and member order.
+Normalize repairs eligible NFC string and key spans and preserves other token and presentation bytes.
+Resolve NFC collisions explicitly and regenerate producer-owned bytes using their own tools.
 
-Previews compute actual candidates, identities and remaining quality without source writes; they do not grant later write authority.
-NFC collisions refuse the whole selected normalization batch before the first write; reconcile those keys explicitly.
-Preserved sources cannot be normalized.
-Exact duplicates, invalid Unicode, unsafe numbers, protected ownership, stale observations and unsafe peers remain blocking.
-
-Write batches report confirmed writes and an uncertain path when applicable; they are not atomic and do not silently roll back.
+A preview gives the actual candidate, original and candidate identities, and applicable remaining findings.
+A later write rechecks its inputs and authority.
+Run a complete `check` when you need repository acceptance after repair.
 
 ## Qualify immutable Git inputs
 
 The separate `json-quality-qualify-git` executable checks immutable Git inputs under trusted policy.
-It accepts help-documented roots and full commit IDs or `JSON_QUALITY_TRUSTED_ROOT`, `JSON_QUALITY_CANDIDATE_ROOT`, `JSON_QUALITY_TRUSTED_COMMIT_ID` and `JSON_QUALITY_CANDIDATE_COMMIT_ID`.
-It requires final `execution-terminal`; see [trusted CI](ci-trust.md).
+Supply the trusted and candidate roots and commit IDs through its help-documented flags or `JSON_QUALITY_TRUSTED_ROOT`, `JSON_QUALITY_CANDIDATE_ROOT`, `JSON_QUALITY_TRUSTED_COMMIT_ID` and `JSON_QUALITY_CANDIDATE_COMMIT_ID`.
+Flags take precedence over their corresponding variables.
+Verify its final `execution-terminal` and `immutable-git-json` scope.
+See [trusted CI](ci-trust.md).

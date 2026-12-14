@@ -513,7 +513,10 @@ test("incomplete registration, substituted membership and unbound peers cannot a
     assert.equal(status.missing, "1");
     await assert.rejects(
       owner.core.command("rewrite-open", { operation: "format" }),
-      /rewrite-needs-complete-census/,
+      {
+        code: "rewrite-needs-complete-census",
+        message: /rewrite-needs-complete-census/,
+      },
     );
   } finally {
     await owner.close();
