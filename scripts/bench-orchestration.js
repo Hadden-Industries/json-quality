@@ -252,7 +252,9 @@ try {
             "180",
             "--",
             process.execPath,
-            join(project, "scripts/performance-probe.js"),
+            // Each measured revision owns its SDK spelling. The probe bytes
+            // are included in sourceIdentity for exactly this reason.
+            join(source, "scripts/performance-probe.js"),
             source,
             root,
             values.workload,
@@ -345,8 +347,7 @@ try {
         values["assert-batching"] &&
         variant === "candidate" &&
         (preview || (values.workload === "format" && changed === 0)) &&
-        counts["git-ignore"] !==
-          (preview ? 2 : 1) * Math.ceil((files + 1) / 256)
+        counts["git-ignore"] !== 2 * Math.ceil((files + 1) / 256)
       )
         throw new Error(
           `Ignore startup regression: ${counts["git-ignore"]} children for ${files + 1} eligible paths.`,

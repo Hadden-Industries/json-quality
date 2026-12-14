@@ -93,6 +93,30 @@ test("benchmark isolates inherited Git authority and records rewrite phases/nati
   }
 });
 
+test("no-op formatting benchmark requires both permission passes", async (t) => {
+  const root = await mkdtemp(join(nativeTemporaryRoot, "benchmark-noop-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const output = join(root, "noop.json");
+  const child = benchmark([
+    "--workload",
+    "format",
+    "--files",
+    "3",
+    "--changed",
+    "0",
+    "--assert-batching",
+    "--repetitions",
+    "1",
+    "--output",
+    output,
+  ]);
+  assert.equal(child.status, 0, child.error?.message ?? child.stderr);
+  const {
+    samples: [sample],
+  } = JSON.parse(await readFile(output, "utf8"));
+  assert.equal(sample.counts["git-ignore"], 2);
+  assert.equal(sample.terminal.writtenPathCount, "0");
+});
 test("preview benchmark verifies both permission passes and changed candidates without writes", async () => {
   const root = await mkdtemp(join(nativeTemporaryRoot, "benchmark-preview-")),
     output = join(root, "preview.json");

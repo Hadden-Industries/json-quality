@@ -56,7 +56,7 @@ function selection(
     );
   if (options.dryRun !== undefined && typeof options.dryRun !== "boolean")
     throw new TypeError("Expected dryRun boolean.");
-  if (options.all === true) return null;
+  if (Object.hasOwn(options, "all")) return null;
   if (exceedsQuota(options.files.length, controls.maximumWritePaths))
     throw Object.assign(new TypeError("Explicit write-path quota exceeded."), {
       code: "rewrite-capacity",
@@ -80,6 +80,20 @@ async function rewriteProtection(
   /** @type {string} */ operation,
 ) {
   if (member.kind !== "physical") return "nonphysical";
+  // Case-insensitive filesystems can resolve the canonical bootstrap name
+  // to a differently spelled file. Such a target would evade policy-last
+  // ordering and the candidate policy ceiling.
+  if (
+    member.path !== ".json-quality.json" &&
+    execution.policyObservation &&
+    member.observation === execution.policyObservation.observation
+  )
+    throw Object.assign(
+      new Error(
+        "Use canonical .json-quality.json policy spelling before repair.",
+      ),
+      { code: "rewrite-protected" },
+    );
   requireIncluded(execution.decide, member.path, "Write target");
   const protection = localProtection(
     member.path,
@@ -766,13 +780,15 @@ export async function* rewritePhysicalSources(
           // The verified private stage has changed the directory timestamp.
           // Reconcile directory entries as for a prior owned replacement.
           await fresh(root, execution, gitExecutable, true);
-          await assertWritePermissions(
-            root,
-            [member],
-            execution,
-            gitExecutable,
-            operation,
-          );
+          if (!afterWrites) await recheckTargets();
+          else
+            await assertWritePermissions(
+              root,
+              [member],
+              execution,
+              gitExecutable,
+              operation,
+            );
         },
         onRenameAttempt: () => {
           uncertainPath = member.path;
@@ -818,7 +834,9 @@ export async function* rewritePhysicalSources(
   } catch (error) {
     // The verified binding and request-refused frames both carry typed codes.
     const code = nativeRefusalCode(error);
-    const qualityRefused = !preflightComplete && isRewriteQualityRefusal(code);
+    const cancelled = execution.signal?.aborted === true;
+    const qualityRefused =
+      !cancelled && !preflightComplete && isRewriteQualityRefusal(code);
     if (qualityRefused && options.dryRun) {
       yield {
         type:
@@ -839,14 +857,15 @@ export async function* rewritePhysicalSources(
     yield {
       type: "write-failure",
       ...scope,
-      code:
-        qualityRefused ||
-        [
-          "rewrite-capacity",
-          "rewrite-protected",
-          "rewrite-stale",
-          "rewrite-dependency",
-        ].includes(code)
+      code: cancelled
+        ? "rewrite-cancelled"
+        : qualityRefused ||
+            [
+              "rewrite-capacity",
+              "rewrite-protected",
+              "rewrite-stale",
+              "rewrite-dependency",
+            ].includes(code)
           ? code
           : "rewrite-failed",
       operation,

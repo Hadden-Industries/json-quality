@@ -416,3 +416,114 @@ test("the public session snapshots names before the caller can replace the selec
     await session.close();
   }
 });
+
+test("an unchanged peer losing permission during the first stage blocks every rename", async (t) => {
+  const root = temporaryRepository(t, "stage-ignore-");
+  mkdirSync(join(root, ".git", "info"), { recursive: true });
+  writeFileSync(join(root, "a.json"), "1");
+  writeFileSync(join(root, "b.json"), "2\n");
+  let admitted = false,
+    intervened = false;
+  const command = NativeSession.prototype.command;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      if (admitted && name === "read-source" && !intervened) {
+        writeFileSync(join(root, ".git", "info", "exclude"), "b.json\n");
+        intervened = true;
+      }
+      return command.call(this, name, args);
+    },
+  );
+  const result = await repair(
+    root,
+    "format",
+    ["a.json", "b.json"],
+    false,
+    (event) => {
+      if (event.type === "write-preflight") admitted = true;
+    },
+  );
+  assert.equal(intervened, true);
+  assert.deepEqual(result.observed.replacements, []);
+  assert.equal(result.terminal.type, "write-failure");
+  assert.equal(result.terminal.writtenPathCount, "0");
+  assert.equal(readFileSync(join(root, "a.json"), "utf8"), "1");
+});
+
+test("cancellation during the native acknowledgement still reports the uncertain destination", async (t) => {
+  const root = temporaryDirectory(t, "interrupted-writer-"),
+    path = join(root, "a.json");
+  writeFileSync(path, "1");
+  const controller = new AbortController(),
+    command = NativeSession.prototype.command;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      if (name === "rewrite-written") {
+        controller.abort(new Error("Cancelled after rename"));
+        throw controller.signal.reason;
+      }
+      return command.call(this, name, args);
+    },
+  );
+  const items = await Array.fromAsync(
+    rewriteSelectedFiles({
+      root,
+      files: ["a.json"],
+      operation: "format",
+      dryRun: false,
+      signal: controller.signal,
+    }),
+  );
+  const last = items.at(-1);
+  assert.equal(last.type, "write-failure");
+  assert.equal(last.uncertainPath, "a.json");
+  assert.equal(last.writtenPathCount, "0");
+  assert.equal(readFileSync(path, "utf8"), "1\n");
+});
+test("path-count refusal precedes copying oversized or sparse caller lists", async (t) => {
+  const root = temporaryRepository(t, "sdk-quota-");
+  writeFileSync(join(root, "a.json"), "{}\n");
+  const session = await openJsonRepositorySession({ root, retainValues: true });
+  try {
+    await Array.fromAsync(session.check());
+    assert.throws(
+      () =>
+        session.rewrite("format", {
+          files: new Array(10000),
+          transformControls: { maximumWritePaths: 1 },
+        }),
+      { code: "rewrite-capacity" },
+    );
+  } finally {
+    await session.close();
+  }
+});
+test("a completed preview returns its temporary selection reservation", async (t) => {
+  const root = temporaryRepository(t, "sdk-charge-");
+  writeFileSync(join(root, "a.json"), "{}\n");
+  let core;
+  const command = NativeSession.prototype.command;
+  t.mock.method(NativeSession.prototype, "command", function (name, args) {
+    if (name === "census-add") core = this;
+    return command.call(this, name, args);
+  });
+  const session = await openJsonRepositorySession({ root, retainValues: true });
+  try {
+    await Array.fromAsync(session.check());
+    const charge = async () =>
+      (await core.command("metrics")).result.controlStateReservationBytes;
+    const before = await charge();
+    assert.ok(BigInt(before) > 0n);
+    const preview = await Array.fromAsync(
+      session.rewrite("format", { files: ["a.json"], dryRun: true }),
+    );
+    assert.equal(preview.at(-1).type, "format-preview-terminal");
+    assert.equal(await charge(), before);
+  } finally {
+    await session.close();
+  }
+});

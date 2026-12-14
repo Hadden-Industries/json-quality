@@ -236,7 +236,8 @@ Timing is diagnostic until platform/runtime cohorts have accepted budgets.
 Median, sampled p95 and range are descriptive; a five-sample p95 does not establish a service objective.
 
 For the short paths in the fixture, `--assert-batching` expects one Git ignore process per batch of up to 256 eligible files, including the policy.
-A no-op write has one pass and a format preview has two.
+Both a no-op write and a format preview have two passes because permissions may change after preflight.
+Each revision runs its own recorded SDK probe so a paired comparison preserves the original selection syntax.
 The preview workload also checks selected and changed counts, candidate delivery and the absence of writes.
 
 CI retains separate Windows/Linux runtime-lane reports using the existing runtime matrix and dispatch semantics.

@@ -244,6 +244,8 @@ export async function* rewriteSelectedFiles(
     await owner.close();
   }
   if (!terminal) throw new Error("Missing selected transform terminal.");
-  owner.signal.throwIfAborted();
+  // An abort can race the native acknowledgement after a real rename. Keep
+  // the writer's confirmed prefix and uncertain path through cancellation.
+  if (terminal.type !== "write-failure") owner.signal.throwIfAborted();
   yield terminal;
 }

@@ -2,6 +2,9 @@
 // Internal verified-component composition. Supported factories resolve their
 // installed component themselves; callers cannot select a checker backend.
 import { randomUUID } from "node:crypto";
+import { types } from "node:util";
+import { exceedsQuota } from "./resource-profile.js";
+import { transformResources } from "./transform-capabilities.js";
 import { realpath, lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -440,6 +443,25 @@ export async function createRepositorySession(
           (Object.hasOwn(requested, "all") && requested.all !== true)
         )
           throw new TypeError("Choose nonempty files or all: true.");
+        if (Object.hasOwn(requested, "files")) {
+          const files = requested.files;
+          if (
+            types.isProxy(files) ||
+            !Array.isArray(files) ||
+            Object.getPrototypeOf(files) !== Array.prototype ||
+            !files.length
+          )
+            throw new TypeError("Expected a nonempty plain array of files.");
+          const limits = transformResources(
+            execution.policyTransformControls,
+            requested.transformControls,
+          );
+          if (exceedsQuota(files.length, limits.maximumWritePaths))
+            throw Object.assign(
+              new TypeError("Explicit write-path quota exceeded."),
+              { code: "rewrite-capacity" },
+            );
+        }
         const snapshot = snapshotControl(
           Object.fromEntries(
             Object.entries(requested).filter(
@@ -465,12 +487,46 @@ export async function createRepositorySession(
           await execution.core.command("resize-control-state", {
             byteLength: controlStateBytes,
           });
-          yield* rewritePhysicalSources(
-            { ...execution, controlStateBytes },
-            { root, gitExecutable: options.gitExecutable },
-            operation,
-            snapshot.value,
-          );
+          let terminal, cleanupFailure;
+          try {
+            for await (const event of rewritePhysicalSources(
+              { ...execution, controlStateBytes },
+              { root, gitExecutable: options.gitExecutable },
+              operation,
+              snapshot.value,
+            )) {
+              if (
+                [
+                  "write-failure",
+                  "write-terminal",
+                  "format-preview-terminal",
+                  "normalization-preview-terminal",
+                ].includes(event.type)
+              )
+                terminal = event;
+              else yield event;
+            }
+          } finally {
+            // Release temporary selection storage before publishing the verdict.
+            // An already cancelled engine only supports close. Keep its failure.
+            if (!execution.signal.aborted) {
+              try {
+                await execution.core.command("resize-control-state", {
+                  byteLength: execution.controlStateBytes,
+                });
+              } catch (error) {
+                // A failed native request may have revoked the core already.
+                // Never let a secondary cleanup fault erase recovery evidence.
+                if (
+                  terminal?.type !== "write-failure" &&
+                  terminal?.preflightComplete !== false
+                )
+                  cleanupFailure = error;
+              }
+            }
+          }
+          if (cleanupFailure) throw cleanupFailure;
+          if (terminal) yield terminal;
         })();
       },
       resources: execution.resources,

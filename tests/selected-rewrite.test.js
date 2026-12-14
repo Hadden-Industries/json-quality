@@ -23,6 +23,46 @@ const input = '{"n":1.00}',
   expected = '{\n  "n": 1.00\n}\n';
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 
+test(
+  "policy and virtual input aliases cannot evade Windows protections",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const root = temporaryDirectory(t, "policy-spelling-"),
+      name = ".Json-quality.json";
+    const policy = '{"exclude":["generated.json"]}';
+    writeFileSync(join(root, name), policy);
+    writeFileSync(join(root, "generated.json"), "{}\n");
+    if (!requireCaseAlias(root)) {
+      t.skip("This directory distinguishes case.");
+      return;
+    }
+    const editor = spawnSync(
+      process.execPath,
+      [cli, "format", "--stdin", "--stdin-filepath", "GENERATED.json"],
+      {
+        cwd: root,
+        windowsHide: true,
+        encoding: "utf8",
+        timeout: 30000,
+        input: "1",
+      },
+    );
+    assert.ifError(editor.error);
+    assert.equal(editor.status, 2);
+    assert.equal(editor.stdout, "");
+    invoke(root, ["format", "--write", "--", name], 2);
+    assert.equal(readFileSync(join(root, name), "utf8"), policy);
+  },
+);
+function requireCaseAlias(root) {
+  try {
+    return readFileSync(join(root, ".json-quality.json"), "utf8").length > 0;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 test("all-file formatting charges eligible members and counts each protected or ignored peer once", (t) => {
   const root = temporaryRepository(t, "bulk-eligibility-");
   for (const [name, text] of Object.entries({

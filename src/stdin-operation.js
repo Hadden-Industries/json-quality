@@ -48,7 +48,10 @@ export function assertVirtualSourcePath(
       (index === parts.length - 1 ? !stat.isFile() : !stat.isDirectory())
     )
       throw new TypeError("Nonregular virtual source path.");
-    const actual = relative(realpathSync(root), realpathSync(current))
+    const actual = relative(
+      realpathSync.native(root),
+      realpathSync.native(current),
+    )
       .split(sep)
       .join("/");
     if (actual !== parts.slice(0, index + 1).join("/"))
