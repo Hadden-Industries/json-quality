@@ -8,6 +8,7 @@ import syncFs, { Dir } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { types } from "node:util";
 
 let active;
 
@@ -35,7 +36,13 @@ export function observeSelection(root) {
 // case aliases. Keep a lexical record of missing or refused paths too.
 const canonical = (path) => {
   const absolute = resolve(
-    path instanceof URL ? fileURLToPath(path) : String(path),
+    path instanceof URL
+      ? fileURLToPath(path)
+      : types.isUint8Array(path)
+        ? Buffer.from(path.buffer, path.byteOffset, path.byteLength).toString(
+            "utf8",
+          )
+        : String(path),
   );
   try {
     return syncFs.realpathSync.native(absolute);
@@ -64,7 +71,7 @@ function installObserver() {
   const openedPath = (path) => {
     if (
       typeof path === "string" ||
-      Buffer.isBuffer(path) ||
+      types.isUint8Array(path) ||
       path instanceof URL
     )
       active.opened.push(local(path));

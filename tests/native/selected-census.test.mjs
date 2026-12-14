@@ -19,6 +19,7 @@ import { join, toNamespacedPath } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 import { formatSource } from "../../src/native-formatting.js";
+import { NativeSession } from "../../src/native-session.js";
 import {
   sourceBytes,
   sourceText,
@@ -58,6 +59,9 @@ test("selection observer detects alternate Node input, traversal and child paths
     assert.equal(await cachedRead(path, "utf8"), "{");
     assert.ok(observer.opened.splice(0).includes("peer.json"));
     assert.equal(cachedSync(path, "utf8"), "{");
+    assert.ok(observer.opened.splice(0).includes("peer.json"));
+    const framed = new TextEncoder().encode("!" + path + "!");
+    assert.equal(await cachedRead(framed.subarray(1, -1), "utf8"), "{");
     assert.ok(observer.opened.splice(0).includes("peer.json"));
     if (process.platform === "win32") {
       for (const alias of [toNamespacedPath(path), join(root, "PEER.JSON")]) {
@@ -103,6 +107,19 @@ test("selection observer detects alternate Node input, traversal and child paths
 
 test("full preflight sees the unrelated body and agrees on the eligible candidate", async (t) => {
   const root = temporaryRepository(t, "selected-control-");
+  // Admission uses the same refusal for an unbound target and a failed peer.
+  // Observe real successful bindings before interpreting either outcome.
+  const bindings = [],
+    command = NativeSession.prototype.command;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      const reply = await command.call(this, name, args);
+      if (name === "rewrite-bind") bindings.push(args.path);
+      return reply;
+    },
+  );
   await writeFile(join(root, "a.json"), original);
   await writeFile(join(root, "b.json"), "{");
   for (const valid of [false, true]) {
@@ -115,6 +132,27 @@ test("full preflight sees the unrelated body and agrees on the eligible candidat
     try {
       const checked = await Array.fromAsync(session.check());
       assert.equal(checked.at(-1).type, "execution-terminal");
+      assert.equal(checked.at(-1).inventoryMemberCount, "2");
+      assert.equal(
+        checked.find((item) => item.type === "source" && item.path === "b.json")
+          .source.sha256,
+        digest(valid ? "{}\n" : "{"),
+      );
+      assert.equal(
+        checked.some(
+          (item) =>
+            item.path === "b.json" &&
+            item.type === "finding" &&
+            item.phase === "syntax",
+        ),
+        !valid,
+      );
+      assert.equal(
+        checked.find(
+          (item) => item.path === "b.json" && item.type === "terminal",
+        ).contractSatisfied,
+        valid,
+      );
       assert.ok(observer.opened.includes("b.json"));
       assert.ok(
         observer.directories.includes(""),
@@ -129,6 +167,21 @@ test("full preflight sees the unrelated body and agrees on the eligible candidat
         session.rewrite("format", { files: ["a.json"], dryRun: true }),
       );
       const terminal = preview.at(-1);
+      assert.deepEqual(bindings.splice(0), ["a.json"]);
+      assert.deepEqual(
+        preview
+          .filter(
+            (item) => item.type === "source" && item.scope === "candidate",
+          )
+          .map((item) => [item.path, item.source.sha256]),
+        [["a.json", digest(expected)]],
+      );
+      assert.equal(
+        preview.find(
+          (item) => item.type === "terminal" && item.scope === "candidate",
+        ).contractSatisfied,
+        true,
+      );
       assert.equal(terminal.type, "format-preview-terminal");
       assert.equal(terminal.preflightComplete, valid);
       const changes = preview.filter(
