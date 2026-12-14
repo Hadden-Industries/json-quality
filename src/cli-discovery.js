@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { assertRepositoryPath } from "./paths.js";
 import { jsonSourceFormat } from "./json-paths.js";
+import { resolveExecutionResources } from "./execution-resources.js";
 import {
   CLI_OPTIONS,
   RESOURCE_OPTIONS,
@@ -12,6 +13,7 @@ import {
   commandHelp,
   admitCommand,
   resourceCliControls,
+  resourceValue,
   transformCliControls,
 } from "./commands.js";
 
@@ -130,6 +132,56 @@ export function failureCliResources(
     seen.add(token.name);
   }
   return resourceCliControls(parsed.values);
+}
+
+/** Keep valid finite reporting limits even if another option invalidated the
+ * profile. An ambiguous control cannot enable unlimited failure output. */
+export function failureBudget(
+  /** @type {string[]} */ args,
+  /** @type {*} */ options = CLI_OPTIONS,
+  /** @type {ReturnType<typeof tokenize>} */ parsed = tokenize(args, options),
+) {
+  try {
+    return resolveExecutionResources(
+      {},
+      failureCliResources(args, options, parsed),
+    );
+  } catch {
+    let base = resolveExecutionResources();
+    try {
+      base = resolveExecutionResources({}, resourceCliControls({}));
+    } catch {
+      /* Invalid ambient controls cannot authorize higher limits. */
+    }
+    const { admission, runtime } = base;
+    for (const token of parsed.tokens) {
+      if (token.kind !== "option" || typeof token.value !== "string") continue;
+      const { name, value } = token;
+      if (!["max-tool-output-bytes", "max-check-time-ms"].includes(name))
+        continue;
+      let limit;
+      try {
+        limit = resourceValue(value, name);
+      } catch {
+        continue;
+      }
+      if (limit === null) continue;
+      if (name === "max-tool-output-bytes")
+        admission.maxToolOutputBytes = Math.min(
+          admission.maxToolOutputBytes ?? limit,
+          limit,
+        );
+      else
+        runtime.maxCheckTimeMs = Math.min(
+          runtime.maxCheckTimeMs ?? limit,
+          limit,
+        );
+    }
+    return resolveExecutionResources(
+      {},
+      { capacityLimits: admission, runtimeControls: runtime },
+    );
+  }
 }
 
 /** CLI conveniences stop here. SDK and evidence identities remain canonical. */

@@ -74,6 +74,7 @@ const identity = (root) => {
   );
   return {
     sourceSha256: hash.digest("hex"),
+    eventSchemaVersion: manifest.cohort.eventSchemaVersion,
     nativeSourceInputsSha256: manifest.sourceInputsSha256,
     artifacts: manifest.artifacts,
   };
@@ -436,10 +437,17 @@ try {
     ["check", "--stdin", "--ndjson"],
   ]) {
     await cohort("cli-" + args.join("-"), (variant) => {
+      // Earlier benchmark subjects predate the unified check grammar.
+      // Choose from the pinned contract before timing, never retry a refusal.
+      const argv =
+        args[0] === "check" &&
+        identities.get(variant.name).eventSchemaVersion < 7
+          ? ["check-source", ...args.slice(2)]
+          : args;
       const began = performance.now();
       const child = spawnSync(
         process.execPath,
-        [join(variant.root, "src/cli.js"), ...args],
+        [join(variant.root, "src/cli.js"), ...argv],
         {
           encoding: "utf8",
           input: '{\n  "value": 1\n}\n',

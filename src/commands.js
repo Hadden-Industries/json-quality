@@ -32,18 +32,22 @@ export const RUNTIME_OPTIONS = Object.freeze({
     runtimeNames.map((name) => [limitFlag(name), { type: "string" }]),
   ),
 });
+/** Decode one schema resource scalar, including the unlimited sentinel. */
+export function resourceValue(
+  /** @type {string} */ value,
+  /** @type {string} */ flag,
+) {
+  if (value === "null") return null;
+  if (!/^[1-9][0-9]*$/u.test(value) || !Number.isSafeInteger(Number(value)))
+    throw new TypeError("Invalid resource control: " + flag);
+  return Number(value);
+}
 function overrides(/** @type {*} */ values, /** @type {*} */ names) {
   const /** @type {Record<string, any>} */ selected = {};
   for (const name of names) {
     const value = values[limitFlag(name)];
     if (value === undefined) continue;
-    if (value === "null") {
-      selected[name] = null;
-      continue;
-    }
-    if (!/^[1-9][0-9]*$/u.test(value) || !Number.isSafeInteger(Number(value)))
-      throw new TypeError("Invalid resource control: " + limitFlag(name));
-    selected[name] = Number(value);
+    selected[name] = resourceValue(value, limitFlag(name));
   }
   return selected;
 }

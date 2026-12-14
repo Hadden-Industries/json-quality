@@ -145,7 +145,7 @@ function scoped(
     requestId: owner.requestId,
     ...(path === undefined ? {} : { path }),
     ...(["source", "terminal"].includes(event.type)
-      ? { operationScope: scope }
+      ? { operation: "check", operationScope: scope }
       : {}),
   });
 }

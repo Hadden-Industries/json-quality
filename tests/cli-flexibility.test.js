@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { temporaryRepository } from "./temporary-repository.js";
 import { temporaryDirectory } from "./temporary-directory.js";
+import { mkdirSync } from "node:fs";
 import * as api from "../src/index.js";
 import { repositoryEvents } from "./repository-fixture.js";
 import { validateJsonQualityEvent } from "../src/events.js";
@@ -278,6 +279,31 @@ test("the public check separates one literal file from the complete repository",
   }
   assert.equal(readFileSync(selected, "utf8"), "0\n");
   assert.equal(readFileSync(peer, "utf8"), "{");
+});
+
+test("a subdirectory cannot certify the repository or bypass its write policy", (t) => {
+  const root = temporaryRepository(t, "scope-root-");
+  const nested = join(root, "nested");
+  mkdirSync(nested);
+  writeFileSync(join(nested, "a.json"), "{}\n");
+  writeFileSync(
+    join(root, ".json-quality.json"),
+    '{"defaults":{"allowSourceRewrites":false}}',
+  );
+  for (const args of [
+    ["check"],
+    ["check", "--all"],
+    ["format", "--dry-run", "--all"],
+    ["format", "--dry-run", "--preflight=repository", "a.json"],
+  ]) {
+    const result = run(["--ndjson", ...args], { root: nested });
+    assert.equal(result.status, 2, result.stdout);
+    assert.ok(
+      !delivered(result).some((item) => item.type === "execution-terminal"),
+    );
+    assert.match(delivered(result).at(-1).message, /worktree root/u);
+  }
+  assert.equal(run(["check", "--", "a.json"], { root: nested }).status, 0);
 });
 
 test("the public repository CLI checks authored JSON with verified configuration absence", (t) => {

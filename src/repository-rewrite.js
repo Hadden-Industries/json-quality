@@ -417,11 +417,11 @@ export async function* rewriteRepository(
     selected = selection(operation, options, controls),
     core = execution.core,
     scope = {
-      operationScope: {
+      operationScope: Object.freeze({
         kind: "repository",
         policy: "repository",
         completeRepositoryCheck: false,
-      },
+      }),
       selectionBasis: selected ? "named" : "all",
     };
   let written = 0n,

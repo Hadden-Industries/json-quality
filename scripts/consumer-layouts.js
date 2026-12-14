@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import contractCohort from "../schemas/contract-cohort.json" with { type: "json" };
+import {
+  historical102Cases,
+  historical102Commands,
+} from "./historical-cli-1-0-2.js";
 import { packageName } from "./release-identity.js";
 import {
   MINIMAL_CLI_CASES,
@@ -135,8 +139,14 @@ export function validateMinimalCli(
     },
     "Minimal CLI core differs from its frozen input",
   );
-  assert.deepEqual(value.cases, MINIMAL_CLI_CASES);
-  assert.deepEqual(value.commands, MINIMAL_CLI_COMMANDS);
+  assert.deepEqual(
+    value.cases,
+    embedded ? MINIMAL_CLI_CASES : historical102Cases,
+  );
+  assert.deepEqual(
+    value.commands,
+    embedded ? MINIMAL_CLI_COMMANDS : historical102Commands,
+  );
   assert.match(value.generatedLockSha256, /^[a-f0-9]{64}$/u);
   assert.match(value.defaultPolicySha256, /^[a-f0-9]{64}$/u);
   assert.match(expectedDefaultPolicySha256, /^[a-f0-9]{64}$/u);

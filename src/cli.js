@@ -4,11 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { isMainModule } from "./module-entry.js";
-import {
-  cliRequestId,
-  discoverCli,
-  failureCliResources,
-} from "./cli-discovery.js";
+import { cliRequestId, discoverCli, failureBudget } from "./cli-discovery.js";
 
 import {
   renderHumanEvent,
@@ -172,19 +168,7 @@ export async function runJsonQualityCli(
     if (outputFailure || caller.signal.aborted) return;
     try {
       const { writeCliFailure } = await import("./cli-failure.js");
-      if (!failureResources) {
-        const { resolveExecutionResources } =
-          await import("./execution-resources.js");
-        failureResources = resolveExecutionResources();
-        try {
-          failureResources = resolveExecutionResources(
-            {},
-            failureCliResources(args, undefined, parsedTokens),
-          );
-        } catch {
-          /* Malformed controls cannot relax the default allowance. */
-        }
-      }
+      failureResources ??= failureBudget(args, undefined, parsedTokens);
       outputBytes += await writeCliFailure(error, {
         requestId,
         machine,

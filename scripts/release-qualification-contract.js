@@ -12,6 +12,7 @@ import {
   validateMinimalCli,
   frozenDefaultPolicyDigest,
 } from "./consumer-layouts.js";
+import { isHistorical102 } from "./historical-cli-1-0-2.js";
 import { verifyAudit } from "./release-inventory.js";
 import { securityScans } from "./security-scans.js";
 import { verifyCodeql } from "./release-security.js";
@@ -37,6 +38,14 @@ export function verifyReport(
   assert.equal(report.nativeToolchain.npm, release.policy.consumerNpm);
   assert.equal(report.qualification, qualification);
   assert.equal(report.layout, layout);
+  if (isHistorical102(release)) {
+    assert.ok(historical, "The original 1.0.2 report is historical evidence");
+    assert.equal(
+      report.standaloneCli,
+      undefined,
+      "Predecessor reports cannot attest standalone repair.",
+    );
+  }
   const legacy = historical && isLegacyReleaseManifest(release);
   const embedded = release.schemaVersion >= 5;
   assert.equal(report.publicExports, embedded ? 8 : legacy ? 6 : 7);

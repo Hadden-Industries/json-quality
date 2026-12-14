@@ -9,6 +9,7 @@ import {
   remainingDuration,
 } from "./execution-deadline.js";
 import { repositorySelection } from "./repository-selection.js";
+import { requireWorktreeRoot } from "./repository-discovery.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { sourcePresentationContract } from "./source-presentation.js";
 import { NativeSession } from "./native-session.js";
@@ -69,6 +70,12 @@ export async function createRepositoryExecution(
     });
     const decide = repositorySelection(admitted.policy, deadline.remaining);
     operationSignal.throwIfAborted();
+    await requireWorktreeRoot(
+      root,
+      selected.admission,
+      gitExecutable,
+      operationSignal,
+    );
     if (
       Object.keys(nativeProviders).some(
         (name) =>

@@ -112,10 +112,11 @@ test("owner tag admission refuses alternate and ambiguous signature formats befo
 import { ubuntuRunner } from "../scripts/runner-policy.js";
 import runtimePolicy from "../assets/node-support.json" with { type: "json" };
 import { workflows, expectedJobs } from "../scripts/release-contract.js";
+import { MINIMAL_CLI_COMMANDS } from "../scripts/consumer-cli-probe.js";
 import {
-  MINIMAL_CLI_CASES,
-  MINIMAL_CLI_COMMANDS,
-} from "../scripts/consumer-cli-probe.js";
+  historical102Cases,
+  historical102Commands,
+} from "../scripts/historical-cli-1-0-2.js";
 import {
   archiveInventory,
   isPrerelease,
@@ -3541,8 +3542,8 @@ test("consumer reports cannot substitute a source, lane, registry boundary or sc
         policy: "package-defaults",
         defaultPolicySha256: sha,
         command: "npm exec -- json-quality",
-        cases: [...MINIMAL_CLI_CASES],
-        commands: structuredClone(MINIMAL_CLI_COMMANDS),
+        cases: [...historical102Cases],
+        commands: structuredClone(historical102Commands),
         generatedLockSha256: "b".repeat(64),
         packageName: "@hadden-industries/json-quality",
         specifier: release.version,
@@ -3567,6 +3568,7 @@ test("consumer reports cannot substitute a source, lane, registry boundary or sc
     };
   verifyReport(report, release, lane, "public registry", "isolated");
   for (const mutate of [
+    (value) => (value.commands = structuredClone(MINIMAL_CLI_COMMANDS)),
     (value) => delete value.corePackage,
     (value) => delete value.nativePackage,
     (value) => (value.corePackage.integrity = "sha512-ZGlmZmVyZW50"),

@@ -72,6 +72,13 @@ export function validateJsonQualityEvent(event) {
       return false;
   }
   const scoped = event.operationScope;
+  if (event.type === "source" || event.type === "terminal") {
+    // Source SDK events have no CLI scope. A scoped source is necessarily
+    // a stdin check, even when a virtual name supplied its policy.
+    return scoped
+      ? scoped.kind === "stdin" && event.operation === "check"
+      : event.operation === undefined;
+  }
   const transform =
     event.operation === "format" || event.operation === "normalize";
   if (event.type === "execution" || event.type === "execution-terminal") {

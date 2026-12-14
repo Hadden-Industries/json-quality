@@ -47,6 +47,7 @@ const command = (args, exitCode, binary = "json-quality") => ({
         verb,
         "--root",
         ".",
+        "--preflight=repository",
         ...(extra.length ? extra : ["--write"]),
         "--",
         "authored.json",
@@ -122,7 +123,18 @@ export const MINIMAL_CLI_COMMANDS = Object.freeze([
   rewriteCommand("normalize", 1),
   checkCommand(1),
   rewriteCommand("format", 1),
-  command(["format", "--write", "--root", ".", "--", "package-lock.json"], 2),
+  command(
+    [
+      "format",
+      "--preflight=repository",
+      "--write",
+      "--root",
+      ".",
+      "--",
+      "package-lock.json",
+    ],
+    2,
+  ),
   checkCommand(0),
   rewriteCommand("normalize", 2),
   checkCommand(0, false),
@@ -264,6 +276,7 @@ export function qualifyMinimalCli({
         operation,
         "--root",
         ".",
+        "--preflight=repository",
         ...(extra.length ? extra : ["--write"]),
         "--",
         "authored.json",
@@ -452,7 +465,18 @@ export function qualifyMinimalCli({
     assert.deepEqual(readFileSync(authored), invalid);
     cases.push("invalid-source-zero-writes");
     prepare("{}\n");
-    run(["format", "--write", "--root", ".", "--", "package-lock.json"], 2);
+    run(
+      [
+        "format",
+        "--preflight=repository",
+        "--write",
+        "--root",
+        ".",
+        "--",
+        "package-lock.json",
+      ],
+      2,
+    );
     cases.push("generated-lock-write-protected");
     writeFileSync(
       policy,

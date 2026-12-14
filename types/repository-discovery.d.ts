@@ -7,6 +7,15 @@ export declare function gitReadEnvironment(): {
   GIT_OPTIONAL_LOCKS: string;
   GIT_TERMINAL_PROMPT: string;
 };
+/** A nested cwd gives Git a valid but partial ls-files inventory. An empty
+ * prefix and a positive worktree answer are both required before claiming
+ * repository coverage. Compare bounded bytes without parsing a root name. */
+export declare function requireWorktreeRoot(
+  /** @type {string} */ root: string,
+  /** @type {*} */ capacities: any,
+  /** @type {*} */ gitExecutable: any,
+  /** @type {*} */ signal: any,
+): Promise<void>;
 /** Decode one pipe chunk at a time. Each process owns its decoder because a
  * UTF-8 character can span chunks, even when two inventories run concurrently.
  */

@@ -52,6 +52,21 @@ test("CLI consumes raw source bytes and delivers correlated complete NDJSON", ()
   assert.ok(delivered.every((event) => event.requestId === "cli-request"));
   assert.equal(delivered.at(-1).type, "terminal");
   assert.equal(delivered.at(-1).contractSatisfied, true);
+  for (const event of [delivered[0], delivered.at(-1)]) {
+    for (const operation of ["format", "normalize", "qualify-git", undefined])
+      assert.equal(validateJsonQualityEvent({ ...event, operation }), false);
+    assert.equal(
+      validateJsonQualityEvent({
+        ...event,
+        operationScope: {
+          kind: "selected-files",
+          policy: "repository",
+          completeRepositoryCheck: false,
+        },
+      }),
+      false,
+    );
+  }
   assert.equal(Object.hasOwn(delivered.at(-1), "documents"), false);
 });
 

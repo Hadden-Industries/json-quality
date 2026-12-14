@@ -416,8 +416,17 @@ test("advanced facade delivers versioned candidate and write completion events",
       assert.throws(() => session.rewrite("format"), /check-required/);
       for await (const event of session.check()) void event;
       let terminal;
-      for await (const event of session.rewrite("format")) terminal = event;
+      for await (const event of session.rewrite("format", {
+        files: ["value.json"],
+      })) {
+        if (event.type === "write-preflight")
+          assert.throws(() => {
+            event.operationScope.kind = "selected-files";
+          }, TypeError);
+        terminal = event;
+      }
       assert.equal(terminal.type, "write-terminal", terminal.message);
+      assert.equal(terminal.operationScope.kind, "repository");
       assert.equal(terminal.schemaVersion, 7);
       assert.equal(terminal.writtenPathCount, "1");
       assert.throws(() => session.rewrite("format"), /already-consumed/);

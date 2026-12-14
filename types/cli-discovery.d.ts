@@ -114,6 +114,29 @@ export declare function failureCliResources(
   capacityLimits: any;
   runtimeControls: any;
 };
+/** Keep valid finite reporting limits even if another option invalidated the
+ * profile. An ambiguous control cannot enable unlimited failure output. */
+export declare function failureBudget(
+  /** @type {string[]} */ args: string[],
+  /** @type {*} */ options?: any,
+  /** @type {ReturnType<typeof tokenize>} */ parsed?: ReturnType<
+    typeof tokenize
+  >,
+): {
+  admission: any;
+  runtime: any;
+  wire: Readonly<{
+    admission: Readonly<{
+      [k: string]: string | null;
+    }>;
+    runtime: Readonly<{
+      [k: string]: string | null;
+    }>;
+  }>;
+  native: {
+    [x: string]: string | null;
+  };
+};
 /** Resolve an invocation to exactly one command, input and preflight scope. */
 export declare function discoverCli(
   /** @type {string[]} */ args: string[],

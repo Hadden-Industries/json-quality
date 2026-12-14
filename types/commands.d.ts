@@ -1,6 +1,11 @@
 export declare const limitFlag: (/** @type {*} */ name: any) => any;
 export declare const RESOURCE_OPTIONS: any;
 export declare const RUNTIME_OPTIONS: any;
+/** Decode one schema resource scalar, including the unlimited sentinel. */
+export declare function resourceValue(
+  /** @type {string} */ value: string,
+  /** @type {string} */ flag: string,
+): number | null;
 export declare function resourceCliLimits(
   /** @type {*} */ values: any,
   encoded?: string | undefined,

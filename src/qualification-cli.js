@@ -11,7 +11,7 @@ import {
   cliRequestId,
   packageVersion,
   parseCliArguments,
-  failureCliResources,
+  failureBudget,
 } from "./cli-discovery.js";
 import { resolveExecutionResources } from "./execution-resources.js";
 import { createExecutionDeadline } from "./execution-deadline.js";
@@ -83,20 +83,8 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
       return 0;
     }
   } catch (error) {
-    const [{ resolveExecutionResources }, { writeCliFailure }] =
-      await Promise.all([
-        import("./execution-resources.js"),
-        import("./cli-failure.js"),
-      ]);
-    let resources = resolveExecutionResources();
-    try {
-      resources = resolveExecutionResources(
-        {},
-        failureCliResources(args, qualificationOptions, tokens),
-      );
-    } catch {
-      /* Malformed controls cannot relax the default allowance. */
-    }
+    const { writeCliFailure } = await import("./cli-failure.js");
+    const resources = failureBudget(args, qualificationOptions, tokens);
     await writeCliFailure(
       new Error(
         String(error instanceof Error ? error.message : error) + "\n" + usage,

@@ -129,6 +129,46 @@ async function* gitOutput(
   }
 }
 
+/** A nested cwd gives Git a valid but partial ls-files inventory. An empty
+ * prefix and a positive worktree answer are both required before claiming
+ * repository coverage. Compare bounded bytes without parsing a root name. */
+export async function requireWorktreeRoot(
+  /** @type {string} */ root,
+  /** @type {*} */ capacities,
+  /** @type {*} */ gitExecutable,
+  /** @type {*} */ signal,
+) {
+  const actual = repositoryRoot(root, gitExecutable);
+  const marker = lstatSync(resolve(actual, ".git"), { throwIfNoEntry: false });
+  const failure = () =>
+    Object.assign(
+      new Error(
+        "Repository operations require the actual Git worktree root. Supply --root with root-relative names.",
+      ),
+      { code: "worktree-root-required" },
+    );
+  if (
+    !marker ||
+    marker.isSymbolicLink() ||
+    (!marker.isFile() && !marker.isDirectory())
+  )
+    throw failure();
+  const expected = Buffer.from("\ntrue\n");
+  let offset = 0;
+  for await (const { chunk } of gitOutput(
+    gitExecutable ?? "git",
+    actual,
+    ["rev-parse", "--show-prefix", "--is-inside-work-tree"],
+    capacities,
+    signal,
+  )) {
+    if (!chunk.equals(expected.subarray(offset, offset + chunk.length)))
+      throw failure();
+    offset += chunk.length;
+  }
+  if (offset !== expected.length) throw failure();
+}
+
 /** Decode one pipe chunk at a time. Each process owns its decoder because a
  * UTF-8 character can span chunks, even when two inventories run concurrently.
  */
@@ -496,6 +536,7 @@ async function recheckGitInventory(
   /** @type {*} */ gitExecutable,
   /** @type {*} */ signal,
 ) {
+  await requireWorktreeRoot(root, capacities, gitExecutable, signal);
   const hash = createHash("sha256");
   // The initial pass admitted every NUL record and its UTF-8. Rehash every
   // byte (including non-JSON entries) and reject any difference at EOF.

@@ -150,6 +150,28 @@ test("argument rejection chooses NDJSON only for a parsed machine option", () =>
   assert.equal(machine.stderr, "");
 });
 
+test("duplicate or invalid controls do not discard an independent failure output limit", () => {
+  for (const entry of [
+    ["src/cli.js", "check", "--ndjson"],
+    ["src/qualification-cli.js"],
+  ]) {
+    for (const controls of [
+      ["--max-source-bytes", "123", "--max-source-bytes", "123"],
+      ["--max-check-time-ms", "invalid"],
+      ["--max-check-time-ms", "50", "--max-check-time-ms", "100"],
+    ]) {
+      const result = run([
+        ...entry,
+        "--unknown",
+        "--max-tool-output-bytes",
+        "1",
+        ...controls,
+      ]);
+      assert.equal(result.stdout + result.stderr, "");
+    }
+  }
+});
+
 test("qualification discovery and operational failures use caller output quotas", () => {
   const marker = "x".repeat(7000);
   const finite = run([
