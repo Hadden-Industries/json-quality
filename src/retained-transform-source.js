@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One bounded retained-byte reader shared by repository and stdin transforms.
+import { capacityError } from "./resource-profile.js";
 import { transformWorkspaceReservation } from "./transform-capabilities.js";
 
 export async function* sourceBytes(
@@ -34,7 +35,7 @@ export async function sourceText(
     (controls.maximumSourceBytes !== null &&
       length > BigInt(controls.maximumSourceBytes))
   )
-    throw new Error("transform-source-capacity");
+    throw capacityError("transform-source-capacity");
   await execution.core.command("resize-control-state", {
     byteLength: String(
       BigInt(execution.controlStateBytes) +

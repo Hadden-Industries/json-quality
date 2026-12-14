@@ -532,6 +532,33 @@ class ValueSession {
   }
 }
 
+/** A refused native close keeps its handle. Give an internally owned session
+ * one cleanup-only retry. Even successful disposal cannot restore the verdict. */
+export async function closeOwnedSession(
+  /** @type {{close:()=>Promise<unknown>}} */ owner,
+) {
+  try {
+    await owner.close();
+  } catch (cause) {
+    let failure = cause;
+    try {
+      await owner.close();
+    } catch (secondary) {
+      failure = new AggregateError(
+        [cause, secondary],
+        "Session cleanup did not complete.",
+      );
+    }
+    const error =
+      failure instanceof Error &&
+      Object.isExtensible(failure) &&
+      !("code" in failure)
+        ? failure
+        : new Error("Session cleanup failed.", { cause: failure });
+    throw Object.assign(error, { code: "cleanup-failed" });
+  }
+}
+
 /** Internal composition seam: the supplied core is already verified/configured.
  * Kept outside supported package exports; public factories own acquisition.
  */

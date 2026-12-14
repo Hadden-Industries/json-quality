@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Scoped stdin operations share native capture, policy and finite transforms.
+import { capacityError } from "./resource-profile.js";
 import { requireIncluded } from "./repository-selection.js";
 import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
@@ -8,6 +9,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { installedNativeComponent } from "./installed-component.js";
 import { NativeSession } from "./native-session.js";
 import {
+  closeOwnedSession,
   createValueSession,
   createTransformValueSession,
 } from "./value-session.js";
@@ -84,7 +86,7 @@ async function rawOwner(/** @type {*} */ options) {
       numericResources.admission.maxRequestIdCodePoints !== null &&
       ++requestPoints > numericResources.admission.maxRequestIdCodePoints
     )
-      throw new Error("request-id-capacity");
+      throw capacityError("request-id-capacity");
   }
   const controlStateBytes = String(
     encodeNativeControl(
@@ -379,23 +381,28 @@ export async function executeStdinOperation(
       failures.push(error);
     }
     try {
-      await view?.close();
+      if (view) await closeOwnedSession(view);
     } catch (error) {
       failures.push(error);
     }
     try {
-      await owner?.close();
+      if (owner) await closeOwnedSession(owner);
     } catch (error) {
       failures.push(error);
     }
   }
   if (failures.length === 1) throw failures[0];
   if (failures.length)
-    throw new AggregateError(
-      failures,
-      failures
-        .map((error) => String(error instanceof Error ? error.message : error))
-        .join("; "),
+    throw Object.assign(
+      new AggregateError(
+        failures,
+        failures
+          .map((error) =>
+            String(error instanceof Error ? error.message : error),
+          )
+          .join("; "),
+      ),
+      { code: "cleanup-failed" },
     );
   controls.signal?.throwIfAborted();
   if (!result) throw new Error("Missing complete stdin operation result.");

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Human presentation only: never changes event evidence or execution decisions.
-import { resourceDefaults } from "./resource-profile.js";
+import { isCapacityCode, resourceDefaults } from "./resource-profile.js";
 
 const defaults = resourceDefaults("capacityLimits");
 
@@ -105,17 +105,9 @@ function location(
 /** Remediation is selected by the responsible owner, never by a filename
  * or text translated for the human recipient. */
 function failureAdvice(/** @type {*} */ event) {
+  if (isCapacityCode(event.code))
+    return "Reduce the selected input or explicitly review the applicable resource control. Integrity checks remain required.";
   switch (event.code) {
-    case "rewrite-capacity":
-    case "capacity-exhausted":
-    case "source-byte-capacity":
-    case "source-count-capacity":
-    case "total-source-byte-capacity":
-    case "request-path-capacity":
-    case "managed-memory-capacity":
-    case "native-tool-output-capacity":
-    case "cli-output-byte-capacity":
-      return "Reduce the selected input or explicitly review the applicable resource control. Integrity checks remain required.";
     case "rewrite-stale":
     case "source-stale":
       return "Rerun against fresh source and policy observations. A preview grants no write permission.";
@@ -265,6 +257,14 @@ export function renderHumanEvent(
       escapeHumanText(event.code, null) +
       ": " +
       escapeHumanText(event.message, String(event.message ?? "").length) +
+      " " +
+      failureAdvice(event) +
+      "\n"
+    );
+  if (event.type === "write-failure" && event.stage === "candidate")
+    return (
+      "Preview incomplete. No files replaced. " +
+      escapeHumanText(event.message, null) +
       " " +
       failureAdvice(event) +
       "\n"

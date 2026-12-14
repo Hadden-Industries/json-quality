@@ -28,7 +28,7 @@ import { jsonSourceFormat } from "./json-paths.js";
 import { localProtection } from "./rewrite-eligibility.js";
 import { crossesGitBoundary } from "./selected-authority.js";
 import { sourceBytes, sourceText } from "./retained-transform-source.js";
-import { exceedsQuota } from "./resource-profile.js";
+import { exceedsQuota, isCapacityCode } from "./resource-profile.js";
 import { isRewriteQualityRefusal } from "./events.js";
 
 /** Resolve an explicit named or all-file selection before candidate work.
@@ -597,6 +597,12 @@ export async function* rewritePhysicalSources(
         byteLength: captured.byteLength,
         sha256: captured.sha256,
         path: member.path,
+        candidateKind: "physical",
+        sourceByteLength: member.byteLength,
+        sourceSha256: member.sha256,
+        changed:
+          captured.sha256 !== member.sha256 ||
+          captured.byteLength !== member.byteLength,
         scope: "candidate",
       };
       for await (const event of core.events())
@@ -666,6 +672,7 @@ export async function* rewritePhysicalSources(
         byteLength: captured.byteLength,
         sha256: captured.sha256,
         path: member.path,
+        candidateKind: "logical",
         scope: "candidate",
       };
       for await (const event of core.events())
@@ -857,18 +864,24 @@ export async function* rewritePhysicalSources(
     yield {
       type: "write-failure",
       ...scope,
-      stage: preflightComplete ? "replacement" : "preflight",
+      stage: preflightComplete
+        ? options.dryRun
+          ? "candidate"
+          : "replacement"
+        : "preflight",
       code: cancelled
         ? "rewrite-cancelled"
-        : qualityRefused ||
-            [
-              "rewrite-capacity",
-              "rewrite-protected",
-              "rewrite-stale",
-              "rewrite-dependency",
-            ].includes(code)
-          ? code
-          : "rewrite-failed",
+        : isCapacityCode(code)
+          ? "rewrite-capacity"
+          : qualityRefused ||
+              [
+                "rewrite-capacity",
+                "rewrite-protected",
+                "rewrite-stale",
+                "rewrite-dependency",
+              ].includes(code)
+            ? code
+            : "rewrite-failed",
       operation,
       complete: false,
       preflightComplete,

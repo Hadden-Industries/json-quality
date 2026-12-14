@@ -13,6 +13,49 @@ import { temporaryRepository } from "./temporary-repository.js";
 import { renderHumanEvent } from "../src/cli-messages.js";
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 
+test("qualification discovery owns sink errors and cancellation wins over a prior quality refusal", (t) => {
+  const entry = fileURLToPath(
+    new URL("./cli-effect-probe.mjs", import.meta.url),
+  );
+  const root = temporaryDirectory(t, "delivery-late-");
+  writeFileSync(join(root, "a.json"), "{");
+  for (const fault of ["--help", "--version", "late-cancellation"]) {
+    const child = spawnSync(process.execPath, [entry, fault], {
+      cwd: root,
+      windowsHide: true,
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 2, child.stderr + child.stdout);
+    if (fault === "late-cancellation") {
+      const event = JSON.parse(child.stdout.trim().split("\n").at(-1));
+      assert.equal(event.type, "write-failure");
+      assert.equal(event.code, "rewrite-cancelled");
+      assert.equal(event.writtenPathCount, "0");
+      assert.equal(event.uncertainPath, null);
+    } else {
+      assert.equal(child.stdout, "");
+      assert.match(child.stderr, /Discovery sink closed/u);
+    }
+  }
+});
+
+test("resource advice covers real selected-source and diagnostic quotas", (t) => {
+  const root = temporaryDirectory(t, "delivery-limits-");
+  writeFileSync(join(root, "a.json"), '{"x":1,"x":2,"x":3}');
+  writeFileSync(join(root, "b.json"), "{}\n");
+  for (const [flag, code] of [
+    ["--max-diagnostics", "diagnostic-capacity"],
+    ["--max-physical-and-native-sources", "selected-source-capacity"],
+  ]) {
+    const result = run(root, ["check", flag, "1", "--", "a.json", "b.json"]);
+    assert.equal(result.status, 2);
+    assert.ok(result.stderr.includes(code), result.stderr);
+    assert.match(result.stderr, /resource control/u);
+  }
+});
+
 test("a caller withholding EOF cannot produce a source verdict or hang past its deadline", async (t) => {
   const root = temporaryDirectory(t, "delivery-eof-");
   const child = spawn(
@@ -227,6 +270,17 @@ test("a request needs correlated command evidence, a matching process exit and c
     assert.throws(() => settle(records));
   for (const mutate of [
     (list) => {
+      list.find(
+        (item) => item.type === "execution-terminal",
+      ).excludedSourceCount = "42";
+    },
+    (list) => {
+      list.find((item) => item.type === "written").sha256 = "f".repeat(64);
+    },
+    (list) => {
+      list.find((item) => item.type === "written").byteLength = "200";
+    },
+    (list) => {
       list.at(-1).operationScope.kind = "selected-files";
     },
     (list) => {
@@ -288,5 +342,152 @@ test("interruption and cleanup failure retain physical recovery evidence and wit
       fault === "interrupt" ? "rewrite-cancelled" : "cleanup-failed",
     );
     assert.equal(last.stage, fault === "interrupt" ? "replacement" : "cleanup");
+  }
+});
+
+test("the stream reader reconciles selected membership, individual verdicts and findings", async (t) => {
+  const { commandEvidence } = await import("../src/command-result.js");
+  const root = temporaryDirectory(t, "checked-members-");
+  const files = ["one.json", "two.json"];
+  for (const name of files) writeFileSync(join(root, name), "{}\n");
+  const request = {
+    requestId: "members",
+    operation: "check",
+    kind: "selected-files",
+    policy: "repository",
+    files,
+  };
+  const settle = (records, status = 0) => {
+    const observer = commandEvidence(request);
+    for (const event of records) observer.accept(event);
+    return observer.finish({ status, complete: true });
+  };
+  const check = () =>
+    run(root, ["check", "--ndjson", "--request-id", "members", "--", ...files])
+      .stdout.trim()
+      .split("\n")
+      .map(JSON.parse);
+  const good = check();
+  assert.equal(settle(good).completedSourceCount, "2");
+  const shortened = structuredClone(
+    good.filter((item) => item.path !== "two.json"),
+  );
+  shortened.at(-1).selectedSourceCount = "1";
+  shortened.at(-1).completedSourceCount = "1";
+  assert.throws(() => settle(shortened));
+  for (const key of ["qualityPassed", "contractSatisfied"]) {
+    const altered = structuredClone(good);
+    altered.find((event) => event.type === "terminal")[key] = false;
+    assert.throws(() => settle(altered));
+  }
+  writeFileSync(join(root, "two.json"), "{");
+  const bad = check();
+  assert.equal(settle(bad, 1).contractSatisfied, false);
+  assert.ok(bad.some((item) => item.type === "finding"));
+  assert.throws(() =>
+    settle(
+      bad.filter((item) => item.type !== "finding"),
+      1,
+    ),
+  );
+});
+test("operational failure can interrupt a candidate but cannot invent dry-run effects", async (t) => {
+  const { commandEvidence } = await import("../src/command-result.js");
+  const root = temporaryDirectory(t, "incomplete-preview-");
+  writeFileSync(join(root, "a.json"), "1");
+  const request = {
+    requestId: "preview",
+    operation: "format",
+    kind: "selected-files",
+    policy: "repository",
+    selectionBasis: "named",
+    dryRun: true,
+    files: ["a.json"],
+  };
+  const records = run(root, [
+    "format",
+    "--dry-run",
+    "--ndjson",
+    "--request-id",
+    "preview",
+    "a.json",
+  ])
+    .stdout.trim()
+    .split("\n")
+    .map(JSON.parse);
+  const settle = (list, status) => {
+    const observer = commandEvidence(request);
+    for (const event of list) observer.accept(event);
+    return observer.finish({ status, complete: true });
+  };
+  const beginning = records.slice(
+    0,
+    records.findIndex(
+      (event) => event.type === "source" && event.scope === "candidate",
+    ) + 1,
+  );
+  assert.ok(beginning.length);
+  const refusal = {
+    schemaVersion: 7,
+    requestId: "preview",
+    type: "write-failure",
+    code: "rewrite-capacity",
+    message: "diagnostic-capacity",
+    stage: "candidate",
+    preflightComplete: false,
+    complete: false,
+    operation: "format",
+    selectionBasis: "named",
+    operationScope: records[0].operationScope,
+    writtenPathCount: "0",
+    uncertainPath: null,
+  };
+  assert.equal(settle([...beginning, refusal], 2).code, "rewrite-capacity");
+  const generic = {
+    schemaVersion: 7,
+    requestId: "preview",
+    type: "failure",
+    code: "cleanup-failed",
+    stage: "cleanup",
+    operation: "format",
+    selectionBasis: "named",
+    operationScope: records[0].operationScope,
+    truncated: false,
+    message: "Cleanup failed",
+    writtenPathCount: "4",
+    uncertainPath: "b.json",
+  };
+  assert.throws(() => settle([...beginning, generic], 2));
+  assert.equal(settle(records, 0).changedPathCount, "1");
+  for (const change of [
+    (list) => {
+      for (const event of list)
+        if (event.scope === "candidate") event.path = "other.json";
+    },
+    (list) => {
+      list.splice(1, 0, {
+        ...list.at(-1),
+        operation: "normalize",
+        type: "normalization-preview-terminal",
+      });
+    },
+    (list) => {
+      const index = list.findIndex((e) => e.scope === "candidate");
+      list.splice(index, 0, ...list.filter((e) => e.scope === "candidate"));
+    },
+    (list) => {
+      list.find(
+        (item) => item.type === "format-preview-change",
+      ).candidateSha256 = "a".repeat(64);
+    },
+    (list) => {
+      list.find(
+        (item) => item.type === "format-preview-change",
+      ).sourceByteLength = "123";
+    },
+  ]) {
+    const copy = structuredClone(records);
+    change(copy);
+    assert.throws(() => settle(copy, 0));
   }
 });

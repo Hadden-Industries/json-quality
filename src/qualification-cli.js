@@ -75,11 +75,14 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
         const failed = (/** @type {*} */ error) => reject(error);
         process.stdout.once("error", failed);
         process.stdout.write(text, (error) => {
-          process.stdout.removeListener("error", failed);
           if (error) {
-            outputError(error);
+            // The stream's error event may follow its callback. Keep the
+            // one-time listener installed for that event on a failed sink.
             reject(error);
-          } else done(undefined);
+          } else {
+            process.stdout.removeListener("error", failed);
+            done(undefined);
+          }
         });
       });
       return 0;

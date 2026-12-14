@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Retained bounded explicit NFC transformation, using the shared ICU/rule facts.
+import { capacityError } from "./resource-profile.js";
 import { randomUUID, createHash } from "node:crypto";
 import { join } from "node:path";
 import { NativeSession } from "./native-session.js";
@@ -134,7 +135,7 @@ export async function normalizeSource(
         controls.maximumNormalizationChanges !== null &&
         patches.length >= controls.maximumNormalizationChanges
       )
-        throw new Error("transform-change-capacity");
+        throw capacityError("transform-change-capacity");
       const description = await values.describe(event.value),
         length = Number(description.nfcByteLength),
         maximum = controls.maximumOutputBytes ?? length,
@@ -163,7 +164,7 @@ export async function normalizeSource(
           controls.maximumOutputBytes !== null &&
           patchBytes > controls.maximumOutputBytes
         )
-          throw new Error("transform-output-capacity");
+          throw capacityError("transform-output-capacity");
         patches.push({
           offset: Number(description.sourceByteOffset),
           length: Number(description.rawByteLength),
@@ -196,7 +197,7 @@ export async function normalizeSource(
             controls.maximumOutputBytes !== null &&
             patchBytes > controls.maximumOutputBytes
           )
-            throw new Error("transform-output-capacity");
+            throw capacityError("transform-output-capacity");
           pointerParts.push(Buffer.from(part));
         }
         patches.at(-1).preview.pointer = decoder.decode(
@@ -223,7 +224,7 @@ export async function normalizeSource(
         controls.maximumOutputBytes !== null &&
         size > controls.maximumOutputBytes
       )
-        throw new Error("transform-output-capacity");
+        throw capacityError("transform-output-capacity");
       output = Buffer.alloc(size);
       let sourceOffset = 0,
         targetOffset = 0;

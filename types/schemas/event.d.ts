@@ -239,6 +239,7 @@ export type JsonQualityEvent = {
     | "replacement"
     | "cleanup"
     | "delivery";
+  candidateKind?: "physical" | "logical";
 } & (
   | {
       schemaVersion?: unknown;
@@ -252,6 +253,10 @@ export type JsonQualityEvent = {
       type?: "source";
       operationScope?: unknown;
       operation?: "check";
+      candidateKind?: unknown;
+      sourceSha256?: unknown;
+      sourceByteLength?: unknown;
+      changed?: unknown;
     }
   | {
       schemaVersion?: unknown;

@@ -10,7 +10,7 @@ import { readControlOptions } from "./control-snapshot.js";
 import { encodeNativeControl } from "./native-control.js";
 import { installedNativeComponent } from "./installed-component.js";
 import { NativeSession } from "./native-session.js";
-import { createValueSession } from "./value-session.js";
+import { createValueSession, closeOwnedSession } from "./value-session.js";
 import {
   bootstrapJsonPolicy,
   recheckPolicyObservation,
@@ -36,7 +36,7 @@ import {
   repositorySourceFragments,
   recheckRepositorySource,
 } from "./repository-source.js";
-import { exceedsQuota } from "./resource-profile.js";
+import { capacityError, exceedsQuota } from "./resource-profile.js";
 import { assertJsonQualityEvent } from "./events.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
@@ -104,7 +104,7 @@ function selectionSize(/** @type {*} */ files, /** @type {*} */ admission) {
   )
     throw new TypeError("Selected checks require nonempty literal files.");
   if (exceedsQuota(files.length, admission.maxPhysicalAndNativeSources))
-    throw new Error("selected-source-capacity");
+    throw capacityError("selected-source-capacity");
   let reservation = 1024n;
   for (let index = 0; index < files.length; index++) {
     const descriptor = Object.getOwnPropertyDescriptor(files, String(index)),
@@ -122,7 +122,7 @@ function selectionSize(/** @type {*} */ files, /** @type {*} */ admission) {
     for (const point of path) {
       void point;
       if (exceedsQuota(++points, admission.maxRequestPathCodePoints))
-        throw new Error("request-path-capacity");
+        throw capacityError("request-path-capacity");
     }
     // Charge snapshots, duplicate/alias indexes and observed member metadata
     // before any of these owned collections or encoded controls are allocated.
@@ -212,7 +212,7 @@ export async function openSelectedExecution(
     for (const point of requestId) {
       void point;
       if (exceedsQuota(++points, selected.admission.maxRequestIdCodePoints))
-        throw new Error("request-id-capacity");
+        throw capacityError("request-id-capacity");
     }
     encodeNativeControl({ requestId }, selected.admission.maxRequestBytes);
     const contractFor = (
@@ -453,7 +453,7 @@ export async function* checkSelectedFiles(
     });
   } finally {
     if (!terminal) owner.core.cancel();
-    await owner.close();
+    await closeOwnedSession(owner);
   }
   // No borrowed capability is used after cleanup. Failed cleanup withholds this
   // authoritative terminal, including when every source assessment completed.

@@ -946,6 +946,12 @@
         "cleanup",
         "delivery"
       ]
+    },
+    "candidateKind": {
+      "enum": [
+        "physical",
+        "logical"
+      ]
     }
   },
   "oneOf": [
@@ -969,7 +975,11 @@
         "operationScope": true,
         "operation": {
           "const": "check"
-        }
+        },
+        "candidateKind": true,
+        "sourceSha256": true,
+        "sourceByteLength": true,
+        "changed": true
       },
       "required": [
         "source"

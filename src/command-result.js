@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A command verdict belongs to one correlated, completely delivered stream.
+import { createHash } from "node:crypto";
 import { assertJsonQualityEvent, isRewriteQualityRefusal } from "./events.js";
 
 /** Only final command records have an exit status. Intermediate source
@@ -24,10 +25,10 @@ export function outcomeExit(/** @type {*} */ event) {
   }
 }
 
-/** Check streaming evidence against the caller's original request. Keep
- * counters and one source identity, never a repository-sized event collection.
- * The producer calls accept after validation and before delivery. A consumer
- * must also reconcile the real child status and EOF through finish. */
+/** Check stream order and correlations against one request. Memory is bounded
+ * by the original named request, a single open source and incremental hashes.
+ * The native cursor emits paths in byte order, except the policy is written
+ * last. Keep only that policy tuple out of order when checking bulk effects. */
 export function commandEvidence(
   /** @type {*} */ {
     operation,
@@ -40,34 +41,46 @@ export function commandEvidence(
     qualification,
   },
 ) {
-  const repair = operation === "format" || operation === "normalize";
-  const raw = kind === "stdin" && policy === "explicit-contract";
-  const full = kind === "repository" || kind === "immutable-git-json";
-  const first = full ? "execution" : raw ? "source" : "selection";
-  const count =
-    kind === "stdin" ? "1" : files?.length ? String(files.length) : undefined;
-  const targets = repair && files?.length ? new Set(files) : undefined;
-  const preview =
-    operation === "normalize"
-      ? "normalization-preview-terminal"
-      : "format-preview-terminal";
-  const invalid = () => {
-    finished = true;
-    throw new Error("Incomplete or contradictory command evidence.");
-  };
+  const repair = operation === "format" || operation === "normalize",
+    raw = kind === "stdin" && policy === "explicit-contract",
+    full = kind === "repository" || kind === "immutable-git-json",
+    first = full ? "execution" : raw ? "source" : "selection",
+    count =
+      kind === "stdin" ? "1" : files?.length ? String(files.length) : undefined,
+    targets =
+      repair && files?.length
+        ? new Map(files.map((/** @type {string} */ name) => [name, {}]))
+        : undefined,
+    preview =
+      operation === "normalize"
+        ? "normalization-preview-terminal"
+        : "format-preview-terminal",
+    candidates = repair ? createHash("sha256") : undefined,
+    results = repair ? createHash("sha256") : undefined;
   let opened = false,
     repositoryDone = false,
     finished = false,
     /** @type {any} */ source,
     /** @type {any} */ preflight,
     /** @type {any} */ terminal,
+    /** @type {any} */ lastCandidate,
+    /** @type {string|undefined} */ policyTuple,
     /** @type {string|undefined} */ previousWrite,
     /** @type {string|undefined} */ previousPreview,
     sources = 0n,
-    candidates = 0n,
+    physical = 0n,
+    changed = 0n,
     written = 0n,
     previews = 0n,
-    changes = 0n;
+    changes = 0n,
+    excluded = 0n,
+    pruned = 0n,
+    quality = true,
+    satisfied = true;
+  const invalid = () => {
+    finished = true;
+    throw new Error("Incomplete or contradictory command evidence.");
+  };
   const checkScope = (/** @type {*} */ event) => {
     const scope = event.operationScope;
     if (
@@ -78,11 +91,153 @@ export function commandEvidence(
     )
       invalid();
   };
+  const ordered = (
+    /** @type {string|undefined} */ prior,
+    /** @type {string} */ path,
+  ) =>
+    prior === undefined ||
+    Buffer.compare(Buffer.from(prior), Buffer.from(path)) < 0;
+  // Paths exclude control characters. NUL separates every field even when a
+  // literal filename includes other punctuation used by the event transport.
+  const tuple = (/** @type {*} */ ...parts) => parts.join("\0") + "\0";
+  const recovery = (/** @type {*} */ event) => {
+    const path = event.uncertainPath;
+    if (
+      event.writtenPathCount !== undefined &&
+      (!repair || event.writtenPathCount !== String(written))
+    )
+      invalid();
+    if (
+      path !== undefined &&
+      path !== null &&
+      (!preflight ||
+        dryRun ||
+        written >= changed ||
+        (targets &&
+          (!targets.get(path)?.changed || targets.get(path)?.written)))
+    )
+      invalid();
+    if (
+      dryRun &&
+      event.type === "failure" &&
+      event.writtenPathCount !== undefined
+    )
+      invalid();
+    if (
+      event.type === "write-failure" &&
+      (Boolean(preflight) !== event.preflightComplete ||
+        (dryRun && event.stage === "replacement"))
+    )
+      invalid();
+  };
+  function beginSource(/** @type {*} */ event) {
+    const candidate = event.scope === "candidate";
+    if (
+      source ||
+      preflight ||
+      (repositoryDone && !candidate) ||
+      (candidate && (!repair || (full && !repositoryDone))) ||
+      (!full && candidate && String(sources) !== count)
+    )
+      invalid();
+    if (kind === "stdin") checkScope(event);
+    else if (event.operationScope) invalid();
+    if (
+      kind === "selected-files" &&
+      !candidate &&
+      event.path !== files[Number(sources)]
+    )
+      invalid();
+    const target = targets?.get(event.path);
+    if (!candidate && target) {
+      if (target.original) invalid();
+      target.original = event.source.sha256;
+      target.originalLength = event.source.byteLength;
+    }
+    if (candidate) {
+      if (event.candidateKind === "logical") {
+        if (!full || target) invalid();
+      } else {
+        if (!ordered(lastCandidate?.path, event.path)) invalid();
+        if (
+          targets &&
+          (!target ||
+            target.candidate ||
+            target.original !== event.sourceSha256 ||
+            target.originalLength !== event.sourceByteLength)
+        )
+          invalid();
+        if (target)
+          Object.assign(target, {
+            candidate: event.source.sha256,
+            length: event.source.byteLength,
+            changed: event.changed,
+          });
+        lastCandidate = {
+          path: event.path,
+          changed: event.changed,
+          original: event.sourceSha256,
+          length: event.sourceByteLength,
+        };
+        physical++;
+        if (event.changed) changed++;
+        if (dryRun && operation === "format") {
+          candidates?.update(
+            tuple(
+              event.path,
+              event.sourceSha256,
+              event.sourceByteLength,
+              event.source.sha256,
+              event.source.byteLength,
+              event.changed,
+            ),
+          );
+        } else if (!dryRun && event.changed) {
+          const value = tuple(
+            event.path,
+            event.source.sha256,
+            event.source.byteLength,
+          );
+          if (event.path === ".json-quality.json") policyTuple = value;
+          else candidates?.update(value);
+        }
+      }
+    }
+    source = {
+      path: event.path,
+      scope: event.scope ?? "source",
+      id: event.source.referenceId,
+      sha256: event.source.sha256,
+      findings: 0n,
+    };
+  }
+  function endSource(/** @type {*} */ event) {
+    if (kind === "stdin") checkScope(event);
+    else if (event.operationScope) invalid();
+    if (
+      !source ||
+      source.id !== event.source.referenceId ||
+      source.sha256 !== event.sourceSha256 ||
+      source.path !== event.path ||
+      source.scope !== (event.scope ?? "source") ||
+      !event.diagnosticsComplete ||
+      String(source.findings) !== event.findingCount
+    )
+      invalid();
+    if (source.scope !== "candidate") {
+      sources++;
+      quality &&= event.qualityPassed;
+      satisfied &&= event.contractSatisfied;
+    }
+    source = undefined;
+    if (raw) terminal = event;
+  }
   function accept(/** @type {*} */ event) {
     assertJsonQualityEvent(event);
     if (finished || terminal || event.requestId !== requestId) invalid();
     if (event.type === "failure") {
       if (event.operation !== undefined) checkScope(event);
+      recovery(event);
       terminal = event;
       return;
     }
@@ -97,11 +252,6 @@ export function commandEvidence(
     if (event.type === "execution" || event.type === "execution-terminal") {
       checkScope(event);
       if (
-        event.type === "execution-terminal" &&
-        event.inventoryMemberCount !== String(sources)
-      )
-        invalid();
-      if (
         qualification &&
         (event.qualification?.trustedCommitId !==
           qualification.trustedCommitId ||
@@ -110,182 +260,179 @@ export function commandEvidence(
       )
         invalid();
     }
-    if (event.type === "source") {
-      if (
-        source ||
-        preflight ||
-        (repositoryDone && event.scope !== "candidate")
-      )
-        invalid();
-      if (event.scope === "candidate" && (!repair || (full && !repositoryDone)))
-        invalid();
-      if (kind === "stdin") checkScope(event);
-      else if (event.operationScope) invalid();
-      if (
-        kind === "selected-files" &&
-        event.scope !== "candidate" &&
-        event.path !== files[Number(sources)]
-      )
-        invalid();
-      source = event;
-      return;
-    }
-    if (event.type === "terminal") {
-      if (kind === "stdin") checkScope(event);
-      else if (event.operationScope) invalid();
-      if (
-        !source ||
-        source.source.referenceId !== event.source.referenceId ||
-        source.source.sha256 !== event.sourceSha256 ||
-        source.path !== event.path ||
-        (source.scope ?? "source") !== (event.scope ?? "source") ||
-        !event.diagnosticsComplete
-      )
-        invalid();
-      if (source.scope === "candidate") candidates++;
-      else sources++;
-      source = undefined;
-      if (raw) {
-        terminal = event;
-      }
-      return;
-    }
-    if (
-      event.type === "execution-terminal" ||
-      event.type === "selection-terminal"
-    ) {
-      checkScope(event);
-      if (
-        source ||
-        repositoryDone ||
-        event.type !== (full ? "execution-terminal" : "selection-terminal")
-      )
-        invalid();
-      if (!full && event.completedSourceCount !== String(sources)) invalid();
-      if (full) repositoryDone = true;
-      if (!repair) terminal = event;
-      else if (!full) invalid();
-      return;
-    }
-    if (
-      event.type === "write-preflight" ||
-      event.type === "write-terminal" ||
-      event.type === "write-failure" ||
-      event.type === preview
-    ) {
-      checkScope(event);
-      if (!repair || source || (full && !repositoryDone)) invalid();
-      if (kind === "selected-files" && String(sources) !== count) invalid();
-      if (event.type === "write-failure") {
-        if (
-          event.writtenPathCount !== String(written) ||
-          (event.uncertainPath &&
-            targets &&
-            !targets.has(event.uncertainPath)) ||
-          Boolean(preflight) !== event.preflightComplete
-        )
-          invalid();
-        terminal = event;
+    switch (event.type) {
+      case "execution":
+      case "selection":
         return;
-      }
-      if (event.type === "write-preflight") {
-        if (
-          preflight ||
-          (count !== undefined && count !== event.selectedPathCount) ||
-          candidates < BigInt(event.selectedPathCount)
-        )
-          invalid();
-        preflight = event;
+      case "source":
+        beginSource(event);
         return;
-      }
-      if (dryRun !== (event.type === preview)) invalid();
-      if (event.preflightComplete) {
+      case "terminal":
+        endSource(event);
+        return;
+      case "finding":
+      case "value":
+      case "nfc-key-collision-risk":
         if (
-          !preflight ||
-          preflight.selectedPathCount !== event.selectedPathCount ||
-          preflight.changedPathCount !== event.changedPathCount
+          !source ||
+          source.id !== event.source.referenceId ||
+          source.path !== event.path
         )
           invalid();
-        if (selectionBasis === "all") {
-          for (const [name, value] of Object.entries(
-            preflight.skippedPathCounts,
-          ))
-            if (event.skippedPathCounts?.[name] !== value) invalid();
-        }
-        if (dryRun) {
+        if (event.type === "finding") source.findings++;
+        return;
+      case "source-excluded":
+      case "directory-excluded":
+        if (!full || repositoryDone || source) invalid();
+        if (event.type === "source-excluded") excluded++;
+        else pruned++;
+        return;
+      case "execution-terminal":
+      case "selection-terminal":
+        checkScope(event);
+        if (
+          source ||
+          repositoryDone ||
+          event.type !== (full ? "execution-terminal" : "selection-terminal") ||
+          event.qualityPassed !== quality ||
+          event.contractSatisfied !== satisfied
+        )
+          invalid();
+        if (full) {
           if (
-            String(changes) !== event.changedPathCount ||
-            (operation === "format" &&
-              String(previews) !== event.selectedPathCount)
+            event.inventoryMemberCount !== String(sources) ||
+            event.excludedSourceCount !== String(excluded) ||
+            event.prunedDirectoryCount !== String(pruned)
           )
             invalid();
-        } else if (String(written) !== event.writtenPathCount) invalid();
-      } else if (preflight) invalid();
-      terminal = event;
+          repositoryDone = true;
+        } else if (
+          repair ||
+          event.completedSourceCount !== String(sources) ||
+          event.completedSourceCount !== count
+        )
+          invalid();
+        if (!repair) terminal = event;
+        return;
+      case "write-failure":
+        checkScope(event);
+        if (
+          !repair ||
+          (isRewriteQualityRefusal(event.code) &&
+            (source ||
+              (full && !repositoryDone) ||
+              (!full && String(sources) !== count)))
+        )
+          invalid();
+        recovery(event);
+        terminal = event;
+        return;
+      default:
+        break;
+    }
+    if (
+      !repair ||
+      source ||
+      event.operation !== operation ||
+      (full && !repositoryDone) ||
+      (!full && String(sources) !== count)
+    )
+      invalid();
+    if (event.type === "write-preflight") {
+      checkScope(event);
+      if (
+        preflight ||
+        (count !== undefined && count !== event.selectedPathCount) ||
+        String(physical) !== event.selectedPathCount ||
+        String(changed) !== event.changedPathCount
+      )
+        invalid();
+      preflight = event;
       return;
     }
     if (event.type === "written") {
+      const target = targets?.get(event.path);
       if (
         !preflight ||
         dryRun ||
-        event.operation !== operation ||
-        (targets && !targets.has(event.path)) ||
         previousWrite === ".json-quality.json" ||
-        (previousWrite !== undefined &&
-          event.path !== ".json-quality.json" &&
-          Buffer.compare(Buffer.from(previousWrite), Buffer.from(event.path)) >=
-            0)
+        (event.path !== ".json-quality.json" &&
+          !ordered(previousWrite, event.path)) ||
+        (targets &&
+          (!target?.changed ||
+            target.candidate !== event.sha256 ||
+            target.length !== event.byteLength))
       )
         invalid();
       previousWrite = event.path;
-      if (++written > BigInt(preflight.changedPathCount)) invalid();
+      if (target) target.written = true;
+      results?.update(tuple(event.path, event.sha256, event.byteLength));
+      if (++written > changed) invalid();
       return;
     }
     if (
       event.type === "format-preview-change" ||
       event.type === "normalization-preview-change"
     ) {
-      if (
-        !dryRun ||
-        event.operation !== operation ||
-        !repair ||
-        source ||
-        (targets && !targets.has(event.path))
-      )
-        invalid();
+      if (!dryRun || (targets && !targets.has(event.path))) invalid();
       if (event.type === "format-preview-change") {
         if (
           !preflight ||
           operation !== "format" ||
-          (previousPreview !== undefined &&
-            Buffer.compare(
-              Buffer.from(previousPreview),
-              Buffer.from(event.path),
-            ) >= 0)
+          !ordered(previousPreview, event.path)
         )
           invalid();
+        results?.update(
+          tuple(
+            event.path,
+            event.sourceSha256,
+            event.sourceByteLength,
+            event.candidateSha256,
+            event.candidateByteLength,
+            event.changed,
+          ),
+        );
         if (event.changed) changes++;
         previews++;
       } else {
-        if (operation !== "normalize" || preflight) invalid();
+        if (
+          operation !== "normalize" ||
+          preflight ||
+          !lastCandidate?.changed ||
+          event.path !== lastCandidate.path ||
+          event.sourceSha256 !== lastCandidate.original ||
+          event.sourceByteLength !== lastCandidate.length
+        )
+          invalid();
         if (event.path !== previousPreview) changes++;
       }
       previousPreview = event.path;
       return;
     }
-    if (
-      ["value", "finding", "nfc-key-collision-risk"].includes(event.type) &&
-      (!source || source.source.referenceId !== event.source.referenceId)
-    )
-      invalid();
-    if (
-      preflight ||
-      (repositoryDone &&
-        event.type !== "finding" &&
-        event.type !== "value" &&
-        event.type !== "nfc-key-collision-risk")
-    )
-      invalid();
+    if (event.type !== (dryRun ? preview : "write-terminal")) invalid();
+    checkScope(event);
+    if (event.preflightComplete) {
+      if (
+        !preflight ||
+        preflight.selectedPathCount !== event.selectedPathCount ||
+        preflight.changedPathCount !== event.changedPathCount
+      )
+        invalid();
+      if (selectionBasis === "all") {
+        for (const [name, value] of Object.entries(preflight.skippedPathCounts))
+          if (event.skippedPathCounts?.[name] !== value) invalid();
+      }
+      if (dryRun) {
+        if (
+          changes !== changed ||
+          (operation === "format" && previews !== physical)
+        )
+          invalid();
+      } else if (String(written) !== event.writtenPathCount) invalid();
+      if (policyTuple) candidates?.update(policyTuple);
+      if (candidates?.digest("hex") !== results?.digest("hex")) invalid();
+    } else if (preflight || !dryRun) invalid();
+    terminal = event;
   }
   return {
     accept(/** @type {unknown} */ event) {

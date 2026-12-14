@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-only
 // Discovery is lightweight; operational owners load only after command admission.
+import { capacityError } from "./resource-profile.js";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { isMainModule } from "./module-entry.js";
@@ -223,7 +224,14 @@ export async function runJsonQualityCli(
         caller.signal.aborted && !cleanup && recovery
           ? {
               ...recovery,
-              stage: recovery.preflightComplete ? "replacement" : "preflight",
+              code: "rewrite-cancelled",
+              message:
+                "Operation interrupted. Inspect the reported effects before retrying.",
+              stage: recovery.preflightComplete
+                ? values.write
+                  ? "replacement"
+                  : "candidate"
+                : "preflight",
             }
           : undefined;
       outputBytes += await writeCliFailure(error, {
@@ -332,7 +340,7 @@ export async function runJsonQualityCli(
       invocation.admission.maxRequestBytes !== null &&
       Buffer.byteLength(values.contract) > invocation.admission.maxRequestBytes
     )
-      throw new Error("source-contract-capacity");
+      throw capacityError("source-contract-capacity");
     let contract;
     if (route === "raw") {
       const { stdinContract } = await import("./stdin-contract.js");
@@ -499,9 +507,9 @@ export async function runJsonQualityCli(
     }
     if (pendingTerminal) {
       stage = "cleanup";
-      const closing = session;
+      // Retain a refused close for the cleanup-only retry in the catch path.
+      await session?.close();
       session = undefined;
-      await closing?.close();
       stage = "delivery";
       if (caller.signal.aborted) throw caller.signal.reason;
       await emit(pendingTerminal);

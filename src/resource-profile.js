@@ -69,3 +69,47 @@ export function resolveResourceProfile(
     };
   return { ...selected, ...(typeof invocation === "object" ? invocation : {}) };
 }
+
+// Native quota refusals and their JavaScript counterparts share control IDs.
+// Match only those IDs. A filename or free-form diagnostic has no authority.
+const capacityCodes = new Set([
+  "capacity-exhausted",
+  "rewrite-capacity",
+  "selected-source-capacity",
+  "diagnostic-capacity",
+  "source-byte-capacity",
+  "source-count-capacity",
+  "total-source-byte-capacity",
+  "policy-byte-capacity",
+  "policy-control-object-capacity",
+  "request-byte-capacity",
+  "request-path-capacity",
+  "request-id-capacity",
+  "source-contract-capacity",
+  "record-capacity",
+  "census-file-capacity",
+  "census-logical-capacity",
+  "census-path-capacity",
+  "check-time-capacity",
+  "managed-memory-capacity",
+  "nesting-depth-capacity",
+  "native-tool-output-capacity",
+  "native-output-byte-capacity",
+  "native-response-byte-capacity",
+  "git-output-byte-capacity",
+  "git-time-capacity",
+  "cli-output-byte-capacity",
+  "control-state-budget",
+  "transform-workspace-capacity",
+  "transform-source-capacity",
+  "transform-change-capacity",
+  "transform-output-capacity",
+]);
+/** Classify an actual owner code without searching exception text. */
+export function isCapacityCode(/** @type {string} */ code) {
+  return capacityCodes.has(code);
+}
+/** Preserve a quota's stable identity through CLI and SDK delivery. */
+export function capacityError(/** @type {string} */ code) {
+  return Object.assign(new Error(code), { code });
+}

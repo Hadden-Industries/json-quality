@@ -7,6 +7,7 @@ import {
   observeSelectedFiles,
 } from "./selected-check.js";
 import { selectedAuthority } from "./selected-authority.js";
+import { closeOwnedSession } from "./value-session.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { requireIncluded } from "./repository-selection.js";
 import { captureRepositorySource } from "./repository-source.js";
@@ -242,7 +243,7 @@ export async function* rewriteSelectedFiles(
     }
   } finally {
     if (!terminal) owner.core.cancel();
-    await owner.close().catch((/** @type {*} */ cause) => {
+    await closeOwnedSession(owner).catch((/** @type {*} */ cause) => {
       throw Object.assign(
         new Error(
           "Selected transform cleanup failed. Inspect the requested destinations.",

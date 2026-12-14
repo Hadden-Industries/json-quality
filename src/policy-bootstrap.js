@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Strict, bounded policy bootstrap before effective repository resources exist.
+import { capacityError } from "./resource-profile.js";
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -70,7 +71,7 @@ export async function bootstrapJsonPolicy(
         maximumBytes !== null &&
         BigInt(observed.byteLength) > BigInt(maximumBytes)
       )
-        throw new Error("policy-byte-capacity");
+        throw capacityError("policy-byte-capacity");
       const member = await identifyRepositorySource({
         root,
         member: observed,
@@ -162,9 +163,9 @@ export async function bootstrapJsonPolicySource(
       };
     }
     if (ceiling !== null && BigInt(member.byteLength) > BigInt(ceiling))
-      throw new Error("policy-byte-capacity");
+      throw capacityError("policy-byte-capacity");
     if (BigInt(member.byteLength) > BigInt(Number.MAX_SAFE_INTEGER))
-      throw new Error("policy-control-object-capacity");
+      throw capacityError("policy-control-object-capacity");
     let source, terminal;
     for await (const event of session.check(
       open(),

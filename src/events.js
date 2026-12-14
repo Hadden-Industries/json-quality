@@ -72,6 +72,33 @@ export function validateJsonQualityEvent(event) {
       return false;
   }
   const scoped = event.operationScope;
+  if (event.type === "source") {
+    if (!event.source) return false;
+    const candidate = event.scope === "candidate";
+    if (candidate !== (event.candidateKind !== undefined)) return false;
+    if (event.candidateKind === "physical") {
+      if (
+        !event.path ||
+        !event.sourceSha256 ||
+        !event.sourceByteLength ||
+        event.changed !==
+          (event.source.sha256 !== event.sourceSha256 ||
+            event.source.byteLength !== event.sourceByteLength)
+      )
+        return false;
+    } else if (
+      event.sourceSha256 !== undefined ||
+      event.sourceByteLength !== undefined ||
+      event.changed !== undefined
+    )
+      return false;
+    if (
+      (event.sha256 !== undefined && event.source.sha256 !== event.sha256) ||
+      (event.byteLength !== undefined &&
+        event.source.byteLength !== event.byteLength)
+    )
+      return false;
+  }
   if (event.type === "source" || event.type === "terminal") {
     // Source SDK events have no CLI scope. A scoped source is necessarily
     // a stdin check, even when a virtual name supplied its policy.
