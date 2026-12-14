@@ -918,7 +918,7 @@ test("linked value reuse preserves decoded content and valid optional string met
   const root = temporaryRepository(t, "linked-identity-");
   writeFileSync(
     join(root, "container.json"),
-    '{\n  "x": "1\\n",\n  "y": "2\\n",\n  "base": "MQo="\n}\n',
+    '{\n  "x": "1\\n",\n  "y": "2\\n",\n  "base": "\\u004dQo="\n}\n',
   );
   const entry = new URL("../src/cli.js", import.meta.url).href;
   const child = spawnSync(
@@ -959,7 +959,7 @@ test("linked value reuse preserves decoded content and valid optional string met
   Object.assign(handle(records, "d.json"), {
     valueKind: "string",
     closed: true,
-    rawByteLength: "6",
+    rawByteLength: "11",
     byteLength: "4",
   });
   replay(request, records);
@@ -967,12 +967,174 @@ test("linked value reuse preserves decoded content and valid optional string met
     ["c.json", { referenceId: handle(records, "a.json").referenceId }],
     ["a.json", { rawByteLength: "1" }],
     ["d.json", { rawByteLength: "5" }],
+    ["d.json", { rawByteLength: "25" }],
     ["d.json", { byteLength: "888" }],
     ["d.json", { sourceByteOffset: "99" }],
   ]) {
     const bad = structuredClone(records);
     Object.assign(handle(bad, name), update);
     assert.throws(() => replay(request, bad));
+  }
+});
+
+test("linked aliases retain their value across physical captures, decoding and replacements", (t) => {
+  const root = temporaryRepository(t, "linked-aliases-");
+  const entry = new URL("../src/cli.js", import.meta.url).href;
+  const catalog = [
+    ["x.json", "x", "utf8"],
+    ["x-alias.json", "x", "utf8"],
+    ["y.json", "y", "utf8"],
+    ["a.jsonl", "lines", "utf8"],
+    ["b.jsonl", "lines", "utf8"],
+    ["a.json", "b64", "base64"],
+    ["b.json", "b64", "base64"],
+  ];
+  const container = {
+    x: '"e\u0301"\n',
+    y: '"o\u0308"\n',
+    lines: "1\n2\n",
+    b64: "MQo=",
+  };
+  // The byte spelling is authored independently of the logical inventory.
+  writeFileSync(
+    join(root, "container.json"),
+    '{\n  "x": "\\"e\u0301\\"\\n",\n  "y": "\\"o\u0308\\"\\n",\n  "lines": "1\\n2\\n",\n  "b64": "MQo="\n}\n',
+  );
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {runJsonQualityCli} from ${JSON.stringify(entry)};
+    import {createHash} from "node:crypto";
+    const data=${JSON.stringify(container)};
+    const adapter={logicalProviders:[{
+      definition:{id:"aliases",minimumDocuments:7,containerPaths:["container.json"]},
+      async *inventory(){for(const [path,key,encoding] of ${JSON.stringify(catalog)}){
+        const bytes=Buffer.from(data[key],encoding);
+        yield{path,containerPath:"container.json",pointer:"/"+key,encoding,
+          sha256:createHash("sha256").update(bytes).digest("hex"),byteLength:String(bytes.length)};
+      }}
+    }]};
+    process.exitCode=await runJsonQualityCli(["normalize","--all","--write","--ndjson","--request-id","bind"],adapter);
+  `,
+    ],
+    { cwd: root, windowsHide: true, encoding: "utf8", timeout: 30000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stdout.slice(-600) + child.stderr);
+  const records = child.stdout.trim().split("\n").map(JSON.parse);
+  const request = {
+    operation: "normalize",
+    kind: "repository",
+    hasLogicalProviders: true,
+    selectionBasis: "all",
+    dryRun: false,
+  };
+  replay(request, records);
+  const linked = (records, path) =>
+    records.filter((e) => e.scope === "candidate" && e.path === path);
+  const terminal = (records, path) =>
+    linked(records, path).find((e) => e.type === "terminal");
+  assert.equal(
+    terminal(records, "x.json").linkage.value.referenceId,
+    terminal(records, "x-alias.json").linkage.value.referenceId,
+  );
+  for (const name of ["x-alias.json", "b.jsonl", "b.json"]) {
+    const list = structuredClone(records),
+      end = terminal(list, name);
+    if (name === "x-alias.json") {
+      const other = terminal(list, "y.json");
+      for (const event of linked(list, name)) {
+        event.source.sha256 = other.source.sha256;
+        if (event.sha256) event.sha256 = other.source.sha256;
+      }
+      end.sourceSha256 = other.sourceSha256;
+      end.linkage.value = other.linkage.value;
+    } else if (name === "b.jsonl") end.recordCount = "1";
+    else
+      for (const event of linked(list, name)) {
+        event.source.byteLength = "3";
+        if (event.byteLength) event.byteLength = "3";
+      }
+    assert.throws(() => replay(request, list), name);
+  }
+});
+
+test("a linked handle cannot come from an intervening physical capture", (t) => {
+  const root = temporaryRepository(t, "linked-range-");
+  writeFileSync(join(root, "container.json"), '{\n  "data": "1\\n"\n}\n');
+  writeFileSync(join(root, "z.json"), '{\n  "é": 1,\n  "e\u0301": 2\n}\n');
+  const entry = new URL("../src/cli.js", import.meta.url).href;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {runJsonQualityCli} from ${JSON.stringify(entry)};
+    import {createHash} from "node:crypto";
+    process.exitCode=await runJsonQualityCli(["check","--ndjson","--request-id","bind"],{logicalProviders:[{
+      definition:{id:"part",minimumDocuments:1,containerPaths:["container.json"]},
+      async *inventory(){yield {path:"child.json",containerPath:"container.json",pointer:"/data",encoding:"utf8",byteLength:"2",
+        sha256:createHash("sha256").update("1\\n").digest("hex")};}
+    }]});
+  `,
+    ],
+    { cwd: root, windowsHide: true, encoding: "utf8", timeout: 30000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 1, child.stderr);
+  const records = child.stdout.trim().split("\n").map(JSON.parse);
+  const request = {
+    operation: "check",
+    kind: "repository",
+    hasLogicalProviders: true,
+  };
+  replay(request, records, 1);
+  const other = records.find((e) => e.messageId === "collision").arguments
+    .containerValue;
+  records.find((e) => e.linkage).linkage.value = other;
+  assert.throws(() => replay(request, records, 1));
+});
+
+test("selected repairs cannot also justify a preservation skip", (t) => {
+  const root = temporaryRepository(t, "selected-and-skipped-");
+  writeFileSync(join(root, ".json-quality.json"), "{}\n");
+  writeFileSync(join(root, "a.json"), '"e\u0301"\n');
+  writeFileSync(join(root, "b.json"), "1\n");
+  writeFileSync(join(root, ".gitignore"), "b.json\n");
+  const request = {
+    operation: "normalize",
+    kind: "repository",
+    selectionBasis: "all",
+    dryRun: true,
+  };
+  for (const status of [0, 1]) {
+    if (status) writeFileSync(join(root, "invalid.jsonl"), "{");
+    const result = run(root, [
+      "normalize",
+      "--all",
+      "--dry-run",
+      "--ndjson",
+      "--request-id",
+      "bind",
+    ]);
+    assert.equal(
+      result.status,
+      status,
+      result.stderr + result.stdout.slice(-300),
+    );
+    const list = result.stdout.trim().split("\n").map(JSON.parse);
+    assert.equal(replay(request, list, status).skippedPathCounts.ignored, "1");
+    for (const event of list)
+      if (event.skippedPathCounts)
+        Object.assign(event.skippedPathCounts, {
+          ignored: "0",
+          preserved: "1",
+        });
+    assert.throws(() => replay(request, list, status));
   }
 });
 
@@ -1639,6 +1801,22 @@ test("JSON Lines requires ordered record identities for local findings and none 
   }
   const same = refusal('{"x":"e\u0301","y":"e\u0301"}\n');
   assert.ok(same.filter((e) => e.record === "1").length >= 2);
+  const rejectedRecord = refusal("{}\n\ufeff{}\n{\n");
+  const byteIndex = rejectedRecord.findIndex(
+    (e) => e.messageId === "invalid-utf8-or-bom",
+  );
+  const syntaxIndex = rejectedRecord.findIndex((e) => e.phase === "syntax");
+  assert.equal(rejectedRecord[byteIndex].record, "2");
+  assert.equal(rejectedRecord[syntaxIndex].record, "3");
+  for (const syntaxFirst of [false, true]) {
+    const copy = structuredClone(rejectedRecord);
+    const syntax = copy[syntaxIndex];
+    Object.assign(syntax, { record: "2", line: "2", endLine: "2" });
+    assert.ok(validateJsonQualityEvent(syntax));
+    if (syntaxFirst)
+      [copy[byteIndex], copy[syntaxIndex]] = [syntax, copy[byteIndex]];
+    assert.throws(() => replay(request, copy, 1));
+  }
   for (const bytes of ["", Buffer.from([255])]) {
     const whole = refusal(bytes);
     const finding = whole.find((e) => e.type === "finding");
@@ -1681,17 +1859,22 @@ test("JSON Lines requires ordered record identities for local findings and none 
   assert.throws(() => replay(raw, list, 1));
 });
 
-test("JSON Lines fixed locations and empty framing must match the captured stream", (t) => {
-  const root = temporaryDirectory(t, "fixed-record-"),
-    path = "a.jsonl";
-  const request = { operation: "check", kind: "selected-files", files: [path] };
-  for (const [input, field, replacement] of [
-    ["{}\n\ufeff{}\n", "record", "1"],
-    ["{}\n\ufeff{}\n", "line", "1"],
-    ["\ufeff1\n", "column", "2"],
-    ["", "endLine", "2"],
-    ["", "nonempty", "6"],
+test("byte-admission and JSON Lines framing locations must match the captured stream", (t) => {
+  const root = temporaryDirectory(t, "fixed-record-");
+  for (const [path, input, field, replacement] of [
+    ["a.jsonl", "{}\n\ufeff{}\n", "record", "1"],
+    ["a.jsonl", "{}\n\ufeff{}\n", "line", "1"],
+    ["a.jsonl", "\ufeff1\n", "column", "2"],
+    ["a.jsonl", "", "endLine", "2"],
+    ["a.jsonl", "", "nonempty", "6"],
+    ["a.json", "\ufeff1\n", "columns", "2"],
+    ["a.json", Buffer.from([255]), "columns", "2"],
   ]) {
+    const request = {
+      operation: "check",
+      kind: "selected-files",
+      files: [path],
+    };
     writeFileSync(join(root, path), input);
     const child = run(root, [
       "check",
@@ -1706,6 +1889,11 @@ test("JSON Lines fixed locations and empty framing must match the captured strea
     if (field === "nonempty") {
       for (const event of list)
         if (event.source) event.source.byteLength = replacement;
+    } else if (field === "columns") {
+      const finding = list.find((e) => e.type === "finding");
+      assert.equal(finding.messageId, "invalid-utf8-or-bom");
+      Object.assign(finding, { column: replacement, endColumn: replacement });
+      assert.ok(validateJsonQualityEvent(finding));
     } else list.find((e) => e.type === "finding")[field] = replacement;
     assert.throws(() => replay(request, list, 1));
   }
@@ -1948,6 +2136,7 @@ test("document and JSON Lines evidence cannot exchange framing or invent record 
   const root = temporaryDirectory(t, "stdin-framing-");
   for (const [args, stdinPath, stdinFormat, input, status, count] of [
     [["--stdin-filepath", "a.jsonl"], "a.jsonl", "jsonl", "1\n2", 0, "2"],
+    [["--stdin-filepath", "a.jsonl"], "a.jsonl", "jsonl", "1\n2\n", 0, "2"],
     [["--stdin-filepath", "a.json"], "a.json", "json", "1\n", 0, undefined],
     [
       ["--raw", "--contract", '{"format":"jsonl"}'],
@@ -1999,6 +2188,13 @@ test("document and JSON Lines evidence cannot exchange framing or invent record 
     replay(request, records, status);
     const original = records.find((e) => e.type === "terminal");
     assert.equal(original.recordCount, count);
+    if (stdinFormat === "jsonl" && original.parserComplete) {
+      const changed = structuredClone(records);
+      const terminal = changed.find((e) => e.type === "terminal");
+      terminal.recordCount = String(Buffer.byteLength(input));
+      assert.ok(validateJsonQualityEvent(terminal));
+      assert.throws(() => replay(request, changed, status));
+    }
     for (const replacement of [undefined, null, "0", "9999"]) {
       if (replacement === count) continue;
       const changed = structuredClone(records),
@@ -2562,6 +2758,15 @@ test("NFC findings have distinct candidate locations and capture-local values", 
     ([first, second]) => {
       for (const key of ["line", "column", "endLine", "endColumn"])
         second[key] = first[key];
+    },
+    ([first, second]) => {
+      Object.assign(second, {
+        line: first.line,
+        column: String(BigInt(first.column) + 1n),
+        endLine: first.endLine,
+        endColumn: first.endColumn,
+      });
+      assert.ok(validateJsonQualityEvent(second));
     },
   ]) {
     const copy = structuredClone(records);

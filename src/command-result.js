@@ -96,18 +96,29 @@ function checkedInventory() {
   /** @type {Buffer[]} */
   const pages = [];
   let count = 0,
-    next = 0;
+    next = 0,
+    possiblyPreserved = 0n;
   return {
     checked: createHash("sha256"),
     selected: createHash("sha256"),
     remaining: () => BigInt(count - next),
+    preservationLimit: () => possiblyPreserved,
     needsPage: () => count % 64 === 0,
-    admit(/** @type {string} */ identity, /** @type {Buffer} */ assessment) {
-      if (count % 64 === 0) pages.push(Buffer.alloc(4096));
+    admit(
+      /** @type {string} */ identity,
+      /** @type {Buffer} */ assessment,
+      /** @type {boolean} */ mayPreserve,
+    ) {
+      // One eligibility byte per entry fits the reserved 4608-byte block.
+      if (count % 64 === 0) pages.push(Buffer.alloc(4096 + 64));
       const page = pages[Math.floor(count / 64)],
         start = (count % 64) * 64;
       fingerprint(identity).copy(page, start);
       assessment.copy(page, start + 32);
+      if (mayPreserve) {
+        page[4096 + (count % 64)] = 1;
+        possiblyPreserved++;
+      }
       count++;
     },
     select(/** @type {string} */ identity) {
@@ -121,7 +132,9 @@ function checkedInventory() {
             .equals(expected)
         ) {
           this.selected.update(identity);
-          return pages[Math.floor(index / 64)].subarray(start + 32, start + 64);
+          const page = pages[Math.floor(index / 64)];
+          if (page[4096 + (index % 64)]) possiblyPreserved--;
+          return page.subarray(start + 32, start + 64);
         }
       }
       throw new Error("Bulk candidate was not checked with this identity.");
@@ -240,7 +253,6 @@ export function commandEvidence(
     sources = 0n,
     physicalInputs = 0n,
     streamInputs = 0n,
-    possiblyPreserved = 0n,
     locks = 0n,
     /** @type {string|undefined} */ previousPhysical,
     physicalClosed = false,
@@ -286,7 +298,7 @@ export function commandEvidence(
     if (
       inventory &&
       event.skippedPathCounts &&
-      BigInt(event.skippedPathCounts.preserved) > possiblyPreserved
+      BigInt(event.skippedPathCounts.preserved) > inventory.preservationLimit()
     )
       invalid();
     if (!inventory || !preflight) return;
@@ -317,6 +329,7 @@ export function commandEvidence(
   // every selected and dependent candidate has been assessed and bound.
   const completedRefusal = (/** @type {*} */ event) => {
     if (!isRewriteQualityRefusal(event.code)) return;
+    verifyCaptureOrder();
     if (inventory) {
       const skips = event.skippedPathCounts;
       if (
@@ -588,7 +601,7 @@ export function commandEvidence(
       emptyLines: false,
       lastRecord: 0n,
       recordsClosed: false,
-      blankRecord: false,
+      exclusiveRecord: false,
       presentation: false,
       nfcCount: 0n,
       valueFloor: highestValue,
@@ -615,13 +628,25 @@ export function commandEvidence(
       return invalid();
     return BigInt(value.referenceId.slice(prefix.length));
   }
-  function verifyValue(/** @type {*} */ value) {
-    if (value == null) return;
-    const number = valueNumber(value);
-    if (number <= source.valueFloor) invalid();
-    if (source.firstValue === undefined || number < source.firstValue)
-      source.firstValue = number;
+  function observeValue(/** @type {*} */ owner, /** @type {bigint} */ number) {
+    if (number <= owner.valueFloor) invalid();
+    if (owner.firstValue === undefined || number < owner.firstValue)
+      owner.firstValue = number;
+    if (owner.lastValue === undefined || number > owner.lastValue)
+      owner.lastValue = number;
     if (number > highestValue) highestValue = number;
+  }
+  // A backward link can supply the first observed handle of an earlier
+  // container. Reconcile all observed intervals in capture order before
+  // credit, even when one or more intermediate sources emitted no handles.
+  function verifyCaptureOrder() {
+    if (!linkedInputs) return;
+    let last = 0n;
+    for (const owner of linkedInputs.values()) {
+      if (owner.firstValue === undefined) continue;
+      if (owner.firstValue <= last) invalid();
+      last = owner.lastValue;
+    }
   }
   function verifyEventValues(/** @type {*} */ event) {
     for (const reference of [
@@ -635,7 +660,7 @@ export function commandEvidence(
       event.arguments?.priorValue,
       event.arguments?.containerValue,
     ])
-      verifyValue(reference);
+      if (reference != null) observeValue(source, valueNumber(reference));
     const collision =
       event.type === "nfc-key-collision-risk"
         ? event
@@ -661,7 +686,8 @@ export function commandEvidence(
   // Both the original and the replacement reference a previously observed
   // container in the same capture scope. Metadata is optional on a handle,
   // but any supplied bytes must describe that exact container.
-  function verifyContainer(/** @type {*} */ link, /** @type {*} */ owner) {
+  function verifyContainer(/** @type {*} */ event, /** @type {*} */ owner) {
+    const link = event.linkage;
     const { containerSource: container, value } = link;
     const number = valueNumber(value);
     const decoded = BigInt(source.length);
@@ -672,7 +698,6 @@ export function commandEvidence(
     const span = BigInt(value.rawByteLength ?? length + 2n);
     if (
       !owner?.parsed ||
-      number <= owner.valueFloor ||
       (source.firstValue !== undefined && number >= source.firstValue) ||
       (container.sha256 !== undefined && container.sha256 !== owner.sha256) ||
       (container.byteLength !== undefined &&
@@ -697,14 +722,21 @@ export function commandEvidence(
     const key = fingerprint(value.referenceId).toString("hex");
     const parent = fingerprint(container.referenceId).toString("hex");
     const bound = linkedValues?.get(key) ?? { parent, length };
-    if (
-      bound.parent !== parent ||
-      bound.length !== length ||
-      (bound[link.encoding] !== undefined &&
-        bound[link.encoding] !== source.sha256)
-    )
+    if (bound.parent !== parent || bound.length !== length) invalid();
+    const alias = bound[link.encoding] ?? {
+      sha256: source.sha256,
+      length: source.length,
+    };
+    if (alias.sha256 !== source.sha256 || alias.length !== source.length)
       invalid();
-    bound[link.encoding] = source.sha256;
+    // The same bytes may be assessed as an ordinary document and as JSON
+    // Lines. The framing count is comparable only across the latter views.
+    if (source.lines) {
+      if (alias.records !== undefined && alias.records !== event.recordCount)
+        invalid();
+      alias.records = event.recordCount;
+    }
+    bound[link.encoding] = alias;
     for (const field of [
       "rawByteLength",
       "sourceByteOffset",
@@ -727,7 +759,20 @@ export function commandEvidence(
     )
       invalid();
     linkedValues?.set(key, bound);
-    if (number > highestValue) highestValue = number;
+    if (bound.base64 && bound.rawByteLength !== undefined) {
+      // A canonical base64 character is literal, a two-byte escaped slash,
+      // or a six-byte Unicode escape. Padding and the partially used final
+      // digit cannot be slashes. Maximize the five-byte escape increments
+      // to minimize both the number of characters needed and slash count.
+      const extra = BigInt(bound.rawByteLength) - length - 2n;
+      const slashes = extra % 5n,
+        unicode = extra / 5n;
+      const padding = (3n - (BigInt(bound.base64.length) % 3n)) % 3n;
+      const possible = length - padding - (padding ? 1n : 0n);
+      if (unicode + slashes > length || slashes > possible) invalid();
+    }
+    observeValue(owner, number);
+    return bound;
   }
   function endSource(/** @type {*} */ event) {
     if (kind === "stdin") checkScope(event);
@@ -790,6 +835,7 @@ export function commandEvidence(
           (source.emptyLines && event.parserComplete) ||
           records < source.lastRecord ||
           records > BigInt(source.length) ||
+          (event.parserComplete && records * 2n - 1n > BigInt(source.length)) ||
           (kind === "stdin" &&
             stdinRecordCount &&
             records !== stdinRecordCount())
@@ -858,7 +904,16 @@ export function commandEvidence(
             outstandingLogical === 0n
           )
             invalid();
-          verifyContainer(event.linkage, prior.parent.replacement);
+          const replacement = verifyContainer(event, prior.parent.replacement);
+          const original = prior.linkedValue;
+          if (
+            !original ||
+            (original.replacement && original.replacement !== replacement) ||
+            (replacement.original && replacement.original !== original)
+          )
+            invalid();
+          original.replacement = replacement;
+          replacement.original = original;
           if (prior.sha256 === source.sha256) {
             if (
               prior.length !== source.length ||
@@ -878,11 +933,14 @@ export function commandEvidence(
           prior.replacement = {
             reference,
             valueFloor: source.valueFloor,
+            firstValue: source.firstValue,
+            lastValue: source.lastValue,
             sha256: source.sha256,
             length: source.length,
             parsed: event.parserComplete,
             recordCount: event.recordCount,
           };
+          linkedInputs?.set(reference, prior.replacement);
           prior.changed = prior.sha256 !== source.sha256;
           if (prior.changed) outstandingLogical += prior.children;
           remainingFindings -= prior.findings;
@@ -900,13 +958,15 @@ export function commandEvidence(
         const owner =
           parent && linkedInputs?.get(fingerprint(parent).toString("hex"));
         if (assessments.has(key) || linkedInputs?.has(reference)) invalid();
-        if (parent) verifyContainer(event.linkage, owner);
+        const linkedValue = parent ? verifyContainer(event, owner) : undefined;
         if (!repair) {
           // Check-only receipts need path uniqueness and backward references,
           // without retaining the writer's mutable replacement information.
           assessments.set(key, true);
           linkedInputs?.set(reference, {
             valueFloor: source.valueFloor,
+            firstValue: source.firstValue,
+            lastValue: source.lastValue,
             sha256: source.sha256,
             length: source.length,
             parsed: event.parserComplete,
@@ -916,6 +976,9 @@ export function commandEvidence(
           const entry = {
             kind: source.physical ? "physical" : parent ? "logical" : "native",
             valueFloor: source.valueFloor,
+            firstValue: source.firstValue,
+            lastValue: source.lastValue,
+            linkedValue,
             repairable:
               !isNpmLockfile(source.path) &&
               event.parserComplete &&
@@ -947,17 +1010,6 @@ export function commandEvidence(
       remainingFailures += failures;
     }
     if (source.scope !== "candidate") {
-      if (
-        inventory &&
-        operation === "normalize" &&
-        !defaultPolicyOnly &&
-        source.physical &&
-        !source.lines &&
-        !isNpmLockfile(source.path) &&
-        event.expectedMatched === null &&
-        !event.normalizeEligible
-      )
-        possiblyPreserved++;
       if (
         kind === "repository" &&
         source.physical &&
@@ -997,6 +1049,9 @@ export function commandEvidence(
         inventory.admit(
           physicalIdentity(source.path, source.sha256, source.length),
           assessment,
+          operation === "normalize" &&
+            !defaultPolicyOnly &&
+            !event.normalizeEligible,
         );
       if (
         repair &&
@@ -1130,25 +1185,25 @@ export function commandEvidence(
         )
           invalid();
         verifyEventValues(event);
-        if (source.lines) {
-          // The framing owner emits fixed one-point locations. Token
-          // positions may advance across carriage returns within a record.
+        // Byte admission is fixed at the start of the entire document or
+        // of a later record. Arbitrary token diagnostics can span CRs.
+        if (
+          event.type === "finding" &&
+          (event.phase === "bytes" ||
+            (source.lines &&
+              ["framing", "expectation", "presentation"].includes(event.phase)))
+        ) {
+          const line = event.record ?? "1";
           if (
-            event.type === "finding" &&
-            ["framing", "bytes", "expectation", "presentation"].includes(
-              event.phase,
-            )
-          ) {
-            const line = event.record ?? "1";
-            if (
-              event.line !== line ||
-              event.endLine !== line ||
-              event.column !== "1" ||
-              event.endColumn !== "1" ||
-              (event.phase === "bytes" && event.record === "1")
-            )
-              invalid();
-          }
+            event.line !== line ||
+            event.endLine !== line ||
+            event.column !== "1" ||
+            event.endColumn !== "1" ||
+            (event.phase === "bytes" && event.record === "1")
+          )
+            invalid();
+        }
+        if (source.lines) {
           // A BOM on a later record is local. Whole-stream UTF-8 admission
           // and aggregate diagnostics have no record and close the sequence.
           const whole =
@@ -1165,15 +1220,17 @@ export function commandEvidence(
           } else {
             if (source.recordsClosed || event.record === undefined) invalid();
             const record = BigInt(event.record);
-            const blank =
-              event.phase === "framing" &&
-              event.messageId === "blank-json-line";
+            const exclusive =
+              event.phase === "bytes" ||
+              (event.phase === "framing" &&
+                event.messageId === "blank-json-line");
             if (
               record < source.lastRecord ||
-              (record === source.lastRecord && (blank || source.blankRecord))
+              (record === source.lastRecord &&
+                (exclusive || source.exclusiveRecord))
             )
               invalid();
-            source.blankRecord = blank;
+            source.exclusiveRecord = exclusive;
             source.lastRecord = record;
           }
         } else if (event.record !== undefined) invalid();
@@ -1201,21 +1258,27 @@ export function commandEvidence(
             event.messageId === "unnormalized";
           if (ordinaryNfc) {
             // One ordinary NFC finding per token in source order. Keep the
-            // previous identity and start coordinate, even across a format.
+            // previous identity and exclusive end of the string token.
             const current = {
               value: valueNumber(event.value),
               record: event.record,
               line: BigInt(event.line),
               column: BigInt(event.column),
+              endColumn: BigInt(event.endColumn),
             };
             const prior = source.lastNfc;
+            if (
+              event.line !== event.endLine ||
+              current.endColumn < current.column + 2n
+            )
+              invalid();
             if (
               prior &&
               (current.value <= prior.value ||
                 (current.record === prior.record &&
                   (current.line < prior.line ||
                     (current.line === prior.line &&
-                      current.column <= prior.column))))
+                      current.column <= prior.endColumn))))
             )
               invalid();
             source.lastNfc = current;
@@ -1274,6 +1337,7 @@ export function commandEvidence(
       case "execution-terminal":
       case "selection-terminal":
         checkScope(event);
+        verifyCaptureOrder();
         if (
           source ||
           repositoryDone ||
@@ -1331,6 +1395,7 @@ export function commandEvidence(
       invalid();
     if (event.type === "write-preflight") {
       checkScope(event);
+      verifyCaptureOrder();
       checkSkips(event);
       closeSequence();
       effects?.close();
@@ -1504,10 +1569,10 @@ export function commandEvidence(
       // Each linked original can add a value-to-container association and
       // one more for its candidate. Reserve both before the first insert.
       const links =
-        linkedInputs && event.linkage ? (repair ? 1024n : 512n) : 0n;
-      if (!repair) return linkedInputs ? 768n + links : providers ? 256n : 0n;
+        linkedInputs && event.linkage ? (repair ? 2048n : 1024n) : 0n;
+      if (!repair) return linkedInputs ? 1024n + links : providers ? 256n : 0n;
       let growth = providers
-        ? 2048n + links
+        ? (linkedInputs ? 2560n : 2048n) + links
         : !event.qualityPassed ||
             !event.contractSatisfied ||
             event.findingCount !== "0"

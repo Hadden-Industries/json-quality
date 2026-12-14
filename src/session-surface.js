@@ -9,9 +9,12 @@ import { realpath, lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { NativeSession } from "./native-session.js";
-import { createValueSession } from "./value-session.js";
+import { closeOwnedSession, createValueSession } from "./value-session.js";
 import { resolveExecutionResources } from "./execution-resources.js";
-import { createExecutionDeadline } from "./execution-deadline.js";
+import {
+  createExecutionDeadline,
+  setupBeforeDeadline,
+} from "./execution-deadline.js";
 import { requireAsyncStream } from "./source-streams.js";
 import { isPathContained } from "./paths.js";
 import { sourceContract } from "./source-contract.js";
@@ -347,9 +350,7 @@ export async function createSourceSession(
   const abort = () => values.cancel();
   signal.addEventListener("abort", abort, { once: true });
   try {
-    signal.throwIfAborted();
-    await core.configure(selected.native);
-    signal.throwIfAborted();
+    await setupBeforeDeadline(signal, () => core.configure(selected.native));
     return surface(values, component, context, {
       resources: selected.wire,
       signal,
@@ -362,7 +363,7 @@ export async function createSourceSession(
   } catch (error) {
     deadline.dispose();
     signal.removeEventListener("abort", abort);
-    await values.close();
+    await closeOwnedSession(values);
     throw error;
   }
 }

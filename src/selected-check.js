@@ -460,9 +460,11 @@ export async function observeSelectedFiles(
   owner.controlStateBytes = String(
     BigInt(owner.controlStateBytes) + reservation,
   );
-  await owner.core.command("resize-control-state", {
-    byteLength: owner.controlStateBytes,
-  });
+  await setupBeforeDeadline(owner.signal, () =>
+    owner.core.command("resize-control-state", {
+      byteLength: owner.controlStateBytes,
+    }),
+  );
   const files = JSON.parse(
       encodeRequestControl(
         { files: suppliedFiles, requestId: owner.requestId },

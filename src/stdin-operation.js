@@ -15,7 +15,10 @@ import {
 } from "./value-session.js";
 import { openSelectedExecution } from "./selected-check.js";
 import { resolveExecutionResources } from "./execution-resources.js";
-import { createExecutionDeadline } from "./execution-deadline.js";
+import {
+  createExecutionDeadline,
+  setupBeforeDeadline,
+} from "./execution-deadline.js";
 import { stdinContract } from "./stdin-contract.js";
 export { stdinContract } from "./stdin-contract.js";
 import {
@@ -153,11 +156,14 @@ async function rawOwner(/** @type {*} */ options) {
     }
   };
   try {
-    signal.throwIfAborted();
-    await core.configure(numericResources.native);
-    await core.command("adopt-control-state", {
-      byteLength: controlStateBytes,
-    });
+    await setupBeforeDeadline(signal, () =>
+      core.configure(numericResources.native),
+    );
+    await setupBeforeDeadline(signal, () =>
+      core.command("adopt-control-state", {
+        byteLength: controlStateBytes,
+      }),
+    );
     return {
       core,
       values,
@@ -170,7 +176,7 @@ async function rawOwner(/** @type {*} */ options) {
       recheck: async () => signal.throwIfAborted(),
     };
   } catch (error) {
-    await close();
+    await closeOwnedSession({ close });
     throw error;
   }
 }
@@ -272,9 +278,12 @@ export async function executeStdinOperation(
     );
     const baseBytes =
       BigInt(owner.controlStateBytes) + BigInt(encoded.length) * 5n + 4096n;
-    await owner.core.command("resize-control-state", {
-      byteLength: String(baseBytes),
-    });
+    const { core, signal } = owner;
+    await setupBeforeDeadline(signal, () =>
+      core.command("resize-control-state", {
+        byteLength: String(baseBytes),
+      }),
+    );
     const execution = { ...owner, controlStateBytes: String(baseBytes) };
     if (operation !== "check") {
       // The literal editor name and the canonical policy can be aliases.

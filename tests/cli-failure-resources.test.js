@@ -190,7 +190,7 @@ const controlledDeadlineClock = `
       }
     };`;
 
-for (const [route, exchange, fault, code] of [
+for (const [route, exchange, fault, code, operation = "check"] of [
   ["repository", "configure", "deadline", "check-time-capacity"],
   ["repository", "adopt-control-state", "deadline", "check-time-capacity"],
   ["selected", "configure", "deadline", "check-time-capacity"],
@@ -199,19 +199,58 @@ for (const [route, exchange, fault, code] of [
   ["repository", "configure", "unrelated", "cancelled"],
   ["repository", "adopt-control-state", "cleanup", "cleanup-failed"],
   ["selected", "configure", "cleanup", "cleanup-failed"],
+  ["selected", "resize-control-state", "deadline", "check-time-capacity"],
+  [
+    "selected",
+    "resize-control-state",
+    "deadline",
+    "check-time-capacity",
+    "format",
+  ],
+  [
+    "selected",
+    "resize-control-state",
+    "deadline",
+    "check-time-capacity",
+    "normalize",
+  ],
+  ["raw", "configure", "deadline", "check-time-capacity"],
+  ["raw", "configure", "deadline", "check-time-capacity", "format"],
+  ["raw", "adopt-control-state", "deadline", "check-time-capacity", "format"],
+  [
+    "raw",
+    "adopt-control-state",
+    "deadline",
+    "check-time-capacity",
+    "normalize",
+  ],
+  ["raw", "resize-control-state", "deadline", "check-time-capacity", "format"],
+  ["raw", "configure", "cleanup", "cleanup-failed"],
+  ["raw", "adopt-control-state", "cleanup", "cleanup-failed", "format"],
+  ["raw", "configure", "unrelated", "cancelled"],
 ]) {
   test(
-    "native setup preserves " + fault + " on " + route + " " + exchange,
+    "native setup preserves " +
+      fault +
+      " on " +
+      route +
+      " " +
+      operation +
+      " " +
+      exchange,
     (t) => {
-      const cwd = temporaryRepository(t, "cli-native-setup-");
-      writeFileSync(join(cwd, "a.json"), "{}\n");
+      const cwd = (route === "raw" ? temporaryDirectory : temporaryRepository)(
+        t,
+        "cli-native-setup-",
+      );
+      if (route !== "raw") writeFileSync(join(cwd, "a.json"), "{}\n");
       const program = `import { NativeSession } from "./src/native-session.js";
       import assert from "node:assert/strict";
       import { runJsonQualityCli } from "./src/cli.js";
       ${controlledDeadlineClock}
-      const [root, route, exchange, fault] = process.argv.slice(1);
+      const [root, route, exchange, fault, operation] = process.argv.slice(1);
       const { configure, command, close } = NativeSession.prototype;
-      let bootstraps = 0, target, refused, closes = 0, settled = false;
+      let configurations = 0, target, refused, closes = 0, settled = false;
       async function exchangeAtBoundary(name, invoke) {
         if (name !== exchange) return invoke();
         try {
@@ -226,14 +265,15 @@ for (const [route, exchange, fault, code] of [
         }
       }
       NativeSession.prototype.configure = async function (resources) {
-        // The first core bootstraps the policy. Delay the actual exchange on
-        // the next core, whose deadline already has an owner and listener.
-        if (++bootstraps !== 2) return configure.call(this, resources);
+        // Policy routes configure a bootstrap core before the actual owner.
+        // Raw stdin configures the operation owner directly.
+        if (++configurations !== (route === "raw" ? 1 : 2)) return configure.call(this, resources);
         target = this;
         return exchangeAtBoundary("configure", () => configure.call(this, resources));
       };
       NativeSession.prototype.command = async function (name, args) {
-        if (this !== target || name !== "adopt-control-state") return command.call(this, name, args);
+        if (this !== target || name !== exchange || name === "configure")
+          return command.call(this, name, args);
         return exchangeAtBoundary(name, () => command.call(this, name, args));
       };
       NativeSession.prototype.close = async function () {
@@ -244,8 +284,12 @@ for (const [route, exchange, fault, code] of [
       };
       try {
         process.exitCode = await runJsonQualityCli([
-          "check", "--ndjson", "--root", root, "--max-check-time-ms", "60000",
-          ...(route === "selected" ? ["--", "a.json"] : []),
+          operation, "--max-check-time-ms", "60000",
+          ...(route === "raw"
+            ? ["--stdin", operation === "check" ? "--ndjson" : "--quiet"]
+            : ["--ndjson", "--root", root,
+                ...(operation !== "check" ? ["--dry-run"] : []),
+                ...(route === "selected" ? ["--", "a.json"] : [])]),
         ]);
         console.error("setup " + JSON.stringify({ refused, closes, settled }));
       } finally {
@@ -259,19 +303,32 @@ for (const [route, exchange, fault, code] of [
         route,
         exchange,
         fault,
+        operation,
       ]);
-      const event = JSON.parse(result.stdout);
-      assert.ok(validateJsonQualityEvent(event));
-      assert.equal(event.type, "failure");
-      assert.equal(event.code, code);
-      if (fault === "deadline")
-        assert.match(event.message, /time quota exceeded/u);
+      let message;
+      if (route === "raw" && operation !== "check") {
+        assert.equal(result.stdout, "");
+        const label = ") " + code + ": ";
+        const diagnostic = result.stderr
+          .split(/\r?\n/u)
+          .find((line) => line.includes(label));
+        assert.ok(diagnostic, result.stderr);
+        message = diagnostic.slice(diagnostic.indexOf(label) + label.length);
+      } else {
+        const event = JSON.parse(result.stdout);
+        assert.ok(validateJsonQualityEvent(event));
+        assert.equal(event.type, "failure");
+        assert.equal(event.operation, operation);
+        assert.equal(event.code, code, result.stderr + result.stdout);
+        message = event.message;
+      }
+      if (fault === "deadline") assert.match(message, /time quota exceeded/u);
       if (fault === "interrupt")
-        assert.equal(event.message, "JSON Quality interrupted.");
+        assert.equal(message, "JSON Quality interrupted.");
       if (fault === "unrelated")
-        assert.equal(event.message, "Fixture unrelated cancellation.");
+        assert.equal(message, "Fixture unrelated cancellation.");
       if (fault === "cleanup")
-        assert.equal(event.message, "Fixture setup close refused.");
+        assert.match(message, /^Fixture setup close refused\./u);
       const trace = result.stderr
         .trim()
         .split("\n")
@@ -322,6 +379,46 @@ test("selected native setup forwards the caller's exact abort reason", async (t)
     (error) => error === reason,
   );
   assert.equal(configurations, 2);
+  assert.equal(refused, "cancelled");
+});
+
+test("the first stdin control resize forwards the owner abort before consuming input", async (t) => {
+  const scratch = temporaryDirectory(t, "stdin-parent-resize-");
+  const { NativeSession } = await import("../src/native-session.js");
+  const { executeStdinOperation } = await import("../src/stdin-operation.js");
+  const command = NativeSession.prototype.command;
+  const controller = new AbortController();
+  const reason = new Error("Caller stopped stdin controls.");
+  let opened = false,
+    refused;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      if (name !== "resize-control-state")
+        return command.call(this, name, args);
+      controller.abort(reason);
+      try {
+        return await command.call(this, name, args);
+      } catch (error) {
+        refused = error.code;
+        throw error;
+      }
+    },
+  );
+  await assert.rejects(
+    executeStdinOperation({
+      operation: "format",
+      source: (async function* () {
+        opened = true;
+        yield Buffer.from("{}\n");
+      })(),
+      temporaryDirectory: scratch,
+      signal: controller.signal,
+    }),
+    (error) => error === reason,
+  );
+  assert.equal(opened, false);
   assert.equal(refused, "cancelled");
 });
 
