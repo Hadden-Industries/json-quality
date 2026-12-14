@@ -7,6 +7,20 @@ export const fullFiles = new Set([
   "src/native-component.js", // Admission binds binary and generated-control bytes.
 ]);
 export const relations = [
+  ...[
+    "bench-selection.mjs",
+    "selection-performance-probe.mjs",
+    "selection-native-observer.mjs",
+  ].map((file) => ({
+    dependency: "scripts/" + file,
+    consumer: "tests/selection-workload.test.js",
+    kind: "node-process",
+  })),
+  {
+    dependency: "scripts/observe-process-tree.py",
+    consumer: "tests/selection-workload.test.js",
+    kind: "python-process",
+  },
   {
     dependency: "scripts/standalone-cli-observer.js",
     consumer: "tests/consumer-standalone-proof.test.js",

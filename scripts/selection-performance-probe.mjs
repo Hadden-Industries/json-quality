@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// One public CLI invocation per observation, optionally repeated in this process.
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import { appendFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { basename, isAbsolute, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  observeSelection,
+  restoreSelectionHooks,
+} from "../tests/selection-observer.mjs";
+import { observeNativeWork } from "./selection-native-observer.mjs";
+
+const [subject, root, scratch, serializedCalls, withoutGit, progressPath] =
+  process.argv.slice(2);
+const calls = JSON.parse(serializedCalls);
+// Set process-local scratch before the product imports os.tmpdir users.
+for (const name of ["TEMP", "TMP", "TMPDIR"]) process.env[name] = scratch;
+if (withoutGit === "true") {
+  for (const name of Object.keys(process.env))
+    if (/^path$/iu.test(name)) delete process.env[name];
+  process.env.PATH = scratch;
+  const gitProbe = spawnSync("git", ["--version"], { windowsHide: true });
+  if (gitProbe.error?.code !== "ENOENT")
+    throw new Error("Git is available in the standalone child's search path");
+}
+let current;
+const relativeName = (path) =>
+  relative(root, String(path)).replaceAll("\\", "/");
+function fixturePath(path) {
+  return path && path !== ".." && !path.startsWith("../") && !isAbsolute(path);
+}
+// Sample the product's separate scratch directory. Native event peaks are
+// reported separately and sampling is explicitly a lower bound.
+async function scratchBytes(path) {
+  let total = 0;
+  try {
+    for (const entry of await fs.readdir(path, { withFileTypes: true })) {
+      const member = join(path, entry.name);
+      if (entry.isDirectory()) total += await scratchBytes(member);
+      else if (entry.isFile()) total += (await fs.stat(member)).size;
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return total;
+}
+// Wrap the read boundary used by repository-source.js after installing the
+// existing open/rename/directory observer. Other bytes are not estimated.
+const open = fs.open;
+fs.open = async function (path, ...args) {
+  const descriptor = await open.call(this, path, ...args);
+  const name = relativeName(path);
+  const owner = current;
+  if (owner && fixturePath(name)) {
+    const read = descriptor.read;
+    descriptor.read = async function (...slots) {
+      const result = await read.apply(this, slots);
+      owner.bodyReadBytes[name] =
+        (owner.bodyReadBytes[name] ?? 0) + result.bytesRead;
+      return result;
+    };
+  }
+  return descriptor;
+};
+syncBuiltinESMExports();
+
+const gitProgram = (name = "") => /^git(?:\.exe)?$/iu.test(basename(name));
+const gitObserver = ({ process: child }) => {
+  const owner = current;
+  if (!owner) return;
+  child.once("spawn", () => {
+    if (!gitProgram(child.spawnfile)) return;
+    const entry = {
+      operation:
+        child.spawnargs.find((arg) =>
+          ["ls-files", "check-ignore", "rev-parse", "status"].includes(arg),
+        ) ?? "other",
+      outputBytes: { stdout: 0, stderr: 0 },
+      code: null,
+    };
+    owner.git.push(entry);
+    for (const channel of ["stdout", "stderr"]) {
+      const pipe = child[channel];
+      if (!pipe) {
+        entry.outputBytes[channel] = null;
+        continue;
+      }
+      const emit = pipe.emit;
+      pipe.emit = function (event, ...args) {
+        // Observing emit avoids switching the product pipe to flowing mode.
+        if (event === "data")
+          entry.outputBytes[channel] += Buffer.byteLength(args[0]);
+        return emit.call(this, event, ...args);
+      };
+    }
+    child.once("close", (code) => {
+      entry.code = code;
+    });
+  });
+};
+subscribe("child_process", gitObserver);
+const result = [];
+const watched = new Set(["a.json", "eligible-peer.json"]);
+const { NativeSession } = await import(
+  pathToFileURL(join(subject, "src/native-session.js"))
+);
+const nativeObserver = observeNativeWork(NativeSession, watched);
+try {
+  const { runJsonQualityCli } = await import(
+    pathToFileURL(join(subject, "src/cli.js"))
+  );
+  for (const { id, argv, selected, targets } of calls) {
+    const observation = observeSelection(root);
+    const snapshot = {
+      id,
+      argv,
+      git: [],
+      gitUnavailable: withoutGit === "true",
+      bodyReadBytes: {},
+      eventCounts: {},
+      candidateCount: 0,
+      deliveredCandidates: {},
+      written: {},
+      normalizationChanges: {},
+      sampleScratchPeakBytes: 0,
+    };
+    current = snapshot;
+    const nativeWork = nativeObserver.start();
+    const eventsDigest = createHash("sha256");
+    let last,
+      eventIdMismatch = false,
+      responseBytes = 0,
+      carry = "";
+    let nativeManaged = null,
+      nativeScratch = null,
+      activeSample,
+      sampleError;
+    const max = (value, datum) =>
+      value === null || BigInt(datum) > BigInt(value) ? datum : value;
+    function consume(chunk) {
+      let line;
+      eventsDigest.update(chunk);
+      responseBytes += Buffer.byteLength(chunk);
+      carry += chunk.toString();
+      while ((line = carry.indexOf("\n")) !== -1) {
+        const event = JSON.parse(carry.slice(0, line));
+        carry = carry.slice(line + 1);
+        // Keep only small witness projections, even for large full checks.
+        last = event;
+        if (event.resources) snapshot.effectiveResources ??= event.resources;
+        eventIdMismatch ||= event.requestId !== id;
+        snapshot.eventCounts[event.type] =
+          (snapshot.eventCounts[event.type] ?? 0) + 1;
+        if (event.coreSourceInputsSha256)
+          snapshot.coreSourceInputsSha256 ??= event.coreSourceInputsSha256;
+        if (event.excludedSourceCount !== undefined)
+          snapshot.census = {
+            inventory: event.inventoryMemberCount,
+            excluded: event.excludedSourceCount,
+            pruned: event.prunedDirectoryCount,
+          };
+        if (event.managedPeakBytes !== undefined)
+          nativeManaged = max(nativeManaged, event.managedPeakBytes);
+        if (event.scratchPeakBytes !== undefined)
+          nativeScratch = max(nativeScratch, event.scratchPeakBytes);
+        const watchedPath = watched.has(event.path);
+        if (
+          event.type === "source" &&
+          event.scope === "candidate" &&
+          event.candidateKind !== "logical"
+        ) {
+          snapshot.candidateCount++;
+          if (watchedPath)
+            snapshot.deliveredCandidates[event.path] = {
+              sha256: event.sha256,
+              byteLength: event.byteLength,
+              originalSha256: event.sourceSha256,
+            };
+        } else if (event.type === "written" && watchedPath) {
+          snapshot.written[event.path] = {
+            sha256: event.sha256,
+            byteLength: event.byteLength,
+          };
+        } else if (
+          event.type === "normalization-preview-change" &&
+          watchedPath
+        ) {
+          (snapshot.normalizationChanges[event.path] ??= []).push({
+            originalSha256: event.sourceSha256,
+            decodedSha256: event.decodedSha256,
+            normalizedSha256: event.normalizedSha256,
+            pointer: event.pointer,
+          });
+        } else if (event.type === "format-preview-change") {
+          if (watchedPath) {
+            snapshot.candidates ??= {};
+            snapshot.candidates[event.path] = {
+              originalSha256: event.sourceSha256,
+              candidateSha256: event.candidateSha256,
+            };
+          }
+        }
+      }
+    }
+    const stdoutWrite = process.stdout.write;
+    process.stdout.write = function (chunk, encoding, callback) {
+      consume(chunk);
+      queueMicrotask(() =>
+        (typeof encoding === "function" ? encoding : callback)?.(),
+      );
+      return true;
+    };
+    const sampler = setInterval(() => {
+      if (activeSample) return;
+      activeSample = scratchBytes(scratch)
+        .then((bytes) => {
+          snapshot.sampleScratchPeakBytes = Math.max(
+            bytes,
+            snapshot.sampleScratchPeakBytes,
+          );
+        })
+        .catch((error) => {
+          sampleError ??= error.message;
+        })
+        .finally(() => {
+          activeSample = undefined;
+        });
+    }, 50);
+    const started = performance.now();
+    let progressError;
+    const mark = (phase) => {
+      if (!progressPath) return;
+      try {
+        appendFileSync(
+          progressPath,
+          JSON.stringify({
+            phase,
+            id,
+            elapsedMs: performance.now() - started,
+            lastEvent: last?.type ?? null,
+            captures:
+              nativeWork.originalCaptures.count +
+              nativeWork.transformedCaptures.count,
+            boundCandidates: nativeWork.boundCandidates.count,
+            acknowledged: nativeWork.nativeAcknowledgements,
+          }) + "\n",
+        );
+      } catch (error) {
+        progressError ??= error.message;
+      }
+    };
+    mark("started");
+    const progress = setInterval(() => mark("running"), 5000);
+    try {
+      snapshot.exit = await runJsonQualityCli(argv);
+    } finally {
+      snapshot.commandMs = performance.now() - started;
+      clearInterval(sampler);
+      clearInterval(progress);
+      current = undefined;
+      process.stdout.write = stdoutWrite;
+      observation.restore();
+      snapshot.native = nativeObserver.finish();
+    }
+    await activeSample;
+    snapshot.processHighWaterRssBytes = process.resourceUsage().maxRSS * 1024;
+    snapshot.scratchSettled = (await fs.readdir(scratch)).length === 0;
+    snapshot.scratchSampleError = sampleError ?? null;
+    snapshot.nativeManagedEventPeakBytes = nativeManaged;
+    snapshot.nativeScratchEventPeakBytes = nativeScratch;
+    snapshot.externalProviderCalls = null;
+    snapshot.eventParseComplete = carry.length === 0;
+    snapshot.eventIdMismatch = eventIdMismatch;
+    snapshot.stdoutEventSha256 = eventsDigest.digest("hex");
+    snapshot.stdoutEventBytes = responseBytes;
+    snapshot.final = last;
+    const opened = observation.opened.filter(fixturePath);
+    snapshot.bodyOpens = opened.length;
+    snapshot.unrelatedBodyOpens = opened.filter((name) =>
+      name.startsWith("unrelated/"),
+    ).length;
+    snapshot.openedTargets = [
+      ...new Set(opened.filter((name) => !name.startsWith("unrelated/"))),
+    ];
+    snapshot.unrelatedBodyReadBytes = Object.entries(snapshot.bodyReadBytes)
+      .filter(([name]) => name.startsWith("unrelated/"))
+      .reduce((sum, [, count]) => sum + count, 0);
+    snapshot.unrelatedSentinelBodyReadBytes =
+      snapshot.bodyReadBytes["unrelated/invalid.json"] ?? 0;
+    snapshot.targetBodyReadBytes = Object.fromEntries(
+      Object.entries(snapshot.bodyReadBytes).filter(
+        ([name]) => !name.startsWith("unrelated/"),
+      ),
+    );
+    delete snapshot.bodyReadBytes;
+    snapshot.dataDirectories = observation.directories.filter(
+      (path) => path === "" || fixturePath(path),
+    );
+    snapshot.replacements = observation.replacements;
+    snapshot.workerStarts = observation.workers;
+    snapshot.otherProcessStarts =
+      observation.processes.length - snapshot.git.length;
+    if (selected) {
+      const peer = (path) =>
+        path !== ".json-quality.json" &&
+        !targets.includes(path) &&
+        (watched.has(path) ||
+          path === "protected.json" ||
+          path.startsWith("unrelated/"));
+      snapshot.unrequestedFixtureOpens = opened.filter(peer).length;
+      snapshot.stoppedBeforeNextCall = Boolean(
+        snapshot.unrequestedFixtureOpens ||
+        snapshot.dataDirectories.length ||
+        snapshot.workerStarts ||
+        Object.entries(snapshot.native.providerRegistrations).some(
+          ([kind, count]) => kind !== "physical" && count > 0,
+        ),
+      );
+    }
+    mark("finished");
+    snapshot.progressError = progressError ?? null;
+    result.push(snapshot);
+    if (snapshot.stoppedBeforeNextCall || snapshot.progressError) break;
+  }
+} finally {
+  unsubscribe("child_process", gitObserver);
+  nativeObserver.restore();
+  restoreSelectionHooks();
+}
+process.stdout.write("@@selection-report@@" + JSON.stringify(result) + "\n");

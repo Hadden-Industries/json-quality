@@ -35,30 +35,34 @@ export function gitSnapshot(directory = process.cwd()) {
       timeout: budgets.read,
       maxBuffer: 2 * 1024 * 1024,
     }).trim();
-  const headers = git("cat-file", "commit", "HEAD")
+  const commit = git("rev-parse", "HEAD");
+  const digest = (path) =>
+    createHash("sha256")
+      .update(
+        execFileSync("git", ["cat-file", "blob", commit + ":" + path], {
+          cwd: directory,
+          windowsHide: true,
+          timeout: budgets.read,
+          maxBuffer: 2 * 1024 * 1024,
+        }),
+      )
+      .digest("hex");
+  const headers = git("cat-file", "commit", commit)
     .split("\n\n")[0]
     .split("\n");
   return {
-    commit: git("rev-parse", "HEAD"),
-    tree: git("rev-parse", "HEAD^{tree}"),
+    commit,
+    tree: git("rev-parse", commit + "^{tree}"),
     parents: headers
       .filter((line) => line.startsWith("parent "))
       .map((line) => line.slice(7)),
-    workflow: git("rev-parse", `HEAD:${workflow}`),
-    defaultPolicySha256: createHash("sha256")
-      .update(
-        execFileSync(
-          "git",
-          ["cat-file", "blob", "HEAD:assets/default-json-quality-policy.json"],
-          {
-            cwd: directory,
-            windowsHide: true,
-            timeout: budgets.read,
-            maxBuffer: 2 * 1024 * 1024,
-          },
-        ),
-      )
-      .digest("hex"),
+    workflow: git("rev-parse", commit + ":" + workflow),
+    defaultPolicySha256: digest("assets/default-json-quality-policy.json"),
+    cliEntrySha256: digest("src/cli.js"),
+    nativeManifestSha256: {
+      "win32-x64": digest("native/prebuilt/win32-x64/component.json"),
+      "linux-x64": digest("native/prebuilt/linux-x64/component.json"),
+    },
   };
 }
 function context() {

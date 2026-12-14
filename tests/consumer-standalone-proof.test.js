@@ -124,6 +124,41 @@ test("CI refuses a successful lane that omitted standalone installed proof", asy
   );
 });
 
+test("agreement between all installed lanes cannot replace the frozen CLI or component", async () => {
+  for (const kind of ["entry", "component"]) {
+    const { fixture } = laneInput();
+    const wrong = "b".repeat(64);
+    for (const { consumers } of fixture.records) {
+      for (const layout of Object.values(consumers)) {
+        const proof = layout.standaloneCli;
+        if (kind === "entry") {
+          proof.entry.sha256 = wrong;
+          for (const observation of proof.observations)
+            observation.entrySha256 = wrong;
+        } else {
+          layout.nativeComponent.manifestSha256 = wrong;
+          layout.minimalCli.nativeComponent.manifestSha256 = wrong;
+          proof.nativeComponent.manifestSha256 = wrong;
+          for (const observation of proof.observations)
+            observation.manifestSha256 = wrong;
+        }
+      }
+    }
+    await assert.rejects(
+      createReceipt({
+        ctx: fixture.ctx,
+        matrix: fixture.matrix,
+        records: fixture.records,
+        needs: fixture.needs,
+        read: fixture.read,
+        now: fixture.now - 1000,
+        sleep: async () => {},
+      }),
+      /differs from committed/u,
+    );
+  }
+});
+
 test("release refuses a successful report that omitted standalone installed proof", () => {
   const { record, root, release } = laneInput();
   delete root.standaloneCli;

@@ -70,6 +70,11 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
     parents: [sha("3"), sha("4")],
     workflow: sha("5"),
     defaultPolicySha256: "a".repeat(64),
+    cliEntrySha256: "7".repeat(64),
+    nativeManifestSha256: {
+      "linux-x64": "d".repeat(64),
+      "win32-x64": "d".repeat(64),
+    },
   };
   const pr = {
     number: 17,

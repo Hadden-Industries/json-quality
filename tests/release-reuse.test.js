@@ -137,6 +137,16 @@ test("complete reuse admits all original attempts and layouts without invoking a
     subject.archiveSha256 = release.archive.sha256;
   verifyManifest(release);
   const manifestBytes = jsonBytes(release);
+  for (const { snapshot } of [f.ctx, f.main]) {
+    snapshot.cliEntrySha256 = release.archive.files.find(
+      ({ path }) => path === "src/cli.js",
+    ).sha256;
+    for (const platform of Object.keys(snapshot.nativeManifestSha256))
+      snapshot.nativeManifestSha256[platform] = release.archive.files.find(
+        ({ path }) =>
+          path === "native/prebuilt/" + platform + "/component.json",
+      ).sha256;
+  }
   for (const lane of f.records) {
     lane.schemaVersion = 5;
     lane.releaseEvidence = { manifestSha256: sha256(manifestBytes) };

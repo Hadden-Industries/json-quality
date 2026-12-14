@@ -58,6 +58,50 @@ The benchmark stages its tracked fixture in the index without creating a commit.
 The identity includes the lockfile and measurement scripts; each orchestration sample records the loaded native identity, which must remain stable per variant.
 Use one benchmark process at a time and preserve the complete JSON output, including failed attempts.
 
+## Measure named file selection
+
+Start with the tiny controls.
+Use an existing, empty scratch directory outside Git and a new path for each report.
+The optional baseline is the extracted pre-change source tree with its own embedded components.
+The controller runs that version’s original named preflight and compares it with explicit repository preflight.
+It uses the original selected check command on the baseline only.
+
+```sh
+node scripts/bench-selection.mjs --candidate . --baseline /path/to/old --scratch /path/to/scratch --output /path/to/control.json
+node scripts/bench-selection.mjs --candidate . --baseline /path/to/old --scratch /path/to/scratch --mode matched --payload-bytes 153600 --repetitions 3 --output /path/to/noise.json
+```
+
+Set `--python` to the process observer’s interpreter if it differs from `PYTHON` or `python`.
+Check that the malformed neighbour fails full preflight and that only the requested files are read by the selected transform, apart from policy inputs.
+Run `--mode writes` separately to verify actual destination bytes, native acknowledgements and no-op counts in fresh roots.
+Stop if a control fails.
+Keep the report and its progress file.
+If the supervisor cannot confirm cleanup and quiescence, inspect `retainedScratch` and the process domain before removing anything.
+
+Freeze the host, source and component identities, repetitions, order, noise estimate and tolerance before expanding.
+Record the last two values with `--noise-ms` and `--tolerance-ms`.
+They describe the comparison and do not change resource limits.
+Use the candidate alone with `--selected-only` and either `--mode matched` or `--mode writes`.
+Keep the payload at 153600 bytes and set `--scratch-reserve-bytes` for the volume.
+Run the following combinations sequentially.
+
+| Unrelated data               | `--unrelated-bytes` | `--unrelated-files` |
+| ---------------------------- | ------------------: | ------------------: |
+| Sentinel only                |                   0 |                   0 |
+| 100 MiB                      |           104857600 |                  64 |
+| Same bytes across more files |           104857600 |                 512 |
+| 1 GiB                        |          1073741824 |                 512 |
+
+Compare the same operation and process state across rows.
+The selected route and full preflight provide different guarantees.
+Read the range and median alongside open counts, Git output bytes, retained native bytes, replacements and digests.
+Command timing includes instrumentation and excludes fixture setup and process launch.
+Warm calls reuse imports and filesystem caches are uncontrolled.
+Scratch sampling gives a lower bound.
+The probe observes Node file access and native registrations.
+It cannot count arbitrary operating system calls or external provider execution.
+Use the separate installed provider fixture for provider behaviour.
+
 ## Bounded work in the Node runtime
 
 Source capture copies each borrowed view before requesting the next fragment.

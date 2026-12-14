@@ -77,6 +77,12 @@ function context(ctx) {
     assert.ok(sha(ctx.snapshot?.[key]));
   assert.equal(ctx.snapshot.commit, ctx.sha);
   assert.match(ctx.snapshot.defaultPolicySha256, /^[a-f0-9]{64}$/u);
+  assert.match(ctx.snapshot.cliEntrySha256, /^[a-f0-9]{64}$/u);
+  for (const platform of ["linux-x64", "win32-x64"])
+    assert.match(
+      ctx.snapshot.nativeManifestSha256?.[platform],
+      /^[a-f0-9]{64}$/u,
+    );
   assert.ok(
     Array.isArray(ctx.snapshot.parents) && ctx.snapshot.parents.every(sha),
   );
@@ -323,6 +329,17 @@ function lanes(records, ctx, matrix) {
       npm: nodeSupport.consumerNpm,
       defaultPolicySha256: ctx.snapshot.defaultPolicySha256,
     });
+    const installed = record.consumers.root;
+    assert.equal(
+      installed.standaloneCli.entry.sha256,
+      ctx.snapshot.cliEntrySha256,
+      "Installed CLI entry differs from committed source",
+    );
+    assert.equal(
+      installed.nativeComponent.manifestSha256,
+      ctx.snapshot.nativeManifestSha256[installed.nativeComponent.platform],
+      "Installed native manifest differs from committed component",
+    );
     for (const operation of ["check", "format"]) {
       validatePerformance(record.performance[operation], {
         source: ctx.sha,
@@ -361,11 +378,6 @@ function lanes(records, ctx, matrix) {
       assert.equal(
         record.consumers.root.packageVersion,
         records[0].consumers.root.packageVersion,
-      );
-      equal(
-        record.consumers.root.standaloneCli.entry,
-        records[0].consumers.root.standaloneCli.entry,
-        "Lanes did not observe the same installed CLI entry",
       );
     }
     return record;

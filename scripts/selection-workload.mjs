@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Generate package-owned data without loading any checker implementation.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, open, statfs, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export const targetNames = ["a.json", "eligible-peer.json"];
+export const protectedName = "protected.json";
+export const sentinelName = "unrelated/invalid.json";
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+export const identify = (bytes) => ({
+  bytes: bytes.length,
+  sha256: sha256(bytes),
+});
+
+/** The exact original and candidate come from the published no-token-change layout. */
+export function targetFixture(
+  payloadBytes,
+  changed,
+  index = 0,
+  operation = "format",
+) {
+  const numeric = index === 0 ? "1.00" : "2.0e+1";
+  const payload = "x".repeat(payloadBytes);
+  const member = payloadBytes ? ',\n  "payload": "' + payload + '"' : "";
+  if (operation === "normalize") {
+    const text = (label) =>
+      '{\n  "n": ' +
+      numeric +
+      ',\n  "label": "' +
+      label +
+      '"' +
+      member +
+      "\n}\n";
+    const candidate = Buffer.from(text("é"));
+    return {
+      original: changed ? Buffer.from(text("e\u0301")) : candidate,
+      candidate,
+    };
+  }
+  const candidate = Buffer.from('{\n  "n": ' + numeric + member + "\n}\n");
+  const original = changed
+    ? Buffer.from(
+        '{"n":' +
+          numeric +
+          (payloadBytes ? ',"payload":"' + payload + '"' : "") +
+          "}",
+      )
+    : candidate;
+  return { original, candidate };
+}
+
+/** The caller owns an empty disposable root; no files outside it are changed. */
+export async function makeSelectionFixture(
+  root,
+  {
+    unrelatedBytes = 0,
+    unrelatedFiles = 0,
+    payloadBytes = 0,
+    changed = true,
+    changedPeer = false,
+    adverse = true,
+    git = true,
+    seed = 41,
+    scratchReserveBytes = 16 * 1024 * 1024,
+    operation = "format",
+    attachedCorpus,
+  } = {},
+) {
+  for (const value of [
+    unrelatedBytes,
+    unrelatedFiles,
+    payloadBytes,
+    seed,
+    scratchReserveBytes,
+  ])
+    assert.ok(Number.isSafeInteger(value) && value >= 0);
+  assert.ok(unrelatedBytes <= 1024 ** 3 && unrelatedFiles <= 10000);
+  assert.ok(payloadBytes <= 256 * 1024 && seed <= 2 ** 32 - 1);
+  assert.ok(
+    unrelatedFiles
+      ? unrelatedBytes >= 3 * unrelatedFiles
+      : unrelatedBytes === 0,
+  );
+  const space = await statfs(root, { bigint: true });
+  const free = space.bavail * space.bsize;
+  const requested = BigInt(
+    (attachedCorpus ? 0 : unrelatedBytes) + 3 * payloadBytes,
+  );
+  assert.ok(
+    free >= requested + BigInt(scratchReserveBytes),
+    "Insufficient fixture volume",
+  );
+  if (git) {
+    // Suppress inherited Git locations, configuration overrides and templates.
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
+    );
+    execFileSync("git", ["-C", root, "init", "--quiet", "--template="], {
+      env: {
+        ...environment,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+      },
+      windowsHide: true,
+      timeout: 30000,
+    });
+  }
+  const manifest = [];
+  const seal = (path, body) => manifest.push({ path, ...identify(body) });
+  const add = async (path, bytes) => {
+    await writeFile(join(root, path), bytes, { flag: "wx" });
+    seal(path, bytes);
+  };
+  const selected = [];
+  for (const [index, path] of targetNames.entries()) {
+    const { original, candidate } = targetFixture(
+      index ? 0 : payloadBytes,
+      index ? changedPeer : changed,
+      index,
+      operation,
+    );
+    await add(path, original);
+    selected.push({
+      path,
+      original: identify(original),
+      candidate: identify(candidate),
+    });
+  }
+  const { original: protectedBytes } = targetFixture(payloadBytes, true);
+  const pin = identify(protectedBytes);
+  await add(protectedName, protectedBytes);
+  const policy = Buffer.from(
+    JSON.stringify(
+      {
+        defaults: {
+          formatContract: "prettier-json",
+          allowSourceRewrites: true,
+        },
+        exceptions: [
+          {
+            paths: [protectedName],
+            formatContract: "preserved-bytes",
+            allowSourceRewrites: false,
+            owner: "Selection performance fixture",
+            reason: "Keep the exact pinned original.",
+            expected: {
+              sha256: pin.sha256,
+              byteLength: String(pin.bytes),
+              diagnostics: [],
+            },
+          },
+        ],
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  await add(".json-quality.json", policy);
+  const unrelated = join(root, "unrelated");
+  if (!attachedCorpus) await mkdir(unrelated);
+  await add(sentinelName, Buffer.from(adverse ? "{" : "0\n"));
+  const corpus =
+    attachedCorpus ??
+    (await makeUnrelatedCorpus(unrelated, {
+      unrelatedBytes,
+      unrelatedFiles,
+      seed,
+      scratchReserveBytes,
+    }));
+  assert.equal(corpus.length, unrelatedFiles);
+  assert.equal(
+    corpus.reduce((total, member) => total + member.bytes, 0),
+    unrelatedBytes,
+  );
+  manifest.push(...corpus);
+  const manifestHash = createHash("sha256");
+  for (const { path, bytes, sha256 } of manifest) {
+    manifestHash
+      .update(path)
+      .update("\0")
+      .update(String(bytes))
+      .update("\0")
+      .update(sha256);
+  }
+  return {
+    seed,
+    changedPeer,
+    operation,
+    unrelatedBytes,
+    unrelatedFiles,
+    payloadBytes,
+    changed,
+    adverse,
+    git,
+    freeBytesBeforeSetup: String(free),
+    policy: identify(policy),
+    selected,
+    manifest,
+    manifestSha256: manifestHash.digest("hex"),
+  };
+}
+
+/** Stream stable, ordinary JSON inputs into a caller-owned empty directory. */
+export async function makeUnrelatedCorpus(
+  directory,
+  { unrelatedBytes, unrelatedFiles, seed, scratchReserveBytes },
+) {
+  assert.ok(
+    unrelatedFiles
+      ? unrelatedBytes >= 3 * unrelatedFiles
+      : unrelatedBytes === 0,
+  );
+  const space = await statfs(directory, { bigint: true });
+  assert.ok(
+    space.bavail * space.bsize >= BigInt(unrelatedBytes + scratchReserveBytes),
+    "Insufficient corpus volume",
+  );
+  const letters = "abcdefghijklmnopqrstuvwxyz",
+    manifest = [];
+  for (let index = 0; index < unrelatedFiles; index++) {
+    const name = String(index).padStart(6, "0") + ".json";
+    const bytes =
+      Math.floor(unrelatedBytes / unrelatedFiles) +
+      Number(index < unrelatedBytes % unrelatedFiles);
+    const block = Buffer.alloc(65536, letters[(seed + index) % letters.length]);
+    const hash = createHash("sha256");
+    const file = await open(join(directory, name), "wx");
+    const append = async (chunk) => {
+      for (let offset = 0; offset < chunk.length;) {
+        const { bytesWritten } = await file.write(
+          chunk,
+          offset,
+          chunk.length - offset,
+        );
+        assert.ok(bytesWritten > 0, "Fixture write made no progress");
+        offset += bytesWritten;
+      }
+      hash.update(chunk);
+    };
+    try {
+      await append(Buffer.from('"'));
+      for (let remaining = bytes - 3; remaining > 0; remaining -= block.length)
+        await append(block.subarray(0, Math.min(remaining, block.length)));
+      await append(Buffer.from('"\n'));
+    } finally {
+      await file.close();
+    }
+    manifest.push({
+      path: "unrelated/" + name,
+      bytes,
+      sha256: hash.digest("hex"),
+    });
+  }
+  return manifest;
+}
