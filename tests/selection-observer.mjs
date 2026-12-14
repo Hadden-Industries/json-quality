@@ -50,8 +50,18 @@ export function observeSelection(root) {
     )
       opened.push(local(path));
   };
+  // Recursive copies can use a native walker that never creates a JS Dir.
+  const copy = (path, _, options) => {
+    openedPath(path);
+    if (
+      options?.recursive &&
+      syncFs.statSync(path, { throwIfNoEntry: false })?.isDirectory()
+    )
+      directories.push(local(path));
+  };
   for (const api of [syncFs, fs]) {
-    for (const name of ["open", "readFile", "copyFile", "cp"])
+    intercept(api, "cp", copy);
+    for (const name of ["open", "readFile", "copyFile"])
       intercept(api, name, openedPath);
     intercept(api, "readdir", (path) => directories.push(local(path)));
     intercept(api, "glob", (_, options) =>
@@ -63,10 +73,11 @@ export function observeSelection(root) {
     "readFileSync",
     "createReadStream",
     "openAsBlob",
+    "openAsBlobSync",
     "copyFileSync",
-    "cpSync",
   ])
     intercept(syncFs, name, openedPath);
+  intercept(syncFs, "cpSync", copy);
   intercept(syncFs, "readdirSync", (path) => directories.push(local(path)));
   intercept(syncFs, "globSync", (_, options) =>
     directories.push(local(options?.cwd ?? process.cwd())),

@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import {
+import fs, {
+  cpSync,
   readFileSync,
   readdirSync,
   openAsBlob,
@@ -31,11 +32,11 @@ import {
 } from "../../src/repository-source.js";
 import {
   openSelectedExecution,
-  checkJsonFiles,
+  checkSelectedFiles,
 } from "../../src/selected-check.js";
 import { temporaryDirectory } from "../temporary-directory.js";
 import { temporaryRepository } from "../temporary-repository.js";
-import { openJsonRepositorySession } from "../../src/index.js";
+import { createRepositorySession } from "../../src/session-surface.js";
 import { observeSelection } from "../selection-observer.mjs";
 import { verifiedComponent } from "./client.mjs";
 
@@ -45,6 +46,7 @@ const digest = (text) => createHash("sha256").update(text).digest("hex");
 
 test("selection observer detects alternate Node input, traversal and child paths", async (t) => {
   const root = temporaryDirectory(t, "selected-calibration-");
+  const copy = temporaryDirectory(t, "selected-copy-");
   const path = join(root, "peer.json");
   await writeFile(path, "{");
   const observer = observeSelection(root);
@@ -61,6 +63,13 @@ test("selection observer detects alternate Node input, traversal and child paths
     }
     assert.equal(await (await openAsBlob(path)).text(), "{");
     assert.ok(observer.opened.splice(0).includes("peer.json"));
+    if (typeof fs.openAsBlobSync === "function") {
+      assert.equal(await fs.openAsBlobSync(path).text(), "{");
+      assert.ok(observer.opened.splice(0).includes("peer.json"));
+    }
+    cpSync(root, copy, { recursive: true });
+    assert.ok(observer.directories.splice(0).includes(""));
+    assert.equal(readFileSync(join(copy, "peer.json"), "utf8"), "{");
     assert.deepEqual(readdirSync(root), ["peer.json"]);
     assert.ok(observer.directories.splice(0).includes(""));
     for await (const entry of await opendir(root))
@@ -92,7 +101,7 @@ test("full preflight sees the unrelated body and agrees on the eligible candidat
   await writeFile(join(root, "b.json"), "{");
   for (const valid of [false, true]) {
     if (valid) await writeFile(join(root, "b.json"), "{}\n");
-    const session = await openJsonRepositorySession({
+    const session = await createRepositorySession(verifiedComponent, {
       root,
       retainValues: true,
     });
@@ -190,7 +199,7 @@ test("closed physical selection verifies a lossless candidate and replaces only 
       "descriptor observation must be visible",
     );
     const selected = await Array.fromAsync(
-      checkJsonFiles({ root, files: [path] }),
+      checkSelectedFiles({ root, files: [path] }, verifiedComponent),
     );
     assert.equal(selected.at(-1).type, "selection-terminal");
     assert.equal(
