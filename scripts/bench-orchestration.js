@@ -29,6 +29,7 @@ import {
   validateNoOpSample,
   validateOrchestrationDomain,
   validateOrchestrationTrial,
+  validateTimeline,
 } from "./performance-contract.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
@@ -417,6 +418,9 @@ try {
           historical: !current,
           stderr,
         });
+        // The current probe supplies an observed sequence as well as a
+        // duration. Require the complete launch sequence before disposal.
+        if (current) validateTimeline(trial, workload);
         safeToRemove = true;
         if (current)
           assert.ok(

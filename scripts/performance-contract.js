@@ -162,6 +162,13 @@ export function validateOrchestrationDomain(
       "Performance child timing",
     );
     if (!historical) {
+      const expected = gitCommands.get(child.role);
+      assert.ok(expected, "Performance child role");
+      assert.deepEqual(
+        child.command,
+        ["git", "-C", "<fixture>", ...expected],
+        "Performance Git command",
+      );
       assert.ok(
         child.startMs >= closed,
         "Performance child timing contradicts Git and SDK observation order",
@@ -201,13 +208,6 @@ export function validateOrchestrationTrial(sample, workload, environment) {
 
   const counts = { "git-root": 0, "git-ignore": 0, "git-census": 0, other: 0 };
   for (const child of children) {
-    const expected = gitCommands.get(child.role);
-    assert.ok(expected, "Performance child role");
-    assert.deepEqual(
-      child.command,
-      ["git", "-C", "<fixture>", ...expected],
-      "Performance Git command",
-    );
     assert.ok(
       child.code === 0 || (child.role === "git-ignore" && child.code === 1),
       "Performance child exit",
@@ -575,7 +575,10 @@ function permissionBatch(paths) {
 
 // Consume commands and SDK boundaries in the order they execute. Keep a
 // single cursor on the worker clock, including for the untimed warmup.
-function validateTimeline({ children, phases }, { operation, files, changed }) {
+export function validateTimeline(
+  { children, phases },
+  { operation, files, changed },
+) {
   let index = 0,
     clock = 0;
   const advance = ({ firstMs, lastMs }) => {

@@ -778,24 +778,46 @@ for (const [
 
 for (const [label, target, mutation, secondMutation, expected, mode] of [
   [
-    "source shape and completion",
+    "an incomplete cold source assessment",
     "selected-check-invalid-peer",
     'if (event.type === "terminal") event.diagnosticsComplete = false;',
-    'if (event.type === "source") event.extra = true;',
-    [
-      /source identities, terminal completion or findings/u,
-      /measured subject event contract/u,
-    ],
+    "",
+    [/source identities, terminal completion or findings/u],
   ],
   [
-    "presentation verdict and physical JSON framing",
+    "an invalid warm source event shape",
+    "selected-check-invalid-peer",
+    "",
+    'if (event.type === "source") event.extra = true;',
+    [null, /measured subject event contract/u],
+  ],
+  [
+    "an incomplete cold presentation verdict",
     "selected-check-invalid-peer",
     'if (event.type === "terminal") event.presentationSelected = false;',
+    "",
+    [/source identities, terminal completion or findings/u],
+  ],
+  [
+    "warm physical JSON with stream framing",
+    "selected-check-invalid-peer",
+    "",
     'if (event.type === "terminal") event.recordCount = "2";',
-    [
-      /source identities, terminal completion or findings/u,
-      /complete command evidence/u,
-    ],
+    [null, /complete command evidence/u],
+  ],
+  [
+    "an unterminated command stream before the warm call",
+    "selected-check-invalid-peer",
+    'if (event.type === "selection-terminal") return handler.call(this, Buffer.from(JSON.stringify(event)), ...args);',
+    "",
+    [/request identity or framing/u],
+  ],
+  [
+    "an uncorrelated command stream before the warm call",
+    "selected-check-invalid-peer",
+    'if (event.type === "selection-terminal") event.requestId = "foreign-request";',
+    "",
+    [/request identity or framing/u],
   ],
   [
     "physical source operation scope",
@@ -805,14 +827,18 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
     [/invalid event sequence witness/u],
   ],
   [
-    "format-candidate eligibility",
+    "an ineligible cold format candidate",
     "selected-preview-positive",
     'if (event.type === "terminal" && event.scope === "candidate") event.formatEligible = false;',
+    "",
+    [/source identities, terminal completion or findings/u],
+  ],
+  [
+    "an incomplete warm source presentation check",
+    "selected-preview-positive",
+    "",
     'if (event.type === "terminal" && event.scope === "source") event.presentationChecked = false;',
-    [
-      /source identities, terminal completion or findings/u,
-      /source identities, terminal completion or findings/u,
-    ],
+    [null, /source identities, terminal completion or findings/u],
   ],
   [
     "a reused capture",
@@ -862,7 +888,7 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
     "selected-preview-positive",
     'if (event.type === "selection") { execFile("git", ["-C", process.cwd(), "ls-files", "--others", "--eol", "--", "unrelated/invalid.json"], (error, output) => { if (error || !output.includes("unrelated/invalid.json")) throw new Error("Git EOL control failed"); handler.call(this, chunk, ...args); }); return true; }',
     "",
-    [/Git subprocess metadata/u, /^$/u],
+    [/Git subprocess metadata/u],
   ],
   [
     "mixed source and candidate diagnostic commitments",
@@ -943,6 +969,7 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
       const eol =
         label === "an actual Git EOL query reading the unrequested peer";
       if (eol) {
+        assert.equal(samples[0].stoppedBeforeNextCall, true);
         assert.equal(samples[0].otherProcessStarts, 0);
         assert.equal(samples[0].unrelatedSentinelBodyReadBytes, 0);
         assert.ok(samples[0].git.some((child) => child.argv.includes("--eol")));
@@ -953,16 +980,25 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
         assert.equal(samples[0].unrelatedBodyOpens, 0);
         assert.equal(samples[0].unrelatedSentinelBodyReadBytes, 0);
       }
-      for (const [i, sample] of samples.entries())
-        assert.match(sample.issues.join(" "), expected[i]);
-      assert.ok(
-        report.summaries
-          .filter((summary) => summary.case === target)
-          .every(
-            ({ temperature, accepted }) =>
-              accepted === (eol && temperature === "warm-process" ? 1 : 0),
-          ),
+      for (const [i, sample] of samples.entries()) {
+        if (expected[i] === null) assert.deepEqual(sample.issues, []);
+        else assert.match(sample.issues.join(" "), expected[i]);
+      }
+      const summaries = report.summaries.filter(
+        (summary) => summary.case === target,
       );
+      assert.equal(summaries.length, expected.length);
+      for (const summary of summaries) {
+        const index = summary.temperature === "new-process" ? 0 : 1;
+        assert.equal(summary.observed, 1);
+        assert.equal(summary.accepted, Number(expected[index] === null));
+        assert.deepEqual(
+          timingRange(summary),
+          Array(3).fill(
+            expected[index] === null ? samples[index].commandMs : null,
+          ),
+        );
+      }
     },
   );
 }

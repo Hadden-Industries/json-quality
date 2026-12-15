@@ -13,30 +13,195 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 export const targetNames = ["a.json", "eligible-peer.json"];
 export const protectedName = "protected.json";
 export const sentinelName = "unrelated/invalid.json";
 
-/** A subsequent observation requires a positive decision to continue.
- * Missing fields cannot explain an early stop or authorize a later call. */
-export function selectionCallState(sample, selected) {
+// Derive the expected projection from the generated scene, never from a
+// reported count. These cases are all physical JSON with fixed findings.
+export function expectedGit(spec, variant, targets, root) {
+  if (
+    spec.standalone ||
+    spec.exit === 2 ||
+    (spec.scope === "selected" && spec.check)
+  )
+    return [];
+
+  const git = (operation, flags, input, stdout, code = 0) => ({
+    executable: "git",
+    argv: ["git", "-C", root, operation, ...flags],
+    cwd: root,
+    operation,
+    searchPathMatched: true,
+    input: input === null ? null : identify(Buffer.from(input)),
+    outputBytes: { stdout, stderr: 0 },
+    code,
+  });
+  const rootCheck = git(
+    "rev-parse",
+    ["--show-prefix", "--is-inside-work-tree"],
+    "",
+    6,
+  );
+  const ignore = (paths) =>
+    git(
+      "check-ignore",
+      ["--stdin", "-z", "--no-index", "--verbose", "--non-matching"],
+      paths.join("\0") + "\0",
+      paths.reduce((total, path) => total + Buffer.byteLength(path) + 4, 0),
+      1,
+    );
+
+  if (spec.scope === "selected") {
+    const namedList = git(
+      "ls-files",
+      [
+        "--cached",
+        "--others",
+        "--stage",
+        "--full-name",
+        "-z",
+        "--",
+        ...targets.map((path) => ":(literal,icase)" + path),
+      ],
+      "",
+      Buffer.byteLength(targets.join("\0") + "\0"),
+    );
+    const authority = [rootCheck, namedList];
+    const guard = (paths) => [...authority, ignore(paths)];
+    const all = guard(targets);
+    if (spec.refusal) return [...all, ...all];
+    if (!spec.write || !spec.changed)
+      return [...all, ...all, ...authority, ...all];
+    // Two named writes recheck the still-unwritten suffix before staging and
+    // again before replacing; membership checks continue to cover the batch.
+    const laterWrites = targets
+      .slice(1)
+      .flatMap((path) => [...guard([path]), ...guard([path])]);
+    return [...all, ...all, ...all, ...all, ...all, ...laterWrites, ...all];
+  }
+
+  const index = git("ls-files", ["--stage", "-z"], null, 0);
+  const legacy = variant === "baseline";
+  const scan = legacy ? [index] : [rootCheck, index];
+  const guard = [...scan, ignore(targets)];
+  if (spec.check) return [...scan, ...scan];
+  if (spec.refusal)
+    return legacy
+      ? [...scan, ...scan, ...guard]
+      : [...scan, ...scan, ...guard, ...guard];
+  if (!spec.write) return [...scan, ...scan, ...guard, ...scan, ...guard];
+  return legacy
+    ? [...scan, ...scan, ...guard, ...scan, ...guard, ...scan]
+    : [...scan, ...scan, ...guard, ...guard, ...guard, ...guard, ...guard];
+}
+
+// The worker and controller both have the observed counters. A bare false
+// stop flag cannot undo a recorded unrelated read or provider invocation.
+export function selectionIsolationFailed(
+  sample,
+  { targets, spec, variant, root },
+) {
+  const peer = (path) =>
+    typeof path !== "string" ||
+    (!targets.includes(path) &&
+      (targetNames.includes(path) ||
+        path === protectedName ||
+        path.startsWith("unrelated/")));
+  const reads = sample.targetBodyReadBytes,
+    providers = sample.native?.providerRegistrations;
+  return (
+    !Array.isArray(sample.openedTargets) ||
+    !reads ||
+    sample.openedTargets.some(peer) ||
+    Object.keys(reads).some(peer) ||
+    (targets.includes(protectedName) &&
+      (sample.openedTargets.includes(protectedName) ||
+        Object.hasOwn(reads, protectedName))) ||
+    sample.unrequestedFixtureOpens !== 0 ||
+    (!targets.includes(sentinelName) &&
+      sample.unrelatedSentinelBodyReadBytes !== 0) ||
+    sample.unrelatedBodyReadBytes !== 0 ||
+    sample.unrelatedBodyOpens !== 0 ||
+    !Array.isArray(sample.dataDirectories) ||
+    sample.dataDirectories.length !== 0 ||
+    sample.workerStarts !== 0 ||
+    sample.otherProcessStarts !== sample.failureDeliveryStarts ||
+    !isDeepStrictEqual(sample.git, expectedGit(spec, variant, targets, root)) ||
+    !providers ||
+    Object.entries(providers).some(
+      ([kind, count]) => kind !== "physical" && count !== 0,
+    )
+  );
+}
+
+/** Require positive stream and isolation evidence to continue. Only the
+ * separately delivered protected-path failure can await its parent reader. */
+export function selectionCallState(
+  sample,
+  call,
+  { pendingDelivery = false } = {},
+) {
   const protocol = sample?.eventProtocol;
   if (
+    !call ||
     typeof protocol?.schemaValid !== "boolean" ||
     typeof protocol.valid !== "boolean" ||
-    (selected
+    (call.selected
       ? typeof sample.stoppedBeforeNextCall !== "boolean"
       : sample.stoppedBeforeNextCall !== undefined) ||
     (sample.progressError !== null && typeof sample.progressError !== "string")
   )
     return "invalid";
-  return protocol.schemaValid &&
-    protocol.valid &&
-    !sample.stoppedBeforeNextCall &&
-    sample.progressError === null
-    ? "ready"
-    : "stopped";
+  if (
+    !protocol.schemaValid ||
+    !protocol.valid ||
+    sample.stoppedBeforeNextCall ||
+    sample.progressError !== null ||
+    sample.eventParseComplete !== true ||
+    sample.eventIdMismatch !== false ||
+    sample.id !== call.id ||
+    (call.selected && selectionIsolationFailed(sample, call))
+  )
+    return "stopped";
+  const inherited =
+    call.spec.exit === 2 &&
+    sample.exit === 2 &&
+    sample.failureDeliveryStarts === 1 &&
+    protocol.opening === null &&
+    protocol.commandValid === null;
+  if (
+    inherited &&
+    pendingDelivery &&
+    sample.final === undefined &&
+    sample.stdoutEventBytes === 0 &&
+    protocol.first === null &&
+    sample.eventCounts &&
+    Object.keys(sample.eventCounts).length === 0
+  )
+    return "ready";
+  const correlated = (event) =>
+    event?.requestId === call.id && event.schemaVersion === call.schemaVersion;
+  if (
+    !correlated(sample.final) ||
+    !(sample.stdoutEventBytes > 0) ||
+    [protocol.opening, protocol.preflight, protocol.executionTerminal].some(
+      (event) => event != null && !correlated(event),
+    )
+  )
+    return "stopped";
+  if (inherited)
+    return sample.final.type === "failure" && sample.eventCounts?.failure === 1
+      ? "ready"
+      : "stopped";
+  if (
+    sample.failureDeliveryStarts !== 0 ||
+    protocol.commandValid !== (call.schemaVersion === 7 ? true : null)
+  )
+    return "stopped";
+  return "ready";
 }
 
 export function fixtureEnvironment() {

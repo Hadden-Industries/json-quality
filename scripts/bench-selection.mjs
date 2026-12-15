@@ -26,6 +26,7 @@ import {
   validateProcessDomain,
 } from "./performance-domain.js";
 import {
+  expectedGit,
   fixtureEnvironment,
   identify,
   makeSelectionFixture,
@@ -553,85 +554,6 @@ function observationCounters(sample, spec) {
       "acknowledgedBoundIdentities",
     ].every((key) => record(native[key]))
   );
-}
-
-// Derive the expected projection from the generated scene, never from a
-// reported count. These cases are all physical JSON with fixed findings.
-function expectedGit(spec, variant, targets, root) {
-  if (
-    spec.standalone ||
-    spec.exit === 2 ||
-    (spec.scope === "selected" && spec.check)
-  )
-    return [];
-
-  const git = (operation, flags, input, stdout, code = 0) => ({
-    executable: "git",
-    argv: ["git", "-C", root, operation, ...flags],
-    cwd: root,
-    operation,
-    searchPathMatched: true,
-    input: input === null ? null : identify(Buffer.from(input)),
-    outputBytes: { stdout, stderr: 0 },
-    code,
-  });
-  const rootCheck = git(
-    "rev-parse",
-    ["--show-prefix", "--is-inside-work-tree"],
-    "",
-    6,
-  );
-  const ignore = (paths) =>
-    git(
-      "check-ignore",
-      ["--stdin", "-z", "--no-index", "--verbose", "--non-matching"],
-      paths.join("\0") + "\0",
-      paths.reduce((total, path) => total + Buffer.byteLength(path) + 4, 0),
-      1,
-    );
-
-  if (spec.scope === "selected") {
-    const namedList = git(
-      "ls-files",
-      [
-        "--cached",
-        "--others",
-        "--stage",
-        "--full-name",
-        "-z",
-        "--",
-        ...targets.map((path) => ":(literal,icase)" + path),
-      ],
-      "",
-      Buffer.byteLength(targets.join("\0") + "\0"),
-    );
-    const authority = [rootCheck, namedList];
-    const guard = (paths) => [...authority, ignore(paths)];
-    const all = guard(targets);
-    if (spec.refusal) return [...all, ...all];
-    if (!spec.write || !spec.changed)
-      return [...all, ...all, ...authority, ...all];
-    // Two named writes recheck the still-unwritten suffix before staging and
-    // again before replacing; membership checks continue to cover the batch.
-    const laterWrites = targets
-      .slice(1)
-      .flatMap((path) => [...guard([path]), ...guard([path])]);
-    return [...all, ...all, ...all, ...all, ...all, ...laterWrites, ...all];
-  }
-
-  const index = git("ls-files", ["--stage", "-z"], null, 0);
-  const legacy = variant === "baseline";
-  const scan = legacy ? [index] : [rootCheck, index];
-  const guard = [...scan, ignore(targets)];
-  if (spec.check) return [...scan, ...scan];
-  if (spec.refusal)
-    return legacy
-      ? [...scan, ...scan, ...guard]
-      : [...scan, ...scan, ...guard, ...guard];
-  if (!spec.write) return [...scan, ...scan, ...guard, ...scan, ...guard];
-  return legacy
-    ? [...scan, ...scan, ...guard, ...scan, ...guard, ...scan]
-    : [...scan, ...scan, ...guard, ...guard, ...guard, ...guard, ...guard];
 }
 
 function fixtureProtocol(spec, manifest, targets) {
@@ -1346,7 +1268,7 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
   const operation = spec.check ? "check" : (spec.operation ?? "format");
   if (!record(sample) || !observationCounters(sample, spec))
     return ["invalid observation counter or measurement shape"];
-  if (selectionCallState(sample, spec.scope === "selected") !== "ready")
+  if (selectionCallState(sample, call) !== "ready")
     issues.push("Worker stop or incomplete continuation evidence");
   if (!milliseconds(sample.commandMs)) issues.push("Invalid command duration");
   if (sample.exit !== expectedExit)
@@ -1758,6 +1680,9 @@ async function runCase(variant, source, spec, repetition) {
         id,
         argv: invocation(spec, variant, root, id),
         selected: spec.scope === "selected",
+        spec,
+        variant,
+        root,
         unrelatedFiles: options.unrelatedFiles,
         schemaVersion: report.subjects[variant].eventSchemaVersion,
         implementation: report.subjects[variant].implementation,
@@ -1870,15 +1795,10 @@ async function runCase(variant, source, spec, repetition) {
     // The worker deliberately stops before the warm call after an invalid
     // stream or failed isolation check. Keep its specific adverse observation
     // when the prefix belongs to this fixture, without crediting the trial.
-    const selected = spec.scope === "selected";
-    const stopIndex = measured.findIndex(
-      (sample) => selectionCallState(sample, selected) !== "ready",
-    );
-    assert.ok(
-      stopIndex === -1 || stopIndex === measured.length - 1,
-      "Observation follows a worker stop or lacks continuation evidence",
-    );
-    const stopped = selectionCallState(measured.at(-1), selected) === "stopped";
+    const stopped =
+      selectionCallState(measured.at(-1), calls[measured.length - 1], {
+        pendingDelivery: true,
+      }) === "stopped";
     assert.ok(
       (measured.length === calls.length ||
         (measured.length > 0 && measured.length < calls.length && stopped)) &&
@@ -1972,6 +1892,15 @@ async function runCase(variant, source, spec, repetition) {
         sample.stdoutEventSha256 = identify(delivered.bytes).sha256;
         inherited.delete(sample.id);
       }
+      // Check continuation after matching any inherited failure. Preserve
+      // individual diagnostic reasons even when the pair is ineligible.
+      if (
+        index + 1 < measured.length &&
+        selectionCallState(sample, call) !== "ready"
+      )
+        run.issues.push(
+          "Observation follows a worker stop or lacks continuation evidence",
+        );
       const issues = validate(
         sample,
         spec,

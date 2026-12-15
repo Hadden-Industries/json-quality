@@ -12,7 +12,10 @@ import {
   restoreSelectionHooks,
 } from "../tests/selection-observer.mjs";
 import { observeNativeWork } from "./selection-native-observer.mjs";
-import { selectionCallState } from "./selection-workload.mjs";
+import {
+  selectionCallState,
+  selectionIsolationFailed,
+} from "./selection-workload.mjs";
 
 const [subject, root, scratch, serializedCalls, withoutGit, progressPath] =
   process.argv.slice(2);
@@ -162,8 +165,6 @@ const isFailureDelivery = (child) =>
   child.spawnargs[1] === failureWorker &&
   child.spawnargs[2] === "stdout" &&
   child.exitCode === 0;
-const selectedGitOperation = (operation) =>
-  ["rev-parse", "ls-files", "check-ignore"].includes(operation);
 const emptyDiagnosticDigest = createHash("sha256").digest("hex");
 
 // SourceOutcome hashes the native finding before the CLI adds path, source,
@@ -226,15 +227,16 @@ try {
   const { runJsonQualityCli } = await import(
     pathToFileURL(join(subject, "src/cli.js"))
   );
-  for (const {
-    id,
-    argv,
-    selected,
-    targets,
-    unrelatedFiles,
-    schemaVersion,
-    implementation,
-  } of calls) {
+  for (const call of calls) {
+    const {
+      id,
+      argv,
+      selected,
+      targets,
+      unrelatedFiles,
+      schemaVersion,
+      implementation,
+    } = call;
     const implementationFields = Object.entries(implementation);
     const operation = argv[0] === "check-files" ? "check" : argv[0];
     const dryRun = argv.includes("--dry-run");
@@ -655,30 +657,15 @@ try {
           path === "protected.json" ||
           path.startsWith("unrelated/"));
       snapshot.unrequestedFixtureOpens = opened.filter(peer).length;
-      snapshot.stoppedBeforeNextCall = Boolean(
-        (targets.includes("protected.json") &&
-          (snapshot.openedTargets.includes("protected.json") ||
-            Object.hasOwn(snapshot.targetBodyReadBytes, "protected.json"))) ||
-        snapshot.unrequestedFixtureOpens ||
-        (!targets.includes("unrelated/invalid.json") &&
-          snapshot.unrelatedSentinelBodyReadBytes !== 0) ||
-        snapshot.unrelatedBodyReadBytes ||
-        snapshot.unrelatedBodyOpens ||
-        snapshot.dataDirectories.length ||
-        snapshot.workerStarts ||
-        snapshot.otherProcessStarts !== snapshot.failureDeliveryStarts ||
-        snapshot.git.some(
-          ({ operation }) => !selectedGitOperation(operation),
-        ) ||
-        Object.entries(snapshot.native.providerRegistrations).some(
-          ([kind, count]) => kind !== "physical" && count > 0,
-        ),
-      );
+      snapshot.stoppedBeforeNextCall = selectionIsolationFailed(snapshot, call);
     }
     mark("finished");
     snapshot.progressError = progressError ?? null;
     result.push(snapshot);
-    if (selectionCallState(snapshot, selected) !== "ready") break;
+    if (
+      selectionCallState(snapshot, call, { pendingDelivery: true }) !== "ready"
+    )
+      break;
   }
 } finally {
   ChildProcess.prototype.spawn = launch;

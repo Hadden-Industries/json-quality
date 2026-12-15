@@ -65,6 +65,11 @@ async function observe(t, fault) {
       'case "cold-invalid-sequence":',
       'case "cold-missing-sequence":',
       'case "cold-progress-error":',
+      'case "cold-incomplete-event-stream":',
+      'case "cold-uncorrelated-event-stream":',
+      'case "cold-invalid-command":',
+      'case "cold-unavailable-command":',
+      'case "cold-unrelated-body-read":',
       'case "last-worker-stop": {',
       '  const lines=tree.stdout.split("\\n");',
       "  const index=lines.findIndex((line)=>line.startsWith(marker));",
@@ -78,6 +83,11 @@ async function observe(t, fault) {
       '    case "cold-invalid-sequence": cold.eventProtocol.valid=false; break;',
       '    case "cold-missing-sequence": delete cold.eventProtocol.valid; break;',
       '    case "cold-progress-error": cold.progressError="Injected progress observer failure"; break;',
+      '    case "cold-incomplete-event-stream": cold.eventParseComplete=false; break;',
+      '    case "cold-uncorrelated-event-stream": cold.eventIdMismatch=true; break;',
+      '    case "cold-invalid-command": cold.eventProtocol.commandValid=false; break;',
+      '    case "cold-unavailable-command": cold.eventProtocol.commandValid=null; break;',
+      '    case "cold-unrelated-body-read": cold.unrelatedBodyReadBytes=1; break;',
       '    case "last-worker-stop": warm.stoppedBeforeNextCall=true; break;',
       "  }",
       "  lines[index]=marker+JSON.stringify(samples);",
@@ -674,6 +684,11 @@ for (const [fault, field, value] of [
   ["cold-missing-schema", "schemaValid", undefined],
   ["cold-invalid-sequence", "valid", false],
   ["cold-missing-sequence", "valid", undefined],
+  ["cold-incomplete-event-stream", "eventParseComplete", false],
+  ["cold-uncorrelated-event-stream", "eventIdMismatch", true],
+  ["cold-invalid-command", "commandValid", false],
+  ["cold-unavailable-command", "commandValid", null],
+  ["cold-unrelated-body-read", "unrelatedBodyReadBytes", 1],
   [
     "cold-progress-error",
     "progressError",
@@ -693,14 +708,18 @@ for (const [fault, field, value] of [
         /worker stop|planned selection calls/iu,
       );
       const [cold, warm] = last.samples;
-      const observed =
-        field === "schemaValid" || field === "valid"
-          ? cold.eventProtocol
-          : cold;
+      const observed = ["schemaValid", "valid", "commandValid"].includes(field)
+        ? cold.eventProtocol
+        : cold;
       if (value === undefined) assert.ok(!Object.hasOwn(observed, field));
       else assert.equal(observed[field], value);
+      if (field !== "stoppedBeforeNextCall")
+        assert.equal(cold.stoppedBeforeNextCall, false);
       assert.equal(warm.eventProtocol.schemaValid, true);
       assert.equal(warm.eventProtocol.valid, true);
+      assert.equal(warm.eventProtocol.commandValid, true);
+      assert.equal(warm.eventParseComplete, true);
+      assert.equal(warm.eventIdMismatch, false);
       assert.equal(warm.stoppedBeforeNextCall, false);
       assert.equal(warm.progressError, null);
     },

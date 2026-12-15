@@ -116,6 +116,13 @@ async function benchmark(
       '    case "negative-child-start": result.children[0].startMs = -1; break;',
       '    case "missing-child-interval": delete result.children[0].durationMs; break;',
       '    case "incomplete-child": result.children[0].code = null; break;',
+      '    case "missing-required-child": result.children.pop(); break;',
+      '    case "child-crosses-opening": {',
+      "      const [first, next] = result.children;",
+      "      const opening = result.phases.census.execution;",
+      "      first.durationMs = (opening.lastMs + next.startMs) / 2 - first.startMs;",
+      "      break;",
+      "    }",
       '    case "retirement-after-rejection":',
       '    case "wrong-native": result.identity.coreSourceInputsSha256 = "0".repeat(64); break;',
       '    case "missing-children": delete result.children; break;',
@@ -576,12 +583,14 @@ test("a worker that outlasts its process domain cannot authorize fixture retirem
 });
 
 for (const workload of ["check", "format"]) {
-  for (const fault of [
-    "child-outlasts-worker",
-    "child-outlasts-domain",
-    "negative-child-start",
-    "missing-child-interval",
-    "incomplete-child",
+  for (const [fault, diagnostic] of [
+    ["child-outlasts-worker", /Performance child timing/u],
+    ["child-outlasts-domain", /Performance child timing/u],
+    ["negative-child-start", /Performance child timing/u],
+    ["missing-child-interval", /Performance child timing/u],
+    ["incomplete-child", /Performance child completion/u],
+    ["missing-required-child", /Missing qualification Git observation/u],
+    ["child-crosses-opening", /Qualification Git and SDK observation order/u],
   ]) {
     test(`${workload}: ${fault} cannot authorize fixture retirement`, async (t) => {
       const result = await benchmark(t, fault, false, workload);
@@ -593,13 +602,19 @@ for (const workload of ["check", "format"]) {
       assert.deepEqual(report.samples, []);
       assert.deepEqual(report.observations[0].supervisorOutput, supplied[0]);
       assert.ok(!Object.hasOwn(report, "summaries"));
+      if (fault === "child-crosses-opening") {
+        const {
+          children: [first, next],
+          phases,
+          durationMs,
+        } = report.warmups[0];
+        const ended = first.startMs + first.durationMs;
+        assert.ok(first.startMs <= phases.census.execution.firstMs);
+        assert.ok(ended > phases.census.execution.lastMs);
+        assert.ok(ended <= next.startMs && ended <= durationMs);
+      }
       await assertScratch(result, true);
-      assert.match(
-        report.error,
-        fault === "incomplete-child"
-          ? /Performance child completion/u
-          : /Performance child timing/u,
-      );
+      assert.match(report.error, diagnostic);
     });
   }
 }
