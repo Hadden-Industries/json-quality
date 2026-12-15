@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   performancePaths,
+  validateOrchestrationTrial,
   validatePerformance,
   validateProcessDomain,
 } from "../scripts/performance-contract.js";
@@ -60,6 +61,32 @@ for (const operation of ["check", "format"]) {
         operation,
       };
       validatePerformance(report, context);
+      assert.equal(report.warmups.length, 1);
+      const warmup = report.warmups[0];
+      assert.equal(warmup.repetition, -1);
+      assert.notEqual(warmup.requestId, report.samples[0].requestId);
+      assert.deepEqual(report.summaries.candidate, {
+        medianMs: report.samples[0].wallMs,
+        p95Ms: report.samples[0].wallMs,
+        minMs: report.samples[0].wallMs,
+        maxMs: report.samples[0].wallMs,
+      });
+      const invalid = structuredClone(warmup);
+      if (operation === "format") {
+        invalid.children.find((child) => child.role === "git-ignore").input =
+          null;
+      } else {
+        invalid.children[0].role = "other";
+      }
+      assert.throws(
+        () =>
+          validateOrchestrationTrial(
+            invalid,
+            report.workload,
+            report.environment,
+          ),
+        /Git observations|child role/u,
+      );
       const sample = report.samples[0];
       const variants = [
         [

@@ -217,6 +217,27 @@ function performanceFixture(
         }
       : {}),
   };
+  const trial = (repetition) => ({
+    variant: "candidate",
+    repetition,
+    wallMs: 150,
+    runtime: { node: `v${node}`, platform: tree.platform, arch: "x64" },
+    durationMs: 80,
+    children: structuredClone(children),
+    counts: {
+      "git-root": format ? 5 : 2,
+      "git-ignore": format ? 2 : 0,
+      "git-census": format ? 5 : 2,
+      other: 0,
+    },
+    phases: structuredClone(phases),
+    ...outcomes(repetition),
+    peak: { rss: 1024, heapUsed: 512, external: 0, arrayBuffers: 0 },
+    managedPeakBytes: "0",
+    scratchPeakBytes: "0",
+    identity: { coreSourceInputsSha256, ...structuredClone(versions) },
+    tree: { ...tree },
+  });
   return {
     schemaVersion: 2,
     status: "passed",
@@ -248,27 +269,10 @@ function performanceFixture(
         },
       },
     ],
-    samples: Array.from({ length: repetitions }, (_, repetition) => ({
-      variant: "candidate",
-      repetition,
-      wallMs: 150,
-      runtime: { node: `v${node}`, platform: tree.platform, arch: "x64" },
-      durationMs: 80,
-      children: structuredClone(children),
-      counts: {
-        "git-root": format ? 5 : 2,
-        "git-ignore": format ? 2 : 0,
-        "git-census": format ? 5 : 2,
-        other: 0,
-      },
-      phases: structuredClone(phases),
-      ...outcomes(repetition),
-      peak: { rss: 1024, heapUsed: 512, external: 0, arrayBuffers: 0 },
-      managedPeakBytes: "0",
-      scratchPeakBytes: "0",
-      identity: { coreSourceInputsSha256, ...structuredClone(versions) },
-      tree: { ...tree },
-    })),
+    warmups: [trial(-1)],
+    samples: Array.from({ length: repetitions }, (_, repetition) =>
+      trial(repetition),
+    ),
     observations: Array.from({ length: repetitions + 1 }, (_, index) => ({
       variant: "candidate",
       repetition: index - 1,

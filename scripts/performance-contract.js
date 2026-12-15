@@ -179,7 +179,14 @@ function serialMembers({ source, terminal }) {
         source.lastMs <= terminal.lastMs;
 }
 
-function validateSample(sample, workload) {
+/** Use this boundary before aggregation and again on transported receipts. */
+export function validateOrchestrationTrial(sample, workload, environment) {
+  const { node, platform, arch } = environment;
+  assert.deepEqual(
+    sample.runtime,
+    { node, platform, arch },
+    "Performance worker runtime",
+  );
   const { wallMs, durationMs, tree, children, phases, terminal, peak } = sample;
   assert.ok(
     milliseconds(wallMs) &&
@@ -226,6 +233,16 @@ function validateSample(sample, workload) {
     counts[child.role]++;
   }
   assert.deepEqual(sample.counts, counts, "Performance child counts");
+  validateProcessDomain(tree, platform, undefined, children.length);
+  validateGitTranscript(children, workload);
+
+  // These diagnostics have their own final outcomes in the SDK probe. Only
+  // the two workflow operations can be submitted to the CI receipt reader.
+  if (
+    workload.operation === "format-preview" ||
+    workload.operation === "normalize"
+  )
+    return;
 
   const check = workload.operation === "check";
   assert.deepEqual(
@@ -436,44 +453,26 @@ export function validatePerformance(report, { source, node, os, operation }) {
   assert.equal(report.identities[0].head, source);
   assert.match(report.identities[0].sourceSha256, /^[a-f0-9]{64}$/u);
   assert.equal(report.samples.length, report.workload.repetitions);
+  assert.equal(report.workload.warmups, 1);
+  assert.equal(report.warmups.length, 1, "Missing warmup observations");
   assert.equal(report.observations.length, report.workload.repetitions + 1);
   const requests = new Set();
-  for (const [index, sample] of report.samples.entries()) {
+  for (const [index, sample] of [
+    ...report.warmups,
+    ...report.samples,
+  ].entries()) {
     assert.equal(sample.variant, "candidate");
     assert.ok(Number.isFinite(sample.wallMs) && sample.wallMs > 0);
-    assert.equal(sample.repetition, index);
-    assert.deepEqual(
-      sample.runtime,
-      {
-        node: report.environment.node,
-        platform,
-        arch: report.environment.arch,
-      },
-      "Performance worker runtime",
-    );
+    assert.equal(sample.repetition, index - 1);
     assert.deepEqual(sample.identity, report.identities[0].nativeIdentity);
-    assert.deepEqual(
-      sample.tree,
-      Object.fromEntries(
-        Object.entries(report.observations[index + 1]).filter(
-          ([key]) => !["variant", "repetition"].includes(key),
-        ),
-      ),
-    );
-    validateSample(sample, report.workload);
+    assert.deepEqual(report.observations[index], {
+      ...sample.tree,
+      variant: "candidate",
+      repetition: index - 1,
+    });
+    validateOrchestrationTrial(sample, report.workload, report.environment);
     assert.ok(!requests.has(sample.requestId), "Reused performance trial");
     requests.add(sample.requestId);
-  }
-  for (const [index, tree] of report.observations.entries()) {
-    assert.equal(tree.variant, "candidate");
-    assert.equal(tree.repetition, index - 1);
-    // Warmup receipts have no retained workload sample or child transcript.
-    validateProcessDomain(
-      tree,
-      platform,
-      undefined,
-      report.samples[index - 1]?.children.length ?? 0,
-    );
   }
   const timings = report.samples
     .map((sample) => sample.wallMs)
@@ -507,21 +506,57 @@ const qualificationFixtures = {
   },
 };
 
-// The fixed qualification inputs fit one permission batch. Both passes must
-// query the whole ordered set, including the policy itself.
-function qualificationBatch(files) {
-  const paths = [
-    ".json-quality.json",
-    ...Array.from(
-      { length: files },
-      (_, index) => String(index).padStart(6, "0") + ".json",
-    ),
-  ];
+function permissionBatch(paths) {
   const bytes = Buffer.from(paths.join("\0") + "\0");
   return {
     bytes: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
+}
+
+// Every name is short enough that the 256-path limit precedes the byte
+// limit. Generate one expected batch at a time from the controller recipe.
+function validateGitTranscript(children, { operation, files, changed }) {
+  const scan = [
+    ["git-root", 0, { bytes: 0, sha256: emptySha256 }],
+    ["git-census", 0, null],
+  ];
+  const required = [...scan, ...scan];
+  if (operation !== "check") {
+    const guard = [...scan];
+    if (operation === "normalize") {
+      guard.push(["git-ignore", 1, permissionBatch(["000000.json"])]);
+    } else {
+      let paths = [".json-quality.json"];
+      for (let index = 0; index < files; index++) {
+        if (paths.length === 256) {
+          guard.push(["git-ignore", 1, permissionBatch(paths)]);
+          paths = [];
+        }
+        paths.push(String(index).padStart(6, "0") + ".json");
+      }
+      guard.push(["git-ignore", 1, permissionBatch(paths)]);
+    }
+    if (operation === "format" && changed) {
+      // Check the whole selection before staging and again at the first
+      // replacement. Later writes recheck their own pending destination.
+      required.push(...guard, ...guard, ...guard, ...guard);
+      for (let index = 1; index < changed; index++) {
+        const path = String(index).padStart(6, "0") + ".json";
+        const pending = [...scan, ["git-ignore", 1, permissionBatch([path])]];
+        required.push(...pending, ...pending);
+      }
+      required.push(...guard);
+    } else {
+      required.push(...guard, ...scan, ...guard);
+    }
+  }
+  const observed = children.map(({ role, code, input }) => [role, code, input]);
+  assert.deepEqual(
+    observed,
+    required,
+    "Qualification Git observations differ from the requested operation",
+  );
 }
 
 // Each SDK scan is serial in these two fixed no-op workflows. Place the
@@ -589,44 +624,18 @@ export function validateQualificationPerformance(report, context) {
       value,
       "Qualification performance workload " + field,
     );
-  // Each inventory reads the Git root and index. No-op formatting checks
-  // permissions in two batches, once on either side of the final rescan.
-  const scan = [
-    ["git-root", 0, { bytes: 0, sha256: emptySha256 }],
-    ["git-census", 0, null],
-  ];
-  const guard = [
-    ...scan,
-    ["git-ignore", 1, qualificationBatch(expected.files)],
-  ];
-  const children = [...scan, ...scan];
-  if (operation === "format") children.push(...guard, ...scan, ...guard);
-  // The fixed warmup runs the identical command. Its raw supervisor record
-  // survives even though the timing summary excludes the warmup.
-  validateProcessDomain(
-    report.observations[0],
-    report.environment.platform,
-    undefined,
-    children.length,
-  );
   // Ordered physicalIdentity frames for the two checked-in workflow recipes,
   // computed from the policy and each known JSON filename and byte sequence.
   const subject =
     operation === "check"
       ? "a8123f2420ee0684ebf5d6fbdc6d59da91c8ffbdf624b27aa6c37871455ffabe"
       : "788c1ae613df698c043551065a19a1182fb4f24e9f98ae6b7e51dbe68f5934c9";
-  for (const sample of report.samples) {
-    assert.ok(sample.census, "Missing qualification census");
+  for (const sample of [...report.warmups, ...report.samples]) {
     validateNoOpSample(sample, report.workload);
     assert.equal(
       sample.originalPhysicalSha256,
       subject,
       "Qualification physical inputs differ from the fixture",
-    );
-    assert.deepEqual(
-      sample.children.map(({ role, code, input }) => [role, code, input]),
-      children,
-      "Qualification Git observations differ from the requested operation",
     );
     qualificationOrder(sample);
     assert.deepEqual(

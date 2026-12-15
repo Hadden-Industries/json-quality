@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { downloadEvidence } from "../scripts/download-evidence.js";
 import { createHash } from "node:crypto";
 import {
+  ciProofBytes,
   observeQualification,
   publishCiResult,
 } from "../scripts/ci-command.js";
@@ -29,9 +30,27 @@ import {
 } from "../scripts/ci-host.js";
 import { ubuntuRunner, ubuntuRunnerPattern } from "../scripts/runner-policy.js";
 import { budgets } from "../scripts/qualification-budgets.js";
+import { artifactLimits } from "../scripts/artifact-policy.js";
 import { nextPatchVersion } from "./node-matrix-fixture.js";
 
 const noWait = async () => {};
+test("the CI writer preserves compact UTF-8 bytes within the raw artifact limit", () => {
+  assert.deepEqual(
+    ciProofBytes({ value: "é" }),
+    Buffer.from('{"value":"é"}\n'),
+  );
+  const capacity =
+    artifactLimits.proofBytes - ciProofBytes({ value: "" }).length;
+  assert.equal(
+    ciProofBytes({ value: "a".repeat(capacity) }).length,
+    artifactLimits.proofBytes,
+  );
+  assert.throws(
+    () => ciProofBytes({ value: "a".repeat(capacity + 1) }),
+    /transport limit/u,
+  );
+});
+
 test("the last PR observation admits only a ready and current integration before retaining proof", async () => {
   for (const fork of [false, true]) {
     const f = fixture(2, fork);
@@ -1163,6 +1182,28 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
       record.performance.format.observations[0].cleanup = "failed";
     },
     (record) => {
+      record.performance.check.warmups.length = 0;
+    },
+    (record) => {
+      record.performance.format.warmups[0].children[6].input = null;
+    },
+    (record) => {
+      const input = Buffer.from("000000.json\0");
+      record.performance.format.warmups[0].children[11].input = {
+        bytes: input.length,
+        sha256: createHash("sha256").update(input).digest("hex"),
+      };
+    },
+    (record) => {
+      const sample = record.performance.check.warmups[0];
+      sample.children.push({
+        ...sample.children[0],
+        role: "other",
+        command: null,
+      });
+      sample.counts.other++;
+    },
+    (record) => {
       record.performance.check.observations[1].status = "failed";
     },
     (record) => {
@@ -1288,6 +1329,7 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
   const understateWarmup = (lanes) => {
     const lane = lanes.find((item) => item.lane.os.startsWith("windows"));
     lane.performance.format.observations[0].processCount = 2;
+    lane.performance.format.warmups[0].tree.processCount = 2;
   };
   const warmup = fixture();
   understateWarmup(warmup.records);

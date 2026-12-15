@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { join, sep } from "node:path";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { observePerformanceChildren } from "../scripts/performance-children.js";
@@ -144,6 +144,75 @@ test("the performance observer binds Git commands to the canonical fixture and a
   for (const record of others) {
     assert.equal(record.role, "other");
     assert.equal(record.command, null);
+  }
+});
+
+test("the observer resolves Git -C from the child's working directory", async (t) => {
+  const scratch = temporaryDirectory(t, "json-quality-performance-relative-"),
+    root = join(scratch, "fixture"),
+    nested = join(root, "nested"),
+    other = join(scratch, "other"),
+    otherNested = join(other, "nested"),
+    junction = process.platform === "win32" ? "junction" : "dir";
+  mkdirSync(nested, { recursive: true });
+  mkdirSync(otherNested, { recursive: true });
+  symlinkSync(otherNested, join(root, "cross-link"), junction);
+  symlinkSync(root, join(other, "cwd-link"), junction);
+  symlinkSync(root, join(root, "child-cwd-link"), junction);
+  symlinkSync(nested, join(other, "root-link"), junction);
+  for (const cwd of [scratch, root, other])
+    execFileSync("git", ["init", "--quiet"], {
+      cwd,
+      env: gitReadEnvironment(),
+    });
+
+  const cases = [
+    { target: ".", cwd: root },
+    { target: "..", cwd: root },
+    { target: ".", cwd: join(other, "cwd-link") },
+    { target: "..", cwd: join(other, "cwd-link") },
+    { target: "..", cwd: join(root, "child-cwd-link") },
+    { target: "", cwd: root },
+    { target: "cross-link" + sep + "..", cwd: root },
+    { target: other + sep + "root-link" + sep + "..", cwd: root },
+  ];
+  const env = gitReadEnvironment(),
+    observations = [],
+    originalCwd = process.cwd();
+  // The benchmark runs in a different directory from the Git child.
+  process.chdir(nested);
+  try {
+    const expected = cases.map(({ target, cwd }) => {
+      const [top, prefix] = execFileSync(
+        "git",
+        ["-C", target, "rev-parse", "--show-toplevel", "--show-prefix"],
+        { cwd, env, encoding: "utf8" },
+      ).split(/\r?\n/u);
+      return realpathSync.native(top) === root && prefix === ""
+        ? "git-root"
+        : "other";
+    });
+    assert.deepEqual(expected.slice(0, 3), ["git-root", "other", "git-root"]);
+    const restore = observePerformanceChildren(
+      root,
+      performance.now(),
+      observations,
+    );
+    try {
+      for (const { target, cwd } of cases)
+        assert.deepEqual(await git(target, rootCommand, [], cwd, env), [
+          0,
+          null,
+        ]);
+    } finally {
+      restore();
+    }
+    assert.deepEqual(
+      observations.map(({ role }) => role),
+      expected,
+    );
+  } finally {
+    process.chdir(originalCwd);
   }
 });
 

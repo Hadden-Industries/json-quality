@@ -12,6 +12,7 @@ import {
   hashPerformanceInput,
   performancePaths,
   validateNoOpSample,
+  validateOrchestrationTrial,
 } from "./performance-contract.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
@@ -79,6 +80,7 @@ const scratch = await mkdtemp(join(tmpdir(), "json-quality-benchmark-")),
   document = (index, dirty) =>
     dirty ? `{"value":${index}}` : `{\n  "value": ${index}\n}\n`,
   samples = [],
+  warmups = [],
   observations = [],
   identities = [],
   workload = {
@@ -98,6 +100,7 @@ const reportContext = () => ({
   workload,
   environment,
   identities,
+  warmups,
   samples,
   observations,
 });
@@ -262,6 +265,7 @@ try {
             source,
             root,
             values.workload,
+            JSON.stringify(workload),
           ],
           {
             cwd: project,
@@ -340,15 +344,19 @@ try {
       )
         throw new Error("Benchmark native identity changed during sampling.");
       identity.nativeIdentity ??= result.identity;
-      if (repetition >= 0)
-        samples.push({
-          variant,
-          repetition,
-          wallMs: performance.now() - before,
-          ...result,
-          counts,
-          tree: observation,
-        });
+      const trial = {
+        ...result,
+        variant,
+        repetition,
+        wallMs: performance.now() - before,
+        counts,
+        tree: observation,
+      };
+      // Validate and retain the same observations on every invocation. Only
+      // measured samples contribute to summaries. A predecessor owns its probe.
+      (repetition < 0 ? warmups : samples).push(trial);
+      if (variant === "candidate")
+        validateOrchestrationTrial(trial, workload, environment);
       const preview = values.workload === "format-preview";
       if (
         preview &&

@@ -9,7 +9,9 @@ import { observePerformanceChildren } from "./performance-children.js";
 
 // Keep cold product module loading inside the measured worker interval.
 const began = performance.now();
-const [sourceRoot, directory, operation] = process.argv.slice(2);
+const [sourceRoot, directory, operation, recipe] = process.argv.slice(2);
+const workload = JSON.parse(recipe);
+assert.equal(workload.operation, operation);
 const root = realpathSync.native(directory);
 const children = [];
 const restore = observePerformanceChildren(root, began, children);
@@ -114,7 +116,7 @@ try {
   );
   session = await openJsonRepositorySession({ root, requestId });
   identity = session.implementationIdentity;
-  fixture = performanceSdkFixture(root, identity, requested);
+  fixture = performanceSdkFixture(root, identity, requested, workload);
   for await (const event of session.check()) recordEvent(event, "census");
   if (
     terminal?.type !== "execution-terminal" ||

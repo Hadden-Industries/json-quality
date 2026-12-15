@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 import { npmCli } from "../scripts/qualification-process.js";
 import { verifyManifest } from "../scripts/release-contract.js";
 import { createReceipt } from "../scripts/ci-proof.js";
+import { ciProofBytes } from "../scripts/ci-command.js";
+import { installedGitFixture } from "./installed-git-fixture.js";
 import { securityScans } from "../scripts/security-scans.js";
 import { captureCiAssurance } from "../scripts/release-security.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
@@ -93,7 +95,11 @@ const write = (directory, name, content) =>
 function pack(root, release) {
   const source = join(root, "package");
   const current = new Set(frozenPolicyFixtureFiles().map((item) => item.path));
-  for (const name of ["src/cli.js", "assets/native-packages.json"])
+  for (const name of [
+    "src/cli.js",
+    "src/qualification-cli.js",
+    "assets/native-packages.json",
+  ])
     current.add(name);
   const paths = [
     ...new Set([...release.archive.files.map((item) => item.path), ...current]),
@@ -183,6 +189,11 @@ function lane(directory, release, record, minimalLock) {
       digest("src/cli.js"),
       native.sourceInputsSha256,
     );
+    consumer.immutableGit = installedGitFixture(
+      consumer,
+      layout,
+      digest("src/qualification-cli.js"),
+    );
     write(directory, layout + "-result.json", {
       ...consumer,
       status: "passed",
@@ -204,7 +215,7 @@ function lane(directory, release, record, minimalLock) {
     id.head = release.source.commit;
     id.nativeIdentity.coreSourceInputsSha256 =
       record.consumers.root.standaloneCli.coreSourceInputsSha256;
-    for (const sample of report.samples)
+    for (const sample of [...report.warmups, ...report.samples])
       sample.identity = structuredClone(id.nativeIdentity);
     write(directory, "perf-" + operation + ".json", report);
   }
@@ -298,6 +309,9 @@ export async function prepareJourney(world) {
   uploads.set(transport.id, archive(producer, transport));
   for (const snapshot of [ctx.snapshot, main.snapshot]) {
     snapshot.cliEntrySha256 = hash(readFileSync("src/cli.js"));
+    snapshot.gitQualificationEntrySha256 = hash(
+      readFileSync("src/qualification-cli.js"),
+    );
     for (const component of release.distribution.native) {
       snapshot.nativeManifestSha256[component.platform] = hash(
         readFileSync(component.directory + "/component.json"),
@@ -324,7 +338,7 @@ export async function prepareJourney(world) {
     nodeSupport,
     analysisProvider(ctx.sha, true, fixture.now),
   );
-  const proof = encode(receipt);
+  const proof = ciProofBytes(receipt);
   Object.assign(fixture.artifact, {
     digest: "sha256:" + hash(proof),
     size_in_bytes: proof.length,

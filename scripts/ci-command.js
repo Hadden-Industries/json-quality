@@ -28,6 +28,7 @@ import {
 } from "./ci-proof.js";
 import { resolveQualificationMatrix, nodeSupport } from "./node-matrix.js";
 import { hostIdentity } from "./ci-host.js";
+import { artifactLimits } from "./artifact-policy.js";
 import { budgets } from "./qualification-process.js";
 import {
   acknowledgedArtifactReader,
@@ -185,6 +186,17 @@ function context() {
     snapshot: gitSnapshot(),
   };
 }
+
+/** CI transports the exact compact UTF-8 bytes consumed by readRawProof. */
+export function ciProofBytes(record) {
+  const bytes = compactLaneBytes(record);
+  assert.ok(
+    bytes.length <= artifactLimits.proofBytes,
+    "CI proof exceeds the transport limit",
+  );
+  return bytes;
+}
+
 export function publishCiResult(values, summary, environment = process.env) {
   const entries = Object.entries(values).map(([key, value]) => {
     assert.match(key, /^[A-Za-z_][A-Za-z0-9_-]*$/u);
@@ -360,7 +372,7 @@ async function main(mode) {
       directory,
       `ci-lane-${record.lane.os}-${record.lane.node}-${ctx.runId}-${ctx.runAttempt}.json`,
     );
-    writeFileSync(path, compactLaneBytes(record), { flag: "wx" });
+    writeFileSync(path, ciProofBytes(record), { flag: "wx" });
     publishCiResult(
       { path },
       "Packed consumer receipt recorded after all lane assertions.",
@@ -401,7 +413,7 @@ async function main(mode) {
       directory,
       `ci-proof-${ctx.runId}-${ctx.runAttempt}.json`,
     );
-    writeFileSync(path, JSON.stringify(receipt) + "\n", { flag: "wx" });
+    writeFileSync(path, ciProofBytes(receipt), { flag: "wx" });
     publishCiResult(
       { path, mode: "FULL" },
       "FULL: every mandatory predecessor, frozen runtime lane and original producing attempt was admitted.",

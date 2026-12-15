@@ -212,7 +212,8 @@ export function verifyCandidateReports(
       source: release.source.commit,
       npm: release.policy.consumerNpm,
       sourceInputsSha256: native.sourceInputsSha256,
-      nativeRuntimeVersions: ciReceipt?.snapshot.nativeRuntimeVersions[platform],
+      nativeRuntimeVersions:
+        ciReceipt?.snapshot.nativeRuntimeVersions[platform],
       performanceSourceSha256: ciReceipt?.snapshot.performanceSourceSha256,
       originalBytesVerified: !release.promotion,
       gitQualificationEntrySha256: files.find(

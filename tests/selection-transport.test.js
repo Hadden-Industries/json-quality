@@ -84,6 +84,20 @@ async function observe(t, fault) {
       'case "marker-in-json":',
       '  tree.stdout=JSON.stringify({type:"failure",message:marker+"[]"})+"\\n";',
       "  break;",
+      'case "stale-argv-prefix":',
+      'case "partial-report-prefix":',
+      'case "equally-correlated-prefix": {',
+      '  const line=tree.stdout.split("\\n").find((entry)=>entry.startsWith(marker));',
+      "  const prefix=JSON.parse(line.slice(marker.length));",
+      "  for (const sample of prefix) sample.commandMs=0;",
+      "  if (" + JSON.stringify(fault) + ' === "stale-argv-prefix") {',
+      '    for (const sample of prefix) sample.argv[sample.argv.indexOf("--root")+1]+="-stale";',
+      "  } else if (" +
+        JSON.stringify(fault) +
+        ' === "partial-report-prefix") prefix.pop();',
+      '  tree.stdout=marker+JSON.stringify(prefix)+"\\n"+tree.stdout;',
+      "  break;",
+      "}",
       'case "stage": fs.writeFileSync(".a.json.json-quality-leaked.tmp","fixture stage\\n",{flag:"wx"}); break;',
       "}",
       'process.stdout.write(JSON.stringify(tree)+"\\n");',
@@ -334,6 +348,31 @@ test("a worker marker inside inherited JSON does not introduce observations", as
   assert.match(last.issues.join(" "), /Missing worker report/u);
   assertAdverseSamples(report, last, 0);
 });
+
+for (const fault of [
+  "stale-argv-prefix",
+  "partial-report-prefix",
+  "equally-correlated-prefix",
+]) {
+  test(
+    fault + " retains the best-correlated worker report without timing credit",
+    async (t) => {
+      const { child, report, last } = await observe(t, fault);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(last.case, "selected-check-invalid-peer");
+      assertAdverseSamples(report, last, 2);
+      for (const sample of last.samples) {
+        assert.equal(
+          sample.argv[sample.argv.indexOf("--root") + 1],
+          sample.eventProtocol.opening.root,
+        );
+        if (fault === "equally-correlated-prefix")
+          assert.equal(sample.commandMs, 0);
+        else assert.ok(sample.commandMs > 0);
+      }
+    },
+  );
+}
 
 test("a leaked sibling stage is recorded independently before fixture cleanup", async (t) => {
   const { child, report, last } = await observe(t, "stage");

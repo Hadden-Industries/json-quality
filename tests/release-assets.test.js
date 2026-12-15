@@ -21,6 +21,8 @@ import {
   qualifiedCiFixture,
   frozenPolicyFixtureFiles,
 } from "./ci-proof-fixture.js";
+import { installedGitFixture } from "./installed-git-fixture.js";
+import { ciProofBytes } from "../scripts/ci-command.js";
 import { temporaryDirectory } from "./temporary-directory.js";
 import {
   bundleReleaseAssets,
@@ -169,6 +171,9 @@ for (const promoted of [false, true])
       // Model fresh and promoted lane receipts alongside the public continuation. The
       // archived verifier reopens both consumer layouts and both measurements.
       const cli = files.find((file) => file.path === "src/cli.js");
+      const qualifier = files.find(
+        (file) => file.path === "src/qualification-cli.js",
+      );
       for (const record of records) {
         const { lane, consumers, performance } = record;
         const prefix = `candidate-${lane.os}-${lane.node}/`;
@@ -190,6 +195,11 @@ for (const promoted of [false, true])
             cli.sha256,
             native.sourceInputsSha256,
           );
+          consumer.immutableGit = installedGitFixture(
+            consumer,
+            layout,
+            qualifier.sha256,
+          );
           required.set(
             prefix + layout + "-result.json",
             jsonBytes({
@@ -203,7 +213,7 @@ for (const promoted of [false, true])
         for (const [operation, report] of Object.entries(performance)) {
           report.identities[0].nativeIdentity.coreSourceInputsSha256 =
             native.sourceInputsSha256;
-          for (const sample of report.samples)
+          for (const sample of [...report.warmups, ...report.samples])
             sample.identity.coreSourceInputsSha256 = native.sourceInputsSha256;
           required.set(
             prefix + "perf-" + operation + ".json",
@@ -231,7 +241,11 @@ for (const promoted of [false, true])
           readFileSync(join(directory, "build-qualification.json")),
         );
         receipt.matrix = matrix;
-        receipt.snapshot.commit = ctx.sha;
+        Object.assign(receipt.snapshot, {
+          commit: ctx.sha,
+          nativeRuntimeVersions: ctx.snapshot.nativeRuntimeVersions,
+          performanceSourceSha256: ctx.snapshot.performanceSourceSha256,
+        });
         receipt.lanes = records.map(
           ({ lane, consumers, performance, consumerProof }) => ({
             lane,
@@ -241,7 +255,7 @@ for (const promoted of [false, true])
             releaseEvidence: { manifestSha256: digest },
           }),
         );
-        const proof = jsonBytes(receipt);
+        const proof = ciProofBytes(receipt);
         required.set("build-manifest.json", manifest);
         required.set("build-qualification.json", proof);
         required.set(
@@ -516,6 +530,8 @@ test("archived admission reopens complete fresh reports before returning a subse
     record.consumers[report.layout].archiveSha256 = release.archive.sha256;
     report.standaloneCli = standaloneReceipt(report, report.layout);
     record.consumers[report.layout].standaloneCli = report.standaloneCli;
+    report.immutableGit = installedGitFixture(report, report.layout);
+    record.consumers[report.layout].immutableGit = report.immutableGit;
     files[report.layout + "-result.json"] = report;
   }
   for (const [operation, report] of Object.entries(record.performance))

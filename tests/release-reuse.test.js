@@ -33,6 +33,7 @@ import {
   standaloneReceipt,
 } from "./ci-proof-fixture.js";
 import { createReceipt } from "../scripts/ci-proof.js";
+import { ciProofBytes } from "../scripts/ci-command.js";
 import { installedGitFixture } from "./installed-git-fixture.js";
 import { mkdirSync } from "node:fs";
 import { sha512 } from "../scripts/release-contract.js";
@@ -147,7 +148,7 @@ test("complete reuse admits all original attempts and layouts without invoking a
       );
       for (const report of Object.values(lane.performance)) {
         report.identities[0].nativeIdentity.coreSourceInputsSha256 = source;
-        for (const sample of report.samples)
+        for (const sample of [...report.warmups, ...report.samples])
           sample.identity.coreSourceInputsSha256 = source;
       }
     }
@@ -166,7 +167,7 @@ test("complete reuse admits all original attempts and layouts without invoking a
     policySha256: "a".repeat(64),
     scans: [{ analysis: 1 }],
   };
-  const proofBytes = jsonBytes(receipt);
+  const proofBytes = ciProofBytes(receipt);
   Object.assign(f.artifact, {
     digest: `sha256:${sha256(proofBytes)}`,
     size_in_bytes: proofBytes.length,

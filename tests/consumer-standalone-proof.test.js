@@ -663,7 +663,7 @@ test("agreement between installed and performance evidence cannot replace the co
   }
   for (const performance of Object.values(record.performance)) {
     performance.identities[0].nativeIdentity.coreSourceInputsSha256 = wrong;
-    for (const sample of performance.samples)
+    for (const sample of [...performance.warmups, ...performance.samples])
       sample.identity.coreSourceInputsSha256 = wrong;
   }
   await assert.rejects(receive(), /native source differs from committed/u);
@@ -802,7 +802,7 @@ test("fresh and promoted candidate receipts require exact layout bytes, compact 
     record.consumers.isolated.minimalCli.generatedLockSha256 = saved;
     const wrong = structuredClone(record.performance.format);
     wrong.identities[0].nativeIdentity.coreSourceInputsSha256 = "e".repeat(64);
-    for (const sample of wrong.samples)
+    for (const sample of [...wrong.warmups, ...wrong.samples])
       sample.identity.coreSourceInputsSha256 = "e".repeat(64);
     put("perf-format.json", wrong);
     record.consumerProof.sha256["perf-format.json"] = digest(
@@ -1353,8 +1353,8 @@ test("release and CI matrices reject an earlier runtime fixture even under fresh
     for (const [layout, consumer] of Object.entries(item.consumers)) {
       reports[layout + "-result.json"] = {
         ...consumer,
-        layout,
         status: "passed",
+        layout,
         nativeToolchain: { npm: consumer.npm },
       };
       reports[layout + "-audit.json"] = {
@@ -1440,6 +1440,7 @@ test("CI performance versions must match the committed platform manifest", async
     for (const performance of Object.values(record.performance)) {
       for (const identity of [
         performance.identities[0].nativeIdentity,
+        ...performance.warmups.map((s) => s.identity),
         ...performance.samples.map((s) => s.identity),
       ]) {
         if (field === "nodeApiVersion") identity.nodeApiVersion = 1;

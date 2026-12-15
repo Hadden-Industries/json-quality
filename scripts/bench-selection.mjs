@@ -1613,7 +1613,11 @@ function joinedWorkerMarker(line) {
 }
 
 function recoverWorkerReport(lines, calls) {
-  let fallback, malformed;
+  const invocationWeight = calls.length + 1;
+  const completeScore = invocationWeight * invocationWeight;
+  let best,
+    bestScore = -1,
+    malformed;
   for (const [boundary, line] of lines.entries()) {
     const offset = line.startsWith(marker) ? 0 : joinedWorkerMarker(line);
     if (offset < 0) continue;
@@ -1621,20 +1625,30 @@ function recoverWorkerReport(lines, calls) {
       const measured = JSON.parse(line.slice(offset + marker.length));
       assert.ok(Array.isArray(measured), "Expected worker observations");
       const report = { boundary, offset, measured };
-      if (
-        measured.some(
-          (sample, index) => calls[index] && sample?.id === calls[index].id,
-        )
-      )
-        return report;
-      // An unrelated tagged prefix should not hide the planned samples.
-      // Keep the first array if no report can be tied to a planned call.
-      fallback ??= report;
+      let matchingIds = 0,
+        matchingInvocations = 0;
+      for (const [index, call] of calls.entries()) {
+        const sample = measured[index];
+        if (sample?.id !== call.id) continue;
+        matchingIds++;
+        if (isDeepStrictEqual(sample.argv, call.argv)) matchingInvocations++;
+      }
+      const score =
+        matchingInvocations === calls.length && measured.length === calls.length
+          ? completeScore
+          : matchingInvocations * invocationWeight + matchingIds;
+      // Prefer exact invocations over request IDs alone. Keep the first
+      // report on a tie: the surplus framing still withholds timing credit.
+      if (score === completeScore) return report;
+      if (score > bestScore) {
+        best = report;
+        bestScore = score;
+      }
     } catch (error) {
       malformed ??= error;
     }
   }
-  if (fallback) return fallback;
+  if (best) return best;
   throw malformed ?? new Error("Missing worker report");
 }
 

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { realpathSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import { isAbsolute, parse, resolve, sep } from "node:path";
 
 const gitCommands = [
   ["git-root", ["rev-parse", "--show-prefix", "--is-inside-work-tree"]],
@@ -52,11 +53,29 @@ function matchesGitContext(pairs) {
   return expected.size === 0;
 }
 
-function matchesRoot(path, root) {
-  if (typeof path !== "string") return false;
-  if (path === root) return true;
+function matchesRoot(directory, cwd, root) {
+  if (typeof cwd !== "string" || typeof directory !== "string") return false;
   try {
-    return realpathSync.native(path) === root;
+    const actualCwd = cwd === root ? root : realpathSync.native(cwd);
+    if (actualCwd !== root) return false;
+    if (directory === root || directory === "") return true;
+    if (process.platform === "win32") {
+      // Win32 resolves relative arguments from the child's cwd spelling, then
+      // follows junctions. Another drive's relative cwd is not observable here.
+      const childCwd = resolve(cwd),
+        drive = parse(directory).root;
+      if (
+        drive.endsWith(":") &&
+        !childCwd.toUpperCase().startsWith(drive.toUpperCase())
+      )
+        return false;
+      return realpathSync.native(resolve(childCwd, directory)) === root;
+    }
+    // POSIX traverses the actual cwd, following symlinks before evaluating '..'.
+    const target = isAbsolute(directory)
+      ? directory
+      : actualCwd + sep + directory;
+    return realpathSync.native(target) === root;
   } catch {
     return false;
   }
@@ -72,8 +91,7 @@ function gitCommand(options, root) {
     options.detached ||
     options.uid !== undefined ||
     options.gid !== undefined ||
-    !matchesRoot(directory, root) ||
-    !matchesRoot(options.cwd, root) ||
+    !matchesRoot(directory, options.cwd, root) ||
     !matchesGitContext(options.envPairs)
   )
     return;
