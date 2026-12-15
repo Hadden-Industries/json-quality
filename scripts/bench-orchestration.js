@@ -19,7 +19,6 @@ import { parseArgs } from "node:util";
 import {
   supervisorNeverStarted,
   supervisorReceipt,
-  validateProcessDomain,
 } from "./performance-domain.js";
 import currentCohort from "../schemas/contract-cohort.json" with { type: "json" };
 import {
@@ -28,6 +27,7 @@ import {
   hashPerformanceInput,
   performancePaths,
   validateNoOpSample,
+  validateOrchestrationDomain,
   validateOrchestrationTrial,
 } from "./performance-contract.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
@@ -402,12 +402,6 @@ try {
         );
         // Establish that the domain which finished covers this invocation
         // before retiring its fixture, independently of the SDK outcome.
-        validateProcessDomain(
-          tree,
-          process.platform,
-          stderr,
-          result.children.length,
-        );
         if (current) {
           assert.ok(
             !requests.has(result.requestId),
@@ -419,13 +413,10 @@ try {
             "Benchmark request ID differs from the planned trial",
           );
         }
-        assert.ok(
-          Number.isFinite(result.durationMs) &&
-            result.durationMs >= 0 &&
-            result.durationMs <= tree.elapsedMs &&
-            tree.elapsedMs <= wallMs,
-          "Performance sample timing",
-        );
+        validateOrchestrationDomain(trial, process.platform, {
+          historical: !current,
+          stderr,
+        });
         safeToRemove = true;
         if (current)
           assert.ok(

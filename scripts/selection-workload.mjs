@@ -18,6 +18,27 @@ export const targetNames = ["a.json", "eligible-peer.json"];
 export const protectedName = "protected.json";
 export const sentinelName = "unrelated/invalid.json";
 
+/** A subsequent observation requires a positive decision to continue.
+ * Missing fields cannot explain an early stop or authorize a later call. */
+export function selectionCallState(sample, selected) {
+  const protocol = sample?.eventProtocol;
+  if (
+    typeof protocol?.schemaValid !== "boolean" ||
+    typeof protocol.valid !== "boolean" ||
+    (selected
+      ? typeof sample.stoppedBeforeNextCall !== "boolean"
+      : sample.stoppedBeforeNextCall !== undefined) ||
+    (sample.progressError !== null && typeof sample.progressError !== "string")
+  )
+    return "invalid";
+  return protocol.schemaValid &&
+    protocol.valid &&
+    !sample.stoppedBeforeNextCall &&
+    sample.progressError === null
+    ? "ready"
+    : "stopped";
+}
+
 export function fixtureEnvironment() {
   const environment = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),

@@ -31,6 +31,7 @@ import {
   makeSelectionFixture,
   makeUnrelatedCorpus,
   protectedName,
+  selectionCallState,
   sentinelName,
   targetFixture,
   verifyUnrelatedCorpus,
@@ -1345,6 +1346,8 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
   const operation = spec.check ? "check" : (spec.operation ?? "format");
   if (!record(sample) || !observationCounters(sample, spec))
     return ["invalid observation counter or measurement shape"];
+  if (selectionCallState(sample, spec.scope === "selected") !== "ready")
+    issues.push("Worker stop or incomplete continuation evidence");
   if (!milliseconds(sample.commandMs)) issues.push("Invalid command duration");
   if (sample.exit !== expectedExit)
     issues.push("expected exit " + expectedExit + ", observed " + sample.exit);
@@ -1867,12 +1870,15 @@ async function runCase(variant, source, spec, repetition) {
     // The worker deliberately stops before the warm call after an invalid
     // stream or failed isolation check. Keep its specific adverse observation
     // when the prefix belongs to this fixture, without crediting the trial.
-    const last = measured.at(-1);
-    const stopped =
-      last?.eventProtocol?.schemaValid === false ||
-      last?.eventProtocol?.valid === false ||
-      last?.stoppedBeforeNextCall === true ||
-      Boolean(last?.progressError);
+    const selected = spec.scope === "selected";
+    const stopIndex = measured.findIndex(
+      (sample) => selectionCallState(sample, selected) !== "ready",
+    );
+    assert.ok(
+      stopIndex === -1 || stopIndex === measured.length - 1,
+      "Observation follows a worker stop or lacks continuation evidence",
+    );
+    const stopped = selectionCallState(measured.at(-1), selected) === "stopped";
     assert.ok(
       (measured.length === calls.length ||
         (measured.length > 0 && measured.length < calls.length && stopped)) &&

@@ -133,16 +133,13 @@ function serialMembers({ source, terminal }) {
         source.lastMs <= terminal.lastMs;
 }
 
-/** Use this boundary before aggregation and again on transported receipts. */
-export function validateOrchestrationTrial(sample, workload, environment) {
-  assertPerformanceWorkload(workload);
-  const { node, platform, arch } = environment;
-  assert.deepEqual(
-    sample.runtime,
-    { node, platform, arch },
-    "Performance worker runtime",
-  );
-  const { wallMs, durationMs, tree, children, phases, terminal, peak } = sample;
+/** A completed supervisor must enclose the worker and every observed child.
+ * This decision precedes fixture retirement and is independent of SDK quality. */
+export function validateOrchestrationDomain(
+  { wallMs, durationMs, tree, children },
+  platform,
+  { historical = false, stderr } = {},
+) {
   assert.ok(
     !controllerFields.some((field) => Object.hasOwn(tree, field)),
     "Benchmark supervisor supplied controller metadata",
@@ -154,6 +151,40 @@ export function validateOrchestrationTrial(sample, workload, environment) {
       tree.elapsedMs <= wallMs,
     "Performance sample timing",
   );
+  assert.ok(Array.isArray(children), "Missing performance child observations");
+  validateProcessDomain(tree, platform, stderr, children.length);
+  let closed = 0;
+  for (const child of children) {
+    assert.ok(
+      milliseconds(child?.startMs) &&
+        milliseconds(child.durationMs) &&
+        child.startMs + child.durationMs <= durationMs,
+      "Performance child timing",
+    );
+    if (!historical) {
+      assert.ok(
+        child.startMs >= closed,
+        "Performance child timing contradicts Git and SDK observation order",
+      );
+      closed = child.startMs + child.durationMs;
+    }
+    if (!historical || Object.hasOwn(child, "signal"))
+      assert.equal(child.signal, null, "Performance child signal");
+    assert.ok(Number.isInteger(child.code), "Performance child completion");
+  }
+}
+
+/** Use this boundary before aggregation and again on transported receipts. */
+export function validateOrchestrationTrial(sample, workload, environment) {
+  assertPerformanceWorkload(workload);
+  const { node, platform, arch } = environment;
+  assert.deepEqual(
+    sample.runtime,
+    { node, platform, arch },
+    "Performance worker runtime",
+  );
+  validateOrchestrationDomain(sample, platform);
+  const { durationMs, children, phases, terminal, peak } = sample;
   assert.ok(
     peak &&
       ["rss", "heapUsed", "external", "arrayBuffers"].every((key) =>
@@ -168,7 +199,6 @@ export function validateOrchestrationTrial(sample, workload, environment) {
       "Performance sample native memory",
     );
 
-  assert.ok(Array.isArray(children), "Missing performance child observations");
   const counts = { "git-root": 0, "git-ignore": 0, "git-census": 0, other: 0 };
   for (const child of children) {
     const expected = gitCommands.get(child.role);
@@ -178,13 +208,6 @@ export function validateOrchestrationTrial(sample, workload, environment) {
       ["git", "-C", "<fixture>", ...expected],
       "Performance Git command",
     );
-    assert.equal(child.signal, null, "Performance child signal");
-    assert.ok(
-      milliseconds(child.startMs) &&
-        milliseconds(child.durationMs) &&
-        child.startMs + child.durationMs <= durationMs,
-      "Performance child timing",
-    );
     assert.ok(
       child.code === 0 || (child.role === "git-ignore" && child.code === 1),
       "Performance child exit",
@@ -192,7 +215,6 @@ export function validateOrchestrationTrial(sample, workload, environment) {
     counts[child.role]++;
   }
   assert.deepEqual(sample.counts, counts, "Performance child counts");
-  validateProcessDomain(tree, platform, undefined, children.length);
   const check = workload.operation === "check";
   assert.deepEqual(
     Object.keys(phases).sort(),

@@ -18,7 +18,12 @@ const controller = fileURLToPath(
   new URL("../scripts/bench-orchestration.js", import.meta.url),
 );
 
-async function benchmark(t, fault, compareBaseline = false) {
+async function benchmark(
+  t,
+  fault,
+  compareBaseline = false,
+  workload = "check",
+) {
   let settled = false;
   const root = temporaryDirectory(t, "performance-controller-", () => settled);
   const temp = join(root, "temp");
@@ -104,6 +109,13 @@ async function benchmark(t, fault, compareBaseline = false) {
       '    case "missing-native": delete result.identity; break;',
       '    case "sdk-refusal": result.terminal.contractSatisfied = false; break;',
       '    case "worker-outlasts-domain": result.durationMs = tree.elapsedMs + 1; break;',
+      '    case "child-outlasts-worker":',
+      "      result.children[0].durationMs = (result.durationMs + tree.elapsedMs) / 2;",
+      "      break;",
+      '    case "child-outlasts-domain": result.children[0].durationMs = tree.elapsedMs + 1; break;',
+      '    case "negative-child-start": result.children[0].startMs = -1; break;',
+      '    case "missing-child-interval": delete result.children[0].durationMs; break;',
+      '    case "incomplete-child": result.children[0].code = null; break;',
       '    case "retirement-after-rejection":',
       '    case "wrong-native": result.identity.coreSourceInputsSha256 = "0".repeat(64); break;',
       '    case "missing-children": delete result.children; break;',
@@ -169,7 +181,7 @@ async function benchmark(t, fault, compareBaseline = false) {
       pathToFileURL(preload).href,
       controller,
       "--workload",
-      "check",
+      workload,
       "--files",
       "1",
       "--repetitions",
@@ -232,6 +244,18 @@ async function benchmark(t, fault, compareBaseline = false) {
       Number.isFinite(result.durationMs) &&
         result.durationMs >= 0 &&
         result.durationMs <= tree.elapsedMs,
+    );
+    assert.ok(
+      result.children.every(
+        ({ startMs, durationMs, code, signal }) =>
+          Number.isFinite(startMs) &&
+          startMs >= 0 &&
+          Number.isFinite(durationMs) &&
+          durationMs >= 0 &&
+          startMs + durationMs <= result.durationMs &&
+          Number.isInteger(code) &&
+          signal === null,
+      ),
     );
     return { argument, observed: result.requestId };
   });
@@ -550,6 +574,35 @@ test("a worker that outlasts its process domain cannot authorize fixture retirem
   assert.ok(!Object.hasOwn(report, "summaries"));
   await assertScratch(result, true);
 });
+
+for (const workload of ["check", "format"]) {
+  for (const fault of [
+    "child-outlasts-worker",
+    "child-outlasts-domain",
+    "negative-child-start",
+    "missing-child-interval",
+    "incomplete-child",
+  ]) {
+    test(`${workload}: ${fault} cannot authorize fixture retirement`, async (t) => {
+      const result = await benchmark(t, fault, false, workload);
+      const { child, report, supplied } = result;
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(report.status, "failed");
+      assert.equal(report.workload.operation, workload);
+      assert.equal(report.warmups.length, 1);
+      assert.deepEqual(report.samples, []);
+      assert.deepEqual(report.observations[0].supervisorOutput, supplied[0]);
+      assert.ok(!Object.hasOwn(report, "summaries"));
+      await assertScratch(result, true);
+      assert.match(
+        report.error,
+        fault === "incomplete-child"
+          ? /Performance child completion/u
+          : /Performance child timing/u,
+      );
+    });
+  }
+}
 
 test("a supervisor spawn timeout retains the structured outer error and inner receipt", async (t) => {
   const result = await benchmark(t, "supervisor-spawn-error");

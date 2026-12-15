@@ -12,6 +12,7 @@ import {
   restoreSelectionHooks,
 } from "../tests/selection-observer.mjs";
 import { observeNativeWork } from "./selection-native-observer.mjs";
+import { selectionCallState } from "./selection-workload.mjs";
 
 const [subject, root, scratch, serializedCalls, withoutGit, progressPath] =
   process.argv.slice(2);
@@ -677,13 +678,7 @@ try {
     mark("finished");
     snapshot.progressError = progressError ?? null;
     result.push(snapshot);
-    if (
-      !protocol.schemaValid ||
-      !protocol.valid ||
-      snapshot.stoppedBeforeNextCall ||
-      snapshot.progressError
-    )
-      break;
+    if (selectionCallState(snapshot, selected) !== "ready") break;
   }
 } finally {
   ChildProcess.prototype.spawn = launch;

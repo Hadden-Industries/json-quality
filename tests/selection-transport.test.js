@@ -59,6 +59,31 @@ async function observe(t, fault) {
       '  tree.stdout=lines.join("\\n");',
       "  break;",
       "}",
+      'case "cold-worker-stop":',
+      'case "cold-invalid-schema":',
+      'case "cold-missing-schema":',
+      'case "cold-invalid-sequence":',
+      'case "cold-missing-sequence":',
+      'case "cold-progress-error":',
+      'case "last-worker-stop": {',
+      '  const lines=tree.stdout.split("\\n");',
+      "  const index=lines.findIndex((line)=>line.startsWith(marker));",
+      "  const samples=JSON.parse(lines[index].slice(marker.length));",
+      '  if (samples.length !== 2) throw new Error("Expected a real two-call receipt");',
+      "  const [cold, warm] = samples;",
+      "  switch (" + JSON.stringify(fault) + ") {",
+      '    case "cold-worker-stop": cold.stoppedBeforeNextCall=true; break;',
+      '    case "cold-invalid-schema": cold.eventProtocol.schemaValid=false; break;',
+      '    case "cold-missing-schema": delete cold.eventProtocol.schemaValid; break;',
+      '    case "cold-invalid-sequence": cold.eventProtocol.valid=false; break;',
+      '    case "cold-missing-sequence": delete cold.eventProtocol.valid; break;',
+      '    case "cold-progress-error": cold.progressError="Injected progress observer failure"; break;',
+      '    case "last-worker-stop": warm.stoppedBeforeNextCall=true; break;',
+      "  }",
+      "  lines[index]=marker+JSON.stringify(samples);",
+      '  tree.stdout=lines.join("\\n");',
+      "  break;",
+      "}",
       'case "surplus-lf": tree.stdout+="\\n"; break;',
       'case "surplus-record": tree.stdout+="{}\\n"; break;',
       'case "blank-prefix": tree.stdout="\\n"+tree.stdout; break;',
@@ -641,6 +666,73 @@ test("matching request IDs with stale argv do not authorize cleanup or timing cr
     );
   }
   await assertRetainedFixture(last);
+});
+
+for (const [fault, field, value] of [
+  ["cold-worker-stop", "stoppedBeforeNextCall", true],
+  ["cold-invalid-schema", "schemaValid", false],
+  ["cold-missing-schema", "schemaValid", undefined],
+  ["cold-invalid-sequence", "valid", false],
+  ["cold-missing-sequence", "valid", undefined],
+  [
+    "cold-progress-error",
+    "progressError",
+    "Injected progress observer failure",
+  ],
+]) {
+  test(
+    fault + " rejects both timings from an impossible warm call",
+    async (t) => {
+      const { child, report, last } = await observe(t, fault);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(report.trials.length, 1);
+      assert.equal(report.stopped.case, last.case);
+      assertAdverseSamples(report, last, 2);
+      assert.match(
+        last.issues.join("\n"),
+        /worker stop|planned selection calls/iu,
+      );
+      const [cold, warm] = last.samples;
+      const observed =
+        field === "schemaValid" || field === "valid"
+          ? cold.eventProtocol
+          : cold;
+      if (value === undefined) assert.ok(!Object.hasOwn(observed, field));
+      else assert.equal(observed[field], value);
+      assert.equal(warm.eventProtocol.schemaValid, true);
+      assert.equal(warm.eventProtocol.valid, true);
+      assert.equal(warm.stoppedBeforeNextCall, false);
+      assert.equal(warm.progressError, null);
+    },
+  );
+}
+
+test("an adverse final worker observation preserves the earlier valid timing", async (t) => {
+  const { child, report, last } = await observe(t, "last-worker-stop");
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.trials.length, 1);
+  assert.equal(report.stopped.case, last.case);
+  assert.equal(last.samples.length, 2);
+  const [cold, warm] = last.samples;
+  assert.ok(Number.isFinite(cold.commandMs) && Number.isFinite(warm.commandMs));
+  assert.equal(cold.stoppedBeforeNextCall, false);
+  assert.equal(warm.stoppedBeforeNextCall, true);
+  assert.deepEqual(cold.issues, []);
+  assert.match(warm.issues.join("\n"), /worker stop/iu);
+  const rows = report.summaries.filter((row) => row.case === last.case);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    ["new-process", "warm-process"].map((temperature) => {
+      const { observed, accepted, minimumMs, medianMs, maximumMs } = rows.find(
+        (row) => row.temperature === temperature,
+      );
+      return [observed, accepted, minimumMs, medianMs, maximumMs];
+    }),
+    [
+      [1, 1, cold.commandMs, cold.commandMs, cold.commandMs],
+      [1, 0, null, null, null],
+    ],
+  );
 });
 
 test("a quiescent genuine supervisor and the authored data root earn timing credit", async (t) => {
