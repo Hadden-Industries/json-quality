@@ -37,6 +37,15 @@ endforeach()
 add_library(json_quality_double_conversion STATIC ${conversion_files})
 target_include_directories(json_quality_double_conversion SYSTEM PUBLIC "${JSON_QUALITY_DOUBLE_CONVERSION_ROOT}")
 
+# Boost.JSON uses the compiled Boost.Charconv implementation for floating-point conversion.
+add_library(json_quality_boost_charconv STATIC
+  "${JSON_QUALITY_BOOST_ROOT}/libs/charconv/src/from_chars.cpp"
+  "${JSON_QUALITY_BOOST_ROOT}/libs/charconv/src/to_chars.cpp")
+target_include_directories(json_quality_boost_charconv SYSTEM PUBLIC "${JSON_QUALITY_BOOST_ROOT}")
+target_compile_definitions(json_quality_boost_charconv
+  PUBLIC BOOST_CHARCONV_NO_LIB BOOST_CHARCONV_STATIC_LINK
+  PRIVATE BOOST_CHARCONV_SOURCE)
+
 set(icu_output "${CMAKE_BINARY_DIR}/icu")
 file(MAKE_DIRECTORY "${icu_output}/lib")
 # ICU common provides the NFC, casing and character-property tables we use.
@@ -103,6 +112,7 @@ target_compile_definitions(json_quality_engine PRIVATE U_STATIC_IMPLEMENTATION
 target_include_directories(json_quality_engine SYSTEM PRIVATE "${JSON_QUALITY_BOOST_ROOT}"
   "${JSON_QUALITY_SQLITE_ROOT}" "${JSON_QUALITY_ICU_ROOT}/source/common")
 target_link_libraries(json_quality_engine PRIVATE json_quality_sqlite json_quality_double_conversion
+  json_quality_boost_charconv
   "${icu_common}" json_quality_icu_stub)
 
 add_executable(json_quality_native bindings/framed_stdio.cpp)
@@ -139,7 +149,7 @@ else()
   set(exports "${CMAKE_BINARY_DIR}/engine-exports.map")
   file(WRITE "${exports}" "{ global: json_quality_engine_v1; local: *; };\n")
   target_link_options(json_quality_engine PRIVATE "LINKER:--exclude-libs,ALL"
-    "LINKER:-Bsymbolic" "LINKER:--version-script=${exports}")
+    "LINKER:-Bsymbolic" "LINKER:-z,defs" "LINKER:--version-script=${exports}")
 endif()
 
 install(TARGETS json_quality_native json_quality_node RUNTIME DESTINATION . LIBRARY DESTINATION .)
