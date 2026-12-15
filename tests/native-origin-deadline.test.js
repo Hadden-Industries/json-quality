@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeProvider } from "./native-origin-fixture.js";
 import { acquireNativeProduction } from "../scripts/native-origins.js";
+import { verifyNativeOriginPair } from "../scripts/release-distribution.js";
 import { budgets } from "../scripts/qualification-budgets.js";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +29,34 @@ test("a late native provider response cannot grant credit or initiate another re
   assert.deepEqual(f.requests, ["/actions/runs/40/attempts/1"]);
 });
 
+test("the first upload must still be live when the second platform completes", async () => {
+  const f = nativeProvider("matched");
+  const first = f.origins.platforms["linux-x64"];
+  first.expiresAt = new Date(f.now() + 1000).toISOString();
+  f.data.get("/actions/artifacts/60").expires_at = first.expiresAt;
+  const check = async (elapsed) => {
+    let time = f.now();
+    return acquireNativeProduction({
+      mode: "check",
+      origins: f.origins,
+      now: () => time,
+      read: async (path) => {
+        const value = await f.read(path);
+        if (path === "/actions/artifacts/61") time += elapsed;
+        return value;
+      },
+    });
+  };
+  assert.deepEqual(await check(999), f.origins);
+  assert.ok(
+    f.requests.indexOf("/actions/artifacts/60") <
+      f.requests.indexOf("/actions/artifacts/61"),
+  );
+  await assert.rejects(check(1000), /linux-x64.*expired/u);
+  // The retained reader only verifies historical evidence integrity.
+  assert.doesNotThrow(() => verifyNativeOriginPair(f.origins.platforms));
+});
+
 test("native pair verification consumes the original budget and cannot replace after expiry", (t) => {
   const root = temporaryDirectory(t, "native-deadline-");
   for (const path of [
@@ -49,7 +78,7 @@ test("native pair verification consumes the original budget and cannot replace a
   const program = `
     import assert from "node:assert/strict";
     import child from "node:child_process";
-    import {readFileSync} from "node:fs";
+    import fs,{readFileSync} from "node:fs";
     import {syncBuiltinESMExports} from "node:module";
     import {nativeProvider} from ${JSON.stringify(fixture.href)};
     import {acquireNativeProduction} from "./scripts/native-origins.js";
@@ -87,6 +116,35 @@ test("native pair verification consumes the original budget and cannot replace a
     }),/Native collection deadline/u);
     assert.deepEqual(calls,[["verify",600000],["verify",500000],["replace",100000]]);
     assert.deepEqual(JSON.parse(readFileSync("native/production-origins.json")),f.origins);
+    // Saving the request is the last preparation before launching replacement.
+    // Expire the first upload during that write, still inside the time budget.
+    const write=fs.writeFileSync;
+    let pause=1000;
+    fs.writeFileSync=(path,...args)=>{
+      write(path,...args);
+      if(String(path).endsWith("adoption.json"))elapsed+=pause;
+    };
+    syncBuiltinESMExports();
+    const adopt=()=>acquireNativeProduction({
+      mode:"adopt",selection:f.selection,read:f.read,now:()=>start+elapsed,
+    });
+    const linux=f.data.get("/actions/artifacts/60");
+    const expires=linux.expires_at;
+    linux.expires_at=new Date(start+3000).toISOString();
+    stageDuration=1000;
+    elapsed=0;
+    calls.length=0;
+    await assert.rejects(adopt(),/linux-x64.*expired/u);
+    assert.deepEqual(calls.map(([kind])=>kind),["verify","verify"]);
+    assert.deepEqual(JSON.parse(readFileSync("native/production-origins.json")),f.origins);
+    // A different upload may expire after the replacement starts.
+    linux.expires_at=expires;
+    f.data.get("/actions/artifacts/61").expires_at=new Date(start+3000).toISOString();
+    pause=0;
+    elapsed=0;
+    calls.length=0;
+    await assert.rejects(adopt(),/win32-x64.*expired/u);
+    assert.deepEqual(calls.map(([kind])=>kind),["verify","verify","replace"]);
   `;
   const result = spawnSync(
     process.execPath,

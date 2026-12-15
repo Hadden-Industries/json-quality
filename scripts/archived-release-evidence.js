@@ -32,6 +32,112 @@ import { verifyQualifiedTarget } from "./qualified-release-contract.js";
 import { sealBundle } from "./release-records.js";
 import { originalAvailabilityEffect } from "./release-availability-contract.js";
 
+/** Reopen the runtime controls shipped with this build. The current controller
+ * can have a newer cohort and must not supply any missing historical bytes.
+ */
+function archivedControls(inventory) {
+  const members = new Map(inventory.files.map((file) => [file.path, file]));
+  const schemas = Object.fromEntries(
+    [
+      "configuration.schema.json",
+      "source-contract.schema.json",
+      "contract-cohort.json",
+    ].map((name) => {
+      const { sha256, size } = members.get("schemas/" + name);
+      return [name, { sha256, bytes: size }];
+    }),
+  );
+  return {
+    schemas,
+    cohort: JSON.parse(inventory.contents.get("schemas/contract-cohort.json")),
+    platforms: members.get("assets/native-packages.json").sha256,
+  };
+}
+
+/** Reconcile the independent producer and runtime records with the streamed
+ * package members, including files that are not loaded by the current host.
+ */
+function verifyArchivedComponent(record, native, controls) {
+  const { files, contents } = native;
+  const build = JSON.parse(contents.get("build-evidence.json"));
+  const component = JSON.parse(contents.get("component.json"));
+  const notices = JSON.parse(contents.get("notice-inventory.json"));
+  const { platform } = record;
+  assert.equal(build.platform, platform);
+  assert.equal(component.platform, platform);
+  // Build evidence is the only member omitted from its own digest map.
+  const hashes = Object.fromEntries(
+    files
+      .filter(({ path }) => path !== "build-evidence.json")
+      .map(({ path, sha256 }) => [path, sha256]),
+  );
+  assert.deepEqual(
+    build.artifactFiles,
+    hashes,
+    "Archived native file inventory differs for " + platform,
+  );
+  // verifyManifest already requires the exact platform binary roster, sizes and
+  // digests. The complete census comparison below ties them to this tarball.
+  assert.deepEqual(
+    component.artifacts,
+    record.artifacts,
+    "Archived native binaries differ for " + platform,
+  );
+  assert.deepEqual(
+    build.dependencies,
+    record.components,
+    "Archived native dependencies differ for " + platform,
+  );
+  assert.equal(notices.schemaVersion, 1);
+  const noticeMessage = "Archived native notices differ for " + platform;
+  assert.deepEqual(notices.originalFiles, record.notices, noticeMessage);
+  const sizes = new Map(files.map((file) => [file.path, file.size]));
+  for (const notice of notices.originalFiles)
+    assert.equal(
+      notice.bytes,
+      sizes.get("notices/" + notice.path),
+      noticeMessage,
+    );
+
+  // Both producer summaries can agree on a substituted claim. Derive
+  // the identity from this archive's input map, never the live checkout.
+  const digest = nativeSourceDigest(build.sourceInputs);
+  const message = "Archived native source digest differs for " + platform;
+  assert.equal(build.sourceInputsSha256, digest, message);
+  assert.equal(component.sourceInputsSha256, digest, message);
+  assert.equal(record.sourceInputsSha256, digest, message);
+  const controlMessage = "Archived native controls differ for " + platform;
+  assert.deepEqual(component.controlSchemas, controls.schemas, controlMessage);
+  assert.deepEqual(component.cohort, controls.cohort, controlMessage);
+  assert.equal(
+    component.schemaVersion,
+    controls.cohort.componentSchemaVersion,
+    controlMessage,
+  );
+  assert.equal(
+    component.nodeApiVersion,
+    controls.cohort.nodeApiVersion,
+    controlMessage,
+  );
+  assert.equal(
+    component.configurationSchemaSha256,
+    controls.schemas["configuration.schema.json"].sha256,
+    controlMessage,
+  );
+  for (const [name, member] of Object.entries(controls.schemas))
+    assert.equal(
+      build.sourceInputs["schemas/" + name],
+      member.sha256,
+      controlMessage,
+    );
+  assert.equal(
+    build.sourceInputs["assets/native-packages.json"],
+    controls.platforms,
+    controlMessage,
+  );
+  return digest;
+}
+
 /** Recompute the shipped inventory from the immutable npm archive. The
  * caller supplies a manifest authenticated by its signed checkpoint.
  */
@@ -50,23 +156,20 @@ export async function replayNativeArchive(directory, release) {
     release.archive.files,
     "Archived member census differs from authenticated native observations",
   );
+  const controls = archivedControls(inventory);
   for (const record of release.distribution.native) {
-    const { contents } = nativeInventory(inventory, record.platform);
-    const build = JSON.parse(contents.get("build-evidence.json"));
-    const component = JSON.parse(contents.get("component.json"));
-    assert.equal(build.platform, record.platform);
-    assert.equal(component.platform, record.platform);
-    // Both producer summaries can agree on a substituted claim. Derive
-    // the identity from this archive's input map, never the live checkout.
-    const digest = nativeSourceDigest(build.sourceInputs);
-    const message =
-      "Archived native source digest differs for " + record.platform;
-    assert.equal(build.sourceInputsSha256, digest, message);
-    assert.equal(component.sourceInputsSha256, digest, message);
-    assert.equal(record.sourceInputsSha256, digest, message);
+    const digest = verifyArchivedComponent(
+      record,
+      nativeInventory(inventory, record.platform),
+      controls,
+    );
     // Historical embedded releases predate source-bound producer origins.
     if (hasPairedOrigins(release))
-      assert.equal(record.origin.sourceInputsSha256, digest, message);
+      assert.equal(
+        record.origin.sourceInputsSha256,
+        digest,
+        "Archived native source digest differs for " + record.platform,
+      );
   }
 }
 

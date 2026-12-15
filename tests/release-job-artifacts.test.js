@@ -146,11 +146,11 @@ test("checkpoint acquisition retains the original registry check and exact ID th
   const { acquire, observed } = await f.collect();
   const { identity } = await acquire(name, role, "fixture");
   let downloads = 0;
-  const reopen = () =>
+  const reopen = (schemaVersion = 7) =>
     reopenRegistryArtifact(
       observed,
       { registry: { run: "71" }, artifacts: [identity] },
-      { schemaVersion: 7 },
+      { schemaVersion },
       name,
       role,
       "scratch",
@@ -179,9 +179,11 @@ test("checkpoint acquisition retains the original registry check and exact ID th
       },
     );
   assert.deepEqual(reopen().identity, identity);
+  for (const version of [5, 6, 8])
+    assert.deepEqual(reopen(version).identity, identity);
   f.artifact.id++;
   assert.throws(reopen);
-  assert.equal(downloads, 1);
+  assert.equal(downloads, 4);
 });
 
 test("checkpoint lookup skips only conclusively unassigned earlier cancellations", async () => {
@@ -204,6 +206,36 @@ test("checkpoint lookup skips only conclusively unassigned earlier cancellations
     () => producingAttempt(observed, name, read),
     /identity is unavailable/u,
   );
+});
+
+test("only a pre-binding registry context can use historical name selection", async () => {
+  const f = registry();
+  const { observed } = await f.collect();
+  const legacy = { registry: { run: "71" }, artifacts: [] };
+  const withOtherBinding = {
+    ...legacy,
+    artifacts: [{ run: 71, binding: { role: "public-security" } }],
+  };
+  for (const [schemaVersion, context] of [
+    [5, withOtherBinding],
+    [6, withOtherBinding],
+    [7, legacy],
+    [8, legacy],
+  ]) {
+    assert.throws(
+      () =>
+        reopenRegistryArtifact(
+          observed,
+          context,
+          { schemaVersion },
+          name,
+          role,
+          "fixture",
+          { observe: () => ({ run: f.original, jobs: f.roster }) },
+        ),
+      /Missing or duplicate original registry binding/u,
+    );
+  }
 });
 
 test("a completed approval keeps its selected attempt even after a later rerun", async () => {

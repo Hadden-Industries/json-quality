@@ -102,6 +102,62 @@ function candidate(t) {
   };
 }
 
+/** Alter one Windows record and reindex every enclosing digest, keeping the other producer unchanged. */
+function reindexNativeRecord(t, frozen, originalTar, name, mutate) {
+  const repacked = JSON.parse(frozen);
+  const { subjects, native } = repacked.distribution;
+  const windows = native.find((record) => record.platform === "win32-x64");
+  const tar = Buffer.from(originalTar);
+  function replace(memberName, change) {
+    const member = windows.directory + "/" + memberName;
+    const original = readFileSync(join(root, member));
+    assert.equal(sha(original), windows.origin.files[memberName]);
+    const offset = tar.indexOf(original);
+    assert.ok(offset > 0);
+    const value = JSON.parse(original);
+    change(value);
+    // json-identity-contract: bytes; owner: Native replay fixture; reason: Preserve producer order and exact tar member length.
+    const altered = Buffer.from(JSON.stringify(value, null, 2) + "\n");
+    // Equal-length substitutions preserve the original tar headers and offsets.
+    assert.equal(altered.length, original.length);
+    assert.notDeepEqual(altered, original);
+    altered.copy(tar, offset);
+    const digest = sha(altered);
+    for (const files of [repacked.archive.files, subjects[0].files])
+      files.find((entry) => entry.path === member).sha256 = digest;
+    windows.origin.files[memberName] = digest;
+    return digest;
+  }
+  const build = "build-evidence.json";
+  const updated = replace(name, mutate);
+  windows.buildEvidenceSha256 =
+    name === build
+      ? updated
+      : replace(build, (record) => {
+          record.artifactFiles[name] = updated;
+        });
+  const bytes = gzipSync(tar, { level: 1 });
+  Object.assign(repacked.archive, {
+    size: bytes.length,
+    sha256: sha(bytes),
+    integrity: "sha512-" + createHash("sha512").update(bytes).digest("base64"),
+  });
+  for (const record of [...subjects, ...native])
+    record.archiveSha256 = repacked.archive.sha256;
+  verifyManifest(repacked, { historical: true });
+  const directory = temporaryDirectory(t, "offline-native-inputs-");
+  writeFileSync(join(directory, repacked.archive.filename), bytes);
+  return { directory, repacked, windows };
+}
+
+function historicalEmbedded(manifest) {
+  const historical = structuredClone(manifest);
+  historical.schemaVersion = 5;
+  for (const record of historical.distribution.native)
+    record.origin = { artifactDigest: record.origin.binding.artifactDigest };
+  return historical;
+}
+
 function observations(caseName) {
   return {
     ...nativeProvider(caseName),
@@ -234,11 +290,7 @@ test("package freeze requires both original engines, source inputs and exact bui
   process.chdir(changed);
   try {
     await replayNativeArchive(bundle, JSON.parse(frozen));
-    const historical = JSON.parse(frozen);
-    historical.schemaVersion = 5;
-    for (const record of historical.distribution.native)
-      record.origin = { artifactDigest: record.origin.binding.artifactDigest };
-    await replayNativeArchive(bundle, historical);
+    await replayNativeArchive(bundle, historicalEmbedded(manifest));
     const substituted = JSON.parse(frozen);
     for (const record of substituted.distribution.native) {
       const wrong = "f".repeat(64);
@@ -262,45 +314,108 @@ test("package freeze requires both original engines, source inputs and exact bui
   );
   const payload = join(bundle, manifest.archive.filename);
   const data = readFileSync(payload);
-  // Keep the embedded summary fields untouched. Reindex an equal-length
-  // change inside the second producer's input map so only recomputation
-  // from that archived map can distinguish the substituted build.
-  const repacked = JSON.parse(frozen);
-  const windows = repacked.distribution.native.find(
-    (record) => record.platform === "win32-x64",
-  );
-  const member = windows.directory + "/build-evidence.json";
-  const originalBuild = readFileSync(join(root, member));
-  assert.equal(sha(originalBuild), windows.buildEvidenceSha256);
-  const tar = gunzipSync(data);
-  const offset = tar.indexOf(originalBuild);
-  assert.ok(offset > 0);
-  const archived = tar.subarray(offset, offset + originalBuild.length);
-  const input = JSON.parse(archived).sourceInputs["native/build.py"];
-  const position = archived.indexOf(input);
-  assert.ok(position > 0);
-  archived.write(input[0] === "0" ? "1" : "0", position, "ascii");
-  assert.notEqual(JSON.parse(archived).sourceInputs["native/build.py"], input);
-  const bytes = gzipSync(tar);
-  Object.assign(repacked.archive, {
-    size: bytes.length,
-    sha256: sha(bytes),
-    integrity: "sha512-" + createHash("sha512").update(bytes).digest("base64"),
-  });
-  const { subjects, native } = repacked.distribution;
-  for (const record of [...subjects, ...native])
-    record.archiveSha256 = repacked.archive.sha256;
-  for (const files of [repacked.archive.files, subjects[0].files])
-    files.find((entry) => entry.path === member).sha256 = sha(archived);
-  windows.buildEvidenceSha256 = sha(archived);
-  windows.origin.files["build-evidence.json"] = sha(archived);
-  verifyManifest(repacked, { historical: true });
-  const altered = temporaryDirectory(t, "offline-native-inputs-");
-  writeFileSync(join(altered, repacked.archive.filename), bytes);
-  await assert.rejects(
-    replayNativeArchive(altered, repacked),
-    /Archived native source digest differs.*win32-x64/u,
-  );
+  const originalTar = gunzipSync(data);
+  const engine = "json-quality-engine.dll";
+  const build = "build-evidence.json";
+  const component = "component.json";
+  const wrong = "f".repeat(64);
+  for (const [scenario, name, mutate, reason] of [
+    [
+      "source inputs",
+      build,
+      (b) => {
+        b.sourceInputs["native/build.py"] = wrong;
+      },
+      /Archived native source digest differs.*win32-x64/u,
+    ],
+    [
+      "build member digest",
+      build,
+      (b) => {
+        b.artifactFiles[engine] = wrong;
+      },
+      /Archived native file inventory/u,
+    ],
+    [
+      "build member roster",
+      build,
+      (b) => {
+        b.artifactFiles["THIRD-PARTY-MISSING.txt"] =
+          b.artifactFiles["THIRD-PARTY-NOTICES.txt"];
+        delete b.artifactFiles["THIRD-PARTY-NOTICES.txt"];
+      },
+      /Archived native file inventory/u,
+    ],
+    [
+      "engine digest",
+      component,
+      (c) => {
+        c.artifacts[engine].sha256 = wrong;
+      },
+      /Archived native binaries/u,
+    ],
+    [
+      "engine length",
+      component,
+      (c) => {
+        c.artifacts[engine].bytes++;
+      },
+      /Archived native binaries/u,
+    ],
+    [
+      "notice length",
+      "notice-inventory.json",
+      (n) => {
+        n.originalFiles[0].bytes++;
+      },
+      /Archived native notices/u,
+    ],
+    [
+      "producer dependency",
+      build,
+      (b) => {
+        b.dependencies[0].sha256 = wrong;
+      },
+      /Archived native dependencies/u,
+    ],
+    [
+      "control schema",
+      component,
+      (c) => {
+        c.controlSchemas["contract-cohort.json"].bytes++;
+      },
+      /Archived native controls/u,
+    ],
+    [
+      "runtime component versions",
+      component,
+      (c) => {
+        c.components.icuVersion = "00.0";
+      },
+      /Archived native component versions/u,
+    ],
+  ])
+    await t.test("reindexed " + scenario, async (child) => {
+      const { directory, repacked, windows } = reindexNativeRecord(
+        child,
+        frozen,
+        originalTar,
+        name,
+        mutate,
+      );
+      await assert.rejects(replayNativeArchive(directory, repacked), reason);
+      if (scenario === "build member digest")
+        await assert.rejects(
+          replayNativeArchive(directory, historicalEmbedded(repacked)),
+          reason,
+        );
+      if (scenario === "notice length") {
+        // Even concordant summaries must match the streamed notice bytes.
+        windows.notices[0].bytes++;
+        verifyManifest(repacked, { historical: true });
+        await assert.rejects(replayNativeArchive(directory, repacked), reason);
+      }
+    });
   data[17] ^= 1;
   writeFileSync(payload, data);
   await assert.rejects(

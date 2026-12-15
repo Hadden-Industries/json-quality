@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -296,6 +297,104 @@ os.fsync=concurrent_marker
       name.startsWith(".native-pair-"),
     ),
   );
+});
+
+// A second independent process starts at an exact publication boundary.
+// The outer fixture owns and waits for every child, with no scheduler sleeps.
+const contend = `
+import subprocess
+def contender(*args):
+    child = subprocess.run([sys.executable, "-B", "native/stage.py", *args, "--replace"],
+                           capture_output=True, text=True, timeout=8)
+    print(json.dumps({"status": child.returncode, "stderr": child.stderr}), flush=True)
+`;
+
+test("overlapping same-pair and single-tree updates cannot erase an interrupted owner's marker", (t) => {
+  const { directory, origins, interrupt, pair } = stageFixture(t);
+  const marker = join(directory, "native/production-origins.incomplete.json");
+  const target = join(directory, "native/production-origins.json");
+  const before = readFileSync(target);
+  const interrupted = interrupt(
+    contend +
+      `
+def interrupted_copy(source, destination):
+    contender("--pair", "request.json")
+    contender("--artifacts", request["sources"]["linux-x64"])
+    destination.write_bytes(b"partial")
+    os._exit(73)
+stage.shutil.copyfile=interrupted_copy
+`,
+  );
+  assert.ifError(interrupted.error);
+  assert.equal(interrupted.status, 73, interrupted.stderr);
+  const results = interrupted.stdout.trim().split(/\r?\n/u).map(JSON.parse);
+  assert.equal(results.length, 2);
+  for (const result of results) {
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /exclusive native staging lock/u);
+  }
+  assert.deepEqual(readFileSync(target), before);
+  assert.deepEqual(JSON.parse(readFileSync(marker)), origins);
+  const retry = pair("--replace");
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(existsSync(marker), false);
+  assert.deepEqual(JSON.parse(readFileSync(target)), origins);
+});
+
+test("the staging lock covers single-tree publication and the pair's final rename", (t) => {
+  const { interrupt } = stageFixture(t);
+  const single = interrupt(
+    contend +
+      `
+def stop_at_copy(*args):
+    contender("--pair", "request.json")
+    os._exit(74)
+stage.shutil.copyfile=stop_at_copy
+sys.argv=["stage.py", "--artifacts",request["sources"]["win32-x64"],"--replace"]
+stage.main()
+`,
+  );
+  assert.ifError(single.error);
+  assert.equal(single.status, 74, single.stderr);
+  assert.match(
+    JSON.parse(single.stdout).stderr,
+    /exclusive native staging lock/u,
+  );
+  const final = interrupt(
+    contend +
+      `
+replace=Path.replace
+def at_commit(self, target):
+    if self == marker:
+        contender("--pair", "request.json")
+    return replace(self,target)
+Path.replace=at_commit
+`,
+  );
+  assert.ifError(final.error);
+  assert.equal(final.status, 0, final.stderr);
+  const [conflict, owner] = final.stdout.trim().split(/\r?\n/u).map(JSON.parse);
+  assert.match(conflict.stderr, /exclusive native staging lock/u);
+  assert.equal(owner.state, "staged");
+});
+
+test("death immediately after marker publication cannot strand a second link", (t) => {
+  const { directory, origins, interrupt, pair } = stageFixture(t);
+  const marker = join(directory, "native/production-origins.incomplete.json");
+  const result = interrupt(`
+def die_before_cleanup(self,*args):
+    if marker.is_file():
+        os._exit(75)
+    raise AssertionError("marker was not published")
+stage.tempfile.TemporaryDirectory.__exit__=die_before_cleanup
+`);
+  assert.ifError(result.error);
+  assert.equal(result.status, 75, result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(marker)), origins);
+  assert.equal(statSync(marker).nlink, 1);
+  const retried = pair("--replace");
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.equal(existsSync(marker), false);
 });
 
 test("an interruption at the first copy leaves a complete restartable marker", (t) => {

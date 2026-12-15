@@ -118,12 +118,27 @@ export async function acquireNativeProduction({
   // Provider expiry uses epoch milliseconds. Anchor elapsed time to the same
   // monotonic clock for setup, both platforms, extraction and final adoption.
   const deadline = now() + budgets.collection;
-  const remaining = () => {
-    const ms = Math.floor(deadline - now());
+  const remaining = (livePair) => {
+    const observed = now();
+    const ms = Math.floor(deadline - observed);
     assert.ok(ms > 0, "Native collection deadline exceeded");
+    // Either provider upload may expire after its own successful metadata
+    // read. Check the complete pair only at live admission boundaries.
+    if (livePair) {
+      for (const platform of platforms) {
+        const origin = livePair[platform];
+        if (!(Date.parse(origin.expiresAt) > observed))
+          throw Object.assign(
+            new Error(
+              `${platform} native artifact ${origin.binding.artifactId} expired at ${origin.expiresAt} (source ${origin.sourceInputsSha256})`,
+            ),
+            { code: "EVIDENCE_ARTIFACT_EXPIRED" },
+          );
+      }
+    }
     return ms;
   };
-  const stage = (args) => {
+  const stage = (args, livePair) => {
     const result = native(
       process.platform === "win32" ? "python" : "python3",
       [
@@ -133,7 +148,7 @@ export async function acquireNativeProduction({
       ],
       {
         phase: "native-production-intake",
-        timeout: Math.min(budgets.check, remaining()),
+        timeout: Math.min(budgets.check, remaining(livePair)),
       },
     );
     remaining();
@@ -342,16 +357,16 @@ export async function acquireNativeProduction({
       result.platforms[platform] = origin;
     }
     verifyNativeOriginPair(result.platforms);
-    remaining();
+    remaining(result.platforms);
     if (mode === "adopt") {
       const adoption = join(scratch, "adoption.json");
       save(adoption, { sources, origins: result });
-      stage(["--pair", adoption, "--replace"]);
+      stage(["--pair", adoption, "--replace"], result.platforms);
     }
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
-  remaining();
+  remaining(result.platforms);
   return result;
 }
 

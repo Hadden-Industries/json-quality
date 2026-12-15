@@ -2,6 +2,7 @@
 """Stage one build for testing or adopt an authenticated pair from native-origins.js.
 
 The producer invokes this explicitly; consumer installation never runs it.
+All writers take the same nonblocking checkout lock before touching either tree.
 Updates are fail-closed while individual files are copied, with component.json
 published last. An interrupted update can be repeated with --replace after the
 same bounded input verification. No unknown members are removed or overwritten.
@@ -16,6 +17,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -202,6 +204,56 @@ def publish(destination, members, manifests):
             raise ValueError("Package asset readback mismatch")
 
 
+@contextmanager
+def staging_lock():
+    """Use a stable file that neither staging mode replaces, with no lockfile to retire."""
+    # Closing the descriptor releases the lock, including on process termination.
+    # The marker is a resumable request, not proof that its writer has stopped.
+    with (build.ROOT / "stage.py").open("rb") as owner:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                # Windows byte-range locks are mandatory. Lock beyond EOF so a
+                # contender can still load this script and report the conflict.
+                owner.seek(1 << 30)
+                msvcrt.locking(owner.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(owner.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise RuntimeError("Cannot obtain exclusive native staging lock") from error
+        yield
+
+
+def publish_marker(pending, marker):
+    """Atomically rename without clobbering another marker or creating a second link."""
+    if os.name == "nt":
+        pending.rename(marker)
+        return
+    # POSIX rename can overwrite the destination. The supported Linux glibc
+    # hosts expose renameat2, which Python's os.rename cannot request directly.
+    # Fail closed if the library or filesystem lacks no-replace semantics.
+    import ctypes
+
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    rename.restype = ctypes.c_int
+    at_fdcwd, rename_noreplace = -100, 1
+    if rename(
+        at_fdcwd, os.fsencode(pending), at_fdcwd, os.fsencode(marker), rename_noreplace
+    ):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), marker)
+
+
 def begin_pair(marker, origins):
     """Resume the same pair or publish a complete marker without replacing a rival."""
     if marker.exists() or marker.is_symlink():
@@ -221,12 +273,7 @@ def begin_pair(marker, origins):
             os.fsync(output.fileno())
         if pending.read_bytes() != data:
             raise ValueError("Native marker readback mismatch")
-        # Windows rename is exclusive. POSIX rename would replace a marker
-        # created after the preflight, so publish with an exclusive hard link.
-        if os.name == "nt":
-            pending.rename(marker)
-        else:
-            marker.hardlink_to(pending)
+        publish_marker(pending, marker)
     regular(marker)
 
 
@@ -234,6 +281,12 @@ def stage_pair(request, replace):
     """The reviewed Node adapter authenticates origins. Bind the last copy to its hashes."""
     if not replace:
         raise ValueError("Pair adoption requires explicit --replace")
+    with staging_lock():
+        _adopt_locked_pair(request)
+
+
+def _adopt_locked_pair(request):
+    """The caller holds the lock through preflight, both readbacks and the origin rename."""
     origins = request["origins"]
     platforms = ("win32-x64", "linux-x64")
     if origins["schemaVersion"] != 2 or set(origins["platforms"]) != set(platforms):
@@ -244,7 +297,7 @@ def stage_pair(request, replace):
         hashes = {name: digest for name, (_, digest) in members.items()}
         if actual != platform or hashes != origins["platforms"][platform]["files"]:
             raise ValueError("Original production inventory changed")
-        trees[platform] = (prepare(platform, members, replace), members)
+        trees[platform] = (prepare(platform, members, replace=True), members)
     target = build.ROOT / "production-origins.json"
     marker = build.ROOT / "production-origins.incomplete.json"
     if target.exists() or target.is_symlink():
@@ -281,9 +334,10 @@ def main():
     if args.verify_only:
         print(json.dumps({name: digest for name, (_, digest) in members.items()}))
         return
-    destination = prepare(platform, members, args.replace)
-    for manifests in (False, True):
-        publish(destination, members, manifests)
+    with staging_lock():
+        destination = prepare(platform, members, args.replace)
+        for manifests in (False, True):
+            publish(destination, members, manifests)
     print(
         json.dumps(
             {

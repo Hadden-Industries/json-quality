@@ -103,7 +103,12 @@ export function reopenRegistryArtifact(
   const attempt = producingAttempt(observed, jobName, observe, cache);
   const name = role + "-" + attempt;
   const args = [context.registry.run, attempt, name, scratch];
-  if (release.schemaVersion < 7) return acquire(...args);
+  // The registry binding predates the paired native origin contract. Preserve
+  // it whenever the authenticated registry context recorded acknowledgements.
+  const boundRun = context.artifacts.some(
+    (item) => item.run === observed.run.id && Object.hasOwn(item, "binding"),
+  );
+  if (release.schemaVersion < 7 && !boundRun) return acquire(...args);
   const originals = context.artifacts.filter(
     (item) => item.run === observed.run.id && item.binding?.role === role,
   );
