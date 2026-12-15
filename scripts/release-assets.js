@@ -41,7 +41,7 @@ export function bundleReleaseAssets(
     "release-acceptance.json",
     "THIRD-PARTY-NOTICES.md",
   ]);
-  // Raw npm stage responses remain in the restricted original writer bundle.
+  // Stage responses and failure diagnostics stay in the restricted writer bundle.
   // The journal and accepted inspection carry the publishable observations.
   const members = evidenceIndex(directory).filter(
     ({ name }) =>

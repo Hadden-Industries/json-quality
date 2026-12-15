@@ -115,7 +115,9 @@ export function reopenRegistryArtifact(
   const [original] = originals;
   const previous = cache.get(attempt);
   const job = previous.jobs.jobs.find((entry) => entry.name === jobName);
-  verifyRegistryBinding(original, job, previous.run);
+  const selected = observed.jobs.jobs.filter((entry) => entry.name === jobName);
+  assert.equal(selected.length, 1);
+  verifyRegistryBinding(original, job, previous.run, selected[0]);
   const metadata = read("actions/artifacts/" + original.id);
   assert.equal(metadata.id, original.id);
   assert.equal(metadata.name, original.name);

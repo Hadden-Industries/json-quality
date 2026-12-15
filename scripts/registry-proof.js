@@ -271,6 +271,7 @@ export function verifyPublicAcceptance(
   acceptance,
   read,
   registry,
+  originalJobs,
 ) {
   if (release.schemaVersion < 7) return;
   const { run, attempt, controller } = context.registry;
@@ -303,6 +304,13 @@ export function verifyPublicAcceptance(
     "Inspection outside acknowledgement and acceptance interval",
   );
   const review = JSON.parse(read("release-review.json"));
+  for (const job of registry.jobs.jobs) {
+    if (job.conclusion === "skipped") continue;
+    assert.ok(
+      time < decisionInstant(job.started_at, "started_at"),
+      "Inspection must precede every executed public workflow job",
+    );
+  }
   const checks = new Set();
   const uploads = new Set();
   const producers = new Set();
@@ -312,7 +320,8 @@ export function verifyPublicAcceptance(
       (job) => job.name === `registry (${lane.os}, ${lane.node})`,
     );
     assert.equal(jobs.length, 1, "Missing public job");
-    const job = jobs[0];
+    const job = originalJobs ? originalJobs.get(jobs[0].name) : jobs[0];
+    assert.ok(job, "Missing original registry execution");
     assert.ok(
       time < Date.parse(job.started_at),
       "Inspection must precede every original public job",

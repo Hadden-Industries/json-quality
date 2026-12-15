@@ -153,21 +153,6 @@ export function verifyQualifiedTarget(record, expected) {
     registry[0].provider.run.run_attempt,
     Number(proof.origin.attempt),
   );
-  if (release.schemaVersion >= 7) {
-    const accepted = verifyArchivedDecisions(release, expected.manifestSha256, {
-      context,
-      files,
-      providers: proof.providers,
-      assets: record.release.assets,
-    });
-    verifyPublicAcceptance(
-      release,
-      context,
-      accepted,
-      (name) => files.get(name),
-      registry[0].provider,
-    );
-  }
   for (const [phase, origin] of [
     ["qualification", context.qualification],
     ["stage", context.nativeStage],
@@ -341,6 +326,7 @@ export function verifyQualifiedTarget(record, expected) {
     }
   }
   const artifactIds = new Set();
+  const originalJobs = new Map();
   for (const artifact of proof.artifacts) {
     assert.equal(artifact.run, Number(proof.origin.run));
     assert.ok(
@@ -383,8 +369,18 @@ export function verifyQualifiedTarget(record, expected) {
     assert.equal(jobs[0].run_id, artifact.run);
     assert.equal(jobs[0].run_attempt, artifact.attempt);
     assert.equal(jobs[0].head_sha, proof.origin.controller);
-    if (release.schemaVersion >= 7)
-      verifyRegistryBinding(artifact, jobs[0], producer.run);
+    if (release.schemaVersion >= 7) {
+      const selected = registry[0].provider.jobs.jobs.filter(
+        (job) => job.name === jobName,
+      );
+      assert.equal(selected.length, 1);
+      verifyRegistryBinding(artifact, jobs[0], producer.run, selected[0]);
+      assert.ok(
+        !originalJobs.has(jobName),
+        "Repeated original registry producer",
+      );
+      originalJobs.set(jobName, jobs[0]);
+    }
     const original = context.artifacts.filter(
       (value) => value.name === artifact.name,
     );
@@ -402,6 +398,22 @@ export function verifyQualifiedTarget(record, expected) {
     lanes(release.matrix).length + 1,
     "Missing original public qualification artifacts",
   );
+  if (release.schemaVersion >= 7) {
+    const accepted = verifyArchivedDecisions(release, expected.manifestSha256, {
+      context,
+      files,
+      providers: proof.providers,
+      assets: record.release.assets,
+    });
+    verifyPublicAcceptance(
+      release,
+      context,
+      accepted,
+      (name) => files.get(name),
+      registry[0].provider,
+      originalJobs,
+    );
+  }
   const security = proof.artifacts.filter((artifact) =>
     artifact.name.startsWith("public-security-"),
   );

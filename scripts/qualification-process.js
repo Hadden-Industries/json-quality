@@ -66,14 +66,17 @@ export function native(
     exit: result.status,
     signal: result.signal,
     timeout: result.error?.code === "ETIMEDOUT",
-    completedNpmTimings: [
-      ...String(result.stderr ?? "").matchAll(
-        /^npm timing ([^\r\n]{1,160}) Completed in (\d{1,12})ms\r?$/gmu,
-      ),
-    ]
-      .map((m) => ({ phase: m[1], elapsedMs: Number(m[2]) }))
-      .sort((a, b) => b.elapsedMs - a.elapsedMs)
-      .slice(0, 64),
+    // Timing labels are free-form stderr and can contain private arguments.
+    completedNpmTimings: !logFailureOutput
+      ? []
+      : [
+          ...String(result.stderr ?? "").matchAll(
+            /^npm timing ([^\r\n]{1,160}) Completed in (\d{1,12})ms\r?$/gmu,
+          ),
+        ]
+          .map((m) => ({ phase: m[1], elapsedMs: Number(m[2]) }))
+          .sort((a, b) => b.elapsedMs - a.elapsedMs)
+          .slice(0, 64),
   };
   process.stderr.write(JSON.stringify(facts) + "\n");
   if (facts.state === "failed") {

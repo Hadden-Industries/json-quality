@@ -139,6 +139,50 @@ function npmEnvironment(directory) {
   );
   return env;
 }
+
+/** The unified stage journal contains only the original flushed intent at
+ * this boundary. Retain its identity and bounded diagnostics without copying
+ * provider messages, paths, command arguments or credentials into evidence. */
+function retainStageFailure(path, journal, error, response) {
+  const invalid = response !== undefined;
+  const stdout = response ?? error.stdout;
+  const capture = (value) =>
+    value == null
+      ? null
+      : {
+          bytes: Buffer.byteLength(value),
+          sha256: sha256(value),
+        };
+  let code = invalid ? null : error.cause?.code;
+  if (!invalid && !code && stdout && Buffer.byteLength(stdout) <= 65536) {
+    try {
+      code = JSON.parse(stdout)?.error?.code;
+    } catch {
+      // An interrupted process can return incomplete JSON. Preserve its digest.
+    }
+  }
+  const exit = invalid ? 0 : error.facts?.exit;
+  save(path, {
+    schemaVersion: 1,
+    category: invalid ? "npm-stage-invalid-response" : "npm-stage-failed",
+    intentSha256: sha256(regularBytes(journal)),
+    exit: Number.isSafeInteger(exit) ? exit : null,
+    code:
+      typeof code === "string" &&
+      /^(?:E[45]\d{2}|EOTP|ENEEDAUTH|EINTEGRITY|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ENOBUFS)$/u.test(
+        code,
+      )
+        ? code
+        : null,
+    stdout: capture(stdout),
+    stderr: capture(error.stderr),
+  });
+  // Node's uncaught parser/validation errors may quote the raw response.
+  return new Error(
+    "npm stage publication outcome unknown. Inspect the private writer evidence and reconcile before continuing.",
+  );
+}
+
 export function stage(directory, scratch, env = process.env) {
   const { release, context } = consumeWriterAdmission(directory, "stage", env);
   const isolation = npmEnvironment(scratch);
@@ -261,18 +305,30 @@ export function stage(directory, scratch, env = process.env) {
       { ...release, ...subject },
       `stage:${subject.package}`,
       () => {
-        const response = npmCommand(
-          stagePublishArguments(directory, subject, review),
-          { env: isolation, phase: "npm-stage", logFailureOutput: false },
+        const path = join(
+          directory,
+          `stage-native-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${stages.length}.json`,
         );
+        let response, verified;
+        try {
+          response = npmCommand(
+            stagePublishArguments(directory, subject, review),
+            {
+              env: isolation,
+              phase: "npm-stage",
+              logFailureOutput: false,
+              encoding: null,
+            },
+          );
+          verified = verifyStageResponse(JSON.parse(response), subject);
+        } catch (error) {
+          throw retainStageFailure(path, journal, error, response);
+        }
         save(
-          join(
-            directory,
-            `stage-native-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${stages.length}.json`,
-          ),
-          Buffer.from(response),
+          path,
+          Buffer.isBuffer(response) ? response : Buffer.from(response),
         );
-        return JSON.parse(response);
+        return verified;
       },
       {
         preRequest: stageGuards,
@@ -281,7 +337,6 @@ export function stage(directory, scratch, env = process.env) {
           reviewSha256: context.continuationReviewSha256 ?? env.REVIEW_SHA,
           npmTag: releaseNpmTag(review),
         },
-        verify: (value) => verifyStageResponse(value, subject),
       },
     );
     stages.push({

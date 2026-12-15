@@ -38,14 +38,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     regularBytes(join(directory, effectJournal("stage", context.stage))),
   );
   const originalStages = originalStageJournals(directory, context);
-  const { acquire, recheck, observed } = await producedArtifacts(
+  const { acquire, recheck } = await producedArtifacts(
     process.env.GITHUB_RUN_ID,
     process.env.GITHUB_RUN_ATTEMPT,
     "release-registry.yml",
     { active: true },
   );
   for (const lane of lanes(release.matrix)) {
-    const { directory: from, identity } = await acquire(
+    const {
+      directory: from,
+      identity,
+      originalJob,
+    } = await acquire(
       `registry (${lane.os}, ${lane.node})`,
       `registry-${lane.os}-${lane.node}`,
       scratch,
@@ -63,9 +67,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     const to = join(directory, `public-${lane.os}-${lane.node}`);
     if (release.schemaVersion >= 7 && lane.node === release.policy.reference) {
-      const job = observed.jobs.jobs.find(
-        (job) => job.name === identity.binding.jobName,
-      );
       verifyRegistryObservation(
         JSON.parse(regularBytes(join(from, "registry-channel.json"))),
         release,
@@ -73,7 +74,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         JSON.parse(regularBytes(join(directory, "release-review.json"))),
         context.packageOrigins[release.package],
         identity,
-        job,
+        originalJob,
       );
     }
     retainRegistryProof(from, to, release, lane);

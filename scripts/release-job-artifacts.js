@@ -165,6 +165,7 @@ export async function producedArtifacts(
     });
     return {
       directory,
+      originalJob: execution.job,
       identity: {
         id: artifact.id,
         name: artifact.name,

@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
+import { writerWorld } from "./release-entry-fixture.mjs";
 import { gh } from "../scripts/release-provider.js";
 import { budgets } from "../scripts/qualification-budgets.js";
 import { downloadEvidence } from "../scripts/download-evidence.js";
@@ -72,6 +73,141 @@ function release() {
     })),
   };
 }
+
+test("a failed native stage keeps bounded private diagnostics bound to the single unknown request", (t) => {
+  const world = writerWorld(t, "stage");
+  const marker = "sensitive-test-provider-text";
+  const stdout = JSON.stringify({
+    error: {
+      code: "E403",
+      summary: marker,
+      detail: "/private/" + marker + "y".repeat(20000),
+    },
+  });
+  const stderr =
+    "npm timing " +
+    marker +
+    " Completed in 12ms\n" +
+    "private stderr " +
+    marker;
+  world.update((state) => {
+    state.stagePublishResult = { status: 1, signal: null, stdout, stderr };
+  });
+  const summary = join(world.root, "summary");
+  const result = world.run("stage", { GITHUB_STEP_SUMMARY: summary });
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  const requests = world.state().mutations;
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].service, "stage");
+  assert.ok(requests[0].args.includes("--fetch-retries=0"));
+  const read = (name) => readFileSync(join(world.directory, name));
+  const journal = read("stage-17-1.jsonl")
+    .toString("utf8")
+    .trimEnd()
+    .split("\n");
+  assert.equal(journal.length, 2);
+  const outcome = JSON.parse(journal[1]);
+  assert.equal(outcome.state, "outcome-unknown");
+  assert.equal(outcome.requestStarted, true);
+  const intentSha256 = sha256(Buffer.from(journal[0] + "\n"));
+  assert.equal(outcome.intentSha256, intentSha256);
+  const name = "stage-native-17-1-0.json";
+  assert.ok(
+    existsSync(join(world.directory, name)),
+    "Missing private stage failure evidence",
+  );
+  const bytes = read(name);
+  assert.ok(bytes.length < 1024);
+  const capture = (value) => ({
+    bytes: Buffer.byteLength(value),
+    sha256: sha256(Buffer.from(value)),
+  });
+  assert.deepEqual(JSON.parse(bytes), {
+    schemaVersion: 1,
+    category: "npm-stage-failed",
+    intentSha256,
+    exit: 1,
+    code: "E403",
+    stdout: capture(stdout),
+    stderr: capture(stderr),
+  });
+  const index = JSON.parse(read("evidence-index.json"));
+  assert.equal(
+    index.files.find((file) => file.name === name)?.sha256,
+    sha256(bytes),
+  );
+  for (const text of [
+    result.stdout,
+    result.stderr,
+    bytes.toString("utf8"),
+    ...journal,
+    existsSync(summary) ? readFileSync(summary, "utf8") : "",
+  ])
+    assert.equal(text.includes(marker), false);
+  assert.equal(existsSync(join(world.directory, "stage-outcome.json")), false);
+});
+
+test("private stage failures never expose provider timing labels, malformed replies or unrecognized codes", async (t) => {
+  for (const [name, status, stdout] of [
+    [
+      "untrusted code",
+      1,
+      '{"error":{"code":"PRIVATE_MARKER","detail":"PRIVATE_MARKER"}}',
+    ],
+    [
+      "large provider body",
+      1,
+      JSON.stringify({
+        error: { code: "E403", detail: "PRIVATE_MARKER".repeat(6000) },
+      }),
+    ],
+    ["invalid JSON", 0, "PRIVATE_MARKER"],
+    ["wrong response", 0, '{"PRIVATE_MARKER":"PRIVATE_MARKER"}'],
+  ])
+    await t.test(name, (subtest) => {
+      const world = writerWorld(subtest, "stage");
+      const stderr = "npm timing PRIVATE_MARKER Completed in 123ms\n";
+      world.update((state) => {
+        state.stagePublishResult = { status, signal: null, stdout, stderr };
+      });
+      const result = world.run("stage");
+      assert.ifError(result.error);
+      assert.notEqual(result.status, 0);
+      assert.equal(world.state().mutations.length, 1);
+      assert.ok(
+        !result.stderr.includes("PRIVATE_MARKER"),
+        "Provider content reached stderr",
+      );
+      assert.ok(
+        !result.stdout.includes("PRIVATE_MARKER"),
+        "Provider content reached stdout",
+      );
+      const body = readFileSync(
+        join(world.directory, "stage-native-17-1-0.json"),
+        "utf8",
+      );
+      assert.ok(
+        !body.includes("PRIVATE_MARKER"),
+        "Private evidence contains provider text",
+      );
+      const diagnostic = JSON.parse(body);
+      assert.equal(diagnostic.code, null);
+      assert.equal(
+        diagnostic.category,
+        status === 0 ? "npm-stage-invalid-response" : "npm-stage-failed",
+      );
+      assert.equal(diagnostic.stdout.sha256, sha256(Buffer.from(stdout)));
+      assert.equal(
+        JSON.parse(
+          readFileSync(join(world.directory, "stage-17-1.jsonl"), "utf8")
+            .trimEnd()
+            .split("\n")[1],
+        ).state,
+        "outcome-unknown",
+      );
+    });
+});
 
 test("raw writer transport adopts an unknown upload only after exact native readback", async (t) => {
   const root = temporary(t),

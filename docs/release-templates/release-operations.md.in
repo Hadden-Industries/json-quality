@@ -317,6 +317,8 @@ A historical `natives` or `core` continuation cannot authorize this request.
 After owner approval, public Windows and Linux recipients verify signatures, archive contents, NFC normalization, numeric spelling and the direct protocol.
 The `staged-awaiting-owner` state requires owner inspection.
 The effect artifact retains the manifest, source, evidence, native response, original journal and stage identity.
+On a failed submission, keep the bounded private diagnostic with its original intent and compare it with the provider's recorded state.
+The diagnostic alone cannot establish whether the provider accepted the request.
 
 If evidence upload fails after submission, reconcile the original request, stage ID and verified registry state.
 Preserve the original failure and retain its provider evidence and journal.
@@ -333,7 +335,9 @@ npm run verify:staged-tarball -- STAGE_DIRECTORY MANIFEST_SHA REVIEW_SHA RUN ATT
 
 Use the original staging run and producing attempt, the extracted stage evidence directory and a new private receipt path.
 The comparison checks the review, acknowledged journal, exact archive digests, membership, Linux mode and guarded defaults.
-A nonzero exit or refusal leaves the item pending.
+It checks the public version inventory even if a channel label moved or disappeared.
+A nonzero exit or refusal stops approval.
+The private refusal record identifies the failed check and retains bounded comparisons where available.
 Preserve the observation and reconcile the same stage before continuing.
 Only after a successful comparison should the owner approve that exact item interactively with npm and 2FA.
 Keep the successful inspection receipt for acceptance.
@@ -390,6 +394,8 @@ Only a later reader may admit this run as completed; a terminal job never certif
 Attach `release-acceptance.json` to the draft with phase `pilot`, decision names `consumer`, `pilot`, `restoration`, the original `reviewSha256`, and exact `registryRun` and `registryAttempt` strings.
 Include the successful inspection receipt object in `stagedInspection`.
 The inspected stage must match the original acknowledgement and the inspection must predate every public job and acceptance.
+For a partial rerun, compare the selected job with its original runner and execution interval.
+The observation must fall within that original interval.
 Each decision retains the evidence and rationale described above.
 Consumer acceptance concerns this package's exact public pilot; there are no copied downstream repository-specific keys.
 

@@ -2,9 +2,19 @@
 import assert from "node:assert/strict";
 import { recoveryArtifactNames } from "./release-records.js";
 import { repository } from "./release-identity.js";
+import { sameJobExecution } from "./github-job-execution.js";
 
 /** A signed checkpoint carries the original successful job, even if a later attempt displayed new IDs. */
-export function verifyRegistryBinding(identity, job, run) {
+export function verifyRegistryBinding(identity, job, run, selected = job) {
+  if (selected.run_attempt !== job.run_attempt)
+    assert.ok(
+      selected.run_attempt > job.run_attempt &&
+        selected.status === "completed" &&
+        selected.conclusion === "success" &&
+        sameJobExecution(job, selected),
+      "Selected job differs from the original registry execution",
+    );
+  else assert.equal(selected.id, job.id);
   const { binding } = identity;
   assert.equal(binding.schemaVersion, 1);
   assert.equal(binding.workflow, ".github/workflows/release-registry.yml");

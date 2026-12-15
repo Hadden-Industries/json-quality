@@ -51,6 +51,7 @@ const transport = `
         const subject=[...release.platformArchives,{package:release.package,version:release.version,archive:release.archive}].find(v=>v.archive.filename===basename(command[2]));
         if(!subject) throw new Error("Unadmitted stage archive");
         state.mutations.push({service:"stage",package:subject.package,args:command});
+        if(state.stagePublishResult){persist();return state.stagePublishResult;}
         return ok({[subject.package]:{name:subject.package,version:subject.version,integrity:subject.archive.integrity,stageId:"stage-"+state.mutations.length}});
       }
       if(command[0]==="dist-tag") {

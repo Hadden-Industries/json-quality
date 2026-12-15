@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { temporaryDirectory } from "./temporary-directory.js";
 import { producedArtifacts } from "../scripts/release-job-artifacts.js";
+import { verifyRegistryBinding } from "../scripts/registry-binding.js";
 import { producingAttempt } from "../scripts/release-provider.js";
 import { reopenRegistryArtifact } from "../scripts/qualified-release-checkpoint.js";
 import { uploadNotice } from "../scripts/artifact-upload-binding.js";
@@ -135,6 +136,33 @@ function registry(zip) {
       }),
   };
 }
+
+test("a registry checkpoint accepts a copied job only for the same original execution interval", async () => {
+  const f = registry();
+  const { acquire } = await f.collect();
+  const { identity } = await acquire(name, role, "fixture");
+  const original = f.roster.jobs[0];
+  const verify = (selected) =>
+    verifyRegistryBinding(identity, original, f.original, selected);
+  verify(f.latest);
+  for (const patch of [
+    {
+      started_at: new Date(
+        Date.parse(original.started_at) + 1000,
+      ).toISOString(),
+    },
+    {
+      completed_at: new Date(
+        Date.parse(original.completed_at) + 3600000,
+      ).toISOString(),
+    },
+    { runner_id: original.runner_id + 1 },
+  ])
+    assert.throws(
+      () => verify({ ...f.latest, ...patch }),
+      /original registry execution/u,
+    );
+});
 
 test("registry collection resolves the original suite and holds on a subsequent rerun", async () => {
   const f = registry();

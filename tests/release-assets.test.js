@@ -53,6 +53,15 @@ test("hundreds of retained proof members produce ten independently verifiable re
   // The restricted original remains with the writer. Public custody uses
   // only the acknowledged identity and interpreted inspection record.
   writeFileSync(join(input, "stage-native-88-1-0.json"), "private response");
+  const failure = "stage-native-89-1-0.json";
+  writeFileSync(
+    join(input, failure),
+    JSON.stringify({
+      schemaVersion: 1,
+      category: "npm-stage-failed",
+      code: "E403",
+    }),
+  );
   const nested = join(input, "public-lane");
   mkdirSync(nested);
   for (let i = 0; i < 618; i++)
@@ -73,6 +82,8 @@ test("hundreds of retained proof members produce ten independently verifiable re
   assert.equal(manifest.schemaVersion, 2);
   assert.equal(manifest.manifestSha256, manifestSha);
   assert.equal(manifest.evidence.files.length, 618);
+  assert.ok(existsSync(join(input, failure)));
+  assert.ok(!manifest.evidence.files.some((entry) => entry.name === failure));
   assert.equal(
     readFileSync(join(input, "stage-native-88-1-0.json"), "utf8"),
     "private response",
@@ -93,6 +104,7 @@ test("hundreds of retained proof members produce ten independently verifiable re
   const index = JSON.parse(
     readFileSync(join(extracted, "evidence-index.json")),
   );
+  assert.equal(existsSync(join(extracted, failure)), false);
   assert.deepEqual(index.files, manifest.evidence.files);
   assert.equal(index.manifestSha256, manifestSha);
   assert.equal(index.source, release.source.commit);

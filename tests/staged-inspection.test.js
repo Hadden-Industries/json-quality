@@ -2,6 +2,7 @@
 /** Synthetic private stage. The downloaded file and both public host observations stay offline. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import {
   observeRegistryChannel,
   readPublicTags,
@@ -43,6 +44,16 @@ test("registry workflow identifies the original check and sends only successful 
 const raw = (value) => Buffer.from(JSON.stringify(value) + "\n");
 const instant = (minute) =>
   new Date(Date.UTC(2026, 11, 15, 12, minute)).toISOString();
+
+function packageMetadata(name, labels = { latest: "0.9.0" }) {
+  return {
+    name,
+    "dist-tags": labels,
+    versions: Object.fromEntries(
+      Object.values(labels).map((version) => [version, { name, version }]),
+    ),
+  };
+}
 
 function staged(t, tag = "pilot") {
   const { directory, release, env } = writerWorld(t, "stage", { npmTag: tag });
@@ -185,11 +196,188 @@ function staged(t, tag = "pilot") {
   const readers = {
     read,
     now: () => Date.parse(instant(3)),
-    tags: async () => ({ latest: "0.9.0" }),
+    fetcher: async () => new Response(raw(packageMetadata(release.package))),
     latest: () => review.priorAvailability.githubLatest,
   };
   return { request, readers, records, read, context, release, review, bytes };
 }
+
+test("private inspection checks the exact published version even after pilot moves or disappears", async (t) => {
+  const { request, readers, release } = staged(t);
+  for (const labels of [
+    { latest: "0.9.0" },
+    { latest: "0.9.0", pilot: "0.8.0" },
+  ]) {
+    const metadata = packageMetadata(release.package, labels);
+    metadata.versions[release.version] = {
+      name: release.package,
+      version: release.version,
+    };
+    let reads = 0;
+    const observation = {};
+    await assert.rejects(
+      inspectStagedTarball(request, {
+        ...readers,
+        observation,
+        fetcher: async (url) => {
+          assert.equal(
+            url.href,
+            "https://registry.npmjs.org/" + encodeURIComponent(release.package),
+          );
+          reads++;
+          return new Response(raw(metadata));
+        },
+      }),
+      /already public/u,
+    );
+    assert.equal(reads, 1);
+    assert.equal(observation.category, "version-public");
+    assert.equal(observation.expected.present, false);
+    assert.equal(observation.observed.present, true);
+    assert.equal(observation.observed.version, release.version);
+  }
+});
+
+test("unavailable or contradictory public version inventories cannot prove a private stage", async (t) => {
+  const { request, readers, release } = staged(t);
+  for (const versions of [
+    undefined,
+    null,
+    [],
+    {},
+    { "0.9.0": null },
+    { "0.9.0": { name: release.package, version: "0.9.1" } },
+    { "0.8.0": { name: release.package, version: "0.8.0" } },
+  ]) {
+    const observation = {};
+    const metadata = { ...packageMetadata(release.package), versions };
+    await assert.rejects(
+      inspectStagedTarball(request, {
+        ...readers,
+        observation,
+        fetcher: async () => new Response(raw(metadata)),
+      }),
+    );
+    assert.equal(observation.category, "npm-inventory");
+  }
+});
+
+test("refusals retain bounded compared identities without private paths or provider responses", async (t) => {
+  const { request, readers, release, review } = staged(t);
+  const refusal = async (change, overrides, category) => {
+    const observation = {};
+    await assert.rejects(
+      inspectStagedTarball(
+        { ...request, ...change },
+        { ...readers, ...overrides, observation },
+      ),
+    );
+    assert.equal(observation.status, "refused");
+    assert.equal(observation.category, category);
+    assert.ok(raw(observation).length < 4096);
+    assert.doesNotMatch(
+      raw(observation).toString(),
+      /private\.tgz|private-response|fixture-private-id|private-other-id/u,
+    );
+    return observation;
+  };
+  const stage = await refusal(
+    { stageId: "private-other-id" },
+    {},
+    "stage-selection",
+  );
+  assert.equal(
+    stage.expected.stageIdSha256,
+    hash(Buffer.from(request.stageId)),
+  );
+  assert.equal(
+    stage.observed.stageIdSha256,
+    hash(Buffer.from("private-other-id")),
+  );
+  const metadata = {
+    ...packageMetadata(release.package, { latest: "1.2.3" }),
+    extra: "private-response",
+  };
+  const npm = await refusal(
+    {},
+    { fetcher: async () => new Response(raw(metadata)) },
+    "npm-default",
+  );
+  assert.equal(npm.expected.latest, "0.9.0");
+  assert.equal(npm.observed.latest, "1.2.3");
+  const github = await refusal(
+    {},
+    {
+      latest: () => ({
+        id: 9,
+        tag_name: "v1.2.3",
+        prerelease: false,
+        body: "private-response",
+      }),
+    },
+    "github-default",
+  );
+  assert.deepEqual(github.expected, review.priorAvailability.githubLatest);
+  assert.deepEqual(github.observed, {
+    id: 9,
+    tag_name: "v1.2.3",
+    prerelease: false,
+  });
+  const unavailable = await refusal(
+    {},
+    {
+      latest: () => {
+        throw new Error("private-response");
+      },
+    },
+    "github-lookup",
+  );
+  assert.equal(unavailable.observed, null);
+});
+
+test("the owner command persists a safe refusal before opening a file for the wrong stage", (t) => {
+  const { request, records } = staged(t);
+  const directory = temporaryDirectory(t, "private-inspection-");
+  for (const [name, data] of records)
+    writeFileSync(join(directory, name), data);
+  // Deliberately omit the downloaded file. Even an unexpected admission
+  // cannot proceed from the fixture to the live registry.
+  const output = join(directory, "refusal.json");
+  const result = spawnSync(
+    process.execPath,
+    [
+      "scripts/verify-staged-tarball.js",
+      directory,
+      request.manifestSha256,
+      request.reviewSha256,
+      request.run,
+      request.attempt,
+      "wrong-private-id",
+      request.tag,
+      join(directory, "private.tgz"),
+      output,
+    ],
+    { encoding: "utf8", windowsHide: true, timeout: 15000 },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  const bytes = readFileSync(output);
+  const receipt = JSON.parse(bytes);
+  assert.equal(receipt.status, "refused");
+  assert.equal(receipt.category, "stage-selection");
+  assert.equal(
+    receipt.expected.stageIdSha256,
+    hash(Buffer.from(request.stageId)),
+  );
+  assert.equal(
+    receipt.observed.stageIdSha256,
+    hash(Buffer.from("wrong-private-id")),
+  );
+  assert.doesNotMatch(
+    result.stdout + result.stderr + bytes.toString(),
+    /private-inspection-|private\.tgz|wrong-private-id|fixture-private-id/u,
+  );
+});
 
 test("owner inspects the exact downloaded stage against its acknowledgement before approval", async (t) => {
   const { request, readers, records, bytes } = staged(t);
@@ -218,7 +406,10 @@ test("owner inspects the exact downloaded stage against its acknowledgement befo
   await assert.rejects(
     inspectStagedTarball(request, {
       ...readers,
-      tags: async () => ({ latest: "1.2.3" }),
+      fetcher: async () =>
+        new Response(
+          raw(packageMetadata(receipt.package, { latest: "1.2.3" })),
+        ),
     }),
     /npm default/u,
   );
@@ -229,14 +420,27 @@ test("owner inspects the exact downloaded stage against its acknowledgement befo
   const changed = Buffer.from(bytes);
   changed[24] ^= 1;
   writeFileSync(request.path, changed);
-  await assert.rejects(inspectStagedTarball(request, readers), /SHA256/u);
+  const mismatch = {};
+  await assert.rejects(
+    inspectStagedTarball(request, { ...readers, observation: mismatch }),
+    /SHA256/u,
+  );
+  assert.equal(mismatch.category, "archive");
+  assert.equal(mismatch.expected.sha256, hash(bytes));
+  assert.equal(mismatch.observed.sha256, hash(changed));
   writeFileSync(request.path, bytes);
   const journal = records
     .get("stage-17-1.jsonl")
     .toString()
     .replace('"completed"', '"outcome-unknown"');
   records.set("stage-17-1.jsonl", Buffer.from(journal));
-  await assert.rejects(inspectStagedTarball(request, readers));
+  const lost = {};
+  await assert.rejects(
+    inspectStagedTarball(request, { ...readers, observation: lost }),
+  );
+  assert.equal(lost.category, "stage-acknowledgement");
+  assert.equal(lost.observed.journalSha256, hash(Buffer.from(journal)));
+  assert.notEqual(lost.observed.journalSha256, lost.expected.journalSha256);
 });
 
 for (const tag of ["pilot", "latest"])
@@ -380,6 +584,13 @@ for (const tag of ["pilot", "latest"])
       const verify = () =>
         verifyPublicAcceptance(release, context, acceptance, read, registry);
       verify();
+      for (const name of ["admit", "security", "qualified"]) {
+        jobs.push({ name, conclusion: "success", started_at: instant(2) });
+        assert.throws(verify, /precede/u);
+        jobs.at(-1).started_at = instant(4);
+        verify();
+        jobs.pop();
+      }
       stagedInspection.inspectedAt = instant(3).slice(0, -1);
       assert.throws(verify, /inspectedAt/u);
       stagedInspection.inspectedAt = instant(3);

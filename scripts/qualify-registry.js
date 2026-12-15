@@ -96,8 +96,8 @@ export async function registryBytes(
     await sleep(wait);
   }
 }
-/** Observe both tags from one anonymous registry response. */
-export async function readPublicTags(name, observation, fetcher) {
+/** Fetch the package document once, keeping the tags and versions in the same observation. */
+export async function readPublicPackage(name, observation, fetcher) {
   const metadata = JSON.parse(
     await registryBytes(
       "https://registry.npmjs.org/" + encodeURIComponent(name),
@@ -109,7 +109,12 @@ export async function readPublicTags(name, observation, fetcher) {
   assert.equal(metadata.name, name);
   const labels = metadata["dist-tags"];
   assert.ok(labels && typeof labels === "object" && !Array.isArray(labels));
-  return labels;
+  return metadata;
+}
+
+/** Public recipients need only the tag projection. */
+export async function readPublicTags(name, observation, fetcher) {
+  return (await readPublicPackage(name, observation, fetcher))["dist-tags"];
 }
 
 export function verifyPublicMetadata(metadata, release) {

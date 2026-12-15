@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   archiveInventory,
   assertNativeExecutableModes,
+  jsonBytes,
   regularBytes,
   save,
   sha256,
@@ -14,63 +15,150 @@ import {
   verifyArchive,
   verifyDecision,
   verifyManifest,
+  validVersion,
 } from "./release-contract.js";
 import { optionalApi } from "./release-provider.js";
-import { readPublicTags } from "./qualify-registry.js";
+import { readPublicPackage } from "./qualify-registry.js";
 import { acknowledgedStage } from "./registry-proof.js";
+
+// Never serialize arbitrary identifiers or strings from arguments or provider responses.
+const bounded = (value, pattern) =>
+  typeof value === "string" && pattern.test(value) ? value : null;
+const selection = ({ run, attempt, stageId, tag }) => ({
+  run: bounded(run, /^[1-9]\d{0,15}$/u),
+  attempt: bounded(attempt, /^[1-9]\d{0,15}$/u),
+  stageIdSha256:
+    typeof stageId === "string" ? sha256(Buffer.from(stageId)) : null,
+  tag: bounded(tag, /^(?:pilot|latest)$/u),
+});
+function versionIdentity(value) {
+  if (value === null) return null;
+  try {
+    return validVersion(value);
+  } catch {
+    return "invalid";
+  }
+}
+function githubIdentity(value) {
+  if (value === null) return null;
+  return {
+    id: Number.isSafeInteger(value.id) ? value.id : null,
+    tag_name:
+      typeof value.tag_name === "string" && value.tag_name.startsWith("v")
+        ? "v" + versionIdentity(value.tag_name.slice(1))
+        : "invalid",
+    prerelease: typeof value.prerelease === "boolean" ? value.prerelease : null,
+  };
+}
+
+/** An absent key proves nothing if the document has no coherent published version map. */
+function publishedVersions(metadata) {
+  const { versions } = metadata;
+  assert.ok(
+    versions && typeof versions === "object" && !Array.isArray(versions),
+    "Public version inventory unavailable",
+  );
+  const entries = Object.entries(versions);
+  assert.ok(
+    entries.length > 0 &&
+      entries.every(
+        ([version, item]) =>
+          version.length > 0 &&
+          item?.name === metadata.name &&
+          item.version === version,
+      ) &&
+      Object.values(metadata["dist-tags"]).every(
+        (value) => typeof value === "string" && Object.hasOwn(versions, value),
+      ),
+    "Incomplete public version inventory",
+  );
+  return versions;
+}
 
 /** Only metadata is read from public services. Never emit a private payload, response or local path. */
 export async function inspectStagedTarball(
   { manifestSha256, reviewSha256, run, attempt, stageId, tag, path },
   {
     read,
-    tags = readPublicTags,
+    fetcher,
     latest = () => optionalApi("releases/latest"),
     now = Date.now,
     observation = {},
   },
 ) {
+  // Set the category before each fallible read, then keep only the relevant
+  // identities before comparison. Never use an exception message as evidence.
+  const compare = (category, expected, observed = null) =>
+    Object.assign(observation, {
+      status: "refused",
+      category,
+      expected,
+      observed,
+    });
+  compare("manifest", { sha256: bounded(manifestSha256, /^[a-f0-9]{64}$/u) });
   const manifest = read("release-manifest.json");
-  assert.equal(sha256(manifest), manifestSha256);
+  const digest = sha256(manifest);
+  observation.observed = { sha256: digest };
+  assert.equal(digest, manifestSha256);
   const release = verifyManifest(JSON.parse(manifest));
+  observation.manifestSha256 = manifestSha256;
+  observation.package = release.package;
+  observation.version = release.version;
+  compare("review", { sha256: bounded(reviewSha256, /^[a-f0-9]{64}$/u) });
+  const review = read("release-review.json");
+  observation.observed = { sha256: sha256(review) };
   const context = JSON.parse(read("context.json"));
-  verifyDecision(
-    read("release-review.json"),
-    reviewSha256,
-    release,
-    manifestSha256,
-    "review",
-    {
-      controller: context.stage.controller,
-      qualification: context.qualification,
-      observed: JSON.parse(read("qualification-provider.json")),
-    },
-  );
+  verifyDecision(review, reviewSha256, release, manifestSha256, "review", {
+    controller: context.stage.controller,
+    qualification: context.qualification,
+    observed: JSON.parse(read("qualification-provider.json")),
+  });
+  observation.reviewSha256 = reviewSha256;
+  const supplied = selection({ run, attempt, stageId, tag });
+  compare("stage-acknowledgement", supplied);
   const expected = acknowledgedStage(
     release,
     context,
-    read,
+    (name) => {
+      if (name === "release-review.json") return review;
+      const bytes = read(name);
+      if (name === "stage-outcome.json") {
+        const outcome = JSON.parse(bytes);
+        observation.expected = {
+          ...supplied,
+          journalSha256: bounded(outcome.journalSha256, /^[a-f0-9]{64}$/u),
+        };
+      }
+      if (name.endsWith(".jsonl"))
+        observation.observed = { journalSha256: sha256(bytes) };
+      return bytes;
+    },
     manifestSha256,
     reviewSha256,
   );
+  compare("stage-selection", selection(expected), supplied);
   for (const [key, value] of Object.entries({ run, attempt, stageId, tag }))
     assert.equal(expected[key], value, "Private stage selection changed");
+  observation.stage = supplied;
+  compare("archive", expected.expected);
   const bytes = regularBytes(path, 10000000);
   const observed = {
     size: bytes.length,
     sha256: sha256(bytes),
     integrity: sha512(bytes),
   };
-  Object.assign(observation, {
-    stageId,
-    manifestSha256,
-    reviewSha256,
-    tag,
-    expected: expected.expected,
-    observed,
-  });
+  observation.observed = observed;
+  observation.archive = { expected: expected.expected, observed };
   verifyArchive(bytes, release.archive);
+  compare("membership", {
+    filesSha256: sha256(jsonBytes(release.archive.files)),
+    executable: true,
+  });
   const inventory = await archiveInventory(path);
+  observation.observed = {
+    filesSha256: sha256(jsonBytes(inventory.files)),
+    mode: inventory.embeddedExecutableMode ?? null,
+  };
   assertNativeExecutableModes([
     { path: "json-quality-native", mode: inventory.embeddedExecutableMode },
   ]);
@@ -79,17 +167,52 @@ export async function inspectStagedTarball(
     release.archive.files,
     "Staged package membership differs",
   );
+  compare("package", {
+    nameSha256: sha256(Buffer.from(release.package)),
+    version: release.version,
+  });
   const metadata = JSON.parse(inventory.contents.get("package.json"));
+  observation.observed = {
+    nameSha256:
+      typeof metadata.name === "string"
+        ? sha256(Buffer.from(metadata.name))
+        : null,
+    version: versionIdentity(metadata.version),
+  };
   assert.equal(metadata.name, release.package);
   assert.equal(metadata.version, release.version);
-  const labels = await tags(release.package);
+  compare("npm-inventory", { version: release.version, present: false });
+  const registry = await readPublicPackage(release.package, undefined, fetcher);
+  const labels = registry["dist-tags"];
+  observation.observed = {
+    latest: versionIdentity(labels.latest ?? null),
+    selected: versionIdentity(labels[tag] ?? null),
+  };
+  const versions = publishedVersions(registry);
+  const present = Object.hasOwn(versions, release.version);
+  compare(
+    "version-public",
+    { version: release.version, present: false },
+    { version: release.version, present },
+  );
+  assert.equal(present, false, "Stage is already public");
+  compare(
+    "npm-default",
+    { latest: versionIdentity(expected.defaults.npmLatest) },
+    { latest: versionIdentity(labels.latest ?? null) },
+  );
   assert.equal(
     labels.latest ?? null,
     expected.defaults.npmLatest,
     "Guarded npm default changed",
   );
-  assert.notEqual(labels[tag], release.version, "Stage is already public");
-  const current = latest();
+  compare("github-lookup", githubIdentity(expected.defaults.githubLatest));
+  const current = await latest();
+  assert.ok(
+    current === null ||
+      (current && typeof current === "object" && !Array.isArray(current)),
+    "GitHub default unavailable",
+  );
   const github = current
     ? {
         id: current.id,
@@ -97,12 +220,21 @@ export async function inspectStagedTarball(
         prerelease: current.prerelease,
       }
     : null;
+  compare(
+    "github-default",
+    githubIdentity(expected.defaults.githubLatest),
+    githubIdentity(github),
+  );
   assert.deepEqual(
     github,
     expected.defaults.githubLatest,
     "Guarded GitHub default changed",
   );
+  compare("inspection-time", {
+    acknowledgedAt: new Date(expected.acknowledgedAt).toISOString(),
+  });
   const inspectedAt = new Date(now()).toISOString();
+  observation.observed = { inspectedAt };
   assert.ok(
     Date.parse(inspectedAt) >= Date.parse(expected.acknowledgedAt),
     "Inspection predates the original acknowledgement",
