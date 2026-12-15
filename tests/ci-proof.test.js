@@ -1178,6 +1178,12 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
     (record) => {
       record.performance.check.schemaVersion = 1;
     },
+    ...["format", "check"].flatMap((operation) =>
+      ["cleanupError", "retainedScratch"].map((field) => (record) => {
+        record.performance[operation][field] =
+          field === "retainedScratch" ? "retained fixture" : "cleanup failed";
+      }),
+    ),
     (record) => {
       record.performance.format.observations[0].cleanup = "failed";
     },

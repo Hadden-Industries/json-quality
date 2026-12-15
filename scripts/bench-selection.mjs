@@ -1835,11 +1835,21 @@ async function runCase(variant, source, spec, repetition) {
     }));
     if (failure) throw failure;
     assert.equal(typeof stderr, "string", "Missing selection workload stderr");
-    const observedChildStarts = measured.reduce(
-      (total, sample) =>
-        total + (count(sample?.childStarts) ? sample.childStarts : NaN),
-      0,
-    );
+    // Both witnesses bound the same launches. A smaller declared total
+    // cannot hide processes already present in the child inventory.
+    const observedChildStarts = measured.reduce((total, sample) => {
+      if (
+        !count(sample?.childStarts) ||
+        !Array.isArray(sample.git) ||
+        !count(sample.otherProcessStarts) ||
+        !count(sample.failureDeliveryStarts)
+      )
+        return NaN;
+      const observed =
+        sample.git.length +
+        Math.max(sample.otherProcessStarts, sample.failureDeliveryStarts);
+      return total + Math.max(sample.childStarts, observed);
+    }, 0);
     validateProcessDomain(tree, process.platform, stderr, observedChildStarts);
     // The calls run serially inside the worker. Valid durations provide a
     // lower bound even when a sibling timing is missing or malformed.
@@ -1854,6 +1864,27 @@ async function runCase(variant, source, spec, repetition) {
         tree.elapsedMs <= run.wallMs,
       "Selection timing exceeds the enclosing process observation",
     );
+    // The worker deliberately stops before the warm call after an invalid
+    // stream or failed isolation check. Keep its specific adverse observation
+    // when the prefix belongs to this fixture, without crediting the trial.
+    const last = measured.at(-1);
+    const stopped =
+      last?.eventProtocol?.schemaValid === false ||
+      last?.eventProtocol?.valid === false ||
+      last?.stoppedBeforeNextCall === true ||
+      Boolean(last?.progressError);
+    assert.ok(
+      (measured.length === calls.length ||
+        (measured.length > 0 && measured.length < calls.length && stopped)) &&
+        measured.every(
+          (sample, index) =>
+            sample?.id === calls[index].id &&
+            isDeepStrictEqual(sample.argv, calls[index].argv),
+        ),
+      "Worker receipt differs from the planned selection calls",
+    );
+    if (measured.length !== calls.length)
+      run.issues.push("Probe stopped before all planned calls were observed");
     // Neither two success strings nor a parsed worker array authorize
     // disposal. The outer process and its full domain receipt must agree.
     safeToRemove = true;
@@ -1915,8 +1946,6 @@ async function runCase(variant, source, spec, repetition) {
           run.issues.push("Actual replacement bytes disagree for " + path);
       }
     }
-    if (measured.length !== calls.length)
-      run.issues.push("Probe stopped before all planned calls were observed");
     for (const [index, sample] of measured.entries()) {
       const call = calls[index];
       const delivered = inherited.get(call?.id);
@@ -2003,12 +2032,21 @@ async function runCase(variant, source, spec, repetition) {
         );
         await unlink(join(root, sentinelName));
         await moveCorpus(join(root, "unrelated"), shared.data);
+        attached = false;
       }
       if (safeToRemove) await removeOwnedScope(scope);
       else run.retainedScratch = scope;
     } catch (error) {
       run.issues.push("Fixture cleanup failed: " + error.message);
       run.retainedScratch = scope;
+    }
+    // An unsuccessful trial can leave the shared bytes inside its own
+    // scope. Removing the now-empty shared directory cannot retire them.
+    if (attached && run.retainedScratch) {
+      const reason = "Shared corpus retained in the trial fixture";
+      report.sharedCorpus.retainedScratch = run.retainedScratch;
+      report.sharedCorpus.cleanupError = reason;
+      report.failure ??= reason;
     }
     try {
       const { bavail, bsize } = await statfs(scratchParent, { bigint: true });
@@ -2082,8 +2120,13 @@ try {
       const reason =
         "Shared corpus cleanup failed: " + (error?.message ?? String(error));
       report.sharedCorpus ??= {};
-      report.sharedCorpus.retainedScratch = shared.scope;
-      report.sharedCorpus.cleanupError = reason;
+      if (report.sharedCorpus.retainedScratch) {
+        report.sharedCorpus.retainedDirectory = shared.scope;
+        report.sharedCorpus.directoryCleanupError = reason;
+      } else {
+        report.sharedCorpus.retainedScratch = shared.scope;
+        report.sharedCorpus.cleanupError = reason;
+      }
       report.failure ??= reason;
     }
   }

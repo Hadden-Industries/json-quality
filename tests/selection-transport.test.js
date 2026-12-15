@@ -93,17 +93,17 @@ async function observe(t, fault) {
       '  tree.stdout=JSON.stringify({type:"failure",message:marker+"[]"})+"\\n";',
       "  break;",
       'case "stale-argv-prefix":',
+      'case "stale-argv-only":',
       'case "partial-report-prefix":',
       'case "equally-correlated-prefix": {',
       '  const line=tree.stdout.split("\\n").find((entry)=>entry.startsWith(marker));',
       "  const prefix=JSON.parse(line.slice(marker.length));",
-      "  for (const sample of prefix) sample.commandMs=0;",
-      "  if (" + JSON.stringify(fault) + ' === "stale-argv-prefix") {',
+      "  const fault = " + JSON.stringify(fault) + ";",
+      '  if (fault !== "stale-argv-only") for (const sample of prefix) sample.commandMs=0;',
+      '  if (fault === "stale-argv-prefix" || fault === "stale-argv-only") {',
       '    for (const sample of prefix) sample.argv[sample.argv.indexOf("--root")+1]+="-stale";',
-      "  } else if (" +
-        JSON.stringify(fault) +
-        ' === "partial-report-prefix") prefix.pop();',
-      '  tree.stdout=marker+JSON.stringify(prefix)+"\\n"+tree.stdout;',
+      '  } else if (fault === "partial-report-prefix") prefix.pop();',
+      '  tree.stdout=marker+JSON.stringify(prefix)+"\\n"+(fault === "stale-argv-only" ? "" : tree.stdout);',
       "  break;",
       "}",
       'case "stage": fs.writeFileSync(".a.json.json-quality-leaked.tmp","fixture stage\\n",{flag:"wx"}); break;',
@@ -111,10 +111,9 @@ async function observe(t, fault) {
       'process.stdout.write(JSON.stringify(tree)+"\\n");',
     ].join("\n"),
   );
+  const sharedFault = fault.startsWith("shared-");
   const intercept =
-    fault.startsWith("outer-") ||
-    fault.startsWith("storage-") ||
-    fault === "shared-cleanup";
+    fault.startsWith("outer-") || fault.startsWith("storage-") || sharedFault;
   if (intercept)
     await writeFile(
       preload,
@@ -125,6 +124,7 @@ async function observe(t, fault) {
         'import { syncBuiltinESMExports } from "node:module";',
         "const spawn = processes.spawnSync;",
         "let fixture;",
+        "let launches = 0;",
         ...(fault.startsWith("storage-")
           ? [
               "const statfs = files.statfs;",
@@ -139,14 +139,16 @@ async function observe(t, fault) {
               "};",
             ]
           : []),
-        ...(fault === "shared-cleanup"
+        ...(fault === "shared-cleanup" || fault === "shared-attached-rm"
           ? [
               'import { basename, dirname } from "node:path";',
               "const rm = files.rm;",
               "files.rm = async function (path, ...args) {",
-              "  if (dirname(path) === " +
-                JSON.stringify(root) +
-                ' && basename(path).startsWith("json-selection-corpus-")) {',
+              fault === "shared-cleanup"
+                ? "  if (dirname(path) === " +
+                  JSON.stringify(root) +
+                  ' && basename(path).startsWith("json-selection-corpus-")) {'
+                : "  if (fixture && launches === 2 && path === dirname(fixture)) {",
               "    writeFileSync(" + JSON.stringify(sharedCleanup) + ", path);",
               '    throw Object.assign(new Error("Injected shared corpus removal failure"), {code:"EIO"});',
               "  }",
@@ -161,7 +163,25 @@ async function observe(t, fault) {
           " || result.status !== 0) return result;",
         "  const tree = JSON.parse(result.stdout);",
         "  fixture = options.cwd;",
+        "  launches++;",
         "  switch (" + JSON.stringify(fault) + ") {",
+        '    case "shared-attached-rm": {',
+        "      if (launches !== 2) break;",
+        '      const marker = "@@selection-report@@";',
+        '      const lines = tree.stdout.split("\\n");',
+        "      const index = lines.findIndex((line) => line.startsWith(marker));",
+        "      const samples = JSON.parse(lines[index].slice(marker.length));",
+        '      samples[0].final.requestId = "foreign-request";',
+        "      lines[index] = marker + JSON.stringify(samples);",
+        '      tree.stdout = lines.join("\\n");',
+        "      break;",
+        "    }",
+        '    case "shared-attached-outer":',
+        "      if (launches !== 2) break;",
+        "      result.status = 29;",
+        '      result.stderr = "outer shared corpus diagnostic\\n";',
+        '      tree.stderr = "inner shared corpus diagnostic";',
+        "      break;",
         '    case "outer-timeout":',
         '      result.error = Object.assign(new Error("selection supervisor timed out"), {code:"ETIMEDOUT", errno:-4039, syscall:"spawnSync node.exe"});',
         '      result.status = null; result.signal = "SIGTERM";',
@@ -176,6 +196,9 @@ async function observe(t, fault) {
         "      break;",
         '    case "outer-signal":',
         '      result.signal = "SIGTERM";',
+        "      break;",
+        '    case "outer-zero-pid":',
+        "      result.pid = 0;",
         "      break;",
         '    case "outer-malformed-json":',
         '      result.stdout = "broken supervisor JSON\\n";',
@@ -217,7 +240,7 @@ async function observe(t, fault) {
       observer,
       "--selected-only",
       ...(fault === "stage" ? ["--mode", "writes"] : []),
-      ...(fault === "shared-cleanup"
+      ...(sharedFault
         ? ["--unrelated-bytes", "192", "--unrelated-files", "3"]
         : []),
     ],
@@ -226,7 +249,7 @@ async function observe(t, fault) {
   assert.ifError(child.error);
   const report = JSON.parse(await readFile(output, "utf8"));
   settled =
-    child.status !== null &&
+    child.status === 0 &&
     !report.failure &&
     report.trials.length > 0 &&
     report.trials.every(
@@ -542,6 +565,82 @@ test("failed shared corpus disposal preserves its bytes and withholds all timing
     assert.equal(trial.corpusVerification.status, "passed");
     assertAdverseSamples(report, trial, 2);
   }
+});
+
+for (const [fault, issue] of [
+  [
+    "shared-attached-rm",
+    /Fixture cleanup failed.*Injected shared corpus removal failure/isu,
+  ],
+  ["shared-attached-outer", /exit 29.*outer shared corpus diagnostic/isu],
+]) {
+  test(
+    fault +
+      " preserves the attached corpus and withholds earlier timing credit",
+    async (t) => {
+      const { child, report, last, sharedCleanup } = await observe(t, fault);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(report.trials.length, 2);
+      assert.equal(report.stopped.case, last.case);
+      assert.match(last.issues.join("\n"), issue);
+      assert.match(report.failure, /Shared corpus/iu);
+      const [first] = report.trials;
+      assert.deepEqual(first.issues, []);
+      assert.ok(first.samples.every((sample) => !sample.issues.length));
+      assertAdverseSamples(report, first, 2);
+      assertAdverseSamples(report, last, 2);
+      assert.ok(last.retainedScratch);
+      assert.equal(report.sharedCorpus.retainedScratch, last.retainedScratch);
+      if (fault === "shared-attached-rm") {
+        assert.equal(
+          await readFile(sharedCleanup, "utf8"),
+          last.retainedScratch,
+        );
+        assert.equal(last.observerExit, 0);
+      } else {
+        assert.equal(last.supervisorOutput.status, 29);
+        assert.equal(
+          last.workloadOutput.stderr,
+          "inner shared corpus diagnostic",
+        );
+      }
+      for (const { path, sha256, bytes } of report.sharedCorpus.manifest) {
+        const body = await readFile(join(last.retainedScratch, "data", path));
+        assert.equal(body.length, bytes);
+        assert.equal(createHash("sha256").update(body).digest("hex"), sha256);
+      }
+    },
+  );
+}
+
+test("a zero PID contradicts a successful supervisor receipt and withholds cleanup and timing credit", async (t) => {
+  const { child, report, last } = await observe(t, "outer-zero-pid");
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.trials.length, 1);
+  assert.equal(last.observerExit, 0);
+  assert.equal(last.observerSignal, null);
+  assert.equal(last.processDomain.status, "passed");
+  assert.match(last.issues.join("\n"), /Invalid supervisor PID/u);
+  assertAdverseSamples(report, last, 2);
+  await assertRetainedFixture(last);
+});
+
+test("matching request IDs with stale argv do not authorize cleanup or timing credit", async (t) => {
+  const { child, report, last } = await observe(t, "stale-argv-only");
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.trials.length, 1);
+  assert.equal(last.observerExit, 0);
+  assert.equal(last.processDomain.status, "passed");
+  assert.match(last.issues.join("\n"), /planned selection calls/iu);
+  assertAdverseSamples(report, last, 2);
+  for (const [index, sample] of last.samples.entries()) {
+    assert.equal(sample.id, `candidate-selected-check-invalid-peer-0-${index}`);
+    assert.equal(
+      sample.argv[sample.argv.indexOf("--root") + 1],
+      sample.eventProtocol.opening.root + "-stale",
+    );
+  }
+  await assertRetainedFixture(last);
 });
 
 test("a quiescent genuine supervisor and the authored data root earn timing credit", async (t) => {

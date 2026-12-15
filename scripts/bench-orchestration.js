@@ -400,24 +400,15 @@ try {
           Array.isArray(result.children),
           "Missing benchmark child observations",
         );
-        // A bad SDK outcome cannot earn timing credit, but a coherent
-        // process receipt can still establish that the fixture is idle.
+        // Establish that the domain which finished covers this invocation
+        // before retiring its fixture, independently of the SDK outcome.
         validateProcessDomain(
           tree,
           process.platform,
           stderr,
           result.children.length,
         );
-        assert.ok(
-          tree.elapsedMs <= wallMs,
-          "Performance supervisor exceeds wall time",
-        );
-        safeToRemove = true;
         if (current) {
-          assert.ok(
-            !controllerFields.some((field) => Object.hasOwn(result, field)),
-            "Benchmark worker supplied controller metadata",
-          );
           assert.ok(
             !requests.has(result.requestId),
             "Reused performance trial",
@@ -428,6 +419,19 @@ try {
             "Benchmark request ID differs from the planned trial",
           );
         }
+        assert.ok(
+          Number.isFinite(result.durationMs) &&
+            result.durationMs >= 0 &&
+            result.durationMs <= tree.elapsedMs &&
+            tree.elapsedMs <= wallMs,
+          "Performance sample timing",
+        );
+        safeToRemove = true;
+        if (current)
+          assert.ok(
+            !controllerFields.some((field) => Object.hasOwn(result, field)),
+            "Benchmark worker supplied controller metadata",
+          );
         const counts = Object.fromEntries(
           ["git-root", "git-ignore", "git-census", "other"].map((role) => [
             role,

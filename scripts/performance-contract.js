@@ -456,7 +456,12 @@ export function validatePerformance(report, { source, node, os, operation }) {
     "Obsolete process observation contract",
   );
   assert.equal(report.status, "passed");
-  assert.ok(!Object.hasOwn(report, "error"), "Performance failure evidence");
+  assert.ok(
+    !["error", "cleanupError", "retainedScratch"].some((field) =>
+      Object.hasOwn(report, field),
+    ),
+    "Performance failure evidence",
+  );
   assert.equal(report.environment.node, `v${node}`);
   const platform = os.startsWith("windows") ? "win32" : "linux";
   assert.equal(report.environment.platform, platform);

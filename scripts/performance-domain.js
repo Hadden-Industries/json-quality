@@ -53,6 +53,10 @@ export function supervisorReceipt(child) {
         .filter(Boolean)
         .join(": "),
     );
+  } else if (!count(child.pid) || child.pid === 0) {
+    failure = new Error(
+      "Invalid supervisor PID for a completed launch: " + String(child.pid),
+    );
   }
   try {
     assert.equal(typeof child.stdout, "string", "Missing supervisor stdout");

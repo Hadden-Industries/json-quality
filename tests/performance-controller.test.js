@@ -52,7 +52,7 @@ async function benchmark(t, fault, compareBaseline = false) {
       "const { mkdtemp, rm } = files;",
       "let scratch;",
       "let index=0;",
-      "let warmup;",
+      "let prior;",
       "files.mkdtemp = async function (prefix, ...args) {",
       "  const directory = await mkdtemp.call(this, prefix, ...args);",
       '  if (prefix === join(paths.temp, "json-quality-benchmark-")) {',
@@ -86,20 +86,24 @@ async function benchmark(t, fault, compareBaseline = false) {
       '    case "baseline-replay":',
       "      if(index!==2 && index!==3) break;",
       '    case "replay":',
-      "      if (warmup) {",
-      "        const remaining = warmup.elapsedMs + 10 - (performance.now() - began);",
+      '    case "sample-replay":',
+      '      if (fault === "sample-replay" && index === 1) break;',
+      "      if (prior) {",
+      "        const remaining = prior.elapsedMs + 10 - (performance.now() - began);",
       "        if (remaining > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, remaining);",
-      "        child.stdout = JSON.stringify(warmup);",
+      "        child.stdout = prior.stdout;",
       "        return child;",
       "      }",
-      "      warmup = structuredClone(tree);",
-      "      break;",
+      "      prior = { stdout: child.stdout, elapsedMs: tree.elapsedMs };",
+      "      return;",
       '    case "wrong-request": {',
       "      const stale = randomUUID();",
       "      for (const event of [result, result.census, result.terminal, result.preflight]) if (event) event.requestId = stale;",
       "      break;",
       "    }",
       '    case "missing-native": delete result.identity; break;',
+      '    case "sdk-refusal": result.terminal.contractSatisfied = false; break;',
+      '    case "worker-outlasts-domain": result.durationMs = tree.elapsedMs + 1; break;',
       '    case "retirement-after-rejection":',
       '    case "wrong-native": result.identity.coreSourceInputsSha256 = "0".repeat(64); break;',
       '    case "missing-children": delete result.children; break;',
@@ -122,6 +126,7 @@ async function benchmark(t, fault, compareBaseline = false) {
       '    case "supervisor-signal":',
       '      child.signal = "SIGTERM";',
       "      break;",
+      '    case "supervisor-zero-pid": child.pid = 0; return;',
       '    case "supervisor-spawn-error":',
       "      child.status = null;",
       '      child.signal = "SIGTERM";',
@@ -150,7 +155,7 @@ async function benchmark(t, fault, compareBaseline = false) {
       "  if (startsObserver) {",
       "    append(paths.launched, { argument:argv.at(-1), fixture, pid:child.pid, receipt:snapshot(child) });",
       "    mutate(child, began);",
-      "    append(paths.delivered, snapshot(child));",
+      "    append(paths.delivered, { pid:child.pid, receipt:snapshot(child) });",
       "  }",
       "  return child;",
       "};",
@@ -168,7 +173,7 @@ async function benchmark(t, fault, compareBaseline = false) {
       "--files",
       "1",
       "--repetitions",
-      "1",
+      fault === "sample-replay" ? "2" : "1",
       ...(fault === "wrong-exclusions" ? ["--excluded-files", "1"] : []),
       ...(compareBaseline
         ? ["--baseline", fileURLToPath(new URL("../", import.meta.url))]
@@ -210,6 +215,7 @@ async function benchmark(t, fault, compareBaseline = false) {
       assert.equal(receipt.error.code, "ENOENT");
       return { argument, observed: null };
     }
+    assert.ok(Number.isSafeInteger(pid) && pid > 0);
     assert.equal(receipt.status, 0);
     assert.equal(receipt.error, null);
     const tree = JSON.parse(receipt.stdout);
@@ -221,6 +227,11 @@ async function benchmark(t, fault, compareBaseline = false) {
       process.platform,
       tree.stderr,
       result.children.length,
+    );
+    assert.ok(
+      Number.isFinite(result.durationMs) &&
+        result.durationMs >= 0 &&
+        result.durationMs <= tree.elapsedMs,
     );
     return { argument, observed: result.requestId };
   });
@@ -235,9 +246,10 @@ async function benchmark(t, fault, compareBaseline = false) {
   // can authorize test cleanup. The report being tested cannot authorize it.
   settled = true;
   const report = JSON.parse(await readFile(output, "utf8"));
-  const supplied = await lines(delivered);
+  const deliveries = await lines(delivered);
+  const supplied = deliveries.map(({ receipt }) => receipt);
   assert.equal(supplied.length, launches.length);
-  return { child, report, launches, scratch, temp, supplied };
+  return { child, report, launches, scratch, temp, supplied, deliveries };
 }
 
 async function assertScratch({ child, report, scratch, temp }, retained) {
@@ -321,9 +333,10 @@ for (const fault of ["baseline-replay", "baseline-terminal"]) {
         report.observations.at(-1).supervisorOutput,
         supplied.at(-1),
       );
-      await assertScratch(result, false);
+      await assertScratch(result, fault === "baseline-replay");
       assert.equal(report.warmups.length, 2);
       if (fault === "baseline-replay") {
+        assert.equal(supplied[2].stdout, supplied[1].stdout);
         assert.equal(
           report.samples[0].requestId,
           report.warmups.find((x) => x.variant === "baseline").requestId,
@@ -352,12 +365,33 @@ test("a replayed warmup is retained as adverse evidence and never summarized", a
     report.warmups[0].requestId,
   );
   assert.deepEqual(report.observations[1].supervisorOutput, supplied[1]);
+  assert.equal(supplied[1].stdout, supplied[0].stdout);
   assert.ok(!Object.hasOwn(report, "summaries"));
-  await assertScratch(result, false);
+  await assertScratch(result, true);
+});
+
+test("replaying a measured receipt cannot authorize fixture retirement", async (t) => {
+  const result = await benchmark(t, "sample-replay");
+  const { child, report, supplied } = result;
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.status, "failed");
+  assert.match(report.error, /Reused performance trial/u);
+  assert.equal(report.warmups.length, 1);
+  assert.equal(report.samples.length, 2);
+  assert.equal(supplied[2].stdout, supplied[1].stdout);
+  assert.equal(report.samples[1].requestId, report.samples[0].requestId);
+  assert.notEqual(
+    report.observations[2].plannedRequestId,
+    report.samples[1].requestId,
+  );
+  assert.deepEqual(report.observations[2].supervisorOutput, supplied[2]);
+  assert.ok(!Object.hasOwn(report, "summaries"));
+  await assertScratch(result, true);
 });
 
 for (const [fault, reason] of [
   ["wrong-request", /Benchmark request ID differs from the planned trial/u],
+  ["sdk-refusal", /Performance check outcome/u],
   ["missing-native", /Missing benchmark native identity/u],
   [
     "wrong-native",
@@ -389,7 +423,10 @@ for (const [fault, reason] of [
       assert.equal(warmup.requestId, raw.requestId);
       assert.deepEqual(warmup.children, raw.children);
       assert.ok(!Object.hasOwn(report, "summaries"));
-      await assertScratch(result, fault === "missing-children");
+      await assertScratch(
+        result,
+        fault === "missing-children" || fault === "wrong-request",
+      );
       if (fault === "worker-metadata") {
         assert.equal(raw.variant, "other");
         assert.equal(raw.repetition, 5);
@@ -478,6 +515,38 @@ test("a supervisor signal contradicting a zero exit still rejects the measured t
     JSON.parse(supervisorOutput.stdout).stdout,
     workloadOutput.stdout,
   );
+  assert.ok(!Object.hasOwn(report, "summaries"));
+  await assertScratch(result, true);
+});
+
+test("a zero supervisor PID contradicts the completed observed launch", async (t) => {
+  const result = await benchmark(t, "supervisor-zero-pid");
+  const { child, report, deliveries } = result;
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.status, "failed");
+  assert.match(report.error, /Invalid supervisor PID/u);
+  assert.equal(deliveries.length, 1);
+  const [{ pid, receipt }] = deliveries;
+  assert.equal(pid, 0);
+  assert.equal(receipt.status, 0);
+  assert.equal(receipt.signal, null);
+  assert.deepEqual(report.observations[0].supervisorOutput, receipt);
+  assert.ok(!Object.hasOwn(report, "summaries"));
+  await assertScratch(result, true);
+});
+
+test("a worker that outlasts its process domain cannot authorize fixture retirement", async (t) => {
+  const result = await benchmark(t, "worker-outlasts-domain");
+  const { child, report, supplied } = result;
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.status, "failed");
+  assert.match(report.error, /Performance sample timing/u);
+  assert.equal(report.warmups.length, 1);
+  assert.equal(
+    report.warmups[0].durationMs,
+    report.warmups[0].tree.elapsedMs + 1,
+  );
+  assert.deepEqual(report.observations[0].supervisorOutput, supplied[0]);
   assert.ok(!Object.hasOwn(report, "summaries"));
   await assertScratch(result, true);
 });

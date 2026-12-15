@@ -22,7 +22,7 @@ import {
 } from "../scripts/selection-workload.mjs";
 import { temporaryDirectory } from "./temporary-directory.js";
 
-async function trial(t, options = []) {
+async function trial(t, options = [], needsAttestation = false) {
   let confirmed = false;
   const root = temporaryDirectory(t, "json-selection-run-", () => confirmed);
   const output = join(root, "report.json");
@@ -61,6 +61,7 @@ async function trial(t, options = []) {
   assert.ifError(child.error);
   const report = JSON.parse(await readFile(output, "utf8"));
   confirmed =
+    !needsAttestation &&
     child.status !== null &&
     !report.failure &&
     report.trials.length > 0 &&
@@ -445,7 +446,15 @@ const tinyCorpus = [
   "3",
 ];
 
-for (const [label, target, mutation, reason, mode, domainIssue] of [
+for (const [
+  label,
+  target,
+  mutation,
+  reason,
+  mode,
+  domainIssue,
+  underdeclared,
+] of [
   [
     "selected completeness and request correlation",
     "selected-check-invalid-peer",
@@ -634,6 +643,18 @@ for (const [label, target, mutation, reason, mode, domainIssue] of [
     undefined,
     /Process-domain process count/u,
   ],
+  [
+    "a Windows job total covering only the underdeclared child starts",
+    "selected-preview-positive",
+    "samples[0].childStarts = 0; tree.processCount = 2 + samples[1].childStarts;",
+    [
+      /observation did not complete admission/u,
+      /observation did not complete admission/u,
+    ],
+    undefined,
+    /Process-domain process count|child starts/iu,
+    true,
+  ],
 ]) {
   test(
     "benchmark rejects " + label + " while retaining the samples",
@@ -676,14 +697,18 @@ for (const [label, target, mutation, reason, mode, domainIssue] of [
           'process.stdout.write(JSON.stringify(tree) + "\\n");',
         ].join("\n"),
       );
-      const { root, child, report, releaseStub } = await trial(t, [
-        ...(target.startsWith("selected") ? ["--selected-only"] : []),
-        ...(mode ? ["--mode", mode] : []),
-        "--python",
-        process.execPath,
-        "--tree-observer",
-        observer,
-      ]);
+      const { root, child, report, releaseStub } = await trial(
+        t,
+        [
+          ...(target.startsWith("selected") ? ["--selected-only"] : []),
+          ...(mode ? ["--mode", mode] : []),
+          "--python",
+          process.execPath,
+          "--tree-observer",
+          observer,
+        ],
+        Boolean(domainIssue),
+      );
       assert.equal(child.status, 1, child.stderr);
       assert.equal(report.stopped.case, target);
       const trialResult = report.trials.at(-1);
@@ -695,14 +720,23 @@ for (const [label, target, mutation, reason, mode, domainIssue] of [
         const scope = dirname(genuine.fixture);
         assert.equal(dirname(scope), root);
         assert.equal(genuine.fixture, join(scope, "data"));
+        const marker = "@@selection-report@@";
+        const raw = genuine.tree.stdout
+          .split("\n")
+          .find((line) => line.startsWith(marker));
+        assert.ok(raw);
+        const original = JSON.parse(raw.slice(marker.length));
+        assert.equal(original.length, 2);
+        const observedStarts = original.map((sample) => {
+          const observed = sample.git.length + sample.otherProcessStarts;
+          assert.equal(sample.childStarts, observed);
+          return observed;
+        });
         validateProcessDomain(
           genuine.tree,
           process.platform,
           undefined,
-          trialResult.samples.reduce(
-            (sum, sample) => sum + sample.childStarts,
-            0,
-          ),
+          observedStarts.reduce((sum, starts) => sum + starts, 0),
         );
         assert.ok(
           report.trials.slice(0, -1).every((item) => !item.retainedScratch),
@@ -715,14 +749,18 @@ for (const [label, target, mutation, reason, mode, domainIssue] of [
         assert.equal(trialResult.retainedScratch, scope);
         assert.equal(trialResult.dataRootVerification.status, "unobserved");
         assert.match(trialResult.issues.join(" "), domainIssue);
-        assert.equal(trialResult.processDomain.processCount, 2);
         assert.ok(trialResult.samples.every((sample) => sample.git.length > 0));
+        assert.deepEqual(
+          trialResult.samples.map(({ childStarts }) => childStarts),
+          underdeclared ? [0, observedStarts[1]] : observedStarts,
+        );
+        assert.equal(
+          trialResult.processDomain.processCount,
+          underdeclared ? 2 + observedStarts[1] : 2,
+        );
         assert.ok(
-          trialResult.samples.every(
-            (sample) =>
-              sample.childStarts ===
-              sample.git.length + sample.otherProcessStarts,
-          ),
+          trialResult.processDomain.processCount <
+            2 + observedStarts[0] + observedStarts[1],
         );
       }
       for (const [i, sample] of trialResult.samples.entries())
