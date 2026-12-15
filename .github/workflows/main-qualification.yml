@@ -86,7 +86,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Require verified reuse or a successful explicit full run
+      - name: Qualify main (${{ needs.observe.outputs.mode || 'dispatch' }})
         env:
           EVENT: ${{ github.event_name }}
           NEEDS_JSON: ${{ toJSON(needs) }}

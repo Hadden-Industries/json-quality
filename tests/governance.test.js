@@ -871,6 +871,10 @@ test("workflow admission rejects a disabled main verdict and missing ready updat
     ["main-qualification.yml", (w) => (w.jobs.qualified.steps[0].if = false)],
     [
       "main-qualification.yml",
+      (w) => (w.jobs.qualified.steps[0].name = "Qualify main"),
+    ],
+    [
+      "main-qualification.yml",
       (w) => (w.jobs.qualified["continue-on-error"] = true),
     ],
     ["main-qualification.yml", (w) => (w.jobs.observe.outputs.mode = "REUSED")],
@@ -955,6 +959,10 @@ test("review-ready updates and skip-resistant acceptance remain explicit", () =>
   );
   assert.deepEqual(gate.needs, ["host", "observe", "full"]);
   const [step] = gate.steps;
+  assert.equal(
+    step.name,
+    "Qualify main (${{ needs.observe.outputs.mode || 'dispatch' }})",
+  );
   assert.deepEqual(step.env, {
     EVENT: "${{ github.event_name }}",
     NEEDS_JSON: "${{ toJSON(needs) }}",

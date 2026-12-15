@@ -135,6 +135,13 @@ The native Actions App restriction authenticates the check source; it does not p
 
 Approved fork PRs execute the same mandatory qualification and complete inventory admission.
 Their head repository is authenticated separately from the base repository; they do not upload an unused main-reuse proof, and the main observer still requires a same-repository merge.
+For unlinked runs sharing a head commit, a different head repository ID rules out that fork.
+An unknown identity still blocks use of an older success.
+
+A failed `FULL_REQUIRED` push remains visible in Actions.
+For retention, a later successful explicit full qualification on the same main commit can resolve that miss.
+The retention job checks the original attempt jobs and qualification steps again before cleanup.
+An installed-only result, an unrelated failure or an incomplete history cannot resolve the miss.
 
 `.github/governance.json` records the reviewed cutover settings, including the active strict main ruleset with no bypass, the expected Actions App, read-only tokens and external-contributor approval.
 `node scripts/github-governance.js` inspects the live settings without changing them; `--check` fails on drift.

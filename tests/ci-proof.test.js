@@ -62,6 +62,25 @@ test("the last PR observation admits only a ready and current integration before
       current,
       { ...current, id: 72, pull_requests: [{ number: 18 }] },
     ]);
+    const otherFork = {
+      ...current,
+      id: 72,
+      pull_requests: [],
+      head_repository: { id: 73, full_name: "someone/json-quality" },
+    };
+    await observe(pr, [current, otherFork]);
+    await assert.rejects(
+      observe(pr, [current, { ...otherFork, head_repository: null }]),
+    );
+    await assert.rejects(
+      observe(pr, [
+        current,
+        {
+          ...otherFork,
+          pull_requests: [{ number: pr.number }],
+        },
+      ]),
+    );
     for (const delta of [
       { draft: true },
       { state: "closed" },

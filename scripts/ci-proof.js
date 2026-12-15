@@ -486,11 +486,12 @@ async function newestCandidateRun(ctx, pr, read) {
   assert.ok(runs.total_count > 0 && runs.total_count < 100);
   // A fork can have no provider PR links. Keep ambiguous rows in contention,
   // and never discard a newer failed or unfinished run in favour of success.
-  const candidates = runs.workflow_runs.filter(
-    (run) =>
-      !run.pull_requests?.length ||
-      run.pull_requests.some(({ number }) => number === pr.number),
-  );
+  const candidates = runs.workflow_runs.filter((run) => {
+    if (run.pull_requests?.length)
+      return run.pull_requests.some(({ number }) => number === pr.number);
+    const headId = run.head_repository?.id;
+    return !positive(headId) || headId === pr.head.repo.id;
+  });
   assert.ok(candidates.length, "No matching candidate run");
   assert.ok(candidates.every((run) => positive(run.id)));
   assert.equal(

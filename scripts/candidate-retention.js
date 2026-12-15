@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { readRawProof } from "./artifact-upload-binding.js";
 import { gitSnapshot } from "./ci-command.js";
 import {
+  acceptance,
   repository,
   originalAttemptReader,
   selectProof,
@@ -15,6 +16,132 @@ import { createQualificationReader } from "./github-evidence.js";
 import { mergeQualificationContext } from "./release-reuse.js";
 import { native } from "./qualification-process.js";
 import { budgets } from "./qualification-budgets.js";
+import { ubuntuRunner, windowsRunner } from "./runner-policy.js";
+
+const mainWorkflow = ".github/workflows/main-qualification.yml";
+const gateName = "Main / qualification";
+const hostJobs = [ubuntuRunner(), windowsRunner()].map((os) => "Observe " + os);
+const blocksCleanup = (run, currentRun) =>
+  run.id !== currentRun &&
+  /\/(?:main-qualification|release-qualification|stage-release|release-registry|github-release|promote-release|verify-release-completion)\.yml$/u.test(
+    run.path ?? "",
+  ) &&
+  (run.status !== "completed" || run.conclusion !== "success");
+
+function completedMain(run, ctx) {
+  return (
+    run.path === mainWorkflow &&
+    run.status === "completed" &&
+    run.head_branch === "main" &&
+    /^[a-f0-9]{40}$/u.test(run.head_sha) &&
+    [run.id, run.run_attempt, run.workflow_id].every(
+      (id) => Number.isSafeInteger(id) && id > 0,
+    ) &&
+    [run.repository, run.head_repository].every(
+      (repo) => repo?.id === ctx.repositoryId && repo.full_name === repository,
+    ) &&
+    Date.parse(run.created_at) <= Date.parse(run.updated_at)
+  );
+}
+
+/** Reopen the exact completed attempt. A run conclusion alone cannot tell
+ * an expected refusal from infrastructure failure or a diagnostic dispatch. */
+async function confirmsMainGate(run, read) {
+  const { jobs, byName, head } = await read(
+    `/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
+  );
+  const push = run.event === "push";
+  const gate = byName.get(gateName);
+  if (
+    head !== run.head_sha ||
+    gate?.conclusion !== run.conclusion ||
+    !Array.isArray(gate.steps)
+  )
+    return false;
+  const stepName = push
+    ? "Qualify main (FULL_REQUIRED)"
+    : "Qualify main (dispatch)";
+  const matches = gate.steps.filter((step) => step.name === stepName);
+  if (matches.length !== 1 || matches[0].conclusion !== run.conclusion)
+    return false;
+  const required = push
+    ? [...hostJobs, "Main / reuse decision"]
+    : ["Explicit FULL / " + acceptance];
+  if (!required.every((name) => byName.get(name)?.conclusion === "success"))
+    return false;
+  for (const job of jobs) {
+    if (job.status !== "completed") return false;
+    if (job !== gate && !["success", "skipped"].includes(job.conclusion))
+      return false;
+    if (
+      job.name.startsWith("Explicit installed-only") &&
+      job.conclusion !== "skipped"
+    )
+      return false;
+    for (const step of job.steps ?? [])
+      if (
+        step.status !== "completed" ||
+        (step !== matches[0] &&
+          !["success", "skipped"].includes(step.conclusion))
+      )
+        return false;
+  }
+  return true;
+}
+
+/** Recalculate from each live run inventory. Only immutable completed job
+ * observations are shared via originalAttemptReader. Never relabel a failure
+ * as successful or drop it from open-PR protection. */
+async function cleanupRuns(runs, ctx, read) {
+  const blocked = runs.filter((run) => blocksCleanup(run, ctx.runId));
+  if (
+    !blocked.length ||
+    new Set(runs.map((run) => run.id)).size !== runs.length ||
+    blocked.some(
+      (run) =>
+        run.event !== "push" ||
+        run.conclusion !== "failure" ||
+        !completedMain(run, ctx),
+    )
+  )
+    return runs;
+  const groups = new Map();
+  for (const run of blocked) {
+    const key = run.workflow_id + "/" + run.head_sha;
+    const group = groups.get(key) ?? { end: 0, dispatches: [] };
+    group.end = Math.max(group.end, Date.parse(run.updated_at));
+    groups.set(key, group);
+  }
+  for (const run of runs) {
+    const group = groups.get(run.workflow_id + "/" + run.head_sha);
+    if (
+      group &&
+      run.id !== ctx.runId &&
+      run.event === "workflow_dispatch" &&
+      run.conclusion === "success" &&
+      completedMain(run, ctx) &&
+      Date.parse(run.created_at) > group.end
+    )
+      group.dispatches.push(run);
+  }
+  // Avoid provider lookups until every blocked SHA has a plausible later
+  // dispatch. Multiple pushes of one SHA can share a single later full run.
+  if ([...groups.values()].some((group) => !group.dispatches.length))
+    return runs;
+  for (const push of blocked)
+    if (!(await confirmsMainGate(push, read))) return runs;
+  for (const { dispatches } of groups.values()) {
+    let confirmed = false;
+    for (const run of dispatches)
+      if (await confirmsMainGate(run, read)) {
+        confirmed = true;
+        break;
+      }
+    if (!confirmed) return runs;
+  }
+  const resolved = new Set(blocked);
+  return runs.filter((run) => !resolved.has(run));
+}
 
 /** Only complete candidate-owned originals can replace an established candidate. */
 export function candidateArtifacts(receipt, inventory, proofArtifact) {
@@ -55,19 +182,7 @@ export function selectSupersededArtifacts({
   referencesComplete = false,
 }) {
   if (!referencesComplete) return [];
-  const dependent = runs.filter(
-    (run) =>
-      run.id !== currentRun &&
-      /\/(?:main-qualification|release-qualification|stage-release|release-registry|github-release|promote-release|verify-release-completion)\.yml$/u.test(
-        run.path ?? "",
-      ),
-  );
-  if (
-    dependent.some(
-      (run) => run.status !== "completed" || run.conclusion !== "success",
-    )
-  )
-    return [];
+  if (runs.some((run) => blocksCleanup(run, currentRun))) return [];
   const protectedSet = new Set([...selectedIds, ...protectedIds]);
   const byId = new Map(runs.map((run) => [run.id, run]));
   return artifacts.filter((artifact) => {
@@ -165,7 +280,7 @@ export async function retainLatestCandidate({
     artifacts,
     selectedIds,
     selectedRun: selection.run.id,
-    runs,
+    runs: await cleanupRuns(runs, ctx, read),
     currentRun: Number(environment.GITHUB_RUN_ID),
     referencesComplete: true,
     protectedIds,
@@ -195,7 +310,7 @@ export async function retainLatestCandidate({
       artifacts: [artifact],
       selectedIds,
       selectedRun: selection.run.id,
-      runs: freshRuns,
+      runs: await cleanupRuns(freshRuns, ctx, read),
       currentRun: Number(environment.GITHUB_RUN_ID),
       referencesComplete: true,
       protectedIds: protectPulls(await openPulls(), freshRuns),

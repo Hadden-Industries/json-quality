@@ -82,6 +82,14 @@ function checkQualificationEntryPoints(workflows) {
     label,
   );
   assert.deepEqual(qualified.needs, ["host", "observe", "full"], label);
+  assert.equal(qualified.name, "Main / qualification", label);
+  assert.equal(observe.name, "Main / reuse decision", label);
+  assert.equal(main.jobs.full.name, "Explicit FULL", label);
+  assert.equal(
+    qualified.steps[0].name,
+    "Qualify main (${{ needs.observe.outputs.mode || 'dispatch' }})",
+    label,
+  );
   assert.ok(
     !qualified["continue-on-error"] &&
       qualified.steps.length === 1 &&
