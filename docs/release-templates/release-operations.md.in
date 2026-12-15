@@ -427,6 +427,15 @@ Actual immutability is verified after publication.
 It archives the tarball, manifest, public and candidate evidence, original staging journal, complete corresponding source archive, license and notices.
 Every native asset and release attestation is verified after publication.
 
+The mandatory read-only `complete` job checks the successful archive writer, original receipts, signed tag, immutable assets, release ID and selected defaults.
+It saves a separate `archive-observation-ATTEMPT` receipt.
+A contradiction stops observation.
+If provider views still lag after the five-minute observation window, preserve the unconfirmed result.
+To recheck a successful archival writer without repeating a write, dispatch `verify-archive-completion.yml` on main with the original `archive_run` and `archive_attempt`.
+Supply `history_json` only for an authenticated signed history reference when required.
+A failed writer still needs explicit reconciliation of the original journal.
+Never infer permission to publish from a missing observation.
+
 For prereleases, verify the owner-selected npm tag on the single package and retain the GitHub prerelease marker; do not invoke stable promotion.
 An explicitly reviewed npm `latest` release candidate remains a GitHub prerelease and does not become GitHub's latest stable release.
 
@@ -636,6 +645,11 @@ The GitHub job uses `github-release` and repository write permission with no npm
 
 The obsolete combined promotion dispatcher is no longer executable.
 Both service jobs retain failure/unknown journals for 90 days under `effect-promote-npm-ATTEMPT` and `effect-promote-github-ATTEMPT`.
+A successful service can transfer only its new evidence when the exact original admission and earlier service bytes cover its recovery window.
+Keep all dependencies by ID until the last consumer finishes.
+The normal reader verifies the complete reconstructed inventory in an empty directory.
+Failed or uncertain effects and insufficient retention require full evidence.
+The independent observer records a compact result without replacing the writer's originals.
 
 Their journals are `promote-SERVICE-RUN-ATTEMPT.jsonl`, with schema-2 service-specific intents and the original prior-label guards.
 No-request markers and recovery/checkpoint uniqueness include the service.

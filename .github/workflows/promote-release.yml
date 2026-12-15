@@ -128,6 +128,7 @@ jobs:
       ADMISSION_RECEIPT_SHA: ${{ needs.admit.outputs.receipt-sha256 }}
     outputs:
       artifact-id: ${{ steps.effect.outputs.artifact-id }}
+      artifact-digest: ${{ steps.effect.outputs.artifact-digest }}
       availability: ${{ steps.npm.outputs.availability }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,12 +145,14 @@ jobs:
         id: npm
         env:
           GH_TOKEN: ${{ github.token }}
+          PROMOTION_INPUT_INDEX: ${{ runner.temp }}/promotion-input.json
         run: node scripts/release-command.js promote-npm "${{ runner.temp }}/admitted" "${{ runner.temp }}/effect-scratch"
       - uses: ./.github/actions/upload-writer-evidence
         timeout-minutes: 5
         if: always()
         id: effect
         with:
+          writer-result: ${{ steps.npm.outcome }}
           name: "effect-promote-npm-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/admitted"
           retention-days: 90
@@ -167,8 +170,12 @@ jobs:
       ADMISSION_ARTIFACT_ID: ${{ needs.admit.outputs.artifact-id }}
       ADMISSION_ARTIFACT_DIGEST: ${{ needs.admit.outputs.artifact-digest }}
       ADMISSION_RECEIPT_SHA: ${{ needs.admit.outputs.receipt-sha256 }}
+      PROMOTION_PREDECESSOR: npm
+      NPM_CONTINUATION_ID: ${{ needs.npm.outputs.artifact-id }}
+      NPM_CONTINUATION_DIGEST: ${{ needs.npm.outputs.artifact-digest }}
     outputs:
       artifact-id: ${{ steps.effect.outputs.artifact-id }}
+      artifact-digest: ${{ steps.effect.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -181,15 +188,17 @@ jobs:
           artifact-id: ${{ needs.npm.outputs.artifact-id }}
           path: ${{ runner.temp }}/admitted/
       - name: Apply admitted release effect
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-          NPM_CONTINUATION_ID: ${{ needs.npm.outputs.artifact-id }}
+          PROMOTION_INPUT_INDEX: ${{ runner.temp }}/promotion-input.json
         run: node scripts/release-command.js promote-github "${{ runner.temp }}/admitted" "${{ runner.temp }}/effect-scratch"
       - uses: ./.github/actions/upload-writer-evidence
         timeout-minutes: 5
         if: always()
         id: effect
         with:
+          writer-result: ${{ steps.publish.outcome }}
           name: "effect-promote-github-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/admitted"
           retention-days: 90
@@ -207,6 +216,11 @@ jobs:
       ADMISSION_ARTIFACT_ID: ${{ needs.admit.outputs.artifact-id }}
       ADMISSION_ARTIFACT_DIGEST: ${{ needs.admit.outputs.artifact-digest }}
       ADMISSION_RECEIPT_SHA: ${{ needs.admit.outputs.receipt-sha256 }}
+      PROMOTION_PREDECESSOR: ${{ needs.github.outputs.artifact-id && 'github' || 'npm' }}
+      NPM_CONTINUATION_ID: ${{ needs.npm.outputs.artifact-id }}
+      NPM_CONTINUATION_DIGEST: ${{ needs.npm.outputs.artifact-digest }}
+      GITHUB_CONTINUATION_ID: ${{ needs.github.outputs.artifact-id }}
+      GITHUB_CONTINUATION_DIGEST: ${{ needs.github.outputs.artifact-digest }}
     steps:
       # Only Node builtins: reject incomplete writers before checkout or acquisition.
       - name: Require successful selected availability writers
@@ -227,8 +241,7 @@ jobs:
       - name: Verify every service selected by the owner decision
         env:
           GH_TOKEN: ${{ github.token }}
-          NPM_CONTINUATION_ID: ${{ needs.npm.outputs.artifact-id }}
-          GITHUB_CONTINUATION_ID: ${{ needs.github.outputs.artifact-id }}
+          PROMOTION_OBSERVATION_DIRECTORY: ${{ runner.temp }}/promotion-observation
           NPM_RESULT: ${{ needs.npm.result }}
           GITHUB_RESULT: ${{ needs.github.result }}
         run: node scripts/complete-promotion.js "${{ runner.temp }}/admitted" "${{ runner.temp }}/completion-scratch"
@@ -237,5 +250,5 @@ jobs:
         if: always()
         with:
           name: "completion-promote-${{ github.run_attempt }}"
-          path: "${{ runner.temp }}/admitted"
+          path: "${{ runner.temp }}/promotion-observation"
           retention-days: 90

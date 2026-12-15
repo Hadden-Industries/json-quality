@@ -16,6 +16,8 @@ const producerOnly = new Set([
   "tests/qualification-suites.test.js",
   "tests/release-archive-recovery.test.js",
   "tests/staged-inspection.test.js",
+  "tests/archive-observation.test.js",
+  "tests/release-promotion-transfer.test.js",
   "tests/release-asset-verification.test.js",
   "tests/release-assets.test.js",
   "tests/release-assurance.test.js",

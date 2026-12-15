@@ -14,14 +14,368 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { laneInput, standaloneReceipt } from "./ci-proof-fixture.js";
+import {
+  laneInput,
+  standaloneReceipt,
+  consumerProofFixture,
+  qualifiedCiFixture,
+  frozenPolicyFixtureFiles,
+} from "./ci-proof-fixture.js";
 import { temporaryDirectory } from "./temporary-directory.js";
 import {
   bundleReleaseAssets,
   acquireArchiveEvidence,
 } from "../scripts/release-assets.js";
-import { releasePackages, sha256 } from "../scripts/release-contract.js";
+import policy from "../assets/node-support.json" with { type: "json" };
+import { writerWorld } from "./release-entry-fixture.mjs";
+import { sealBundle } from "../scripts/release-records.js";
+import { verifyBundle } from "../scripts/release-evidence.js";
+import { recoverArchivedAdmission } from "../scripts/archived-release-evidence.js";
+import {
+  releasePackages,
+  sha256,
+  sha512,
+  jsonBytes,
+} from "../scripts/release-contract.js";
 import { native } from "../scripts/qualification-process.js";
+
+function originalConsumerUpload(release, { os, node }, index = 0) {
+  // The successful second attempt retained the first job's reconciled upload.
+  const role = `consumer-${os}-${node}`;
+  const identity = {
+    run: 71,
+    attempt: 1,
+    id: 501 + index,
+    name: role + "-1-recovery-2",
+    digest: "sha256:" + "d".repeat(64),
+  };
+  return {
+    ...identity,
+    binding: {
+      schemaVersion: 1,
+      role,
+      repository: "Hadden-Industries/json-quality",
+      repositoryId: 11,
+      headRepositoryId: 11,
+      headSha: release.source.commit,
+      workflow: ".github/workflows/qualification.yml",
+      runWorkflow: ".github/workflows/release-qualification.yml",
+      runId: 71,
+      attempt: 1,
+      jobId: 52 + index,
+      jobName: `product / Qualify ${os} / Node ${node}`,
+      checkRunId: 66 + index,
+      checkSuiteId: 70,
+      artifactId: identity.id,
+      artifactDigest: identity.digest,
+      name: identity.name,
+      size: 1024,
+    },
+  };
+}
+
+test("archive recovery never reseals a previous admission in place", async (t) => {
+  const directory = temporaryDirectory(t, "preserved-admission-");
+  const index = join(directory, "evidence-index.json");
+  writeFileSync(index, "previous admission");
+  await assert.rejects(
+    async () => recoverArchivedAdmission(directory, {}),
+    /empty recovery directory/u,
+  );
+  assert.equal(readFileSync(index, "utf8"), "previous admission");
+});
+
+for (const promoted of [false, true])
+  test(
+    (promoted ? "promoted" : "fresh") +
+      " recovered canonical evidence survives cold replay without workspace, ZIP or extracted mirror",
+    (t) => {
+      const { release, directory } = writerWorld(t, "stage", { promoted });
+      const { matrix, records, ctx } = qualifiedCiFixture();
+      const files = release.archive.files;
+      release.matrix = matrix;
+      release.policy = policy;
+      release.toolchain = {
+        node: policy.reference,
+        npm: policy.producerNpm.version,
+      };
+      release.version = records[0].consumers.root.packageVersion;
+      release.source.commit = release.distribution.packing.source = ctx.sha;
+      for (const member of frozenPolicyFixtureFiles()) {
+        const prior = files.find((entry) => entry.path === member.path);
+        if (prior) Object.assign(prior, member);
+        else files.push(member);
+      }
+      const root = temporaryDirectory(t, "restore-canonical-");
+      const source = join(root, "source"),
+        work = join(root, "work");
+      mkdirSync(source);
+      mkdirSync(work);
+      // The synthetic package is opaque to this transport check. The separate
+      // native freeze tests exercise the real npm tarball inventory.
+      const payload = Buffer.from("synthetic archive");
+      Object.assign(release.archive, {
+        size: payload.length,
+        sha256: sha256(payload),
+        integrity: sha512(payload),
+      });
+      for (const entry of [
+        ...release.distribution.subjects,
+        ...release.distribution.native,
+      ])
+        entry.archiveSha256 = sha256(payload);
+      const build = { ...release, schemaVersion: 7 };
+      delete build.promotion;
+      const manifest = jsonBytes(build);
+      let digest = sha256(manifest);
+      const standalone = new Map([
+        ["release-manifest.json", manifest],
+        [release.archive.filename, payload],
+        ["source.tar.gz", Buffer.from("source")],
+        ["THIRD-PARTY-NOTICES.md", Buffer.from("rights")],
+        ["release-review.json", Buffer.from("owner-review")],
+        ["release-acceptance.json", Buffer.from("acceptance")],
+      ]);
+      const required = new Map([
+        [
+          "context.json",
+          jsonBytes({
+            registry: { run: "123", attempt: "1" },
+            qualification: { run: promoted ? "72" : "71", attempt: "2" },
+            artifacts: promoted
+              ? []
+              : records.map(({ lane }, index) =>
+                  originalConsumerUpload(release, lane, index),
+                ),
+            consumerEvidence: {
+              schemaVersion: 1,
+              fresh: promoted
+                ? []
+                : records.map(({ lane }) => ({ lane, attempt: 1 })),
+            },
+          }),
+        ],
+        ["stage-42-1.jsonl", Buffer.from('{"state":"outcome-unknown"}\n')],
+        [
+          "public-lane/root-lock.json",
+          jsonBytes({ lockfileVersion: 3, packages: {} }),
+        ],
+        [
+          "public-lane/isolated-lock.json",
+          jsonBytes({ lockfileVersion: 3, packages: {} }),
+        ],
+        ["archive-assets-intent.json", Buffer.alloc(131072, 97)],
+      ]);
+      // Model fresh and promoted lane receipts alongside the public continuation. The
+      // archived verifier reopens both consumer layouts and both measurements.
+      const cli = files.find((file) => file.path === "src/cli.js");
+      for (const record of records) {
+        const { lane, consumers, performance } = record;
+        const prefix = `candidate-${lane.os}-${lane.node}/`;
+        const native = release.distribution.native.find(
+          (entry) => entry.platform === consumers.root.nativeComponent.platform,
+        );
+        for (const [layout, consumer] of Object.entries(consumers)) {
+          consumer.archiveSha256 = release.archive.sha256;
+          const manifestHash = files.find(
+            (file) => file.path === native.directory + "/component.json",
+          ).sha256;
+          consumer.nativeComponent.manifestSha256 = manifestHash;
+          consumer.minimalCli.nativeComponent.manifestSha256 = manifestHash;
+          consumer.minimalCli.corePackage.sha256 = release.archive.sha256;
+          consumer.minimalCli.corePackage.integrity = release.archive.integrity;
+          consumer.standaloneCli = standaloneReceipt(
+            consumer,
+            layout,
+            cli.sha256,
+            native.sourceInputsSha256,
+          );
+          required.set(
+            prefix + layout + "-result.json",
+            jsonBytes({
+              ...consumer,
+              status: "passed",
+              layout,
+              nativeToolchain: { npm: consumer.npm },
+            }),
+          );
+        }
+        for (const [operation, report] of Object.entries(performance)) {
+          report.identities[0].nativeIdentity.coreSourceInputsSha256 =
+            native.sourceInputsSha256;
+          for (const sample of report.samples)
+            sample.identity.coreSourceInputsSha256 = native.sourceInputsSha256;
+          required.set(
+            prefix + "perf-" + operation + ".json",
+            jsonBytes(report),
+          );
+        }
+        record.consumerProof = consumerProofFixture(record);
+        if (!promoted)
+          required.set(
+            prefix + "fresh-lane.json",
+            jsonBytes({
+              schemaVersion: 1,
+              source: release.source.commit,
+              lane,
+              manifestSha256: digest,
+              run: 71,
+              attempt: 1,
+              consumers,
+              consumerProof: record.consumerProof,
+            }),
+          );
+      }
+      if (promoted) {
+        const receipt = JSON.parse(
+          readFileSync(join(directory, "build-qualification.json")),
+        );
+        receipt.matrix = matrix;
+        receipt.snapshot.commit = ctx.sha;
+        receipt.lanes = records.map(
+          ({ lane, consumers, performance, consumerProof }) => ({
+            lane,
+            consumers,
+            performance,
+            consumerProof,
+            releaseEvidence: { manifestSha256: digest },
+          }),
+        );
+        const proof = jsonBytes(receipt);
+        required.set("build-manifest.json", manifest);
+        required.set("build-qualification.json", proof);
+        required.set(
+          "build-package-lock.json",
+          readFileSync(join(directory, "build-package-lock.json")),
+        );
+        Object.assign(release.promotion, {
+          buildCommit: ctx.sha,
+          buildManifestSha256: digest,
+          proofSha256: sha256(proof),
+        });
+        const promotedManifest = jsonBytes(release);
+        standalone.set("release-manifest.json", promotedManifest);
+        digest = sha256(promotedManifest);
+      }
+      for (const [name, bytes] of [...standalone, ...required]) {
+        mkdirSync(join(source, name, ".."), { recursive: true });
+        writeFileSync(join(source, name), bytes);
+      }
+      const { bundle, assets } = bundleReleaseAssets(
+        source,
+        release,
+        work,
+        digest,
+      );
+      const provider = assets.map(({ name, size, sha256 }) => ({
+        name,
+        size,
+        digest: "sha256:" + sha256,
+      }));
+      const prepare = (name) => {
+        const directory = join(root, name);
+        mkdirSync(directory);
+        for (const file of [
+          "release-manifest.json",
+          "release-assets.json",
+          release.archive.filename,
+          "release-review.json",
+          "release-acceptance.json",
+        ])
+          copyFileSync(join(bundle, file), join(directory, file));
+        return directory;
+      };
+      const temporary = [];
+      const acquire = (name, destination) => {
+        assert.equal(name, "release-evidence.zip");
+        temporary.push(destination);
+        copyFileSync(join(bundle, name), join(destination, name));
+      };
+      const python = process.platform === "win32" ? "python" : "python3";
+      const transfer = (operation, src, dest) =>
+        native(python, [
+          fileURLToPath(
+            new URL(
+              "../scripts/" + operation + "-artifact.py",
+              import.meta.url,
+            ),
+          ),
+          src,
+          dest,
+          "10000000",
+          ...(operation === "pack" ? ["--actions"] : []),
+        ]);
+      const output = prepare("reconstructed");
+      const index = acquireArchiveEvidence(
+        output,
+        release,
+        provider,
+        [...required.keys()],
+        { acquire },
+      );
+      assert.ok(temporary.every((path) => !existsSync(path)));
+      sealBundle(output, digest);
+      const compact = join(root, "compact.zip");
+      transfer("pack", output, compact);
+      const cold = join(root, "cold");
+      mkdirSync(cold);
+      transfer("extract", compact, cold);
+      assert.deepEqual(verifyBundle(cold, digest), release);
+      assert.equal(existsSync(join(cold, "release-evidence.zip")), false);
+      assert.equal(existsSync(join(cold, "verified-evidence")), false);
+      assert.deepEqual(
+        JSON.parse(readFileSync(join(cold, "release-assets.json"))),
+        index,
+      );
+      for (const [name, bytes] of required)
+        assert.deepEqual(readFileSync(join(cold, name)), bytes);
+      // Materialize the previous transport shape separately. Never edit the original
+      // indexed bundle or the cold evidence as part of the size comparison.
+      const baseline = prepare("prior-transport");
+      for (const [name, bytes] of required) {
+        mkdirSync(join(baseline, name, ".."), { recursive: true });
+        writeFileSync(join(baseline, name), bytes);
+      }
+      const outer = join(baseline, "release-evidence.zip");
+      copyFileSync(join(bundle, "release-evidence.zip"), outer);
+      const mirror = join(baseline, "verified-evidence");
+      mkdirSync(mirror);
+      transfer("extract", outer, mirror);
+      sealBundle(baseline, digest);
+      const before = join(root, "prior.zip");
+      transfer("pack", baseline, before);
+      const oldSize = readFileSync(before).length,
+        newSize = readFileSync(compact).length;
+      assert.ok(newSize < oldSize);
+      t.diagnostic(
+        "Matched recovery transport bytes before " +
+          oldSize +
+          ", after " +
+          newSize,
+      );
+      const refused = prepare("refused");
+      assert.throws(
+        () =>
+          acquireArchiveEvidence(refused, release, provider, ["context.json"], {
+            acquire,
+            extract(archive, destination) {
+              transfer("extract", archive, destination);
+              writeFileSync(
+                join(destination, "archive-assets-intent.json"),
+                Buffer.alloc(131072, 98),
+              );
+            },
+          }),
+        /member digest differs/u,
+      );
+      assert.equal(existsSync(join(refused, "context.json")), false);
+      assert.ok(temporary.every((path) => !existsSync(path)));
+      assert.deepEqual(
+        readFileSync(outer),
+        readFileSync(join(bundle, "release-evidence.zip")),
+      );
+    },
+  );
 
 test("hundreds of retained proof members produce ten independently verifiable release assets", (t) => {
   const root = mkdtempSync(join(tmpdir(), "json-quality-release-assets-"));
@@ -183,38 +537,7 @@ test("archived admission reopens complete fresh reports before returning a subse
     consumers: record.consumers,
     consumerProof: { schemaVersion: 1, sha256: hashes },
   };
-  // The successful second attempt retained the first job's reconciled upload.
-  const role = `consumer-${os}-${node}`;
-  const identity = {
-    run: 71,
-    attempt: 1,
-    id: 501,
-    name: role + "-1-recovery-2",
-    digest: "sha256:" + "d".repeat(64),
-  };
-  const original = {
-    ...identity,
-    binding: {
-      schemaVersion: 1,
-      role,
-      repository: "Hadden-Industries/json-quality",
-      repositoryId: 11,
-      headRepositoryId: 11,
-      headSha: release.source.commit,
-      workflow: ".github/workflows/qualification.yml",
-      runWorkflow: ".github/workflows/release-qualification.yml",
-      runId: 71,
-      attempt: 1,
-      jobId: 52,
-      jobName: `product / Qualify ${os} / Node ${node}`,
-      checkRunId: 66,
-      checkSuiteId: 70,
-      artifactId: identity.id,
-      artifactDigest: identity.digest,
-      name: identity.name,
-      size: 1024,
-    },
-  };
+  const original = originalConsumerUpload(release, record.lane);
   const retain = (attempt, artifacts = [original]) => {
     write("fresh-lane.json", { ...receipt, attempt });
     writeFileSync(
@@ -252,7 +575,8 @@ test("archived admission reopens complete fresh reports before returning a subse
       })),
       ["context.json"],
       {
-        acquire: (file) => copyFileSync(join(bundle, file), join(output, file)),
+        acquire: (file, destination) =>
+          copyFileSync(join(bundle, file), join(destination, file)),
       },
     );
   };
@@ -287,7 +611,7 @@ test("archived admission reopens complete fresh reports before returning a subse
   retain(2);
   assert.throws(() => replay("relabelled"), /original consumer upload/u);
   for (const [name, artifacts] of [
-    ["missing", [identity]],
+    ["missing", [{ ...original, binding: undefined }]],
     ["duplicate", [original, structuredClone(original)]],
     ["foreign-run", [{ ...original, run: 72 }]],
     ["changed-attempt", [{ ...original, attempt: 2 }]],

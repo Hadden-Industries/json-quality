@@ -719,15 +719,35 @@ test("provider admission denies missing, duplicate, skipped, stale-attempt and w
     assert.throws(() => verifyRun(p, "stage", source, fixture().matrix));
   }
 });
-test("archive evidence admits both legacy jobs and the required writer result", () => {
+test("archive credit requires the exact roster of its producing workflow revision", () => {
   const provider = providerFixture();
   provider.run.path = ".github/workflows/github-release.yml";
   provider.jobs.jobs[1].name = "archive";
-  verifyRun(provider, "archive", source, fixture().matrix);
+  assert.throws(
+    () => verifyRun(provider, "archive", source, fixture().matrix),
+    /Incomplete provider jobs/u,
+  );
+  const old = structuredClone(provider);
+  old.run.id = 40084806703;
+  for (const job of old.jobs.jobs) job.run_id = old.run.id;
+  verifyRun(old, "archive", source, fixture().matrix, { historical: true });
 
   const gate = { ...provider.jobs.jobs[0], id: 99, name: "writer-result" };
   provider.jobs.jobs.push(gate);
   provider.jobs.total_count++;
+  assert.throws(() =>
+    verifyRun(provider, "archive", source, fixture().matrix, {
+      historical: true,
+    }),
+  );
+  const resultOnly = structuredClone(provider);
+  resultOnly.run.head_sha = "b79ea3fa6cc7353ee522777ddd5264faf6074165";
+  for (const job of resultOnly.jobs.jobs)
+    job.head_sha = resultOnly.run.head_sha;
+  verifyRun(resultOnly, "archive", resultOnly.run.head_sha, fixture().matrix, {
+    historical: true,
+  });
+  gate.name = "complete";
   verifyRun(provider, "archive", source, fixture().matrix);
 
   gate.conclusion = "failure";

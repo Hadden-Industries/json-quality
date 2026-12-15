@@ -786,22 +786,146 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
       admissionMessage,
     );
     if (phase === "archive") {
-      const gate = workflow.jobs["writer-result"];
-      const [step] = gate?.steps ?? [];
+      const message = "Archive result requires a separate read-only observer";
+      const gate = workflow.jobs.complete;
+      assert.deepEqual(
+        Object.keys(workflow.jobs).sort(),
+        ["admit", "archive", "complete"],
+        message,
+      );
+      assert.equal(gate.if, admittedWriterCondition, message);
+      assert.deepEqual(gate.needs, ["admit", "archive"], message);
+      const [step] = gate.steps;
       assert.ok(
-        gate?.if === admittedWriterCondition &&
-          !gate["continue-on-error"] &&
-          gate.environment === undefined &&
-          gate.steps.length === 1 &&
-          step?.name === "Require a successful archival writer" &&
+        step?.name === "Require a successful archival writer" &&
           !Object.hasOwn(step, "if") &&
           !step["continue-on-error"] &&
           step.run?.trim() === archiveCompletionGate,
-        "Archive result must reject an unsuccessful writer",
+        message,
       );
-      assert.deepEqual(gate.needs, ["admit", "archive"]);
-      assert.deepEqual(gate.permissions, {});
-      assert.deepEqual(step.env, { NEEDS_JSON: "${{ toJSON(needs) }}" });
+      assert.deepEqual(
+        step.env,
+        { NEEDS_JSON: "${{ toJSON(needs) }}" },
+        message,
+      );
+      const archive = workflow.jobs.archive;
+      assert.deepEqual(
+        archive.outputs,
+        {
+          "artifact-id": "${{ steps.effect.outputs.artifact-id }}",
+          "artifact-digest": "${{ steps.effect.outputs.artifact-digest }}",
+        },
+        message,
+      );
+      assert.equal(
+        archive.steps.find((s) => s.id === "effect")?.uses,
+        "./.github/actions/upload-writer-evidence",
+        message,
+      );
+      const explicit = workflows.get(
+        "./.github/workflows/verify-archive-completion.yml",
+      );
+      assert.deepEqual(Object.keys(explicit.jobs), ["observe"], message);
+      assert.equal(
+        explicit.jobs.observe.if,
+        "github.repository == 'Hadden-Industries/json-quality' && github.ref == 'refs/heads/main' && github.actor == 'MaksymShostak'",
+        message,
+      );
+      assert.deepEqual(
+        explicit.permissions,
+        { contents: "read", actions: "read", attestations: "read" },
+        message,
+      );
+      for (const field of ["archive_run", "archive_attempt"])
+        assert.equal(
+          explicit.on.workflow_dispatch.inputs[field].required,
+          true,
+          message,
+        );
+      assert.deepEqual(
+        Object.keys(explicit.on),
+        ["workflow_dispatch"],
+        message,
+      );
+      for (const [job, steps, env] of [
+        [
+          gate,
+          gate.steps.slice(1),
+          {
+            ADMISSION_ARTIFACT_ID: "${{ needs.admit.outputs.artifact-id }}",
+            ADMISSION_ARTIFACT_DIGEST:
+              "${{ needs.admit.outputs.artifact-digest }}",
+            EFFECT_ARTIFACT_ID: "${{ needs.archive.outputs.artifact-id }}",
+            EFFECT_ARTIFACT_DIGEST:
+              "${{ needs.archive.outputs.artifact-digest }}",
+            ADMISSION_RECEIPT_SHA: "${{ needs.admit.outputs.receipt-sha256 }}",
+          },
+        ],
+        [
+          explicit.jobs.observe,
+          explicit.jobs.observe.steps,
+          {
+            ARCHIVE_RUN: "${{ inputs.archive_run }}",
+            ARCHIVE_ATTEMPT: "${{ inputs.archive_attempt }}",
+            ARCHIVE_HISTORY_JSON: "${{ inputs.history_json }}",
+          },
+        ],
+      ]) {
+        assert.deepEqual(
+          job === gate
+            ? job.permissions
+            : (job.permissions ?? explicit.permissions),
+          { contents: "read", actions: "read", attestations: "read" },
+          message,
+        );
+        assert.ok(
+          job.environment === undefined &&
+            !job["continue-on-error"] &&
+            !job.env &&
+            steps.length === 4,
+          message,
+        );
+        const [checkout, setup, observe, upload] = steps;
+        assert.ok(
+          checkout.uses?.startsWith("actions/checkout@") &&
+            checkout.with["fetch-depth"] === 0 &&
+            checkout.with["persist-credentials"] === false,
+          message,
+        );
+        assert.equal(setup.uses, "./.github/actions/setup-producer", message);
+        assert.equal(
+          observe.run,
+          'node scripts/complete-archive.js "${{ runner.temp }}/archive-observation" "${{ runner.temp }}/archive-observation-scratch"',
+          message,
+        );
+        assert.deepEqual(
+          observe.env,
+          { GH_TOKEN: "${{ github.token }}", ...env },
+          message,
+        );
+        assert.ok(
+          steps.every(
+            (s) =>
+              !s["continue-on-error"] &&
+              (s === upload ? s.if === "always()" : !Object.hasOwn(s, "if")),
+          ),
+          message,
+        );
+        assert.equal(
+          upload.uses,
+          "./.github/actions/upload-writer-evidence",
+          message,
+        );
+        assert.deepEqual(
+          upload.with,
+          {
+            name: "archive-observation-${{ github.run_attempt }}",
+            path: "${{ runner.temp }}/archive-observation",
+            "retention-days": 90,
+          },
+          message,
+        );
+      }
     }
     for (const key of ["json", "sha"]) {
       const input = `stage_inventory_${key}`;
@@ -812,7 +936,7 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
       assert.equal(workflow.on.workflow_dispatch.inputs[input].required, true);
     }
     for (const [name, job] of Object.entries(workflow.jobs)) {
-      if (phase === "archive" && name === "writer-result") continue;
+      if (phase === "archive" && name === "complete") continue;
       const steps = job.steps ?? [],
         privileged =
           name === writer || (path === "promote-release.yml" && name === "npm"),
@@ -950,6 +1074,65 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
         90,
       );
     }
+  }
+  for (const service of ["npm", "github"]) {
+    const job = promotion.jobs[service],
+      effect = job.steps.find(
+        (step) => step.name === "Apply admitted release effect",
+      );
+    assert.equal(
+      effect.env.PROMOTION_INPUT_INDEX,
+      "${{ runner.temp }}/promotion-input.json",
+    );
+    assert.equal(
+      job.outputs["artifact-digest"],
+      "${{ steps.effect.outputs.artifact-digest }}",
+    );
+    assert.equal(
+      job.steps.find((step) => step.id === "effect").with["writer-result"],
+      "${{ steps." + effect.id + ".outcome }}",
+    );
+  }
+  for (const job of [promotion.jobs.github, promotion.jobs.complete]) {
+    assert.equal(
+      job.env.NPM_CONTINUATION_ID,
+      "${{ needs.npm.outputs.artifact-id }}",
+    );
+    assert.equal(
+      job.env.NPM_CONTINUATION_DIGEST,
+      "${{ needs.npm.outputs.artifact-digest }}",
+    );
+  }
+  assert.equal(promotion.jobs.github.env.PROMOTION_PREDECESSOR, "npm");
+  assert.equal(
+    promotion.jobs.complete.env.PROMOTION_PREDECESSOR,
+    "${{ needs.github.outputs.artifact-id && 'github' || 'npm' }}",
+  );
+  assert.equal(
+    promotion.jobs.complete.env.GITHUB_CONTINUATION_DIGEST,
+    "${{ needs.github.outputs.artifact-digest }}",
+  );
+  for (const job of [
+    promotion.jobs.complete,
+    workflows.get("./.github/workflows/verify-release-completion.yml").jobs
+      .observe,
+  ]) {
+    const observation = job.steps.find((step) =>
+      step.run?.startsWith("node scripts/complete-promotion.js "),
+    );
+    assert.equal(
+      observation?.env?.PROMOTION_OBSERVATION_DIRECTORY,
+      "${{ runner.temp }}/promotion-observation",
+    );
+    const upload = job.steps.find((step) =>
+      step.uses?.startsWith("./.github/actions/upload-"),
+    );
+    assert.equal(
+      upload?.with.path,
+      observation.env.PROMOTION_OBSERVATION_DIRECTORY,
+    );
+    assert.equal(upload.with["retention-days"], 90);
+    assert.equal(upload.if, "always()");
   }
   assert.equal(promotion.jobs.github.if, githubWriterCondition);
   assert.equal(

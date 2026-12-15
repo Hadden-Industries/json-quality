@@ -52,13 +52,16 @@ function acquireOriginalOperation(directory, scratch, env) {
   assert.equal(receipt.origin.run, run);
   assert.equal(receipt.origin.attempt, String(admitAttempt));
   assert.equal(receipt.controller, observed.run.head_sha);
+  const promotionSources = new Map([[admission.identity.id, admission]]);
   const npmAttempt = effectAttempt(observed, "npm");
   const npm = download(
     run,
     npmAttempt,
     `effect-promote-npm-${npmAttempt}`,
     scratch,
+    { promotionSources },
   );
+  promotionSources.set(npm.identity.id, npm);
   assert.ok(
     !existsSync(directory) || readdirSync(directory).length === 0,
     "Independent completion requires an empty output directory",
@@ -86,6 +89,7 @@ function acquireOriginalOperation(directory, scratch, env) {
         githubAttempt,
         `effect-promote-github-${githubAttempt}`,
         scratch,
+        { promotionSources },
       );
       cpSync(github.directory, directory, { recursive: true });
       for (const [name, bytes] of npmEvidence)
@@ -122,12 +126,82 @@ function acquireOriginalOperation(directory, scratch, env) {
     ADMISSION_ARTIFACT_DIGEST: admission.identity.digest,
     ADMISSION_RECEIPT_SHA: sha256(receiptBytes),
     NPM_CONTINUATION_ID: String(npm.identity.id),
+    NPM_CONTINUATION_DIGEST: npm.identity.digest,
+    GITHUB_CONTINUATION_DIGEST: github?.identity.digest,
     GITHUB_CONTINUATION_ID: github ? String(github.identity.id) : "",
     NPM_RESULT: npmJob.conclusion,
     GITHUB_RESULT:
       observed.jobs.jobs.find((job) => job.name === "github")?.conclusion ??
       "skipped",
   };
+}
+
+/** Observations are standalone outcomes. They never substitute for a writer's original journal. */
+function publishObservation(result, directory, destination, env, environment) {
+  if (environment.PROMOTION_OBSERVATION_DIRECTORY) {
+    const source = (id, digest, attempt) => {
+      assert.match(id, /^[1-9]\d*$/u);
+      assert.match(digest, /^(?:sha256:)?[a-f0-9]{64}$/u);
+      assert.match(attempt, /^[1-9]\d*$/u);
+      return {
+        id: Number(id),
+        digest: "sha256:" + digest.replace(/^sha256:/u, ""),
+        attempt: Number(attempt),
+      };
+    };
+    const writer = (service) => {
+      const key = service.toUpperCase() + "_CONTINUATION";
+      const id = env[key + "_ID"];
+      if (!id) return null;
+      const artifact = api("actions/artifacts/" + id);
+      const name = new RegExp(
+        "^effect-promote-" + service + "-([1-9]\\d*)(?:-recovery-[23])?$",
+        "u",
+      ).exec(artifact.name);
+      assert.ok(name);
+      const ref = source(id, env[key + "_DIGEST"], name[1]);
+      assert.equal(artifact.id, ref.id);
+      assert.equal(artifact.digest, ref.digest);
+      assert.equal(artifact.workflow_run.id, Number(env.GITHUB_RUN_ID));
+      assert.equal(artifact.workflow_run.head_sha, env.GITHUB_SHA);
+      assert.equal(artifact.expired, false);
+      return ref;
+    };
+    const admission = readJson(join(directory, "writer-admission.json"));
+    const observation = {
+      ...result,
+      schemaVersion: 4,
+      controller: env.GITHUB_SHA,
+      manifestSha256: env.MANIFEST_SHA,
+      observer: {
+        run: environment.GITHUB_RUN_ID,
+        attempt: environment.GITHUB_RUN_ATTEMPT,
+        controller: environment.GITHUB_SHA,
+      },
+      observedAt: result.observedAt ?? new Date().toISOString(),
+      admission: {
+        ...source(
+          env.ADMISSION_ARTIFACT_ID,
+          env.ADMISSION_ARTIFACT_DIGEST,
+          admission.origin.attempt,
+        ),
+        receiptSha256: env.ADMISSION_RECEIPT_SHA,
+      },
+      writers: { npm: writer("npm"), github: writer("github") },
+      writerResults: { npm: env.NPM_RESULT, github: env.GITHUB_RESULT },
+    };
+    mkdirSync(environment.PROMOTION_OBSERVATION_DIRECTORY, { mode: 0o700 });
+    save(
+      join(
+        environment.PROMOTION_OBSERVATION_DIRECTORY,
+        "promotion-observation.json",
+      ),
+      observation,
+    );
+  }
+  save(destination, result);
+  sealBundle(directory, env.MANIFEST_SHA);
+  return result;
 }
 
 /** Authenticate original results before allowing any completion-time propagation reads. */
@@ -214,9 +288,13 @@ export function completePromotion(
         result.nextAction =
           "Settle the original attempted effects; a fresh owner decision must bind remaining pilot aliases";
       }
-      save(destination, result);
-      sealBundle(directory, env.MANIFEST_SHA);
-      return result;
+      return publishObservation(
+        result,
+        directory,
+        destination,
+        env,
+        environment,
+      );
     }
     prepared = promotionObservation(admitted, scratch);
     prepared.target = admitted.family.subjects.find(
@@ -277,9 +355,7 @@ export function completePromotion(
     ...completed,
     observedAt: new Date().toISOString(),
   };
-  save(destination, result);
-  sealBundle(directory, env.MANIFEST_SHA);
-  return result;
+  return publishObservation(result, directory, destination, env, environment);
 }
 
 /** Both full and prefix observers recheck the same admitted immutable identities. */
@@ -305,6 +381,32 @@ function verifyPromotionTargets(targets, deadline) {
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.equal(process.argv.length, 4);
-  const result = completePromotion(...process.argv.slice(2));
-  if (result.state !== "completed") process.exitCode = 1;
+  try {
+    const result = completePromotion(...process.argv.slice(2));
+    if (result.state !== "completed") process.exitCode = 1;
+  } catch (error) {
+    const env = process.env;
+    const target = env.PROMOTION_OBSERVATION_DIRECTORY;
+    if (target && !existsSync(target)) {
+      // Do not mirror untrusted provider output or represent a missing writer as a completed effect.
+      mkdirSync(target, { mode: 0o700 });
+      save(join(target, "promotion-observation.json"), {
+        schemaVersion: 4,
+        state: "completion-unconfirmed",
+        observedAt: new Date().toISOString(),
+        observer: {
+          run: env.GITHUB_RUN_ID,
+          attempt: env.GITHUB_RUN_ATTEMPT,
+          controller: env.GITHUB_SHA,
+        },
+        origin: {
+          run: env.COMPLETION_RUN ?? env.GITHUB_RUN_ID,
+          attempt: env.COMPLETION_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT,
+        },
+        nextAction:
+          "Reconcile original writer evidence before any further operation",
+      });
+    }
+    throw error;
+  }
 }

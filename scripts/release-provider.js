@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Thin native GitHub reader; pagination completeness is an admission requirement. */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readdirSync,
+} from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
 import { recoveryArtifactNames } from "./release-records.js";
+import {
+  readPromotionTransfer,
+  restorePromotionTransfer,
+  verifyRetainedTransfer,
+} from "./promotion-transfer.js";
 import {
   cancelledBeforeAssignment,
   sameJobExecution,
@@ -45,6 +56,7 @@ import {
   workflows,
   effectJournal,
   readJson,
+  archiveJobNames,
   verifyRun,
   skippedNativePublicJobName,
   retainedRecoveries,
@@ -245,11 +257,13 @@ function unavailableArtifact(message) {
   });
 }
 
-function writerReceipt(observed, name, retained, readLog) {
-  const [, phase, service] =
-    /^effect-(stage|archive|promote)(?:-(npm|github))?-\d+$/u.exec(name) ?? [];
+function writerReceipt(observed, name, retained, readLog, activeArchive) {
+  const [, phase, service] = /^archive-observation-\d+$/u.test(name)
+    ? [name, "archive", "complete"]
+    : (/^effect-(stage|archive|promote)(?:-(npm|github))?-\d+$/u.exec(name) ??
+      []);
   if (!phase || !currentWriterRun(phase, observed.run)) return null;
-  writerInventory({ ...observed, phase });
+  writerInventory({ ...observed, phase }, activeArchive);
   const { run } = observed;
   assert.equal(run.head_branch, "main");
   assert.equal(run.head_repository.full_name, repository);
@@ -287,8 +301,9 @@ export function download(runId, attempt, name, root, readers = {}) {
     readers.observed?.run ??
     read(`actions/runs/${id(runId)}`, [], { deadline });
   const observe = readers.provider ?? provider;
-  const writer =
-    /^effect-(stage|archive|promote)(?:-(?:npm|github))?-\d+$/u.exec(name);
+  const writer = /^archive-observation-\d+$/u.test(name)
+    ? [name, "archive", "complete"]
+    : /^effect-(stage|archive|promote)(?:-(?:npm|github))?-\d+$/u.exec(name);
   const bound =
     writer && (!readers.api || run.workflow_id)
       ? writerReceipt(
@@ -305,6 +320,7 @@ export function download(runId, attempt, name, root, readers = {}) {
                 16 * 1024 * 1024,
                 deadline,
               )),
+          readers.activeArchive,
         )
       : null;
   const artifacts = bound
@@ -380,8 +396,12 @@ export function download(runId, attempt, name, root, readers = {}) {
   const archivePath = join(root, `${artifact.id}.zip`);
   writeFileSync(archivePath, zip, { flag: "wx" });
   extractReleaseArtifact(archivePath, directory, readers.extract);
-  return {
+  const service = /^effect-promote-(npm|github)-\d+$/u.exec(name)?.[1];
+  const result = {
     directory,
+    ...(service || name.startsWith("admitted-promote-")
+      ? { artifact: retained }
+      : {}),
     ...(bound ? { writerReceipt: bound } : {}),
     identity: {
       id: artifact.id,
@@ -391,6 +411,44 @@ export function download(runId, attempt, name, root, readers = {}) {
       attempt: Number(attempt),
     },
   };
+  if (service) {
+    const record = readPromotionTransfer(directory, retained, service);
+    if (record) {
+      assert.equal(record.attempt, Number(attempt));
+      const sources = readers.promotionSources ?? new Map();
+      const resolve = (ref, role) => {
+        if (sources.has(ref.id)) return sources.get(ref.id);
+        const predecessor =
+          role === "admit" ? "admitted-promote-" : "effect-promote-npm-";
+        const source = download(
+          runId,
+          ref.attempt,
+          predecessor + ref.attempt,
+          mkdtempSync(join(root, "predecessor-")),
+          {
+            ...readers,
+            observed: observe(runId, ref.attempt),
+            writerReceipt:
+              role === "npm" ? readers.npmReceipt?.(ref.attempt) : undefined,
+            retainZip: undefined,
+            promotionSources: sources,
+          },
+        );
+        assert.equal(source.identity.id, ref.id);
+        sources.set(ref.id, source);
+        return source;
+      };
+      result.directory = restorePromotionTransfer(
+        result,
+        record,
+        resolve(record.admission, "admit"),
+        record.npm ? resolve(record.npm, "npm") : undefined,
+        directory + "-verified",
+      );
+      result.promotionTransfer = record;
+    }
+  }
+  return result;
 }
 
 export function extractReleaseArtifact(archivePath, directory, extract) {
@@ -539,7 +597,7 @@ export function decisionAsset(release, name, directory) {
 }
 const effectStep = "Apply admitted release effect";
 /** Authenticate absence as strictly as a possible write, including retained history. */
-function writerInventory(entry) {
+function writerInventory(entry, activeArchive = false) {
   const { run, jobs } = entry;
   const phase =
     entry.phase ??
@@ -557,7 +615,16 @@ function writerInventory(entry) {
       run.run_attempt > 0 &&
       run.run_attempt <= 100,
   );
-  assert.equal(run.status, "completed", "Another live release producer exists");
+  if (activeArchive) {
+    assert.equal(phase, "archive");
+    assert.equal(run.status, "in_progress");
+    assert.equal(run.conclusion, null);
+  } else
+    assert.equal(
+      run.status,
+      "completed",
+      "Another live release producer exists",
+    );
   assert.ok(Array.isArray(jobs.jobs) && jobs.jobs.length <= 10000);
   assert.equal(
     jobs.total_count,
@@ -584,7 +651,7 @@ function writerInventory(entry) {
     : [
         "admit",
         phase,
-        ...(phase === "archive" ? ["writer-result"] : []),
+        ...(phase === "archive" ? archiveJobNames(run).slice(2) : []),
         ...(phase === "stage"
           ? [
               "native-public",
@@ -595,6 +662,16 @@ function writerInventory(entry) {
             ]
           : []),
       ];
+  if (phase === "archive" && (activeArchive || run.conclusion === "success")) {
+    assert.deepEqual(
+      jobs.jobs.map((job) => job.name).sort(),
+      [...allowed].sort(),
+      "Incomplete archive job inventory",
+    );
+    for (const job of jobs.jobs)
+      if (!activeArchive || job.name !== "complete")
+        assert.equal(job.conclusion, "success");
+  }
   for (const job of jobs.jobs) {
     id(job.id);
     assert.ok(allowed.includes(job.name), "Unexpected writer job");
@@ -611,7 +688,11 @@ function writerInventory(entry) {
     assert.equal(job.run_id, run.id);
     assert.equal(job.run_attempt, run.run_attempt);
     assert.equal(job.head_sha, run.head_sha);
-    assert.equal(job.status, "completed", "Writer execution is unresolved");
+    if (activeArchive && job.name === "complete") {
+      assert.equal(job.status, "in_progress");
+      assert.equal(job.conclusion, null);
+    } else
+      assert.equal(job.status, "completed", "Writer execution is unresolved");
   }
   return { phase, services };
 }
@@ -732,10 +813,23 @@ function restoreHistory(entry, record) {
   }
   if (record.noEffect) entry.noEffect = record.noEffect;
   if (record.acknowledgements) entry.acknowledgements = record.acknowledgements;
+  if (record.archiveObservation) {
+    verifyArchiveObservation(entry, record.archiveObservation);
+    if (record.writerReceipt)
+      assert.deepEqual(
+        record.archiveObservation.receipt.writerReceipt,
+        record.writerReceipt,
+      );
+    entry.archiveObservation = record.archiveObservation;
+  }
   if (record.operationEvidence)
     entry.operationEvidence = record.operationEvidence;
   if (record.settlements) entry.settlements = record.settlements;
   if (record.writerReceipt) entry.writerReceipt = record.writerReceipt;
+  if (record.promotionTransfer) {
+    entry.promotionTransfer = record.promotionTransfer;
+    verifyRetainedTransfer(entry);
+  }
   if (record.originalAttempt !== undefined)
     entry.originalAttempt = record.originalAttempt;
   return entry;
@@ -1270,9 +1364,11 @@ export function mergeStageWriterHistory(previous, stage) {
       "noEffect",
       "acknowledgements",
       "operationEvidence",
+      "archiveObservation",
       "settlements",
       "availability",
       "writerReceipt",
+      "promotionTransfer",
       "originalAttempt",
     ])
       if (record[field] !== undefined)
@@ -1435,6 +1531,94 @@ export function readHistoryRecord(
 export function readHistoryCheckpoint(...args) {
   return readHistoryRecord(...args).entries;
 }
+/** A post-publication receipt is a separate native upload, never a member
+ * retroactively inserted in the release it observes. Signed history carries
+ * the observer and writer bindings together while keeping their roles distinct. */
+export function verifyArchiveObservation(entry, record) {
+  const { run, jobs } = entry;
+  assert.equal(entry.phase, "archive");
+  const { receipt, upload } = record;
+  const job = jobs.jobs.find((item) => item.name === "complete");
+  assert.equal(job?.status, "completed");
+  assert.equal(upload.jobId, job.id);
+  verifyWriterArtifactReceipt(
+    upload.receipt,
+    run,
+    job,
+    `archive-observation-${run.run_attempt}`,
+  );
+  assert.equal(receipt.schemaVersion, 1);
+  assert.deepEqual(receipt.observer, {
+    run: String(run.id),
+    attempt: String(run.run_attempt),
+    controller: run.head_sha,
+    workflow: `${repository}/.github/workflows/github-release.yml@refs/heads/main`,
+  });
+  assert.equal(receipt.writer.run, String(run.id));
+  assert.equal(receipt.writer.controller, run.head_sha);
+  assert.ok(Number(receipt.writer.attempt) <= run.run_attempt);
+  assert.equal(receipt.writerReceipt.jobId, receipt.writer.jobId);
+  assert.equal(receipt.writerReceipt.receipt.run, run.id);
+  assert.equal(
+    String(receipt.writerReceipt.receipt.attempt),
+    receipt.writer.attempt,
+  );
+  assert.equal(receipt.writerReceipt.receipt.job, "archive");
+  assert.equal(receipt.subject.schemaVersion, 1);
+  const writer = jobs.jobs.find((row) => row.name === "archive");
+  assert.equal(writer?.conclusion, "success");
+  assert.equal(receipt.writerReceipt.receipt.controller, run.head_sha);
+  if (Number(receipt.writer.attempt) === run.run_attempt) {
+    assert.equal(writer.id, receipt.writer.jobId);
+    verifyWriterArtifactReceipt(
+      receipt.writerReceipt.receipt,
+      run,
+      writer,
+      `effect-archive-${run.run_attempt}`,
+    );
+  }
+  assert.notEqual(receipt.writerReceipt.receipt.id, upload.receipt.id);
+  assert.equal(receipt.subject.tagSubject.version, receipt.subject.version);
+  for (const key of [
+    "manifestSha256",
+    "reviewSha256",
+    "acceptanceSha256",
+    "journalSha256",
+    "verificationSha256",
+  ])
+    assert.match(receipt.subject[key], /^[a-f0-9]{64}$/u);
+  assert.match(receipt.subject.tagSha, /^[a-f0-9]{40}$/u);
+  if (job.conclusion === "success") {
+    assert.equal(receipt.state, "completed");
+    assert.equal(receipt.release.id, receipt.subject.releaseId);
+    assert.equal(receipt.release.tag_name, "v" + receipt.subject.version);
+    assert.equal(receipt.release.prerelease, !receipt.subject.stableDefault);
+    assert.deepEqual(
+      receipt.packages,
+      receipt.subject.packages.map((pkg) => ({
+        package: pkg.package,
+        selected: receipt.subject.version,
+        latest:
+          receipt.subject.npmTag === "latest"
+            ? receipt.subject.version
+            : pkg.priorLatest,
+      })),
+      "Archive completion labels differ from the selected operation",
+    );
+    assert.deepEqual(
+      receipt.latest,
+      receipt.subject.stableDefault
+        ? receipt.release
+        : receipt.subject.priorGithubLatest,
+    );
+  } else
+    assert.ok(
+      ["completion-unconfirmed", "contradiction", "completed"].includes(
+        receipt.state,
+      ),
+    );
+}
+
 export function readEffectHistory(
   env,
   root,
@@ -1520,6 +1704,70 @@ export function readEffectHistory(
           if (service) entry.service = service;
           const effect = writerEffect(entry);
           if (effect) {
+            if (
+              phase === "archive" &&
+              archiveJobNames(run).includes("complete")
+            ) {
+              const observer = entry.jobs.jobs.find(
+                (job) => job.name === "complete",
+              );
+              const saved = retained?.find(
+                (record) =>
+                  record.phase === "archive" &&
+                  String(record.run) === String(run.id) &&
+                  Number(record.attempt) === attempt,
+              )?.archiveObservation;
+              const uploaded = observer?.steps?.some(
+                (step) =>
+                  step.name ===
+                    "Run ./.github/actions/upload-writer-evidence" &&
+                  step.conclusion === "success",
+              );
+              if (observer?.conclusion === "success" || uploaded) {
+                const first = originalJobAttempt(
+                  observed,
+                  "complete",
+                  readAttempt,
+                  attempts,
+                  { requireSuccess: false, maximumAttempts: 100 },
+                );
+                if (first === attempt) {
+                  try {
+                    const result = acquire(
+                      run.id,
+                      attempt,
+                      `archive-observation-${attempt}`,
+                      acquisition,
+                      {
+                        observed,
+                        api,
+                        pages: list,
+                        writerReceipt: saved?.upload,
+                      },
+                    );
+                    const receipt = readJson(
+                      join(result.directory, "archive-observation.json"),
+                    );
+                    if (receipt.subject || observer.conclusion === "success")
+                      entry.archiveObservation = {
+                        receipt,
+                        upload: result.writerReceipt,
+                      };
+                  } catch (error) {
+                    if (!artifactUnavailable(error) || !saved) throw error;
+                    entry.archiveObservation = saved;
+                  }
+                  if (saved)
+                    assert.deepEqual(
+                      entry.archiveObservation,
+                      saved,
+                      "Archive observation conflicts with signed history",
+                    );
+                  if (entry.archiveObservation)
+                    verifyArchiveObservation(entry, entry.archiveObservation);
+                }
+              }
+            }
             // A partial rerun can relabel a retained successful/failed job.
             // Its immutable journal was already admitted at the original attempt.
             if (attempt > 1) {
@@ -1595,6 +1843,14 @@ export function readEffectHistory(
                 pages: list,
                 api,
                 writerReceipt: retainedRecord?.writerReceipt,
+                npmReceipt: (original) =>
+                  (retained ?? []).find(
+                    (item) =>
+                      item.phase === "promote" &&
+                      item.service === "npm" &&
+                      Number(item.run) === run.id &&
+                      Number(item.attempt) === original,
+                  )?.writerReceipt,
                 listedArtifacts,
               });
             } catch (error) {
@@ -1627,6 +1883,12 @@ export function readEffectHistory(
             const { directory } = acquired;
             if (acquired.writerReceipt)
               entry.writerReceipt = acquired.writerReceipt;
+            if (entry.archiveObservation)
+              assert.deepEqual(
+                entry.archiveObservation.receipt.writerReceipt,
+                entry.writerReceipt,
+                "Archive observation names another writer upload",
+              );
             const journal = join(
               directory,
               effectJournal(phase, {
@@ -1676,6 +1938,16 @@ export function readEffectHistory(
               entry.availability = readJson(
                 join(directory, "npm-continuation.json"),
               ).availability;
+            if (acquired.promotionTransfer) {
+              entry.promotionTransfer = acquired.promotionTransfer;
+              verifyRetainedTransfer(entry);
+            }
+            if (retainedRecord?.promotionTransfer)
+              assert.deepEqual(
+                entry.promotionTransfer,
+                retainedRecord.promotionTransfer,
+                "Signed promotion references changed",
+              );
             if (retainedRecord?.journal && entry.journal)
               assert.equal(
                 entry.journal.toString("base64"),
@@ -1763,12 +2035,18 @@ export function exportHistoryRecord(history, qualifiedTargets = []) {
         ? { originalAttempt: entry.originalAttempt }
         : {}),
       ...(entry.writerReceipt ? { writerReceipt: entry.writerReceipt } : {}),
+      ...(entry.promotionTransfer
+        ? { promotionTransfer: entry.promotionTransfer }
+        : {}),
       ...(entry.journal ? { journal: entry.journal.toString("base64") } : {}),
       ...(entry.acknowledgements
         ? { acknowledgements: entry.acknowledgements }
         : {}),
       ...(entry.noEffect ? { noEffect: entry.noEffect } : {}),
       ...(entry.settlements?.length ? { settlements: entry.settlements } : {}),
+      ...(entry.archiveObservation
+        ? { archiveObservation: entry.archiveObservation }
+        : {}),
       ...(entry.operationEvidence
         ? { operationEvidence: entry.operationEvidence }
         : {}),

@@ -4,6 +4,7 @@
  * reference 2aa6843f01edfb2e0bc7f4bbd97fcd749eb6ed0d.
  */
 import assert from "node:assert/strict";
+import baseline from "../assets/release-writer-baseline.json" with { type: "json" };
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { createReadStream, existsSync } from "node:fs";
@@ -568,7 +569,22 @@ export const workflows = Object.freeze({
   archive: "github-release.yml",
   promote: "promote-release.yml",
 });
-export function expectedJobs(phase, matrix) {
+/** Job rosters are selected by authenticated historical identity. The eighth
+ * original archive predates writer-result but already has writer receipts.
+ * Only the recorded result-only revision can use its intermediate contract. */
+export function archiveJobNames(run) {
+  if (
+    baseline.workflows.archive.runs.includes(run?.id) ||
+    (run?.id === 44088348567 &&
+      run.head_sha === "e1a4a4671e6db94ce64bf76c249a1a2851b2e5e7")
+  )
+    return ["admit", "archive"];
+  if (run?.head_sha === "b79ea3fa6cc7353ee522777ddd5264faf6074165")
+    return ["admit", "archive", "writer-result"];
+  return ["admit", "archive", "complete"];
+}
+export function expectedJobs(phase, matrix, run) {
+  if (phase === "archive") return archiveJobNames(run);
   if (phase === "qualification")
     return [
       "resolve",
@@ -758,7 +774,7 @@ export function verifyRun(
     ? ["admit", "promote"]
     : reusedQualification
       ? []
-      : expectedJobs(phase, matrix);
+      : expectedJobs(phase, matrix, run);
   if (reusedQualification) {
     assert.equal(phase, "qualification");
     names = ["resolve", "product", "codeql", "security", "qualified"];
@@ -777,12 +793,6 @@ export function verifyRun(
           ].includes(name),
       );
   }
-  // Earlier authenticated archive attempts have only the admission and writer.
-  if (
-    phase === "archive" &&
-    jobs.jobs.some((job) => job.name === "writer-result")
-  )
-    names = [...names, "writer-result"];
   if (phase === "stage" && stagePhase && stagePhase !== "package") {
     assert.ok(["natives", "core"].includes(stagePhase));
     const nativeNames = jobs.jobs
@@ -841,13 +851,15 @@ export function verifyRun(
     else if (
       reconciled &&
       (job.name === phase ||
-        (phase === "archive" && job.name === "writer-result"))
+        (phase === "archive" &&
+          ["complete", "writer-result"].includes(job.name)))
     )
       assert.ok(
         ["success", "failure", "cancelled", "timed_out"].includes(
           job.conclusion,
         ) ||
-          (job.name === "writer-result" &&
+          (phase === "archive" &&
+            ["writer-result", "complete"].includes(job.name) &&
             run.conclusion === "cancelled" &&
             job.conclusion === "skipped"),
       );

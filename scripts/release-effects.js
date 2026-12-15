@@ -562,6 +562,13 @@ export function archive(directory, scratch, env = process.env) {
   if (existsSync(acceptancePath))
     assert.equal(sha256(regularBytes(acceptancePath)), sha256(acceptance));
   else save(acceptancePath, acceptance);
+  // The writer consumed these exact values before acquiring its capability.
+  // Retain them beyond the one-day admission upload for independent replay.
+  const admission = {
+    artifactId: Number(env.ADMISSION_ARTIFACT_ID),
+    digest: "sha256:" + env.ADMISSION_ARTIFACT_DIGEST.replace(/^sha256:/u, ""),
+    receiptSha256: env.ADMISSION_RECEIPT_SHA,
+  };
   if (recovery?.archive) {
     assert.equal(recovery.archive.record.disposition, "complete-read-only");
     assert.equal(context.archive.run, String(recovery.archive.record.run));
@@ -571,6 +578,18 @@ export function archive(directory, scratch, env = process.env) {
     );
     assert.ok(recovery.archive.observed.immutableRelease);
     recordNoRequest(directory, "archive", env);
+    save(
+      join(
+        directory,
+        `archive-verification-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}.json`,
+      ),
+      {
+        schemaVersion: 1,
+        admission,
+        releaseId: recovery.archive.observed.immutableRelease,
+        assets: recovery.archive.observed.attestations,
+      },
+    );
     completeSelectedAvailability(
       directory,
       scratch,
@@ -731,7 +750,23 @@ export function archive(directory, scratch, env = process.env) {
         tagSha: readJson(join(directory, "signed-tag.json")).reference.object
           .sha,
       });
-      verifyNativeAssets(release.version, readback, assets);
+      const verifiedAssets = verifyNativeAssets(
+        release.version,
+        readback,
+        assets,
+      );
+      save(
+        join(
+          directory,
+          `archive-verification-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}.json`,
+        ),
+        {
+          schemaVersion: 1,
+          admission,
+          releaseId: result.id,
+          assets: verifiedAssets,
+        },
+      );
       return { id: result.id, immutable: true, assets };
     },
     {

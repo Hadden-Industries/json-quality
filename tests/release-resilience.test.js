@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { parseDocument } from "yaml";
 import { writerWorld } from "./release-entry-fixture.mjs";
 import { gh } from "../scripts/release-provider.js";
+import { sealBundle } from "../scripts/release-records.js";
 import { budgets } from "../scripts/qualification-budgets.js";
 import { downloadEvidence } from "../scripts/download-evidence.js";
 import { registryBytes } from "../scripts/qualify-registry.js";
@@ -1062,6 +1063,7 @@ test("restoration reads actual bundled output and historical flat proof with exa
   );
   const check = (directory, source, assets) => {
     mkdirSync(directory);
+    const transfers = [];
     for (const name of ["release-manifest.json", "release-assets.json"])
       copyFileSync(join(source, name), join(directory, name));
     acquireArchiveEvidence(
@@ -1074,12 +1076,27 @@ test("restoration reads actual bundled output and historical flat proof with exa
       })),
       requested,
       {
-        acquire: (name) =>
-          copyFileSync(join(source, name), join(directory, name)),
+        acquire: (name, scratch) => {
+          transfers.push(scratch);
+          copyFileSync(join(source, name), join(scratch, name));
+        },
       },
     );
     for (const path of requested)
       assert.deepEqual(readFileSync(join(directory, path)), content.get(path));
+    sealBundle(directory, manifestSha);
+    const sealed = JSON.parse(
+      readFileSync(join(directory, "evidence-index.json")),
+    );
+    assert.deepEqual(
+      sealed.files.map((file) => file.name).sort(),
+      ["release-manifest.json", "release-assets.json", ...requested].sort(),
+      "A new seal must contain only canonical originals",
+    );
+    assert.ok(
+      transfers.length > 0 && transfers.every((path) => !existsSync(path)),
+      "Temporary provider transfers must be retired",
+    );
   };
   check(join(root, "bundle-read"), packed.bundle, packed.assets);
   const legacy = join(root, "legacy");
@@ -1096,13 +1113,45 @@ test("restoration reads actual bundled output and historical flat proof with exa
     assets,
   });
   writeFileSync(join(legacy, "release-assets.json"), legacyIndex);
-  check(join(root, "legacy-read"), legacy, [
+  const historicalAssets = [
     ...assets,
     {
       name: "release-assets.json",
       size: legacyIndex.length,
       sha256: sha256(legacyIndex),
     },
+  ];
+  check(join(root, "legacy-read"), legacy, historicalAssets);
+  const interrupted = join(root, "interrupted-flat");
+  mkdirSync(interrupted);
+  for (const name of ["release-manifest.json", "release-assets.json"])
+    copyFileSync(join(legacy, name), join(interrupted, name));
+  let fetched = 0;
+  assert.throws(
+    () =>
+      acquireArchiveEvidence(
+        interrupted,
+        subject,
+        historicalAssets.map(({ name, size, sha256 }) => ({
+          name,
+          size,
+          digest: "sha256:" + sha256,
+        })),
+        requested,
+        {
+          acquire(name, scratch) {
+            if (++fetched === 2)
+              throw new Error("Interrupted historical transfer");
+            copyFileSync(join(legacy, name), join(scratch, name));
+          },
+        },
+      ),
+    /Interrupted historical transfer/u,
+  );
+  assert.equal(fetched, 2);
+  assert.deepEqual(readdirSync(interrupted).sort(), [
+    "release-assets.json",
+    "release-manifest.json",
   ]);
   const corrupted = join(root, "corrupted");
   mkdirSync(corrupted);
@@ -1120,13 +1169,17 @@ test("restoration reads actual bundled output and historical flat proof with exa
         })),
         requested,
         {
-          acquire: (name) =>
-            writeFileSync(join(corrupted, name), "substituted"),
+          acquire: (name, scratch) =>
+            writeFileSync(join(scratch, name), "substituted"),
         },
       ),
     /differs/,
   );
   assert.equal(existsSync(join(corrupted, "context.json")), false);
+  assert.deepEqual(readdirSync(corrupted).sort(), [
+    "release-assets.json",
+    "release-manifest.json",
+  ]);
 });
 
 test("reviewed RC latest can restore npm-only, rejects races and reconciles an unknown npm effect without a GitHub write", (t) => {

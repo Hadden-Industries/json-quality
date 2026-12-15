@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Keep installable subjects separate from one indexed, offline-verifiable proof bundle. */
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native, budgets } from "./qualification-process.js";
@@ -274,7 +275,10 @@ function verifyArchivedCandidates(directory, release, manifestSha256) {
   }
 }
 
-/** Admit original immutable flat assets and current digest-indexed proof bundles. */
+/** Admit original immutable flat assets and current digest-indexed proof bundles.
+ * The provider writes into private scratch. Only requested canonical members
+ * enter the caller's directory, which may be sealed as a new continuation.
+ */
 export function acquireArchiveEvidence(
   directory,
   release,
@@ -336,7 +340,7 @@ export function acquireArchiveEvidence(
   }
   const acquire =
     readers.acquire ??
-    ((name) => {
+    ((name, destination) => {
       gh([
         "release",
         "download",
@@ -346,13 +350,13 @@ export function acquireArchiveEvidence(
         "--pattern",
         name,
         "--dir",
-        directory,
+        destination,
       ]);
       gh([
         "release",
         "verify-asset",
         `v${release.version}`,
-        join(directory, name),
+        join(destination, name),
         "--repo",
         repository,
         "--format",
@@ -373,90 +377,106 @@ export function acquireArchiveEvidence(
     );
     return value;
   };
-  let proofRoot;
-  if (index.schemaVersion === 2) {
-    assert.equal(index.evidence?.filename, "release-evidence.zip");
-    const outer = index.assets.find(
-      (asset) => asset.name === index.evidence.filename,
-    );
-    assert.ok(outer, "Evidence ZIP absent from asset index");
-    acquire(outer.name);
-    verifyBytes(outer, join(directory, outer.name));
-    proofRoot = join(directory, "verified-evidence");
-    mkdirSync(proofRoot);
-    (
-      readers.extract ??
-      ((archive, destination) =>
-        native(
-          process.platform === "win32" ? "python" : "python3",
-          [
-            fileURLToPath(new URL("./extract-artifact.py", import.meta.url)),
-            archive,
-            destination,
-            String(artifactLimits.payloadBytes),
-          ],
-          { timeout: budgets.collection, phase: "archived-evidence-extract" },
-        ))
-    )(join(directory, outer.name), proofRoot);
-    names.clear();
-    assert.ok(
-      Array.isArray(index.evidence.files) &&
-        index.evidence.files.length <= 4095,
-    );
-    for (const entry of index.evidence.files) admit(entry, true);
-    assert.ok(!names.has("evidence-index.json"));
-    const inner = readJson(join(proofRoot, "evidence-index.json"));
-    assert.equal(
-      inner.schemaVersion,
-      release.schemaVersion >= 7 ? 2 : 1,
-      "Archived proof inventory version differs from the release contract",
-    );
-    assert.equal(inner.manifestSha256, index.manifestSha256);
-    assert.equal(inner.source, index.source);
-    assert.deepEqual(
-      inner.files,
-      index.evidence.files,
-      "Inner and outer evidence inventories differ",
-    );
-    assert.deepEqual(
-      listEvidenceFiles(proofRoot)
-        .map((entry) => entry.name)
-        .sort(),
-      [...names, "evidence-index.json"].sort(),
-      "Unexpected or missing archived evidence member",
-    );
-    for (const entry of inner.files)
-      verifyBytes(entry, join(proofRoot, entry.name));
-    if (inner.schemaVersion === 2)
-      verifyArchivedCandidates(proofRoot, release, index.manifestSha256);
-  }
-  for (const path of requested) {
-    safeMember(path);
-    let value;
+  const scratch = mkdtempSync(join(tmpdir(), "json-quality-archived-proof-"));
+  try {
+    const proofRoot = join(scratch, "verified-evidence");
+    const indexed = new Map();
     if (index.schemaVersion === 2) {
+      assert.equal(index.evidence?.filename, "release-evidence.zip");
+      const outer = index.assets.find(
+        (asset) => asset.name === index.evidence.filename,
+      );
+      assert.ok(outer, "Evidence ZIP absent from asset index");
+      acquire(outer.name, scratch);
+      const archive = join(scratch, outer.name);
+      verifyBytes(outer, archive);
+      mkdirSync(proofRoot);
+      (
+        readers.extract ??
+        ((archive, destination) =>
+          native(
+            process.platform === "win32" ? "python" : "python3",
+            [
+              fileURLToPath(new URL("./extract-artifact.py", import.meta.url)),
+              archive,
+              destination,
+              String(artifactLimits.payloadBytes),
+            ],
+            { timeout: budgets.collection, phase: "archived-evidence-extract" },
+          ))
+      )(archive, proofRoot);
+      names.clear();
       assert.ok(
-        index.evidence.files.some((entry) => entry.name === path),
-        "Required proof member is unindexed",
+        Array.isArray(index.evidence.files) &&
+          index.evidence.files.length <= 4095,
       );
-      value = releaseArtifactBytes(join(proofRoot, path));
-    } else {
-      const entries = index.assets.filter((entry) => entry.source === path);
+      for (const entry of index.evidence.files) admit(entry, true);
+      assert.ok(!names.has("evidence-index.json"));
+      const inner = readJson(join(proofRoot, "evidence-index.json"));
       assert.equal(
-        entries.length,
-        1,
-        "Required legacy proof member is missing or ambiguous",
+        inner.schemaVersion,
+        release.schemaVersion >= 7 ? 2 : 1,
+        "Archived proof inventory version differs from the release contract",
       );
-      const entry = entries[0];
-      acquire(entry.name);
-      value = verifyBytes(entry, join(directory, entry.name));
+      assert.equal(inner.manifestSha256, index.manifestSha256);
+      assert.equal(inner.source, index.source);
+      assert.deepEqual(
+        inner.files,
+        index.evidence.files,
+        "Inner and outer evidence inventories differ",
+      );
+      assert.deepEqual(
+        listEvidenceFiles(proofRoot)
+          .map((entry) => entry.name)
+          .sort(),
+        [...names, "evidence-index.json"].sort(),
+        "Unexpected or missing archived evidence member",
+      );
+      // Validate the entire archive, including unrequested evidence, before
+      // writing the first selected file. Recheck selected bytes as we copy.
+      for (const entry of inner.files) {
+        verifyBytes(entry, join(proofRoot, entry.name));
+        indexed.set(entry.name, entry);
+      }
+      if (inner.schemaVersion === 2)
+        verifyArchivedCandidates(proofRoot, release, index.manifestSha256);
+    } else {
+      for (const entry of index.assets) {
+        if (!entry.source) continue;
+        assert.ok(!indexed.has(entry.source), "Ambiguous legacy proof member");
+        indexed.set(entry.source, entry);
+      }
     }
-    const destination = join(directory, path);
-    mkdirSync(dirname(destination), { recursive: true });
-    if (
-      index.schemaVersion === 2 ||
-      index.assets.find((entry) => entry.source === path).name !== path
-    )
+    assert.equal(
+      new Set(requested).size,
+      requested.length,
+      "Duplicate requested proof member",
+    );
+    for (const path of requested) {
+      safeMember(path);
+      assert.ok(indexed.has(path), "Required proof member is unindexed");
+    }
+    if (index.schemaVersion === 1) {
+      // A flat archive has no common outer ZIP. Authenticate the full requested
+      // set first so a failed legacy fetch cannot publish a partial selection.
+      for (const path of requested) {
+        const entry = indexed.get(path);
+        acquire(entry.name, scratch);
+        verifyBytes(entry, join(scratch, entry.name));
+      }
+    }
+    for (const path of requested) {
+      const entry = indexed.get(path);
+      const value = verifyBytes(
+        entry,
+        join(index.schemaVersion === 2 ? proofRoot : scratch, entry.name),
+      );
+      const destination = join(directory, path);
+      mkdirSync(dirname(destination), { recursive: true });
       save(destination, value);
+    }
+    return index;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
-  return index;
 }

@@ -316,7 +316,7 @@ export function guardFamily(
 }
 
 /** Native read errors are classified by the maintained reader; admission errors never retry. */
-function retryable(error) {
+export function retryableCompletionRead(error) {
   if (transientReadError(error) || error?.retryable === true) return true;
   let code;
   try {
@@ -369,7 +369,7 @@ export function observeFamilyCompletion(
         else confirmed.packages[key] = value;
         if (done && now() < end) return true;
       } catch (caught) {
-        if (!retryable(caught)) throw caught;
+        if (!retryableCompletionRead(caught)) throw caught;
         error = caught;
         lastError = {
           code: caught.code ?? null,

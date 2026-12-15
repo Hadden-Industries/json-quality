@@ -30,6 +30,7 @@ jobs:
       - name: Re-admit original artifacts and observe the exact approved transition
         env:
           GH_TOKEN: ${{ github.token }}
+          PROMOTION_OBSERVATION_DIRECTORY: ${{ runner.temp }}/promotion-observation
           COMPLETION_RUN: ${{ inputs.operation_run }}
           COMPLETION_ATTEMPT: ${{ inputs.operation_attempt }}
         run: node scripts/complete-promotion.js "${{ runner.temp }}/original-operation" "${{ runner.temp }}/completion-scratch"
@@ -38,5 +39,5 @@ jobs:
         if: always()
         with:
           name: completion-observation-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/original-operation
+          path: ${{ runner.temp }}/promotion-observation
           retention-days: 90

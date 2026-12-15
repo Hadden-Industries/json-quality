@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Recover expired operation inputs from immutable assets plus complete owner-signed history. */
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   api,
@@ -183,6 +183,13 @@ export async function replayNativeArchive(directory, release) {
 }
 
 export async function recoverArchivedAdmission(directory, env) {
+  // Reconstruction creates a new index. Never treat a previous admission,
+  // partial recovery or original signed tree as its scratch directory.
+  assert.equal(
+    readdirSync(directory).length,
+    0,
+    "Expected an empty recovery directory",
+  );
   assert.equal(sha256(Buffer.from(env.OPERATION_JSON)), env.OPERATION_SHA);
   const operation = JSON.parse(env.OPERATION_JSON);
   assert.equal(operation.owner, "maksymshostak");

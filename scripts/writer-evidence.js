@@ -6,8 +6,9 @@ import {
   copyFileSync,
   mkdtempSync,
   readFileSync,
+  writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
@@ -15,6 +16,8 @@ import { createRepositoryReader } from "./github-evidence.js";
 import { budgets, native } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
 import { save, readJson, sha256 } from "./release-records.js";
+import { api } from "./release-provider.js";
+import { preparePromotionTransfer } from "./promotion-transfer.js";
 import { writerArtifactEvent } from "./writer-artifact-receipt.js";
 
 const publish = (values, env) => {
@@ -24,10 +27,7 @@ const publish = (values, env) => {
   }
 };
 
-export function prepareWriterEvidence(directory, name, env = process.env) {
-  assert.match(name, /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,200}$/u);
-  const root = mkdtempSync(join(env.RUNNER_TEMP, "writer-evidence-")),
-    path = join(root, name);
+function packWriter(directory, path) {
   native(
     process.platform === "win32" ? "python" : "python3",
     [
@@ -39,20 +39,64 @@ export function prepareWriterEvidence(directory, name, env = process.env) {
     ],
     { timeout: budgets.upload, phase: "writer-evidence-pack" },
   );
-  const bytes = readFileSync(path),
-    record = {
-      path,
-      name,
-      size: bytes.length,
-      digest: `sha256:${sha256(bytes)}`,
-      run: Number(env.GITHUB_RUN_ID),
-      controller: env.GITHUB_SHA,
-      repositoryId: Number(env.GITHUB_REPOSITORY_ID),
-    };
+  const bytes = readFileSync(path);
+  return { path, size: bytes.length, digest: "sha256:" + sha256(bytes) };
+}
+
+export function prepareWriterEvidence(
+  directory,
+  name,
+  env = process.env,
+  { read = api } = {},
+) {
+  assert.match(name, /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,200}$/u);
+  const root = mkdtempSync(join(env.RUNNER_TEMP, "writer-evidence-")),
+    path = join(root, name);
+  const delta = join(root, "promotion");
+  let custody;
+  if (
+    name ===
+    "effect-promote-" + env.GITHUB_JOB + "-" + env.GITHUB_RUN_ATTEMPT
+  ) {
+    try {
+      custody = preparePromotionTransfer(directory, delta, env, read);
+    } catch {
+      // Loss of reference proof must never suppress the original writer journal.
+      console.log(
+        "Unable to prove compact promotion custody. Retaining full evidence.",
+      );
+    }
+  }
+  const record = {
+    ...packWriter(custody ? delta : directory, path),
+    name,
+    ...(custody ? { custody, fallback: directory } : {}),
+    run: Number(env.GITHUB_RUN_ID),
+    controller: env.GITHUB_SHA,
+    repositoryId: Number(env.GITHUB_REPOSITORY_ID),
+  };
   const transport = join(root, "transport.json");
   save(transport, record);
   publish({ path, transport }, env);
   return record;
+}
+
+/** Spend at most one recovery slot switching to the verified standalone writer tree. */
+function retainFullWriter(record, attempt, transport, env) {
+  assert.ok(
+    attempt < 3,
+    "Insufficient custody. Reconcile original writer evidence.",
+  );
+  const next = join(
+    dirname(record.path),
+    record.name + "-recovery-" + (attempt + 1),
+  );
+  const replacement = { ...record, ...packWriter(record.fallback, next) };
+  delete replacement.custody;
+  delete replacement.fallback;
+  writeFileSync(transport, JSON.stringify(replacement), { flush: true });
+  publish({ "next-path": next, complete: "false" }, env);
+  return null;
 }
 
 /** A failed upload is adopted only by exact native name/digest/size/run readback. */
@@ -150,6 +194,15 @@ export async function reconcileWriterEvidence(
     assert.equal(found.workflow_run.id, record.run);
     assert.equal(found.workflow_run.repository_id, record.repositoryId);
     assert.equal(found.workflow_run.head_sha, record.controller);
+    if (record.custody) {
+      const expiry = Date.parse(found.expires_at);
+      if (!(
+        expiry >= record.custody.requiredUntil &&
+        expiry <= record.custody.expiresAt
+      )) {
+        return retainFullWriter(record, attempt, transport, env);
+      }
+    }
     publish(
       {
         "artifact-id": found.id,
@@ -180,11 +233,17 @@ export async function reconcileWriterEvidence(
       );
     return found;
   }
+  // Leave the final transfer slot independent of any unexpectedly shorter-lived predecessor.
+  if (record.custody && attempt === 2)
+    return retainFullWriter(record, attempt, transport, env);
   assert.ok(
     attempt < 3,
     "Writer evidence upload unconfirmed; reconcile native artifacts before another release operation",
   );
-  const next = record.path + `-recovery-${attempt + 1}`;
+  const next = join(
+    dirname(record.path),
+    record.name + `-recovery-${attempt + 1}`,
+  );
   copyFileSync(record.path, next);
   publish({ "next-path": next, complete: "false" }, env);
   return null;

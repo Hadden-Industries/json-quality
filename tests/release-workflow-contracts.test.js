@@ -338,7 +338,15 @@ test("protected writers require unsoftened read-only history admission", () => {
 test("archival fails when its required writer is skipped or unsuccessful", () => {
   const path = ".github/workflows/github-release.yml";
   const document = read(path);
-  const gate = document.jobs["writer-result"];
+  const gate = document.jobs.complete;
+  assert.ok(gate, "Missing independent archive completion");
+  const explicit = ".github/workflows/verify-archive-completion.yml";
+  const observer = read(explicit);
+  observer.jobs.observe.if = false;
+  assert.throws(
+    () => checkWorkflows({ overrides: { [explicit]: stringify(observer) } }),
+    /Archive result/u,
+  );
   const command = /^node --input-type=module -e '(.+)'$/u.exec(
     gate.steps[0].run.trim(),
   )[1];
@@ -365,9 +373,13 @@ test("archival fails when its required writer is skipped or unsuccessful", () =>
     (job) => {
       job.steps[0]["continue-on-error"] = true;
     },
+    (job) => job.steps.splice(3, 1),
+    (job) => (job.permissions.contents = "write"),
+    (job) => (job.permissions["id-token"] = "write"),
+    (job) => (job.environment = "github-archival"),
   ]) {
     const modified = read(path);
-    change(modified.jobs["writer-result"]);
+    change(modified.jobs.complete);
     assert.throws(
       () => checkWorkflows({ overrides: { [path]: stringify(modified) } }),
       /Archive result/u,
