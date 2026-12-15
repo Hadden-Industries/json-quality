@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
+import { verifyRestoreSelection } from "./restore-contract.js";
 import { verifyController } from "./release-controller.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { native } from "./qualification-process.js";
@@ -154,6 +155,7 @@ export async function preflightDispatch(
         observed: collection.observed,
       },
     );
+    verifyRestoreSelection(decision.restoreRehearsal);
     verifyController(release, decision, { GITHUB_SHA: actual });
     const scratch = mkdtempSync(join(tmpdir(), "json-quality-preflight-"));
     try {

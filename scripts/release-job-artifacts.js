@@ -77,7 +77,11 @@ export async function producedArtifacts(
   } = {},
 ) {
   assert.ok(
-    ["release-qualification.yml", "release-registry.yml"].includes(workflow),
+    [
+      "release-qualification.yml",
+      "release-registry.yml",
+      "restore-rehearsal.yml",
+    ].includes(workflow),
   );
   assert.match(String(runId), /^[1-9]\d{0,15}$/u);
   assert.match(String(attempt), /^[1-9]\d*$/u);

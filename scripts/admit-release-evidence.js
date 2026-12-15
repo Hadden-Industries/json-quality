@@ -141,14 +141,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(scratch, { recursive: true });
   mkdirSync(output);
   let historicalArchive;
-  if (phase === "stage")
-    await assembleQualification(
+  if (phase === "stage") {
+    const candidate = await assembleQualification(
       process.env.QUALIFICATION_RUN,
       process.env.QUALIFICATION_ATTEMPT,
       output,
       scratch,
     );
-  else if (phase === "archive")
+    const { admitRestoreRehearsal } = await import("./restore-rehearsal.js");
+    await admitRestoreRehearsal(output, scratch, candidate);
+  } else if (phase === "archive")
     historicalArchive = await acquireArchivePredecessor(
       output,
       scratch,

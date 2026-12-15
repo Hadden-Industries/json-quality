@@ -20,6 +20,7 @@ const workflows = new Set([
   ".github/workflows/qualification.yml",
   ".github/workflows/release-qualification.yml",
   ".github/workflows/release-registry.yml",
+  ".github/workflows/restore-rehearsal.yml",
 ]);
 const typedDigest = /^sha256:[a-f0-9]{64}$/u;
 const roleName = /^[a-z0-9][a-z0-9.-]{0,150}$/u;

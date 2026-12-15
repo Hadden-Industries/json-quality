@@ -309,6 +309,11 @@ function checkQualificationUploads(workflows) {
     ["release-registry", "registry", [["registry-" + lane, "success()"]]],
     ["release-registry", "security", [["public-security", "always()"]]],
     ["release-registry", "qualified", [["public-registry", "always()"]]],
+    [
+      "restore-rehearsal",
+      "rehearse",
+      [["restore-${{ matrix.platform }}", undefined]],
+    ],
   ]) {
     const path = ".github/workflows/" + file + ".yml";
     const { steps } = workflows.get("./" + path).jobs[jobName];
@@ -380,6 +385,7 @@ function checkQualificationUploads(workflows) {
     ["qualification", ["qualification"]],
     ["release-qualification", ["resolve", "security"]],
     ["release-registry", ["qualified"]],
+    ["restore-rehearsal", ["rehearse"]],
     ["candidate-retention", ["retain"]],
   ]) {
     const workflow = workflows.get("./.github/workflows/" + file + ".yml");
@@ -716,6 +722,7 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     ["release-registry.yml", "admit", "setup-producer"],
     ["release-registry.yml", "registry", "setup-producer"],
     ["release-registry.yml", "security", "setup-producer"],
+    ["restore-rehearsal.yml", "rehearse", "setup-producer"],
     ["prepare-release-history.yml", "prepare", "setup-producer"],
     ["verify-release-completion.yml", "observe", "setup-writer"],
   ])

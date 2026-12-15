@@ -13,6 +13,7 @@ const producerOnly = new Set([
   "tests/architecture.test.js",
   "tests/node-support.test.js",
   "tests/pack.test.js",
+  "tests/restore-rehearsal.test.js",
   "tests/qualification-suites.test.js",
   "tests/release-archive-recovery.test.js",
   "tests/staged-inspection.test.js",

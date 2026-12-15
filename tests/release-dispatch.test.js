@@ -174,6 +174,11 @@ test("the stage request and the reviewed successful qualification must select on
     controllerSource: controller,
     controlDeltaSha256: sha256(Buffer.alloc(0)),
     qualification: { run: "16", attempt: "2" },
+    restoreRehearsal: {
+      run: "40",
+      attempt: "1",
+      receipts: { "linux-x64": "d".repeat(64), "win32-x64": "e".repeat(64) },
+    },
   };
   const observed = qualificationResult(release, 16, 2);
   const options = {
@@ -254,6 +259,10 @@ test("the stage request and the reviewed successful qualification must select on
     await assert.rejects(() => verify(changed), /qualification/u);
   }
   assert.equal((await verify(request)).valid, true);
+  await assert.rejects(
+    () => verify(requestFor({ ...review, restoreRehearsal: undefined })),
+    /two-host/u,
+  );
   await assert.rejects(
     () => verify(request, { controller: "f".repeat(40) }),
     /controller/u,

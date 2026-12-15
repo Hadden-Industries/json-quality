@@ -222,6 +222,28 @@ See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
 5. Retain the exact `release-review.json` for dispatch.
    It is an external decision about the frozen manifest, never a commit that changes its own subject.
 
+### Rehearse restoration before staging
+
+For the 2.0.0 cutover, dispatch `restore-rehearsal.yml` on main after the exact candidate has qualified.
+Supply the selected `qualification_run`, `qualification_attempt` and `manifest_sha`.
+Use the reviewed controller.
+The rehearsal verifies the signed 1.0.2 target and checks the previous and current installations on Windows and Linux.
+It simulates restoration and re-promotion without changing live labels.
+
+Download both original receipts within their 30-day window.
+Record `restoreRehearsal` in the owner review with decimal-string `run` and `attempt` for the successful rehearsal.
+Include `receipts` mapping `linux-x64` and `win32-x64` to the SHA-256 digests of the respective JSON files.
+Keep `restore-linux-x64.json`, `restore-win32-x64.json` and `release-review.json` together.
+For an offline check, supply the original target record from signed history, the candidate manifest and the digest of the review.
+
+```sh
+npm run verify:restore-rehearsal -- MANIFEST ORIGINAL_1_0_2_TARGET DIRECTORY REVIEW_SHA
+```
+
+Staging independently authenticates the original host jobs and compares current defaults.
+A missing receipt, a different controller or changed labels require a new observation before approval.
+Neither rehearsal nor offline verification authorizes restoration.
+
 ### Prepare the owner review
 
 Current review decisions use schema version 2.
