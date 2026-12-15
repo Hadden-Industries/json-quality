@@ -13,6 +13,7 @@ import {
   sha256,
   verifyManifest,
   verifyRun,
+  effectJournal,
   lanes,
 } from "./release-contract.js";
 import { verifyQualifiedTarget } from "./qualified-release-contract.js";
@@ -39,7 +40,7 @@ import {
 export function collectQualifiedTarget(
   directory,
   scratch,
-  { checkpoint, archiveObserver } = {},
+  { checkpoint, archiveObserver, retainedArchiveProvider } = {},
 ) {
   try {
     return collectOriginalQualifiedTarget(
@@ -47,6 +48,7 @@ export function collectQualifiedTarget(
       scratch,
       checkpoint,
       archiveObserver,
+      retainedArchiveProvider,
     );
   } catch (error) {
     if (!checkpoint || !artifactUnavailable(error)) throw error;
@@ -57,7 +59,7 @@ export function collectQualifiedTarget(
       live = api(`releases/tags/v${release.version}`);
     assert.equal(live.immutable, true);
     assert.equal(live.draft, false);
-    signedTag(release);
+    const tag = signedTag(release);
     gh([
       "release",
       "verify",
@@ -81,7 +83,7 @@ export function collectQualifiedTarget(
       manifestSha256,
       releaseId: live.id,
     });
-    verifyStableAssets(record.release.assets, live.assets);
+    compareSignedTarget(record, checked, directory, live, tag);
     if (archiveObserver) {
       const retained = checked.providers.find(
         (item) => item.phase === "archive-observer",
@@ -93,9 +95,6 @@ export function collectQualifiedTarget(
       );
       assert.deepEqual(retained.writerReceipt, archiveObserver.writerReceipt);
     }
-    for (const [name, bytes] of checked.files)
-      if (name.startsWith("public-"))
-        assert.deepEqual(regularBytes(join(directory, name)), bytes);
     return { record, signatureDueBy: null };
   }
 }
@@ -163,11 +162,31 @@ export function reopenRegistryArtifact(
   return { ...acquired, identity };
 }
 
+/** Only an authenticated recovery entry can replace an unavailable publication
+ * inventory. A live contradiction must never select the retained fallback. */
+export function archiveProviderForTarget(origin, retained, observe = provider) {
+  let selected;
+  try {
+    selected = observe(origin.run, origin.attempt);
+  } catch (error) {
+    if (!retained || !artifactUnavailable(error)) throw error;
+    selected = retained;
+  }
+  assert.equal(selected.run.id, Number(origin.run));
+  assert.equal(selected.run.run_attempt, Number(origin.attempt));
+  if (origin.controller !== undefined || retained)
+    assert.equal(selected.run.head_sha, origin.controller);
+  assert.equal(selected.run.repository.full_name, releaseRepository);
+  assert.equal(selected.run.path, ".github/workflows/github-release.yml");
+  return selected;
+}
+
 function collectOriginalQualifiedTarget(
   directory,
   scratch,
   checkpoint,
   archiveObserver,
+  retainedArchiveProvider,
 ) {
   const release = verifyManifest(
       readJson(join(directory, "release-manifest.json")),
@@ -293,27 +312,19 @@ function collectOriginalQualifiedTarget(
               },
               stageHistory,
             )
-          : provider(origin.run, origin.attempt),
+          : phase === "archive"
+            ? archiveProviderForTarget(origin, retainedArchiveProvider)
+            : provider(origin.run, origin.attempt),
     });
   }
-  // A later availability operation still carries the original writer's
-  // context. Only an authenticated earlier checkpoint may supply its rerun.
+  // An availability operation may still have the original publication
+  // bundle. Recover the whole signed target, including the later settlement.
   const archive = providers.find((item) => item.phase === "archive")?.provider;
   if (
     !archiveObserver &&
     checkpoint &&
     archive &&
-    archive.run.conclusion !== "success" &&
-    !hasArchiveSettlement(
-      directory,
-      context.archive,
-      manifestSha256,
-      liveRelease.id,
-    ) &&
-    archive.jobs.jobs.some(
-      (job) => job.name === "archive" && job.conclusion === "success",
-    ) &&
-    archive.jobs.jobs.some((job) => job.name === "complete")
+    archive.run.conclusion !== "success"
   ) {
     const expected = {
       version: release.version,
@@ -322,9 +333,37 @@ function collectOriginalQualifiedTarget(
     };
     const retained = readHistoryTarget(readHistoryRecord(checkpoint), expected);
     const prior = verifyQualifiedTarget(retained, expected);
-    archiveObserver = prior.providers.find(
+    compareSignedTarget(retained, prior, directory, liveRelease, tag);
+    const observer = prior.providers.find(
       (item) => item.phase === "archive-observer",
     );
+    assert.ok(
+      observer,
+      "Signed target lacks the original successful observation",
+    );
+    const publication = prior.providers.find(
+      (entry) => entry.phase === "archive",
+    ).provider;
+    assert.equal(publication.run.conclusion, archive.run.conclusion);
+    assert.deepEqual(
+      publication.jobs,
+      archive.jobs,
+      "Original archive job inventory changed",
+    );
+    // Revalidate the live inventories against the signed evidence without
+    // rewriting the previously authenticated target or losing its receipts.
+    verifyQualifiedTarget(
+      {
+        ...retained,
+        qualification: {
+          ...retained.qualification,
+          providers: [...providers, observer],
+          artifacts,
+        },
+      },
+      expected,
+    );
+    return { record: retained, signatureDueBy: null };
   }
   if (archiveObserver) providers.push(archiveObserver);
   const record = captureQualifiedTarget(directory, {
@@ -341,23 +380,33 @@ function collectOriginalQualifiedTarget(
   return { record, signatureDueBy: expires[0] ?? null };
 }
 
-// A first read-only settlement can predate any signed target. The qualified
-// target verifier still checks its original journal, decision and native assets.
-function hasArchiveSettlement(directory, origin, manifestSha256, releaseId) {
-  const path = join(directory, "recovery-observations.json");
-  return (
-    existsSync(path) &&
-    existsSync(join(directory, "recovery-records.json")) &&
-    readJson(path).some(
-      ({ record, observed }) =>
-        record.phase === "archive" &&
-        record.run === origin.run &&
-        record.attempt === origin.attempt &&
-        record.disposition === "complete-read-only" &&
-        record.manifestSha256 === manifestSha256 &&
-        observed?.immutableRelease === releaseId,
+function compareSignedTarget(record, checked, directory, live, tag) {
+  verifyStableAssets(record.release.assets, live.assets);
+  assert.equal(record.tag.reference.object.sha, tag.reference.object.sha);
+  const context = readJson(join(directory, "context.json"));
+  assert.deepEqual(checked.context.registry, context.registry);
+  if (context.archive) {
+    assert.deepEqual(checked.context.archive, context.archive);
+    if (checked.providers.some((entry) => entry.phase === "archive-observer")) {
+      const journal = effectJournal("archive", context.archive);
+      assert.deepEqual(
+        regularBytes(join(directory, journal)),
+        checked.files.get(journal),
+        "Original archive journal changed",
+      );
+    }
+  }
+  for (const [name, bytes] of checked.files)
+    if (
+      name.startsWith("public-") ||
+      ([
+        "release-review.json",
+        "release-acceptance.json",
+        "archive-assets-intent.json",
+      ].includes(name) &&
+        existsSync(join(directory, name)))
     )
-  );
+      assert.deepEqual(regularBytes(join(directory, name)), bytes);
 }
 
 /** Capture exact evidence bytes only after original native providers and immutable custody pass. */

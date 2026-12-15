@@ -112,18 +112,14 @@ export function prepareReleaseHistory(
     const stageHistory = stageSelection
       ? readHistoryRecord(stageSelection)
       : null;
-    const history = readEffectHistory(
-      {},
-      scratch,
-      checkpoint,
-      preparationHistorySources(
-        directory,
-        previous,
-        stageHistory,
-        observed.run.repository.id,
-        readHistoryRecord,
-      ),
+    const sources = preparationHistorySources(
+      directory,
+      previous,
+      stageHistory,
+      observed.run.repository.id,
+      readHistoryRecord,
     );
+    const history = readEffectHistory({}, scratch, checkpoint, sources);
     const base = {
       ...exportHistoryRecord(history),
       ...carryHistoryStages(previous, output, stageHistory),
@@ -145,11 +141,20 @@ export function prepareReleaseHistory(
           "source-stage-only-selected-restoration-targets-verified";
       } else {
         let archiveObserver;
+        const recovery =
+          phase === "archive" &&
+          readdirSync(directory).includes("context.json") &&
+          readJson(join(directory, "context.json")).archive?.run !== run;
+        if (recovery)
+          assert.ok(
+            completedOperation && completions.length === 1,
+            "An unresolved recovery cannot supply a qualified archive target",
+          );
         if (
           phase === "archive" &&
           completedOperation &&
           completions.length &&
-          original < Number(attempt)
+          (recovery || original < Number(attempt))
         ) {
           // A partial rerun relabels the successful writer. Its uploaded bytes
           // belong to the original attempt, the completion to the selected one.
@@ -165,7 +170,10 @@ export function prepareReleaseHistory(
           );
           assert.equal(selected.length, 1);
           assert.equal(writers.length, 1);
-          assert.equal(selected[0].originalAttempt, original);
+          assert.equal(
+            selected[0].originalAttempt,
+            original === Number(attempt) ? undefined : original,
+          );
           assert.deepEqual(writers[0].writerReceipt, acquired.writerReceipt);
           assert.ok(
             selected[0].archiveObservation,
@@ -177,7 +185,7 @@ export function prepareReleaseHistory(
             archiveObservation: selected[0].archiveObservation,
             writerReceipt: acquired.writerReceipt,
           };
-          if (readJson(join(directory, "context.json")).archive.run !== run) {
+          if (recovery) {
             const writer = writers[0];
             assert.deepEqual(
               writer.noEffect,
@@ -196,6 +204,7 @@ export function prepareReleaseHistory(
         const current = collectQualifiedTarget(directory, scratch, {
           checkpoint,
           archiveObserver,
+          retainedArchiveProvider: sources.archiveRecovery?.entry.provider,
         });
         additions.push(current.record);
         readiness.signatureDueBy = current.signatureDueBy;

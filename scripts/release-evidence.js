@@ -30,6 +30,7 @@ import {
 } from "./release-contract.js";
 import {
   checkEnvironment,
+  verifyArchiveCapture,
   artifactUnavailable,
   api,
   currentMain,
@@ -253,14 +254,12 @@ export function verifyPromotionArchive({
   recovery,
 }) {
   const original = readProvider("archive", origin);
-  const reconciled =
-    !!recovery &&
-    String(recovery.record.run) === origin.run &&
-    String(recovery.record.attempt) === origin.attempt;
-  if (original.run.conclusion === "success" || reconciled || !readTarget)
-    return verifyRun(original, "archive", origin.controller, matrix, {
-      reconciled,
-    });
+  if (original.run.conclusion === "success")
+    return verifyRun(original, "archive", origin.controller, matrix);
+  assert.ok(
+    readTarget,
+    "A failed archive requires a signed successful observation",
+  );
   const target = readTarget();
   assert.deepEqual(target.context.archive, origin);
   const matches = target.providers.filter(
@@ -274,6 +273,12 @@ export function verifyPromotionArchive({
     // The verified signed target binds this exact original native settlement.
     // It may have been confirmed by another run's read-only recovery writer.
     const { record } = target.archiveSettlement;
+    if (recovery)
+      assert.deepEqual(
+        recovery.record,
+        record,
+        "Archive recovery decision changed",
+      );
     assert.equal(record.run, origin.run);
     assert.equal(record.attempt, origin.attempt);
     assert.equal(record.disposition, "complete-read-only");
@@ -287,8 +292,10 @@ export function verifyPromotionArchive({
     verifyRun(original, "archive", origin.controller, matrix, {
       reconciled: true,
     });
-    if (!matches.length) return original;
-    assert.ok(observer.recoveryWriter);
+    assert.ok(
+      observer?.recoveryWriter,
+      "Signed recovery lacks a successful archive observer",
+    );
   } else
     assert.ok(!observer?.recoveryWriter, "Missing signed archive settlement");
   assert.equal(
@@ -306,12 +313,16 @@ export function verifyPromotionArchive({
   const producing = observer.recoveryWriter
     ? readProvider("archive-recovery-writer", writer)
     : original;
-  const provider = readProvider("archive-observer", {
-    run: writer.run,
-    attempt: String(observer.provider.run.run_attempt),
-  });
+  const sameAttempt =
+    observer.provider.run.run_attempt === producing.run.run_attempt;
+  const provider = sameAttempt
+    ? producing
+    : readProvider("archive-observer", {
+        run: writer.run,
+        attempt: String(observer.provider.run.run_attempt),
+      });
   const subject = verifyArchiveObserver(
-    producing,
+    sameAttempt ? observer.recoveryWriter : producing,
     { ...observer, provider },
     writer,
     matrix,
@@ -961,8 +972,8 @@ export function preparationHistorySources(
     entry.journal,
     "Original archive journal differs",
   );
-  verifyArchiveIntent(directory, record, record.manifestSha256);
-  for (const name of ["archive-assets-intent.json", buildVerification]) {
+  const intent = verifyArchiveIntent(directory, record, record.manifestSha256);
+  for (const name of archiveInputNames(entry)) {
     const bytes = regularBytes(join(directory, name));
     assert.ok(
       bytes.toString("base64") === entry.operationEvidence?.[name],
@@ -971,7 +982,40 @@ export function preparationHistorySources(
     if (name === buildVerification)
       verifyArchiveBuild(JSON.parse(bytes), release, archive.controller);
   }
-  return writerHistorySources(review, stage, history);
+  verifySignedPublication(directory, entry, release, requests, intent);
+  return {
+    ...writerHistorySources(review, stage, history),
+    archiveRecovery: { entry, history },
+  };
+}
+
+const publicationName = ({ run, attempt }) =>
+  `archive-verification-${run}-${attempt}.json`;
+
+function archiveInputNames(entry) {
+  const names = ["archive-assets-intent.json", buildVerification];
+  if (entry.archiveVerificationSha256 !== null)
+    names.push(publicationName(entry));
+  return names;
+}
+
+function verifySignedPublication(directory, entry, release, records, intent) {
+  const name = publicationName(entry);
+  if (entry.archiveVerificationSha256 === null) {
+    assert.ok(
+      !existsSync(join(directory, name)),
+      "Unexpected original archive verification",
+    );
+    return;
+  }
+  verifyInterruptedPublication(
+    directory,
+    release,
+    records,
+    intent,
+    name,
+    entry.archiveAdmission,
+  );
 }
 
 /** Reconstruct only the owner-selected archive inputs. Require the exact
@@ -1026,6 +1070,14 @@ function originalArchiveWriter(history, record, repositoryId) {
     "sha256:" + record.artifactSha256,
     "Signed archive upload differs",
   );
+  verifyArchiveCapture({ ...entry, run });
+  for (const name of Object.keys(entry.operationEvidence))
+    if (name.startsWith("archive-verification-"))
+      assert.equal(
+        name,
+        publicationName(entry),
+        "Unexpected signed archive verification",
+      );
   return entry;
 }
 
@@ -1039,7 +1091,7 @@ function restoreArchiveInputs(directory, history, record, env) {
   mkdirSync(directory);
   for (const [name, encoded] of [
     [effectJournal("archive", record), entry.journal],
-    ...["archive-assets-intent.json", buildVerification].map((file) => [
+    ...archiveInputNames(entry).map((file) => [
       file,
       entry.operationEvidence?.[file],
     ]),
@@ -1245,11 +1297,23 @@ export function acquireRecoveryJournal(
       assert.equal(receipt.repositoryId, Number(env.GITHUB_REPOSITORY_ID));
       assert.equal(receipt.headRepositoryId, receipt.repositoryId);
     }
-    verifyArchiveIntent(original.directory, record, env.MANIFEST_SHA);
+    const intent = verifyArchiveIntent(
+      original.directory,
+      record,
+      env.MANIFEST_SHA,
+    );
+    if (archiveRecovery)
+      verifySignedPublication(
+        original.directory,
+        archiveRecovery.entry,
+        release,
+        records,
+        intent,
+      );
     retainArchiveBuild(directory, original.directory, release, records);
     // Keep an interrupted writer's observation separate from the new
     // readback. Its immutable release ID must match the independent reader.
-    const verification = `archive-verification-${record.run}-${record.attempt}.json`;
+    const verification = publicationName(record);
     if (
       hasPairedOrigins(release) &&
       existsSync(join(original.directory, verification))
@@ -1259,7 +1323,11 @@ export function acquireRecoveryJournal(
       if (existsSync(destination))
         assert.deepEqual(regularBytes(destination), source);
       else save(destination, source);
-    }
+    } else if (hasPairedOrigins(release))
+      assert.ok(
+        !existsSync(join(directory, verification)),
+        "Unexpected original archive verification",
+      );
     const path = join(directory, "archive-assets-intent.json"),
       bytes = regularBytes(
         join(original.directory, "archive-assets-intent.json"),

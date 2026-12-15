@@ -37,7 +37,10 @@ const collectedProvider = `
       provider,download,pages:path=>path.includes("/github-release.yml/")?[fixture.observed.run]:[]
     }):[];}
   export function readHistoryRecord(){return {schemaVersion:2, entries:[]};}
-  export function readHistoryTarget(){throw new Error("No earlier qualified target for this publication");}
+  export function readHistoryTarget(){
+    if(fixture.retained) return JSON.parse(readFileSync(fixture.retained));
+    throw new Error("No earlier qualified target for this publication");
+  }
   export function api(path){
     if(path.startsWith("releases/tags/")) return fixture.release;
     if(path.startsWith("actions/artifacts/")) return {expires_at:"2027-01-01T00:00:00Z"};

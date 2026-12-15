@@ -439,6 +439,9 @@ The checkpoint verifier checks both against the same writer execution, receipt a
 An observer cancelled before runner assignment can be retried without losing the successful writer's identity.
 If the observer followed a read-only recovery, keep the recovery writer and its no-request record separate from the original publication.
 The successful observation can confirm only the matching settlement for that publication.
+An unresolved recovery may be recorded for later investigation.
+It cannot qualify the release for promotion until its own completion succeeds.
+When renewing history, retain the successful recovery and its evidence alongside the original publication.
 A contradiction stops observation.
 If provider views still lag after the five-minute observation window, preserve the unconfirmed result.
 To recheck a successful archival writer without repeating a write, dispatch `verify-archive-completion.yml` on main with the original `archive_run` and `archive_attempt`.
@@ -606,6 +609,8 @@ Bind `artifactSha256`, `assetsIntentSha256` and `journalSha256` to that attempt.
 If the original upload is unavailable, the archive recovery decision may include `historyCheckpoint` with `tag`, `tagSha` and `sha256`.
 Use an authenticated checkpoint that captured the original writer receipt, journal, asset intent and build verification.
 Keep that checkpoint reference in the recovery decision so the next history preparation can still authenticate the original writer.
+The checkpoint also preserves any attempt-specific archive verification written before an interruption.
+Compare its recorded immutable release ID with fresh readback even after the writer upload expires.
 Missing or contradictory evidence stops recovery.
 Never replace the build verification with a new attestation from the recovery controller.
 

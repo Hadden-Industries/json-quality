@@ -675,6 +675,44 @@ test("independent archive observation binds the actual writer and persists a dis
   assert.equal(f.native(), 3);
 });
 
+test("target collection uses the authenticated original archive provider only when its matching run is unavailable", async (t) => {
+  const { archiveProviderForTarget } =
+    await import("../scripts/qualified-release-checkpoint.js");
+  const { observed } = archiveWorld(t);
+  Object.assign(observed.run, { status: "completed", conclusion: "failure" });
+  const origin = { run: "17", attempt: "1", controller: observed.run.head_sha };
+  const missing = () => {
+    throw Object.assign(new Error("Missing original"), { httpStatus: 404 });
+  };
+  assert.equal(archiveProviderForTarget(origin, observed, missing), observed);
+  assert.throws(
+    () => archiveProviderForTarget(origin, undefined, missing),
+    /Missing original/u,
+  );
+  assert.throws(
+    () =>
+      archiveProviderForTarget(origin, observed, () => {
+        throw new Error("Offline");
+      }),
+    /Offline/u,
+  );
+  for (const change of [
+    { run: "16" },
+    { attempt: "2" },
+    { controller: "f".repeat(40) },
+  ])
+    assert.throws(() =>
+      archiveProviderForTarget({ ...origin, ...change }, observed, missing),
+    );
+  const live = structuredClone(observed);
+  assert.equal(
+    archiveProviderForTarget(origin, observed, () => live),
+    live,
+  );
+  live.run.id = 16;
+  assert.throws(() => archiveProviderForTarget(origin, observed, () => live));
+});
+
 test("a failed observer acquisition survives expiry as a refusal, never as a publication subject", (t) => {
   const f = archiveWorld(t);
   const unavailable = () => {
@@ -722,6 +760,20 @@ test("a failed observer acquisition survives expiry as a refusal, never as a pub
     });
   const record = exportHistoryRecord(collect("acquire"));
   const [entry] = record.entries;
+  const verification = "archive-verification-17-1.json";
+  const captured = readFileSync(join(f.directory, verification));
+  assert.equal(entry.archiveVerificationSha256, sha256(captured));
+  assert.equal(
+    entry.operationEvidence[verification],
+    captured.toString("base64"),
+  );
+  assert.deepEqual(entry.archiveAdmission, {
+    receiptSha256: f.env.ADMISSION_RECEIPT_SHA,
+    run: "17",
+    attempt: "1",
+    controller: f.env.GITHUB_SHA,
+    manifestSha256: f.env.MANIFEST_SHA,
+  });
   assert.deepEqual(entry.archiveAcquisitionFailure, { receipt, upload });
   assert.equal(entry.archiveObservation, undefined);
   for (const name of [
@@ -737,7 +789,21 @@ test("a failed observer acquisition survives expiry as a refusal, never as a pub
     assert.deepEqual(replay.archiveAcquisitionFailure, { receipt, upload });
     assert.equal(replay.archiveObservation, undefined);
     assert.deepEqual(replay.operationEvidence, entry.operationEvidence);
+    assert.deepEqual(replay.archiveAdmission, entry.archiveAdmission);
+    assert.equal(replay.archiveVerificationSha256, sha256(captured));
   }
+  const omitted = structuredClone(record);
+  delete omitted.entries[0].operationEvidence[verification];
+  assert.throws(
+    () => collect("omitted", omitted, true),
+    /archive verification/iu,
+  );
+  const replaced = structuredClone(record);
+  replaced.entries[0].archiveAdmission.receiptSha256 = "f".repeat(64);
+  assert.throws(
+    () => collect("replaced", replaced, true),
+    assert.AssertionError,
+  );
   for (const [index, alter] of [
     (value) => (value.receipt.state = "completed"),
     (value) => (value.receipt.subject = {}),

@@ -23,9 +23,16 @@ export function verifyArchiveObserver(
   assert.equal(original.run.id, Number(origin.run));
   assert.equal(original.run.run_attempt, Number(origin.attempt));
   assert.equal(provider.run.id, original.run.id);
-  assert.ok(provider.run.run_attempt > original.run.run_attempt);
+  const sameAttempt = provider.run.run_attempt === original.run.run_attempt;
+  if (sameAttempt) {
+    // A separate read-only recovery can complete on its first observation.
+    // An ordinary failed publication still needs a strictly later observer.
+    assert.notEqual(origin.run, publication.run);
+    assert.equal(original.run.conclusion, "success");
+    assert.deepEqual(original.jobs, provider.jobs);
+  } else assert.ok(provider.run.run_attempt > original.run.run_attempt);
   verifyRun(original, "archive", origin.controller, matrix, {
-    reconciled: true,
+    reconciled: !sameAttempt,
   });
   verifyRun(provider, "archive", origin.controller, matrix);
   for (const { run, jobs } of [original, provider]) {

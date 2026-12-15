@@ -831,6 +831,46 @@ export function verifyDeletedWriterRoles(phase, runId, retained) {
 // the original bytes and exact live entry admitted by this native collector.
 const historySubjects = new WeakMap();
 
+/** An interrupted writer may identify the immutable release only in the
+ * verification saved inside its journal callback. Preserve that file exactly,
+ * or record its observed absence separately from legacy history. */
+export function verifyArchiveCapture(entry) {
+  const { run, operationEvidence, archiveVerificationSha256: digest } = entry;
+  assert.equal(entry.phase, "archive");
+  const name = `archive-verification-${run.id}-${run.run_attempt}.json`;
+  const encoded = operationEvidence?.[name];
+  if (digest === null) {
+    assert.equal(encoded, undefined, "Unbound archive verification");
+    assert.equal(entry.archiveAdmission, undefined);
+    return;
+  }
+  assert.match(digest, /^[a-f0-9]{64}$/u);
+  assert.ok(
+    typeof encoded === "string" && encoded,
+    "Missing signed archive verification",
+  );
+  const bytes = Buffer.from(encoded, "base64");
+  assert.equal(bytes.toString("base64"), encoded);
+  assert.equal(sha256(bytes), digest, "Changed signed archive verification");
+  const proof = JSON.parse(bytes);
+  const admitted = entry.archiveAdmission;
+  assert.equal(proof.schemaVersion, 1);
+  assert.ok(Number.isSafeInteger(proof.releaseId) && proof.releaseId > 0);
+  assert.equal(admitted.run, String(run.id));
+  assert.equal(admitted.controller, run.head_sha);
+  assert.match(admitted.attempt, /^[1-9]\d{0,15}$/u);
+  assert.ok(Number(admitted.attempt) <= run.run_attempt);
+  assert.match(admitted.receiptSha256, /^[a-f0-9]{64}$/u);
+  assert.match(admitted.manifestSha256, /^[a-f0-9]{64}$/u);
+  assert.equal(proof.admission.receiptSha256, admitted.receiptSha256);
+  if (entry.archiveObservation) {
+    const { subject } = entry.archiveObservation.receipt;
+    assert.equal(subject.verificationSha256, digest);
+    assert.equal(subject.releaseId, proof.releaseId);
+    assert.equal(subject.manifestSha256, admitted.manifestSha256);
+  }
+}
+
 function restoreHistory(entry, record) {
   assert.equal(record.phase, entry.phase);
   assert.equal(record.service, entry.service);
@@ -861,6 +901,12 @@ function restoreHistory(entry, record) {
   }
   if (record.operationEvidence)
     entry.operationEvidence = record.operationEvidence;
+  if (Object.hasOwn(record, "archiveVerificationSha256")) {
+    entry.archiveVerificationSha256 = record.archiveVerificationSha256;
+    if (record.archiveAdmission)
+      entry.archiveAdmission = record.archiveAdmission;
+    verifyArchiveCapture(entry);
+  }
   if (record.settlements) entry.settlements = record.settlements;
   if (record.writerReceipt) entry.writerReceipt = record.writerReceipt;
   if (record.promotionTransfer) {
@@ -1489,6 +1535,8 @@ export function mergeStageWriterHistory(previous, stage) {
       "operationEvidence",
       "archiveObservation",
       "archiveAcquisitionFailure",
+      "archiveVerificationSha256",
+      "archiveAdmission",
       "settlements",
       "availability",
       "writerReceipt",
@@ -1976,6 +2024,7 @@ export function readEffectHistory(
             entry.settlements = retainedRecoveries(directory);
             if (phase === "archive" && entry.writerReceipt) {
               const evidence = {};
+              const verification = `archive-verification-${run.id}-${attempt}.json`;
               for (const member of [
                 "archive-assets-intent.json",
                 "build-attestation-verification.json",
@@ -1984,8 +2033,45 @@ export function readEffectHistory(
                 if (existsSync(path))
                   evidence[member] = regularBytes(path).toString("base64");
               }
+              entry.archiveVerificationSha256 = null;
+              if (existsSync(join(directory, verification))) {
+                const bytes = regularBytes(join(directory, verification));
+                const admission = regularBytes(
+                  join(directory, "writer-admission.json"),
+                );
+                const {
+                  origin,
+                  controller,
+                  scope,
+                  phase: admittedPhase,
+                } = JSON.parse(admission);
+                assert.equal(admittedPhase, "archive");
+                entry.archiveAdmission = {
+                  receiptSha256: sha256(admission),
+                  run: origin.run,
+                  attempt: origin.attempt,
+                  controller,
+                  manifestSha256: scope.manifestSha256,
+                };
+                entry.archiveVerificationSha256 = sha256(bytes);
+                evidence[verification] = bytes.toString("base64");
+              }
               if (Object.keys(evidence).length)
                 entry.operationEvidence = evidence;
+              verifyArchiveCapture(entry);
+              if (
+                retainedRecord &&
+                Object.hasOwn(retainedRecord, "archiveVerificationSha256")
+              ) {
+                assert.equal(
+                  entry.archiveVerificationSha256,
+                  retainedRecord.archiveVerificationSha256,
+                );
+                assert.deepEqual(
+                  entry.archiveAdmission,
+                  retainedRecord.archiveAdmission,
+                );
+              }
               if (retainedRecord?.operationEvidence)
                 assert.deepEqual(
                   entry.operationEvidence,
@@ -2117,6 +2203,12 @@ export function exportHistoryRecord(history, qualifiedTargets = []) {
         : {}),
       ...(entry.archiveAcquisitionFailure
         ? { archiveAcquisitionFailure: entry.archiveAcquisitionFailure }
+        : {}),
+      ...(Object.hasOwn(entry, "archiveVerificationSha256")
+        ? { archiveVerificationSha256: entry.archiveVerificationSha256 }
+        : {}),
+      ...(entry.archiveAdmission
+        ? { archiveAdmission: entry.archiveAdmission }
         : {}),
       ...(entry.operationEvidence
         ? { operationEvidence: entry.operationEvidence }

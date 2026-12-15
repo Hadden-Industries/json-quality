@@ -114,41 +114,16 @@ export function verifyArchiveIntent(directory, record, manifestSha) {
   return intent;
 }
 
-/** Validate files the writer can flush between its publication request and
- * the final seal. These observations never substitute for fresh readback. */
-export function verifyInterruptedPublication(
-  directory,
-  release,
-  records,
-  intent,
-  verification,
-) {
-  const read = (name) => readJson(join(directory, name));
+/** Common to the original upload, compact signed history and fresh readback. */
+function verifyPublicationReceipt(proof, records, intent) {
   const requests = requestedIntents(records).filter(
     (item) => item.operation === "archive",
   );
   assert.equal(requests.length, 1, "Missing or duplicate publication request");
   const [request] = requests;
   const outcome = records[records.indexOf(request) + 1];
-  const bytes = regularBytes(join(directory, "writer-admission.json"));
-  const admitted = JSON.parse(bytes);
-  assert.equal(admitted.schemaVersion, 1);
-  assert.equal(admitted.state, "admitted-read-only");
-  assert.equal(admitted.phase, "archive");
-  assert.equal(admitted.controller, request.controller);
-  assert.equal(admitted.origin.run, request.run);
-  assert.match(admitted.origin.attempt, /^[1-9]\d{0,15}$/u);
-  assert.ok(Number(admitted.origin.attempt) <= Number(request.attempt));
-  assert.deepEqual(admitted.release, release);
-  assert.equal(admitted.scope.manifestSha256, intent.manifestSha256);
-  assert.equal(admitted.context.archive, undefined);
-  const proof = read(verification);
   assert.equal(proof.schemaVersion, 1);
-  assert.equal(
-    proof.admission.receiptSha256,
-    sha256(bytes),
-    "Interrupted archive admission changed",
-  );
+  assert.match(proof.admission.receiptSha256, /^[a-f0-9]{64}$/u);
   assert.ok(
     Number.isSafeInteger(proof.admission.artifactId) &&
       proof.admission.artifactId > 0,
@@ -161,6 +136,69 @@ export function verifyInterruptedPublication(
   );
   for (const asset of proof.assets)
     assert.match(asset.nativeOutputSha256, /^[a-f0-9]{64}$/u);
+  const committed = outcome?.state === "completed";
+  if (committed)
+    assert.deepEqual(outcome.result, {
+      id: proof.releaseId,
+      immutable: true,
+      assets: intent.assets,
+    });
+  return { request, committed };
+}
+
+/** Validate files the writer can flush between its publication request and
+ * the final seal. These observations never substitute for fresh readback. */
+export function verifyInterruptedPublication(
+  directory,
+  release,
+  records,
+  intent,
+  verification,
+  signedAdmission,
+) {
+  const read = (name) => readJson(join(directory, name));
+  const proof = read(verification);
+  const { request, committed } = verifyPublicationReceipt(
+    proof,
+    records,
+    intent,
+  );
+  // Signed history retains the original admission identity, not the full
+  // registry predecessor or the interrupted writer's mutable context.
+  if (signedAdmission) {
+    assert.equal(signedAdmission.controller, request.controller);
+    assert.equal(signedAdmission.run, request.run);
+    assert.equal(signedAdmission.manifestSha256, intent.manifestSha256);
+    assert.equal(signedAdmission.receiptSha256, proof.admission.receiptSha256);
+    assert.equal(
+      intent.assets.find((asset) => asset.name === "release-manifest.json")
+        ?.sha256,
+      intent.manifestSha256,
+    );
+    assert.equal(
+      intent.assets.find((asset) => asset.name === release.archive.filename)
+        ?.sha256,
+      release.archive.sha256,
+    );
+    return;
+  }
+  const bytes = regularBytes(join(directory, "writer-admission.json"));
+  const admitted = JSON.parse(bytes);
+  assert.equal(admitted.schemaVersion, 1);
+  assert.equal(admitted.state, "admitted-read-only");
+  assert.equal(admitted.phase, "archive");
+  assert.equal(admitted.controller, request.controller);
+  assert.equal(admitted.origin.run, request.run);
+  assert.match(admitted.origin.attempt, /^[1-9]\d{0,15}$/u);
+  assert.ok(Number(admitted.origin.attempt) <= Number(request.attempt));
+  assert.deepEqual(admitted.release, release);
+  assert.equal(admitted.scope.manifestSha256, intent.manifestSha256);
+  assert.equal(admitted.context.archive, undefined);
+  assert.equal(
+    proof.admission.receiptSha256,
+    sha256(bytes),
+    "Interrupted archive admission changed",
+  );
   for (const [name, digest] of [
     ["release-manifest.json", intent.manifestSha256],
     ["release-review.json", admitted.scope.reviewSha256],
@@ -175,13 +213,6 @@ export function verifyInterruptedPublication(
     assert.equal(sha256(releaseArtifactBytes(join(directory, name))), digest);
   }
   const context = read("context.json");
-  const committed = outcome?.state === "completed";
-  if (committed)
-    assert.deepEqual(outcome.result, {
-      id: proof.releaseId,
-      immutable: true,
-      assets: intent.assets,
-    });
   if (context.archive) {
     assert.ok(committed, "Archive context advanced before publication");
     const { run, attempt, controller } = request;
@@ -977,13 +1008,16 @@ function reconcileOne(
       directory,
       `archive-verification-${record.run}-${record.attempt}.json`,
     );
-    if (hasPairedOrigins(release) && existsSync(originalVerification))
+    const intent = verifyArchiveIntent(directory, record, manifestSha);
+    if (hasPairedOrigins(release) && existsSync(originalVerification)) {
+      const proof = readJson(originalVerification);
+      verifyPublicationReceipt(proof, records, intent);
       assert.equal(
-        readJson(originalVerification).releaseId,
+        proof.releaseId,
         live.id,
         "Interrupted archive verification names another release",
       );
-    const intent = verifyArchiveIntent(directory, record, manifestSha);
+    }
     assert.deepEqual(
       live.assets.map((a) => a.name).sort(),
       intent.assets.map((a) => a.name).sort(),

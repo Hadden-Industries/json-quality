@@ -176,6 +176,7 @@ function currentArchive(t) {
     ...origin,
     provider: { run, jobs: { total_count: 1, jobs: [job] } },
     writerReceipt: { jobId: 42, receipt },
+    archiveVerificationSha256: null,
     journal: journal.toString("base64"),
     operationEvidence: {
       [intentName]: intent.toString("base64"),
@@ -278,6 +279,17 @@ function interruptedWriter(t) {
     })),
   };
   put(verification, receipt);
+  f.entry.archiveAdmission = {
+    run,
+    attempt,
+    controller,
+    manifestSha256,
+    receiptSha256: sha256(jsonBytes(admission)),
+  };
+  f.entry.archiveVerificationSha256 = sha256(jsonBytes(receipt));
+  f.entry.operationEvidence[intentName] = jsonBytes(intent).toString("base64");
+  f.entry.operationEvidence[verification] =
+    jsonBytes(receipt).toString("base64");
   const verify = () => verifyBundle(f.original, manifestSha256, f.record);
   return { ...f, verify, receipt, put, verification, assets };
 }
@@ -585,7 +597,7 @@ const unavailable = () => {
 };
 
 test("history preparation carries a listed archive writer from the signed recovery after upload expiry", (t) => {
-  const f = currentArchive(t);
+  const f = interruptedWriter(t);
   const readBaseline = historyReader(f);
   const checkpoint = JSON.parse(f.env.RECOVERY_JSON).historyCheckpoint;
   const previous = readBaseline(checkpoint);
@@ -612,6 +624,7 @@ test("history preparation carries a listed archive writer from the signed recove
     11,
     readRecovery,
   );
+  assert.deepEqual(sources.archiveRecovery.entry.provider, f.entry.provider);
   let downloads = 0;
   const history = readEffectHistory({}, f.root, checkpoint, {
     ...sources,
@@ -629,11 +642,98 @@ test("history preparation carries a listed archive writer from the signed recove
   assert.deepEqual(restored.writerReceipt, f.entry.writerReceipt);
   assert.deepEqual(restored.operationEvidence, f.entry.operationEvidence);
   assert.equal(restored.journal, f.entry.journal);
+  assert.equal(
+    restored.archiveVerificationSha256,
+    f.entry.archiveVerificationSha256,
+  );
+  assert.deepEqual(restored.archiveAdmission, f.entry.archiveAdmission);
+  writeFileSync(
+    join(f.output, f.verification),
+    jsonBytes({ ...f.receipt, releaseId: 124 }),
+  );
+  assert.throws(
+    () => preparationHistorySources(f.output, previous, null, 11, readRecovery),
+    /Signed archive recovery bytes differ/u,
+  );
+  writeFileSync(join(f.output, f.verification), jsonBytes(f.receipt));
   writeFileSync(join(f.output, verificationName), jsonBytes(f.build));
   assert.throws(
     () => preparationHistorySources(f.output, previous, null, 11, readRecovery),
     /Signed archive recovery bytes differ/u,
   );
+});
+
+test("signed recovery retains the writer's only observed release ID after a hard stop before journal completion", (t) => {
+  const f = interruptedWriter(t);
+  assert.equal(JSON.parse(f.journal).operation, "archive");
+  assert.equal(JSON.parse(f.journal).result, undefined);
+  acquireRecoveryJournal(
+    f.output,
+    f.root,
+    f.env,
+    unavailable,
+    historyReader(f, f.entry),
+  );
+  assert.deepEqual(
+    readFileSync(join(f.output, f.verification)),
+    jsonBytes(f.receipt),
+  );
+  assert.deepEqual(verifyBundle(f.output, f.env.MANIFEST_SHA), f.release);
+  assert.throws(
+    () =>
+      reconcileObserved(f.output, join(f.root, "signed-drift"), f.env, {
+        provider: () => f.entry.provider,
+        api: () => ({ id: 124, immutable: true, draft: false }),
+        gh: () => assert.fail("Do not download a different release"),
+      }),
+    /verification names another release/u,
+  );
+});
+
+test("signed archive recovery rejects missing, relabelled and contradictory publication proof", (t) => {
+  const f = interruptedWriter(t);
+  for (const change of [
+    (entry) => delete entry.operationEvidence[f.verification],
+    (entry) => delete entry.archiveVerificationSha256,
+    (entry) => (entry.archiveVerificationSha256 = null),
+    (entry) => (entry.archiveVerificationSha256 = "a".repeat(64)),
+    (entry) => (entry.archiveAdmission.controller = f.env.GITHUB_SHA),
+    (entry) => (entry.archiveAdmission.receiptSha256 = "a".repeat(64)),
+    (entry) => (entry.archiveAdmission.run = "67"),
+    (entry) => (entry.archiveAdmission.attempt = "2"),
+    (entry) => (entry.archiveAdmission.manifestSha256 = "f".repeat(64)),
+    (entry) =>
+      (entry.operationEvidence["archive-verification-66-2.json"] =
+        entry.operationEvidence[f.verification]),
+    ...[
+      (proof) => proof.assets.pop(),
+      (proof) => (proof.releaseId = null),
+      (proof) => (proof.admission.digest = "invalid"),
+    ].map((mutate) => (entry) => {
+      const proof = structuredClone(f.receipt);
+      mutate(proof);
+      entry.operationEvidence[f.verification] =
+        jsonBytes(proof).toString("base64");
+      entry.archiveVerificationSha256 = sha256(jsonBytes(proof));
+    }),
+  ]) {
+    const entry = structuredClone(f.entry);
+    change(entry);
+    const scratch = temporaryDirectory(t, "signed-archive-");
+    assert.throws(
+      () =>
+        acquireRecoveryJournal(
+          f.output,
+          scratch,
+          f.env,
+          unavailable,
+          historyReader(f, entry),
+        ),
+      String(change),
+    );
+    assert.ok(!readdirSync(f.output).includes(f.journalName));
+    assert.ok(!readdirSync(f.output).includes(f.verification));
+  }
 });
 
 test("only the signed original writer can restore archive verification after transport expiry", (t) => {

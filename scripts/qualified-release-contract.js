@@ -27,6 +27,7 @@ import {
   verifyDecision,
   isLegacyReleaseManifest,
   verifyRun,
+  archiveJobNames,
   nativeStageCompletedBeforeUploadFailure,
   verifyNativeStageEvidence,
   lanes,
@@ -405,7 +406,16 @@ export function verifyQualifiedTarget(record, expected) {
               );
           }
         }
-        if (phase === "archive") archiveSettlement = settled[0];
+        if (phase === "archive") {
+          // Admission observations alone cannot certify that recovery finished.
+          // Pre-observer history remains readable without new settlement credit.
+          if (recoveryWriter) archiveSettlement = settled[0];
+          else
+            assert.ok(
+              !archiveJobNames(item.provider.run).includes("complete"),
+              "Archive settlement requires a successful recovery observation",
+            );
+        }
         reconciled = true;
       }
       verifyRun(
