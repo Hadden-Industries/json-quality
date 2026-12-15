@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parse } from "yaml";
 import {
   publicConsumerLocation,
   publicConsumerFailure,
@@ -21,6 +22,53 @@ import {
   verifyReport,
 } from "../scripts/release-qualification-contract.js";
 import { laneInput } from "./ci-proof-fixture.js";
+
+test(
+  "Windows qualification retains NTFS scratch or selects an existing fallback",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const action = parse(
+      readFileSync(".github/actions/setup-producer/action.yml", "utf8"),
+    );
+    const step = action.runs.steps.find(
+      (step) => step.id === "windows-scratch",
+    );
+    const root = temporaryDirectory(t, "windows-qualification-");
+    const script = join(root, "select.ps1");
+    writeFileSync(script, step.run);
+    const fallback = join(root, "Temp");
+    mkdirSync(fallback);
+    for (const [name, path] of [
+      ["existing", root],
+      ["fallback", join(root, "missing")],
+    ]) {
+      const file = join(root, name);
+      writeFileSync(file, "");
+      const output = execFileSync(
+        "pwsh.exe",
+        ["-NoProfile", "-NonInteractive", "-File", script],
+        {
+          env: {
+            ...process.env,
+            GITHUB_ENV: file,
+            LOCALAPPDATA: root,
+            TEMP: path,
+          },
+          windowsHide: true,
+          encoding: "utf8",
+          timeout: 15000,
+        },
+      );
+      assert.match(output, /Windows rewrite scratch: NTFS/u);
+      assert.deepEqual(
+        readFileSync(file, "utf8").trim().split(/\r?\n/u),
+        name === "existing"
+          ? [""]
+          : ["TEMP", "TMP", "TMPDIR"].map((key) => key + "=" + fallback),
+      );
+    }
+  },
+);
 
 test("the installed launcher distinguishes an actual npm mismatch without exposing retained inputs", (t) => {
   const root = temporaryDirectory(t, "private-layout-input-");
@@ -127,6 +175,15 @@ test("public consumer failures identify only a frame of the exact copied probe",
 
 test("a consumer that terminates without a stack preserves its last known check and exit", () => {
   const file = join(process.cwd(), "private folder", "consumer-probe.mjs");
+  for (const stage of [
+    "format-preflight-rewrite-candidate-not-accepted",
+    "normalize-preflight-rewrite-peer-preflight-failed",
+    "recheck-replacement-rewrite-failed",
+  ])
+    assert.equal(
+      publicConsumerFailure({ stderr: "probe:" + stage, status: 1 }, file),
+      stage + " exit 1",
+    );
   assert.equal(
     publicConsumerFailure(
       {

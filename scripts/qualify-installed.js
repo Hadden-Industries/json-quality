@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { requiredLayouts } from "./consumer-layouts.js";
+import eventSchema from "../schemas/event.schema.json" with { type: "json" };
 
 /** Private child protocol. Only these exit codes identify a failing subphase.
  * The launcher never interprets paths, reports, stack traces or npm output. */
@@ -68,18 +69,19 @@ const stages = new Set([
   "cli",
   "unobserved",
 ]);
-function admittedStage(stage) {
-  return (
-    stages.has(stage) ||
-    /^(?:format|normalize)-(?:preflight|replacement)-rewrite-(?:cancelled|capacity|protected|stale|dependency|failed|unsafe-source)$/u.test(
-      stage,
-    )
-  );
-}
+// Follow the released write-failure vocabulary without parsing messages.
+const writeFailure = eventSchema.oneOf.find(
+  (event) => event.properties?.type?.const === "write-failure",
+).properties;
+for (const check of ["format", "normalize", "recheck"])
+  for (const stage of writeFailure.stage.enum)
+    for (const code of writeFailure.code.enum)
+      stages.add([check, stage, code].join("-"));
+
 function admittedFailure(detail) {
   return (
     typeof detail === "string" &&
-    admittedStage(detail.split(" ", 1)[0]) &&
+    stages.has(detail.split(" ", 1)[0]) &&
     /^[a-z-]+ (?:exit -?\d{1,10}|timeout|process-error)(?: at consumer-probe\.mjs:[1-9]\d{0,3})?$/u.test(
       detail,
     )
@@ -90,7 +92,7 @@ function admittedFailure(detail) {
 export function publicConsumerFailure(error, probe) {
   let stage = "unobserved";
   for (const line of String(error.stderr ?? "").split(/\r?\n/u))
-    if (line.startsWith("probe:") && admittedStage(line.slice(6)))
+    if (line.startsWith("probe:") && stages.has(line.slice(6)))
       stage = line.slice(6);
   const reason =
     error.code === "ETIMEDOUT"

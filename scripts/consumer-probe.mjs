@@ -550,10 +550,10 @@ try {
 
   // Only successful writes are expected in this part of the corpus. Record
   // the public terminal coordinates before asserting, never its free text.
-  const rewriteAll = async (operation) => {
+  const rewriteAll = async (operation, check = operation) => {
     const terminal = (await repository({}, operation, { all: true })).at(-1);
     if (terminal.type === "write-failure")
-      checkpoint([operation, terminal.stage, terminal.code].join("-"));
+      checkpoint([check, terminal.stage, terminal.code].join("-"));
     assert.equal(terminal.type, "write-terminal", terminal.message);
     return terminal;
   };
@@ -578,7 +578,7 @@ try {
   );
   checkpoint("recheck");
   assert.equal((await repository()).at(-1).contractSatisfied, true);
-  assert.equal((await rewriteAll("format")).writtenPathCount, "0");
+  assert.equal((await rewriteAll("format", "recheck")).writtenPathCount, "0");
   const normalized = readFileSync(join(root, "source.json"));
   assert.equal((await repository()).at(-1).contractSatisfied, true);
   assert.deepEqual(readFileSync(join(root, "source.json")), normalized);
