@@ -106,12 +106,15 @@ test("guarded replacement keeps the stage private while producing bytes", async 
 
 test("guarded replacement verifies staged bytes, preserves permissions and reports the committed identity", async () => {
   await fixture(async (options) => {
-    const before = (await stat(join(options.root, "value.json"))).mode & 0o777,
+    const path = join(options.root, "value.json"),
+      access = process.platform === "win32" ? fileAccess(path) : null,
+      before = (await stat(path)).mode & 0o777,
       written = await replaceObservedSource({
         ...options,
         candidate: identity("1\n"),
         chunks: [Buffer.from("1"), Buffer.from("\n")],
       });
+    if (access !== null) assert.equal(fileAccess(path), access);
     assert.deepEqual(written, {
       path: "value.json",
       ...identity("1\n"),

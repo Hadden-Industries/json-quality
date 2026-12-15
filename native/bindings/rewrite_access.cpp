@@ -196,8 +196,6 @@ void applyAccess(const FilePath &path, FileIdentity expected, const FileAccess &
   PSID owner = EqualSid(before.owner, source.owner) ? nullptr : source.owner;
   PSID group = EqualSid(before.group, source.group) ? nullptr : source.group;
   SECURITY_INFORMATION changes = DACL_SECURITY_INFORMATION;
-  changes |= (source.control & SE_DACL_PROTECTED) ? PROTECTED_DACL_SECURITY_INFORMATION
-                                                : UNPROTECTED_DACL_SECURITY_INFORMATION;
   if (owner || group) {
     stage.reset();
     stage = openAccessFile(path, permissions | WRITE_OWNER, 0);
@@ -208,9 +206,18 @@ void applyAccess(const FilePath &path, FileIdentity expected, const FileAccess &
       changes |= GROUP_SECURITY_INFORMATION;
   }
   try {
-    checkWindows(SetSecurityInfo(stage.get(), SE_FILE_OBJECT, changes, owner, group,
-                                 source.dacl, nullptr),
-                 "Apply replacement access metadata");
+    if (!(source.control & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED))) {
+      // SetSecurityInfo would convert a legacy DACL to automatic inheritance.
+      // Apply the captured descriptor directly to this exclusive file handle.
+      if (!SetKernelObjectSecurity(stage.get(), changes, source.descriptor.get()))
+        checkWindows(GetLastError(), "Apply replacement access metadata");
+    } else {
+      changes |= (source.control & SE_DACL_PROTECTED) ? PROTECTED_DACL_SECURITY_INFORMATION
+                                                    : UNPROTECTED_DACL_SECURITY_INFORMATION;
+      checkWindows(SetSecurityInfo(stage.get(), SE_FILE_OBJECT, changes, owner, group,
+                                   source.dacl, nullptr),
+                   "Apply replacement access metadata");
+    }
     require(sameAccess(readAccess(stage.get()), source), "Replacement access metadata differs.");
   } catch (...) {
     FILE_DISPOSITION_INFO remove{TRUE};
