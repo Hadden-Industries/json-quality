@@ -87,8 +87,9 @@ export async function restoreNative({ replace = false, release, read } = {}) {
     budgetMs: budgets.collection,
     deadline,
   });
+  // Python resolves Windows 8.3 aliases before comparing the staging paths.
   const scratch = mkdtempSync(
-    join(realpathSync(tmpdir()), "json-quality-native-"),
+    join(realpathSync.native(tmpdir()), "json-quality-native-"),
   );
   try {
     const version = release ?? readJson("package.json").version;

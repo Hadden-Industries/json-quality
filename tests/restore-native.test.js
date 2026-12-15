@@ -6,7 +6,10 @@ import { basename, join } from "node:path";
 import test from "node:test";
 import { createRepositoryReader } from "../scripts/github-evidence.js";
 import { repository } from "../scripts/release-identity.js";
-import { temporaryDirectory } from "./temporary-directory.js";
+import {
+  shortDirectoryPath,
+  temporaryDirectory,
+} from "./temporary-directory.js";
 
 test("a fresh source checkout restores only the pinned pair and reuses it offline", (t) => {
   const cwd = temporaryDirectory(t, "native-checkout-");
@@ -23,9 +26,13 @@ test("a fresh source checkout restores only the pinned pair and reuses it offlin
       recursive: true,
       filter: (source) => basename(source) !== "prebuilt",
     });
+  const temp = shortDirectoryPath(
+    temporaryDirectory(t, "native-restore-temp-"),
+  );
   const run = (program) =>
     execFileSync(process.execPath, ["--input-type=module", "-e", program], {
       cwd,
+      env: { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp },
       windowsHide: true,
       timeout: 60000,
       encoding: "utf8",
