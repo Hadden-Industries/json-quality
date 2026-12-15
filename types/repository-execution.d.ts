@@ -20,6 +20,7 @@ export declare function createRepositoryExecution(
   }: any,
 ): Promise<{
   core: NativeSession;
+  rewriteBinding: any;
   implementationIdentity: {
     coreSourceInputsSha256: any;
     icuVersion: any;
@@ -29,7 +30,17 @@ export declare function createRepositoryExecution(
     path: any,
     source?: any,
   ) => import("./api-types.js").JsonContract;
+  decide:
+    | ((
+        path: string,
+        directory?: boolean,
+      ) => Readonly<{
+        pattern: string;
+        matchedPath: string;
+      }> | null)
+    | undefined;
   policyObservation: any;
+  bootstrapPolicyBytes: any;
   policyTransformControls: any;
   controlStateBytes: string;
   numericResources: {

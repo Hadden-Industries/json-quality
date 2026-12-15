@@ -4,20 +4,32 @@
  * reference 2aa6843f01edfb2e0bc7f4bbd97fcd749eb6ed0d.
  */
 import assert from "node:assert/strict";
+import baseline from "../assets/release-writer-baseline.json" with { type: "json" };
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { createReadStream, existsSync } from "node:fs";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { join, posix } from "node:path";
+import { artifactLimits } from "./artifact-policy.js";
 import { npmCli } from "./qualification-process.js";
-import { verifyPromotion } from "./release-promotion-evidence.js";
+import {
+  releaseCommit,
+  verifyPromotion,
+} from "./release-promotion-evidence.js";
 import {
   DEFAULT_PACKAGE_VERIFICATION_LIMITS as packageCapabilities,
   packageTarSink,
 } from "../src/package-payload.js";
-import { nativePackages } from "../src/native-packages.js";
+import { verifyPackageSize } from "./package-size.js";
+import { legacyNativePackages as nativePackages } from "./release-identity.js";
 import { securityScans } from "./security-scans.js";
+import {
+  packageName,
+  repository,
+  isEmbeddedRelease,
+  hasPairedOrigins,
+} from "./release-identity.js";
 import { verifyDistributionInventory } from "./release-distribution.js";
 import {
   verifyMatrixRunner,
@@ -45,8 +57,7 @@ export {
   readJson,
 };
 
-export const repository = "Hadden-Industries/json-quality";
-export const packageName = "@hadden-industries/json-quality";
+export { packageName, repository };
 // Three bounded package archives plus retained qualification evidence in one ZIP.
 export const releaseTransportMaximumBytes =
   packageCapabilities.maximumExpandedBytes;
@@ -171,13 +182,27 @@ export function verifyManifest(release, { historical = false } = {}) {
     validate(release),
     `Invalid release manifest: ${JSON.stringify(validate.errors)}`,
   );
+  const embedded = isEmbeddedRelease(release);
+  if (embedded && !hasPairedOrigins(release))
+    assert.ok(
+      historical,
+      "A historical embedded manifest cannot authorize current qualification",
+    );
   if (release.schemaVersion >= 3 || release.distribution)
     verifyDistributionInventory(release);
   verifyPromotion(release);
   validVersion(release.version);
+  if (embedded) {
+    verifyPackageSize(release.archive.size, release.archive.files);
+    assert.ok(
+      release.archive.files.some(
+        (file) => file.path === "assets/native-packages.json",
+      ),
+    );
+  }
   assert.deepEqual(
     release.platformArchives.map((entry) => entry.platform).sort(),
-    Object.keys(nativePackages).sort(),
+    embedded ? [] : Object.keys(nativePackages).sort(),
     "Missing, duplicate or unexpected platform archive",
   );
   for (const entry of release.platformArchives) {
@@ -199,7 +224,7 @@ export function verifyManifest(release, { historical = false } = {}) {
   assert.equal(
     new Set(releasePackages(release).map((entry) => entry.archive.filename))
       .size,
-    3,
+    embedded ? 1 : 3,
     "Colliding package archive names",
   );
   for (const { archive } of releasePackages(release)) {
@@ -264,7 +289,7 @@ export function verifyManifest(release, { historical = false } = {}) {
   );
   return release;
 }
-/** One frozen publication family; stage platform packages before its core. */
+/** Enumerate npm subjects independently of embedded native component count. */
 export function releasePackages(release) {
   return [
     ...release.platformArchives,
@@ -300,7 +325,10 @@ export function publicationOrigin(publication, subject) {
 export function validateFrozenMatrix(matrix, policy) {
   assert.deepEqual([...matrix.os].sort(), [...policy.platforms].sort());
   assert.equal(new Set(matrix.node).size, matrix.node.length);
-  assert.ok(matrix.node.length <= 9 && matrix.node.includes(policy.reference));
+  assert.ok(
+    matrix.node.length <= artifactLimits.matrixRuntimes &&
+      matrix.node.includes(policy.reference),
+  );
   const semver = createRequire(npmCli())("semver");
   assert.ok([1, 2].includes(policy.schemaVersion));
   const minimums =
@@ -410,6 +438,7 @@ export async function archiveInventory(path, npm = npmCli()) {
   const tar = createRequire(npm)("tar");
   const files = [],
     contents = new Map();
+  let embeddedExecutableMode;
   let total = 0,
     retained = 0,
     indexBytes = 0,
@@ -430,6 +459,8 @@ export async function archiveInventory(path, npm = npmCli()) {
       const name = safeMember(entry.path.slice(8));
       if (name === linuxNativeExecutable)
         assertNativeExecutableModes([{ path: name, mode: entry.mode }]);
+      if (name === "native/prebuilt/linux-x64/" + linuxNativeExecutable)
+        embeddedExecutableMode = entry.mode;
       assert.ok(
         !contents.has(name.toLowerCase()) &&
           contents.size < packageCapabilities.maximumMembers,
@@ -502,7 +533,7 @@ export async function archiveInventory(path, npm = npmCli()) {
   );
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   assert.ok(files.length);
-  return { files, contents };
+  return { files, contents, embeddedExecutableMode };
 }
 /** Installed documentation can only link to shipped files or explicit remote URLs. */
 export function verifyShippedLinks(files, contents) {
@@ -538,7 +569,22 @@ export const workflows = Object.freeze({
   archive: "github-release.yml",
   promote: "promote-release.yml",
 });
-export function expectedJobs(phase, matrix) {
+/** Job rosters are selected by authenticated historical identity. The eighth
+ * original archive predates writer-result but already has writer receipts.
+ * Only the recorded result-only revision can use its intermediate contract. */
+export function archiveJobNames(run) {
+  if (
+    baseline.workflows.archive.runs.includes(run?.id) ||
+    (run?.id === 44088348567 &&
+      run.head_sha === "e1a4a4671e6db94ce64bf76c249a1a2851b2e5e7")
+  )
+    return ["admit", "archive"];
+  if (run?.head_sha === "b79ea3fa6cc7353ee522777ddd5264faf6074165")
+    return ["admit", "archive", "writer-result"];
+  return ["admit", "archive", "complete"];
+}
+export function expectedJobs(phase, matrix, run) {
+  if (phase === "archive") return archiveJobNames(run);
   if (phase === "qualification")
     return [
       "resolve",
@@ -728,7 +774,7 @@ export function verifyRun(
     ? ["admit", "promote"]
     : reusedQualification
       ? []
-      : expectedJobs(phase, matrix);
+      : expectedJobs(phase, matrix, run);
   if (reusedQualification) {
     assert.equal(phase, "qualification");
     names = ["resolve", "product", "codeql", "security", "qualified"];
@@ -747,7 +793,7 @@ export function verifyRun(
           ].includes(name),
       );
   }
-  if (phase === "stage" && stagePhase) {
+  if (phase === "stage" && stagePhase && stagePhase !== "package") {
     assert.ok(["natives", "core"].includes(stagePhase));
     const nativeNames = jobs.jobs
       .filter(
@@ -802,11 +848,20 @@ export function verifyRun(
     }
     if (completedNativeStage && job.name === "stage")
       assert.equal(job.conclusion, "failure");
-    else if (reconciled && job.name === phase)
+    else if (
+      reconciled &&
+      (job.name === phase ||
+        (phase === "archive" &&
+          ["complete", "writer-result"].includes(job.name)))
+    )
       assert.ok(
         ["success", "failure", "cancelled", "timed_out"].includes(
           job.conclusion,
-        ),
+        ) ||
+          (phase === "archive" &&
+            ["writer-result", "complete"].includes(job.name) &&
+            run.conclusion === "cancelled" &&
+            job.conclusion === "skipped"),
       );
     else if (
       phase === "stage" &&
@@ -847,17 +902,150 @@ export function manualControl(env, phase) {
   for (const key of ["GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"])
     assert.match(env[key], /^[1-9]\d{0,15}$/u);
 }
-export function verifyDecision(bytes, digest, release, manifestSha, phase) {
+/** Bound the complete escaped input object before any dispatch or writer admission. */
+export function verifyDispatchSize(inputs) {
+  const inputBytes = Buffer.byteLength(JSON.stringify(inputs), "utf8");
+  assert.ok(
+    inputBytes <= 65535,
+    "Complete escaped dispatch inputs exceed 65,535-byte policy",
+  );
+  return inputBytes;
+}
+
+/** Current owner decisions and their observations identify one instant on every host. */
+export function decisionInstant(value, field = "acceptedAt") {
+  const message =
+    field + " requires a valid ISO date and time with seconds and Z or ±HH:MM";
+  assert.match(
+    value,
+    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u,
+    message,
+  );
+  // Date.parse normalizes some impossible days. Check the written calendar
+  // date before applying an offset that may legitimately cross midnight.
+  const day = value.slice(0, 10);
+  const midnight = new Date(day + "T00:00:00Z");
+  assert.ok(
+    Number.isFinite(midnight.getTime()) &&
+      midnight.toISOString().slice(0, 10) === day,
+    message,
+  );
+  const instant = Date.parse(value);
+  assert.ok(Number.isFinite(instant), message);
+  return instant;
+}
+
+/** The original successful graph owns the time floor, even on a partial rerun. */
+function verifyDecisionSubject(
+  record,
+  release,
+  { qualification, controller, registry, observed },
+) {
+  const accepted = decisionInstant(record.acceptedAt);
+  const review = record.phase === "review";
+  const origin = review ? qualification : registry;
+  const phase = review ? "qualification" : "registry";
+  assert.ok(origin && observed, "Missing original " + phase + " evidence");
+  for (const key of ["run", "attempt"]) {
+    assert.match(origin[key], /^[1-9]\d{0,15}$/u);
+    const target = review
+      ? record.qualification?.[key]
+      : key === "run"
+        ? record.registryRun
+        : record.registryAttempt;
+    assert.equal(
+      target,
+      origin[key],
+      "Approved " + phase + " " + key + " differs",
+    );
+    assert.equal(
+      String(observed.run[key === "run" ? "id" : "run_attempt"]),
+      origin[key],
+      "Observed " + phase + " " + key + " differs",
+    );
+  }
+  const landed = releaseCommit(release);
+  if (review) {
+    assert.equal(record.landedCommit, landed, "Approved landed commit differs");
+    assert.match(record.controllerSource, /^[a-f0-9]{40}$/u);
+    assert.equal(
+      record.controllerSource,
+      controller,
+      "Approved controller differs",
+    );
+    assert.match(record.controlDeltaSha256, /^[a-f0-9]{64}$/u);
+    if (controller === landed)
+      assert.equal(
+        record.controlDeltaSha256,
+        sha256(Buffer.alloc(0)),
+        "Equal controller requires the empty delta",
+      );
+    assert.ok(
+      Object.hasOwn(record, "npmTag"),
+      "Explicit release channel required",
+    );
+  } else assert.match(registry.controller, /^[a-f0-9]{40}$/u);
+  verifyRun(
+    observed,
+    phase,
+    review ? landed : registry.controller,
+    release.matrix,
+    { reusedQualification: review && !!release.promotion },
+  );
+  assert.ok(accepted <= Date.now(), "Decision time is in the future");
+  for (const job of observed.jobs.jobs) {
+    if (job.conclusion === "skipped") continue;
+    assert.ok(
+      Date.parse(job.completed_at) <= accepted,
+      "Acceptance precedes completed " + phase,
+    );
+  }
+  if (observed.run.updated_at)
+    assert.ok(
+      Date.parse(observed.run.updated_at) <= accepted,
+      "Acceptance precedes completed " + phase,
+    );
+}
+
+/** Pilot acceptance is tied to the exact retained registry execution. */
+export function registryDecisionSubject(directory, release, context) {
+  if (release.schemaVersion < 7) return;
+  const { registry } = context;
+  for (const id of [registry.run, registry.attempt])
+    assert.match(id, /^[1-9]\d{0,15}$/u);
+  return {
+    registry,
+    observed: readJson(
+      join(
+        directory,
+        `registry-provider-${registry.run}-${registry.attempt}.json`,
+      ),
+    ),
+  };
+}
+
+/** Current reviews require the authenticated release qualification, never the CI build attempt. */
+export function verifyDecision(
+  bytes,
+  digest,
+  release,
+  manifestSha,
+  phase,
+  subject = {},
+) {
   assert.match(digest, /^[a-f0-9]{64}$/u);
   assert.equal(sha256(bytes), digest);
   const record = JSON.parse(bytes);
-  assert.equal(record.schemaVersion, 1);
+  const current = release.schemaVersion >= 7;
+  assert.equal(record.schemaVersion, current && phase === "review" ? 2 : 1);
   assert.equal(record.phase, phase);
   assert.equal(record.owner, "maksymshostak");
   assert.equal(record.source, release.source.commit);
   assert.equal(record.version, release.version);
   assert.equal(record.manifestSha256, manifestSha);
-  assert.ok(Number.isFinite(Date.parse(record.acceptedAt)));
+  if (current && ["review", "pilot"].includes(phase))
+    verifyDecisionSubject(record, release, subject);
+  else assert.ok(Number.isFinite(Date.parse(record.acceptedAt)));
   const names =
     phase === "review"
       ? ["semver", "security", "rights", "retention"]

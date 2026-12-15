@@ -466,6 +466,11 @@ test("a reconciled archive retains native asset IDs while comparing approved con
   );
   archive.phase = "archive";
   archive.provider.run.path = ".github/workflows/github-release.yml";
+  // Use an issued two-job archive identity, not the unrelated staging run ID.
+  archive.provider.run.id = 40084806703;
+  archive.origin.run = String(archive.provider.run.id);
+  for (const job of archive.provider.jobs.jobs)
+    job.run_id = archive.provider.run.id;
   archive.provider.run.conclusion = "failure";
   const writer = archive.provider.jobs.jobs.find((job) => job.name === "stage");
   writer.name = "archive";
@@ -817,6 +822,17 @@ function inventory(
         : [],
     };
   });
+  if (phase === "archive") {
+    // These are writer-history fixtures. The independent observer never
+    // confirmed this attempt, so no successful observation may be inferred.
+    run.conclusion = "failure";
+    jobs.push({
+      ...jobs[0],
+      name: "complete",
+      id: attempt * 100 + 3,
+      conclusion: "failure",
+    });
+  }
   return { run, jobs: { total_count: jobs.length, jobs } };
 }
 function setup(t, phase, attempts, { unknown = false } = {}) {

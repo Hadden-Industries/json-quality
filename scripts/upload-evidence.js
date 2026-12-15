@@ -153,6 +153,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           selectedPath,
           pathOrName,
           String(maximum),
+          "--actions",
         ],
         { timeout: budgets.upload, phase: "artifact-pack" },
       );

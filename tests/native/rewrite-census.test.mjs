@@ -265,10 +265,10 @@ test("unsafe numeric peers cannot acquire a formatting candidate", async () => {
   try {
     await physical(core, { "a.json": "9007199254740992\n" });
     await core.command("rewrite-start", { operation: "format" });
-    await assert.rejects(
-      core.command("rewrite-select", { path: "a.json" }),
-      /unsafe-source/,
-    );
+    await assert.rejects(core.command("rewrite-select", { path: "a.json" }), {
+      code: "rewrite-unsafe-source",
+      message: /unsafe-source/,
+    });
   } finally {
     await core.close();
   }

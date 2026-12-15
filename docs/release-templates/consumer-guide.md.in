@@ -1,24 +1,29 @@
 # JSON Quality consumer guide
 
-Use this guide to [read a value from its original bytes](#stream-a-source-and-read-lossless-values), [check a complete repository](#complete-repository-checks-and-trusted-adapters), or [apply a guarded repair](#explicit-transformations-and-replacements).
-The examples use JSON Quality {{release.version}} and the Node.js ESM API from contract cohort 6.
-For individual signatures and return types, see the [API reference](api.md).
-For an existing installation, follow the [upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}}).
+Use the typed Node.js API in **JSON Quality {{release.version}}** to check files, read exact values or repair a document.
+Choose an example to try after installation.
+
+- [Read `1.00` without losing the trailing zeros](#stream-a-source-and-read-lossless-values)
+- [Check a Git repository](#complete-repository-checks-and-trusted-adapters)
+- [Preview and apply a repair](#explicit-transformations-and-replacements)
+
+For command-line use, see the [CLI reference](cli.md).
+If you use {{release.previousVersion}}, follow the [upgrade guide](migration-guide.md#{{release.migrationAnchor}}).
 
 ## Acquisition and public exports
 
-Install version {{release.version}} as a development dependency and invoke its public binary:
+Use Node.js {{release.nodeMinimum}} or later on Windows x64 or Linux x64 with glibc.
+Run these commands in the directory containing your project’s `package.json`.
 
 ```sh
 npm install --save-dev --save-exact @hadden-industries/json-quality@{{release.version}}
-npm exec -- json-quality check
+npm exec -- json-quality check -- package.json
 ```
 
-No wrapper, copied repository exclusions or `.json-quality.json` is required.
-Commit the npm-generated lockfile and use `npm ci` for clean installs.
-
-An exact-version install selects this release independently of npm availability tags.
-An unversioned install follows `latest`, which can select a different version.
+Look for `contract satisfied` in the summary.
+Run `npm exec -- json-quality check` at the root of a Git repository to include all repository checks.
+The built-in policy works without a configuration file.
+Commit the npm lockfile and use `npm ci` for clean installs.
 
 ### Node.js runtime boundary
 
@@ -26,10 +31,10 @@ The CLI, root SDK and `./eslint` integration are Node.js tooling, including when
 Do not import the JavaScript entry points into browser application code.
 Both JavaScript exports put an explicit browser refusal before their Node condition and refuse unmatched environments.
 
-Their TypeScript declarations are selected within the Node condition; use Node-aware module resolution such as `NodeNext`.
+Use Node-aware module resolution such as `NodeNext` so TypeScript can find the declarations.
 Browser conditions also refuse declarations, and generic bundler resolution without the Node condition cannot select them.
 
-The four JSON schemas and `./contract-cohort` remain independent data exports under all of these conditions.
+The four JSON schemas, `./contract-cohort` and `./native-platforms` are independent data exports under all of these conditions.
 Reading those resources does not make the SDK browser-compatible.
 
 ### Find a package export
@@ -44,32 +49,6 @@ The root export supplies:
 Closed schemas are available through `./configuration-schema`, `./effective-policy-schema`, `./source-contract-schema` and `./event-schema`; `./contract-cohort` inventories their versions.
 `./eslint` exports the JavaScript identity guard; consumers install their own supported ESLint.
 Private source paths and retired schema exports are denied.
-
-### Advanced installation verification
-
-Consumers can optionally verify package-family integrity independently of installation, including in an isolated tooling graph.
-Declare the qualified exact package version in that graph and keep lifecycle scripts disabled when its admission workflow requires it.
-`parseJsonQualityRegistrySpecifier` admits exact registry versions or exact aliases of this package; ranges, Git dependencies, file archives and alternate packages are refused.
-
-The producer owns native compilation, packaging and distribution; consumers do not copy release archives into their repositories.
-Source commits identify review and CI inputs separately from the registry archive's immutable integrity.
-
-After an ordinary npm installation, `verifyJsonQualityInstallation({ toolingRoot })` verifies selector/lock identity and every installed package member against the independently cached locked payload.
-Its independent `installationControls` and `verificationControls` options govern installed-family and archive verification quotas.
-It performs no extraction or download.
-
-Run through the selected npm toolchain and keep its native cache available.
-The cache is populated by native npm acquisition from the locked registry artifact.
-Git dependencies do not guarantee a portable packed-archive digest and cannot supply this proof.
-
-`assertJsonQualityInstallationRoot(toolingRoot)` prevents a tooling bridge from silently resolving a parent installation.
-The core declares exact-version optional packages for Windows x64 and Linux x64 glibc, matching Markdown Quality's distribution pattern.
-Native npm installs the matching package; keep optional dependencies enabled.
-The installed checker resolves that package and requires its version to match the core.
-
-Each native package contains both the Node addon and standalone executable, component identities and notices.
-There is no environment override, PATH search, runtime compiler or acquisition fallback.
-Omitting the matching optional dependency fails explicitly.
 
 ## Stream a source and read lossless values
 
@@ -157,6 +136,9 @@ Concurrent exchanges within one session are refused; independent sessions retain
 
 ## Complete repository checks and trusted adapters
 
+Run this example from the root of a Git repository.
+It prints each finding and throws if the check stops early or the repository fails its policy.
+
 ```js
 import { openJsonRepositorySession } from "@hadden-industries/json-quality";
 
@@ -175,10 +157,17 @@ try {
 }
 ```
 
-Proven policy absence selects an independent package-default snapshot.
-An optional `.json-quality.json` can contain `{}`, sparse overrides, or an explicit current `schemaVersion: 4` declaration.
+If the root has no policy file, the session uses a snapshot of the package defaults.
+An optional `.json-quality.json` can contain `{}`, sparse overrides, or an explicit current `schemaVersion: {{release.configurationSchemaVersion}}` declaration.
 Present configuration is checked by the same core, materialized under a reservation, resolved with the package's local schemas, frozen, and charged to the execution.
 Invocation controls govern bootstrap; effective policy controls govern the main operation.
+
+Apply [repository exclusions](configuration.md#exclude-files-and-directories) through the root policy.
+They skip matching tracked and untracked files during repository checks and automatic repairs.
+Deliberate file checks still read named paths.
+Named repairs and policy-aware stdin transforms refuse excluded paths.
+A provider obligation that conflicts with selection fails the execution.
+[Trusted Git qualification](ci-trust.md) uses the trusted policy for omissions even when a candidate changes its own policy.
 
 Checking reconciles Git, actual owned-tree discovery, required generated outputs, native providers and logical providers.
 Source terminals are provisional.
@@ -241,7 +230,14 @@ Collisions, unpinned values and other shared rules remain checked.
 ## Explicit transformations and replacements
 
 The pure writers return finite text and never write a file.
-`formatJsonSource(text)` preserves decoded values, order and numeric lexemes under fixed package Prettier options.
+`formatJsonSource(text)` changes only JSON whitespace outside strings.
+It keeps member order, escape spellings and numeric lexemes.
+Nonempty containers use two spaces per level, empty containers stay compact and the document ends in one LF.
+The native core checks presentation even when the writer returns the original text.
+For changed text it also compares the result with the original.
+`jsonFormatOptions()` returns a copy of the fixed layout settings.
+Formatting observes the execution deadline, cancellation and transform limits.
+The external tool quota applies only when an external process runs.
 Formatting refuses invalid or unsafe content; ordinary NFC findings may remain because formatting preserves decoded strings.
 
 Explicit decoded-Unicode preservation can be selected through a closed `contract`, for example `{ normalization: "preserve" }`, or sparse repository configuration `{ defaults: { normalization: "preserve" } }`.
@@ -264,22 +260,25 @@ Existing semantic hashing/canonicalization protocols must not be replaced by for
 
 ### Preview and apply a repository rewrite
 
-[![Guarded rewrite flow with refusal before writes and confirmed or uncertain partial completion after writes begin.](diagrams/guarded-rewrite.svg)](diagrams/guarded-rewrite.svg)
+[![Preflight checks the selection. A failure during staging, rechecking, replacement or verification stops the batch.](diagrams/guarded-rewrite.svg)](diagrams/guarded-rewrite.svg)
 
-Preflight the complete selection before writing, then stage, recheck, replace and verify each file.
+Preflight the complete selection before writing.
+For each eligible file with changes, stage the new bytes, recheck the original, replace it and verify the result.
 Preflight refusal changes nothing.
-A later failure stops the batch and reports confirmed writes and any uncertain path; confirmed writes are not rolled back.
-The policy is replaced last.
+A later failure stops the batch and reports confirmed writes and any uncertain path.
+Completed writes remain in place.
+If the policy changes, the writer replaces it last.
 Open the diagram for a full-size view.
 
-For repository effects, consume `session.check()` to completion, then iterate `session.rewrite("format", { files })` or `session.rewrite("normalize", { files })`.
-Normalize preview uses `session.rewrite("normalize", { files, dryRun: true })` and completes the same no-write batch preflight.
+For repository effects, consume the retained `session.check()` to completion, then iterate `session.rewrite("format", { files })` or `session.rewrite("normalize", { files })`.
+Use a nonempty `files` list or `all: true` for either verb.
+For example, `session.rewrite("normalize", { all: true, dryRun: true })` previews every eligible target after a retained repository check.
+The session remains repository-scoped even with named targets.
 NFC collisions refuse the entire selection before any write; owners must reconcile colliding keys explicitly.
 
 Format can leave ordinary NFC drift; normalize can leave presentation findings.
 `qualityPassed` and `findingCount` report the remaining quality separately from success of the selected operation.
 
-Normalization requires explicit paths; formatting can select all writable physical sources.
 One rewrite is permitted per retained session.
 A session opened with `retainValues: false` cannot rewrite.
 
@@ -291,30 +290,66 @@ Neither successful operation alone establishes complete quality acceptance.
 Protected/ignored/native/logical/JSONL sources never acquire generic write permission.
 Windows policy matching also checks the actual filesystem spelling of a Git alias.
 
-`write-preflight`, `written` and `write-terminal`/`write-failure` report decimal selected, changed and confirmed-written counts.
-Replacement uses exclusive sibling staging, permissions, actual staged-byte hashes, original observations and post-rename verification.
+`write-preflight`, `written` and `write-terminal`/`write-failure` identify the operation and selection.
+Count fields report decimal strings when known.
+Read a failure's `code` separately from its human message.
+The writer creates a private sibling stage before it writes any bytes.
+It verifies the staged bytes and preserves supported ownership and access rules before replacement.
+It verifies both again on the committed path.
+On Linux this covers owner, group, ordinary mode bits and the POSIX access ACL.
+On Windows NTFS it covers owner, group, discretionary access rules and their inheritance and protection state.
+A changed file is refused if the writer cannot read, apply or verify the required metadata with the caller's filesystem rights.
 Failures can report an uncertain path.
 Batches are not atomic; completed writes are not silently rolled back.
 The policy is replaced last.
 
+## Advanced installation verification
+
+Use this optional check to compare installed files with the locked npm archive.
+Pin the exact version in the project that runs the check.
+`parseJsonQualityRegistrySpecifier` admits exact registry versions or exact aliases of this package; ranges, Git dependencies, file archives and alternate packages are refused.
+
+The producer owns native compilation, packaging and distribution; consumers do not copy release archives into their repositories.
+Source commits identify review and CI inputs separately from the registry archive's immutable integrity.
+
+After an ordinary npm installation, `verifyJsonQualityInstallation({ toolingRoot })` verifies selector/lock identity and every installed package member against the independently cached locked payload.
+Its independent `installationControls` and `verificationControls` options govern installed-family and archive verification quotas.
+It performs no extraction or download.
+
+Run through the selected npm toolchain and keep its native cache available.
+The cache is populated by native npm acquisition from the locked registry artifact.
+Git dependencies do not guarantee a portable packed-archive digest and cannot supply this proof.
+
+`assertJsonQualityInstallationRoot(toolingRoot)` prevents a tooling bridge from silently resolving a parent installation.
+One registry archive contains both platform trees, including their manifests and notices.
+Normal startup selects the local directory using the [native platform map](native-protocol.md#verify-the-executable-and-cohort).
+Each tree contains the addon, a standalone executable and their private engine library.
+Keep the complete tree together when caching or relocating an installation.
+Full installation verification checks both trees against the same registry integrity, including the inactive platform.
+Read `native.selectedPlatform` and use that key in `native.components` for the local record.
+There is no environment override, PATH search, runtime compiler or acquisition fallback.
+
 ## CLI and migration
 
 For commands and examples, see [CLI scope](cli.md#commands-and-scope), [stdin options](cli.md#stdin-and-conflicts) and [exit status](cli.md#exit-status).
-Consume the applicable final event and check the exit status before treating a command as complete.
+Require the applicable final event, matching request ID and scope, and check the exit status before treating a command as complete.
 
 `runJsonQualityCli(args, context)` supports a trusted object or async context factory with `root`, `requiredOutputs`, `nativeProviders` and `logicalProviders`.
 A trusted root cannot be overridden on the command line.
 Help and invalid command grammar do not load the context.
-Raw source checking cannot replace trusted repository obligations.
+Trusted repository obligations require a complete repository check or a transform with repository preflight.
+Named CLI repairs use selected preflight by default.
+Give those repairs `--preflight=repository` to preserve repository obligations while limiting effects to the named files.
 
 ### Upgrade an existing integration
 
-Upgrade the core and platform companions together.
-The `contract-cohort` export identifies cohort 6, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
+Upgrade the root package and remove explicit companion pins or overrides for this installation.
+The `contract-cohort` export identifies cohort {{release.cohortVersion}}, events {{release.eventSchemaVersion}}, configuration/source-contract {{release.configurationSchemaVersion}}, native protocol {{release.nativeProtocolVersion}}, component schema {{release.componentSchemaVersion}} and Node-API {{release.nodeApiVersion}}.
 Historical artifacts retain their original versions.
 Use cohort-matched evidence for qualification and [migrate retired policy fields](configuration.md#provenance-and-migration).
 
-Remove `inventory`, `lint`, `format --check`, `--scope`, `--request`, `--files`, `--concurrency`, aggregate result readers and Base64 envelopes.
+Replace `check-files` and `check-source` using the [command migration table](migration-guide.md#update-command-arguments-and-repair-selections).
+Remove retired `inventory`, `lint`, `format --check`, `--scope`, `--request`, `--files`, `--concurrency`, aggregate result readers and Base64 envelopes.
 Use complete checking, streamed events, explicit source openers and literal write selection.
 Rework consumers around terminal evidence instead of reconstructing an unbounded aggregate report.
 

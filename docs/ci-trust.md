@@ -5,17 +5,21 @@ For the project’s own PR and main workflows, see [deliberate repository accept
 
 ## Check immutable Git inputs
 
-Pin the [reusable qualification workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/json-quality.yml) to a reviewed full producer commit.
+Pin the [reusable qualification workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/json-quality.yml) to the reviewed full producer commit of a published release.
+The workflow restores the verified native components from the public GitHub Release before checking out the trusted and candidate repositories.
+That step uses the producer's pinned Python runtime and requires no caller credentials.
 With the binary available locally, supply absolute repository paths and the two full commit IDs.
 This example uses POSIX shell continuation.
 
 ```sh
-json-quality-qualify-git --trusted-root /trusted --candidate-root /candidate \
+npm exec -- json-quality-qualify-git --trusted-root /trusted --candidate-root /candidate \
   --trusted-commit-id TRUSTED_COMMIT --candidate-commit-id CANDIDATE_COMMIT
 ```
 
 Both identities must be full 40-character commit object IDs.
-The scope is explicitly `immutable-git-json`: checkout/HEAD cleanliness is not a qualification claim. The command reads the selected objects, leaving dirty or transformed working bytes untouched. A missing/non-commit identity or nonregular/unreadable trusted policy refuses completion; proven policy absence at the exact trusted commit selects package defaults.
+The scope is explicitly `immutable-git-json`: checkout/HEAD cleanliness is not a qualification claim.
+The command reads the selected objects, leaving dirty or transformed working bytes untouched.
+A missing/non-commit identity or nonregular/unreadable trusted policy refuses completion; proven policy absence at the exact trusted commit selects package defaults.
 
 ### Policy and source boundaries
 
@@ -27,18 +31,29 @@ Read the final `execution-terminal` for the complete `immutable-git-json` verdic
 Open the diagram for a full-size view.
 
 The producer's installed component and local schemas own admission.
-A bounded native/Ajv bootstrap reads a present trusted `.json-quality.json` from its Git blob, verifies exact bytes and transfers the resolved frozen policy charge into the main core.
+A bounded native reader with generated schema validation reads a present trusted `.json-quality.json` from its Git blob, verifies exact bytes and transfers the resolved frozen policy charge into the main core.
 Verified absence has its own immutable Git origin and still owns the resolved-policy reservation.
 
 Candidate policy is ordinary checked candidate data; it never selects the governing policy or loads code.
 
 Raw native Git metadata and blob streams supply the candidate census.
 Blob length and Git's framed object SHA-1 are independently verified before the source terminator.
-JSON parsing and byte/rule checking occur in the shared native core. No complete document array, copied scratch checkout or second JavaScript JSON checker is used. Recognized unsupported dialects and tracked symlink/nonregular JSON entries refuse admission.
+JSON parsing and byte/rule checking occur in the shared native core.
+No complete document array, copied scratch checkout or second JavaScript JSON checker is used.
+Only the trusted policy's root `exclude` list selects regular Git blobs.
+The candidate policy remains checked data.
+It cannot grant an exclusion.
+Unmerged or nonregular JSON identities cannot use the list to obtain admission.
+Recognized unsupported dialects outside the exclusions still fail.
+No excluded blob is streamed for checking.
+Each omitted path gets one tracked `source-excluded` record.
+Immutable Git does no filesystem pruning.
+A known omission that leaves only the root policy refuses completion.
 
 Git is selected as an external native tool outside both source roots.
 Its identity is observed and rechecked.
-Inherited Git directory/config injection, replacement objects and lazy fetching are disabled. The path uses `ls-tree`/raw `cat-file`; it does not invoke candidate npm scripts, imports, dependency graphs, Git status/fsmonitor, checkout filters or hooks.
+Inherited Git directory/config injection, replacement objects and lazy fetching are disabled.
+The path uses `ls-tree`/raw `cat-file`; it does not invoke candidate npm scripts, imports, dependency graphs, Git status/fsmonitor, checkout filters or hooks.
 The trusted policy cannot fetch schemas or executable providers from data.
 
 Source-only qualification refuses policy requirements for native sources, original native/logical presentation or expected logical linkage.
@@ -47,11 +62,12 @@ It also makes no application-domain, archive-meaning or installation-integrity c
 
 ### Read the final verdict
 
-Output uses event-version-5 NDJSON, with correlated `execution`, source/finding/terminal events and final `execution-terminal`.
+Output uses event schema 7 NDJSON, with correlated `execution`, source/finding/terminal events and final `execution-terminal`.
 Execution metadata names trusted/candidate commits, configuration origin and policy-input digests, core source identity and `immutable-git-json` scope.
 `trustedPolicyBlobId` is present only for `git-blob` and equals its origin blob ID; `git-absence` omits it.
 
 Only the final terminal closes inventory, diagnostic and source-observation obligations.
+Require the expected request ID, immutable subject and scope, and check the producer's exit status.
 `domainComplete` stays false.
 The terminal is delivered after owned native storage and Git subprocesses settle.
 
@@ -61,7 +77,8 @@ Acquisition, resource, identity, cancellation, cleanup or output failure returns
 Exact expected negatives can satisfy their pinned contracts while intrinsic `qualityPassed` is false; findings remain visible.
 
 The API takes `{ trustedRoot, candidateRoot, trustedCommitId, candidateCommitId, capacityLimits, runtimeControls, temporaryDirectory, signal, requestId }`.
-Consume the iterator to completion or cancel/return it. CLI resource/runtime flags share the ordinary vocabulary and environment contracts in the [resource guide](resource-limits.md).
+Consume the iterator to completion or cancel/return it.
+CLI resource/runtime flags share the ordinary vocabulary and environment contracts in the [resource guide](resource-limits.md).
 
 ### Workflow permissions
 
@@ -73,15 +90,36 @@ Its admission setting, finite runtime controls, 15-minute check step and enclosi
 The event stream remains in native job logs; it is not copied into an Actions diagnostic artifact.
 Hosted checkout/acquisition and native platform availability need their own workflow evidence; a local source-only pass does not establish a clean transported package, consumer adoption or release approval.
 
+## Update GitHub Action pins
+
+In a source checkout, `docs/release/action-versions.json` declares each external action's release tag and full commit SHA.
+After changing a catalog entry, run `node scripts/project-action-versions.mjs --write` to update the literal references and tag comments in workflows and composite actions.
+The source checks run the same drift validation as `node scripts/project-action-versions.mjs --check`.
+
 ## Deliberate repository acceptance
 
-The PR wrapper runs only for `pull_request: ready_for_review` into `main`.
-Feature pushes and `synchronize` do not launch full qualification.
+PRs targeting `main` run full qualification on `opened`, `reopened`, `synchronize` and `ready_for_review` when ready.
+A draft stops at the required acceptance job with a message explaining how to qualify.
+The expensive jobs stay idle until the PR is ready.
+Superseded CI runs for the same PR are cancelled.
+Before saving the aggregate proof, acceptance rechecks the live PR state, both integration parents and the newest matching run and attempt.
+An explicit main dispatch has its own concurrency group.
 The source/base head must match the checked-out integration and frozen matrix.
 Required `CI / acceptance` admits product/native/dependency/CodeQL results and every packed-consumer receipt; skipped, incomplete, foreign or failed mandatory jobs remain blocking.
 
-Every ordinary and release lane runs the source suite once and qualifies both root and isolated installed layouts from the same transported core/native tuple.
+Jobs that run source checks, source tests or packaging restore the native components into their own checkout using the committed origin records.
+Before publication, those jobs use a step-scoped read-only token to retrieve the designated producer artifacts.
+The native build jobs compile directly from the pinned sources.
+The reference producer runs producer-only tests once.
+Each runtime lane runs the runtime-sensitive tests and checks both root and isolated installations from the same two-platform archive.
+Unclassified additions to either test directory run in the runtime matrix.
 Reference-runtime API/type/tooling checks run in both layouts; minimum-runtime lanes retain native engine checks without producer-only tooling.
+Each standalone probe runs the installed CLI with Git absent from its search path and observes the actual input root, loaded component and file effects.
+CI compares the entry, component manifest and native source identity with the committed source and origin digests.
+Both layout reports must also match the expected policy fingerprint for a data root without a local configuration.
+CI derives that fingerprint from committed resolver inputs and the release reader derives it from frozen archive members.
+Each current layout report carries the exact policy inventory and cohort descriptor bytes.
+The reader checks their hashes against the archived member list before parsing them, so a later controller can replay the report without substituting its own descriptors.
 
 Producer work retains Node and npm as one absolute executable pair when a lane switches to its consumer runtime.
 Fixture packing and release evidence commands use that pair; consumer installation and checks keep their independently selected npm.
@@ -90,9 +128,18 @@ Partial producer identities refuse execution rather than combining producer npm 
 `JSON_QUALITY_LAYOUT_OUTPUT` names the directory containing exclusively created `root-result.json` and `isolated-result.json`.
 `JSON_QUALITY_RELEASE_EVIDENCE` separately enables release audits, inventories and SBOMs; ordinary qualification leaves it unset.
 
-Lane and aggregate proof schema 2 requires both keyed layout results with matching source, controller, Node/npm, core archive and native package identities.
+Lane and aggregate proof schemas 4 and 5 require both keyed layouts, the same source, controller, Node/npm versions, archive digest and selected embedded component identity.
+Schema 5 also binds the release manifest.
+Older release records retain their historical proof contracts and cannot qualify a new package.
 Old single-layout proof produces `FULL_REQUIRED`; it is never padded with an inferred isolated success.
 Schema-2 performance reports also require complete per-sample process observation and cleanup, including the warmup.
+
+The aggregate keeps the original lane JSON when it fits the 2 MiB proof limit.
+If it would exceed the limit, each lane's `performance` field carries a `zlib-json-v1:` string followed by standard Base64.
+The zlib stream contains the complete compact UTF-8 JSON for both operations, including the final newline.
+Readers retain the original aggregate bytes for digest checks and restore the measurements before replaying each lane against its upload.
+Each restored lane and the transmitted aggregate must still fit the proof limit.
+Individual lane uploads keep their original representation.
 
 The owner reviews changes to workflow code, tests and trust policy, then deliberately chooses whether to merge.
 CODEOWNERS routes that review without requiring an additional maintainer or reporting App.
@@ -100,6 +147,13 @@ The native Actions App restriction authenticates the check source; it does not p
 
 Approved fork PRs execute the same mandatory qualification and complete inventory admission.
 Their head repository is authenticated separately from the base repository; they do not upload an unused main-reuse proof, and the main observer still requires a same-repository merge.
+For unlinked runs sharing a head commit, a different head repository ID rules out that fork.
+An unknown identity still blocks use of an older success.
+
+A failed `FULL_REQUIRED` push remains visible in Actions.
+For retention, a later successful explicit full qualification on the same main commit can resolve that miss.
+The retention job checks the original attempt jobs and qualification steps again before cleanup.
+An installed-only result, an unrelated failure or an incomplete history cannot resolve the miss.
 
 `.github/governance.json` records the reviewed cutover settings, including the active strict main ruleset with no bypass, the expected Actions App, read-only tokens and external-contributor approval.
 `node scripts/github-governance.js` inspects the live settings without changing them; `--check` fails on drift.
@@ -121,7 +175,8 @@ The bootstrap prerequisite establishes that the check is selectable; a failed or
 
 Return to clean signed published `main`, run `node scripts/github-governance.js --apply`, then use `--check` to verify the complete settings readback.
 After the default-setup cutover, use `gh run rerun RUN_ID --failed` to rerun infrastructure-failed CodeQL jobs for the same candidate while retaining successful lanes.
-Source repairs require a new candidate and a new ready-for-review checkpoint; never replay publication effects to recover missing qualification.
+A source repair on a review-ready PR starts a new qualification automatically.
+Never replay publication effects to recover missing qualification.
 
 ### Interpret the main observer result
 
@@ -138,12 +193,13 @@ An unused compiler on the later observer is not a native rebuild input; fresh na
 This follows [GitHub's guidance to select tool versions explicitly across rolling runner updates](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners#runner-images).
 
 Equal-input JSON is eligible for `REUSED` with the rest of the complete qualification.
-Missing, expired, conflicted or changed proof yields `FULL_REQUIRED`; no full suite is launched automatically.
+Missing, expired, conflicting or changed proof yields `FULL_REQUIRED` and fails the main qualification gate.
+The observation remains visible and no full suite starts automatically.
 
 The owner explicitly dispatches **Main qualification** on `main` for fresh `FULL` assurance.
 That dispatch cannot create PR acceptance or a reusable PR proof.
 Release qualification defaults to promoting the original PR archives after validating the complete tree, ordered parents and ordinary merged PR association.
-The schema-4 promoted manifest separates build, landed release and controller identities and retains the original manifest, proof and producer lock bytes.
+The schema-8 promoted manifest separates build, landed release and controller identities and retains the original manifest, proof and producer lock bytes.
 Missing or incompatible evidence stops; only an explicit `force-fresh: true` request launches full release qualification.
 Read-only admission never executes downloaded candidate code or gains publication credentials.
 
@@ -151,16 +207,47 @@ Read-only admission never executes downloaded candidate code or gains publicatio
 
 Release-capable producer, recipient and aggregate proof artifacts request up to 90 days of native Actions retention.
 The effective reuse deadline is the earliest expiry of any indispensable artifact or original run/check record, subject to repository and organization limits.
-The trusted `candidate-retention.yml` workflow runs after successful main qualification or an owner dispatch, authenticates the latest ordinary merged candidate, and verifies its successor before removing any predecessor artifact.
+A successful push qualification on the current main commit can trigger the trusted `candidate-retention.yml` workflow.
+It verifies the successor, associated PR and original uploads before removing only superseded, unused CI artifacts.
+Manual dispatch defaults to the read-only `report` operation.
+Select `apply` only for authorized cleanup.
+The report groups physical IDs by family and estimates elapsed and remaining byte-hours of the surviving uploads using actual provider times.
+One PR update means one CI run, including any artifacts from its retries.
+The merged PR view combines linked updates, including superseded ones.
+These views overlap.
+Do not add them together.
+Each view shows up to 12 of the largest surviving entries and counts the rows omitted.
+At most 56 distinct metadata lookups share the reader budget with inventory pages and retries.
+For larger groups the report can reuse a complete inventory of up to four pages of runs.
+If GitHub omits a run's PR links, the report checks the original commit's association and confirms the repository, branch and run time against one matching PR.
+This association is for reporting only.
+Missing, ambiguous, fork and over-budget items remain in the physical totals with unknown attribution.
+The projected lifetime assumes survival until provider expiry.
+No report grants deletion authority.
+It cannot reconstruct older deletions or predict charges.
+Unknown ownership prevents cleanup.
+After waiting for a writer, recheck all protected consumers and successor identities before removing each eligible artifact.
+Cleanup lists all repository artifacts once.
+For each removal it refreshes the successor run's artifacts, current runs, open PRs, exact target and main commit.
+When GitHub supplies an ETag, a [conditional request](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate) can confirm an unchanged inventory page without transferring it again.
+If the successor expires during those reads, cleanup stops before deletion.
 Cleanup shares the release mutation concurrency group and rechecks consumer state before each one-shot deletion.
 Running, failed or otherwise unresolved release consumers stop cleanup conservatively; native production origins, writer evidence and published assets are outside its deletion scope.
 Temporary PR consumers and active releases can require overlap; no candidate is re-uploaded periodically to reset expiry.
 An unavailable or oversized provider inventory leaves custody intact and reports that cleanup is incomplete.
-Workflow dependency lockfile migration remains a separate compatibility change; current external action references retain reviewed full SHA pins.
+The shared release mutation group retains pending work with `queue: max` and keeps the running operation active.
+The provider queue has a limit, and arrival order cannot establish authority.
+A pending stage run or an observation older than an hour can invalidate a previously approved dispatch.
+Check the recorded outcome before requesting any new attempt.
+
+The workflow dependency lock trial verified the pilot graph and SHA rollback independently.
+See `docs/release/action-lock-trial.md` in the source checkout.
+Current external action references retain reviewed full SHA pins pending hosted eligibility and enforcement.
 
 ### Rehearse the next release runs locally
 
 The maintained workflow contracts inspect nested reusable-workflow permission ceilings, required source/tooling setup and the actual terminal gate programs.
+They also resolve local composite-action references, reject dependency cycles and validate literal reusable-workflow input types.
 An explicit YAML `if: false` cannot stand in for an omitted condition on a required admission step.
 Recovery uploads remain eligible only when their original producing interval and digest agree; conflicting copies stop admission.
 Fresh advisory collection uses disposable input storage and retains only the compact audit observations, not downloaded recipient ZIPs or duplicate graphs.
@@ -176,6 +263,19 @@ Fresh advisory collection uses disposable input storage and retains only the com
 
 `tests/release-reuse.test.js`, `tests/release-assurance.test.js`, `tests/candidate-retention.test.js`, `tests/release-dispatch.test.js` and `tests/release-startup.test.js` exercise these boundaries with external provider/process fixtures.
 They cover retained partial reruns, recovery names, changed final producer identity, interrupted input collection, active consumers, concurrent main movement and cold promoted writers.
+`tests/release-workflow-contracts.test.js` executes the actual availability result gate for successful, failed and skipped writers and mutates the maintained YAML to test bootstrap ordering, disabled steps and lost evidence.
+`tests/release-history-preparation.test.js` runs the checkpoint CLI with collected provider fixtures and checks that failed or skipped completion retains the original outcomes without reporting completed publication.
+`tests/release-journey.test.js` takes the simulated 2.0.0 cutover through both qualification routes and a cold staging writer.
+It checks the original transfer IDs, both installed layouts, current audit requests, both restore receipts and the private stage comparison.
+The installed reports, unpublished tag, analyses and provider responses in this test are fixtures.
+Use `tests/staged-inspection.test.js`, `tests/archive-observation.test.js` and `tests/release-promotion-transfer.test.js` to exercise the subsequent public evidence, immutable readback and recovery decisions.
+
+For the release handoff, record the exact revision, workflow identities, test selection and unresolved hosted checks.
+Include the read-only storage report and the matched ZIP measurements printed by the recovery and promotion tests.
+Keep projected retention separate from the byte-hours already observed.
+Report the extra 60 days for the designated native pair separately from any saving on repeated transfers.
+Count the cost of the entire merged PR, including earlier updates and reruns.
+
 The donor's [cancelled fallback run](https://github.com/Hadden-Industries/markdown-quality/actions/runs/43900658316), [successful reused qualification](https://github.com/Hadden-Industries/markdown-quality/actions/runs/43917797156) and [completed archival graph](https://github.com/Hadden-Industries/markdown-quality/actions/runs/43980861855) provide operational reference points.
 Local rehearsal verifies the controller contracts; it does not establish hosted scheduling, OIDC permissions, registry propagation or owner 2FA.
 
@@ -249,9 +349,11 @@ Publication writes are one-shot and retain their separate release journal/reconc
 | Compact lane proof with all performance samples             | Acceptance collector                                     | 1 day                                                                                 |
 | Compact `FULL` PR proof                                     | Main equal-input observer and release admission          | Up to 90 days; superseded unused candidate artifacts may be removed sooner            |
 | Lightweight host record                                     | Main observer in the same run                            | 1 day                                                                                 |
-| Native component payload and original rights/build identity | Explicit component staging/package assembly              | 30 days                                                                               |
+| Native component payload and original rights/build identity | Explicit component staging/package assembly              | Up to 90 days for designated production, 30 days for PR builds and separate symbols   |
 | Release consumer/security evidence                          | Deliberate release admission                             | Up to 90 days                                                                         |
-| Admitted next-step bundle                                   | Exactly the next release writer                          | 1 day                                                                                 |
+| Restoration rehearsal receipts                              | Owner review and stage admission                         | 30 days                                                                               |
+| Stage, registry and archive admission bundles               | Next release job                                         | 1 day                                                                                 |
+| Promotion admission and archive observations                | Independent completion and recovery                      | 90 days                                                                               |
 | Effect journals and recovery records                        | One-shot release reconciliation                          | 90 days operationally; required release proof is preserved with the immutable release |
 
 Compiler, sanitizer and other diagnostics stay in native stdout/stderr and summaries under repository run retention.

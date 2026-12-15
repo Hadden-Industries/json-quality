@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Public qualification checkpoint validation has no provider or command dependencies. */
+import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import {
   releaseCommit,
   verifyBuildEvidence,
 } from "./release-promotion-evidence.js";
 import { isDeepStrictEqual } from "node:util";
+import { verifyArchiveObserver } from "./archive-observation-contract.js";
+export { verifyArchiveObserver };
 import { verifyStableAssets } from "./release-asset-identity.js";
 import { requestedIntents } from "./release-records.js";
+import {
+  verifyPublicAcceptance,
+  registryMembers,
+  projectRegistryAttempt,
+} from "./registry-proof.js";
+import { verifyRegistryBinding } from "./registry-binding.js";
 import {
   verifyLane,
   verifySecurity,
@@ -15,8 +24,10 @@ import {
 import {
   sha256,
   verifyManifest,
+  verifyDecision,
   isLegacyReleaseManifest,
   verifyRun,
+  archiveJobNames,
   nativeStageCompletedBeforeUploadFailure,
   verifyNativeStageEvidence,
   lanes,
@@ -26,6 +37,65 @@ import {
   verifyProvenance,
   effectJournal,
 } from "./release-contract.js";
+
+/** Verify current approvals against immutable asset digests and the retained successful runs. */
+export function verifyArchivedDecisions(
+  release,
+  manifestSha256,
+  { context, files, providers, assets },
+) {
+  const provider = (phase) => {
+    const matches = providers.filter((entry) => entry.phase === phase);
+    assert.equal(matches.length, 1, "Missing or duplicate archived " + phase);
+    return matches[0].provider;
+  };
+  const original = (name) => {
+    const matches = assets.filter((entry) => entry.name === name);
+    assert.equal(
+      matches.length,
+      1,
+      "Missing or duplicate approval asset " + name,
+    );
+    const bytes = files.get(name);
+    assert.ok(bytes, "Missing original " + name);
+    assert.equal(
+      matches[0].digest,
+      "sha256:" + sha256(bytes),
+      "Changed archived " + name,
+    );
+    return bytes;
+  };
+  const reviewed = verifyDecision(
+    original("release-review.json"),
+    context.stage.reviewSha256,
+    release,
+    manifestSha256,
+    "review",
+    {
+      qualification: context.qualification,
+      controller: context.stage.controller,
+      observed: provider("qualification"),
+    },
+  );
+  const acceptance = original("release-acceptance.json");
+  const accepted = verifyDecision(
+    acceptance,
+    sha256(acceptance),
+    release,
+    manifestSha256,
+    "pilot",
+    {
+      registry: context.registry,
+      observed: provider("registry"),
+    },
+  );
+  assert.equal(accepted.reviewSha256, context.stage.reviewSha256);
+  assert.ok(
+    Date.parse(accepted.acceptedAt) >= Date.parse(reviewed.acceptedAt),
+    "Public acceptance precedes owner review",
+  );
+  return accepted;
+}
 
 /** Only a natively owner-signed checkpoint may supply these records after provider expiry. */
 export function verifyQualifiedTarget(record, expected) {
@@ -90,6 +160,25 @@ export function verifyQualifiedTarget(record, expected) {
     registry[0].provider.run.run_attempt,
     Number(proof.origin.attempt),
   );
+  const observers = proof.providers.filter(
+    (item) => item.phase === "archive-observer",
+  );
+  const recoveryWriter = observers[0]?.recoveryWriter;
+  assert.equal(
+    [...files.keys()].filter((name) => name.startsWith("no-effect-archive-"))
+      .length,
+    recoveryWriter ? 1 : 0,
+    "Archive recovery marker requires its observer and writer",
+  );
+  let archiveSettlement;
+  if (observers.length) {
+    assert.equal(observers.length, 1);
+    assert.ok(context.archive);
+    assert.equal(
+      proof.providers.filter((item) => item.phase === "archive").length,
+      1,
+    );
+  }
   for (const [phase, origin] of [
     ["qualification", context.qualification],
     ["stage", context.nativeStage],
@@ -132,9 +221,81 @@ export function verifyQualifiedTarget(record, expected) {
             return files.get(name);
           },
         );
+      if (phase === "archive" && observers.length) {
+        // A recovery performs no publication. Its verification belongs to the
+        // recovery job, while the journal and its settlement belong to origin.
+        const writer = recoveryWriter
+          ? {
+              run: String(recoveryWriter.run.id),
+              attempt: String(recoveryWriter.run.run_attempt),
+              controller: recoveryWriter.run.head_sha,
+            }
+          : origin;
+        if (recoveryWriter) {
+          assert.notEqual(writer.run, origin.run);
+          const publicationBytes = files.get(
+            `archive-verification-${origin.run}-${origin.attempt}.json`,
+          );
+          if (publicationBytes) {
+            const original = JSON.parse(publicationBytes);
+            assert.equal(original.schemaVersion, 1);
+            assert.equal(
+              original.releaseId,
+              record.release.id,
+              "Changed original publication release ID",
+            );
+          }
+          const marker = `no-effect-archive-${writer.run}-${writer.attempt}.json`;
+          assert.ok(
+            files.has(marker),
+            "Missing archive recovery no-request marker",
+          );
+          assert.deepEqual(JSON.parse(files.get(marker)), {
+            schemaVersion: 1,
+            phase: "archive",
+            state: "no-request",
+            ...writer,
+            manifestSha256: expected.manifestSha256,
+          });
+          assert.ok(
+            !files.get(effectJournal("archive", writer))?.length,
+            "Archive recovery writer issued a request",
+          );
+        }
+        const subject = verifyArchiveObserver(
+          recoveryWriter ?? item.provider,
+          observers[0],
+          writer,
+          release.matrix,
+          origin,
+        );
+        assert.equal(subject.version, release.version);
+        assert.equal(subject.tagSubject.source.commit, release.source.commit);
+        assert.equal(subject.manifestSha256, expected.manifestSha256);
+        assert.equal(subject.releaseId, record.release.id);
+        assert.equal(subject.tagSha, record.tag.reference.object.sha);
+        verifyStableAssets(record.release.assets, subject.assets);
+        for (const [name, digest] of [
+          ["release-review.json", subject.reviewSha256],
+          ["release-acceptance.json", subject.acceptanceSha256],
+          [effectJournal("archive", origin), subject.journalSha256],
+          [
+            `archive-verification-${writer.run}-${writer.attempt}.json`,
+            subject.verificationSha256,
+          ],
+        ]) {
+          assert.ok(
+            files.has(name),
+            "Missing observed archive evidence " + name,
+          );
+          assert.equal(sha256(files.get(name)), digest);
+        }
+        if (!recoveryWriter) continue;
+      }
       if (
         ["stage", "archive"].includes(phase) &&
-        item.provider.run.conclusion !== "success" &&
+        (item.provider.run.conclusion !== "success" ||
+          (phase === "archive" && recoveryWriter)) &&
         !completedNativeStage
       ) {
         assert.ok(
@@ -155,11 +316,22 @@ export function verifyQualifiedTarget(record, expected) {
         assert.equal(decision.owner, "maksymshostak");
         assert.equal(decision.version, release.version);
         assert.equal(decision.manifestSha256, expected.manifestSha256);
-        assert.ok(
-          JSON.parse(files.get("recovery-records.json")).some((entry) =>
-            isDeepStrictEqual(entry, decision),
-          ),
-        );
+        const decisions = JSON.parse(files.get("recovery-records.json"));
+        if (phase === "archive")
+          assert.deepEqual(
+            decisions.filter(
+              (entry) =>
+                entry.phase === phase &&
+                String(entry.run) === origin.run &&
+                String(entry.attempt) === origin.attempt,
+            ),
+            [decision],
+            "Archive recovery must match one original owner decision",
+          );
+        else
+          assert.ok(
+            decisions.some((entry) => isDeepStrictEqual(entry, decision)),
+          );
         const journal = files.get(effectJournal(phase, origin));
         assert.ok(journal);
         assert.equal(sha256(journal), decision.journalSha256);
@@ -246,6 +418,16 @@ export function verifyQualifiedTarget(record, expected) {
               );
           }
         }
+        if (phase === "archive") {
+          // Admission observations alone cannot certify that recovery finished.
+          // Pre-observer history remains readable without new settlement credit.
+          if (recoveryWriter) archiveSettlement = settled[0];
+          else
+            assert.ok(
+              !archiveJobNames(item.provider.run).includes("complete"),
+              "Archive settlement requires a successful recovery observation",
+            );
+        }
         reconciled = true;
       }
       verifyRun(
@@ -263,6 +445,7 @@ export function verifyQualifiedTarget(record, expected) {
     }
   }
   const artifactIds = new Set();
+  const originalJobs = new Map();
   for (const artifact of proof.artifacts) {
     assert.equal(artifact.run, Number(proof.origin.run));
     assert.ok(
@@ -291,10 +474,7 @@ export function verifyQualifiedTarget(record, expected) {
       "Original public artifact attempt inventory is missing",
     );
     assert.equal(producer.run.head_sha, proof.origin.controller);
-    assert.equal(
-      producer.run.repository.full_name,
-      "Hadden-Industries/json-quality",
-    );
+    assert.equal(producer.run.repository.full_name, releaseRepository);
     const jobName = artifact.name.startsWith("public-security-")
       ? "security"
       : artifact.name.replace(
@@ -308,6 +488,18 @@ export function verifyQualifiedTarget(record, expected) {
     assert.equal(jobs[0].run_id, artifact.run);
     assert.equal(jobs[0].run_attempt, artifact.attempt);
     assert.equal(jobs[0].head_sha, proof.origin.controller);
+    if (release.schemaVersion >= 7) {
+      const selected = registry[0].provider.jobs.jobs.filter(
+        (job) => job.name === jobName,
+      );
+      assert.equal(selected.length, 1);
+      verifyRegistryBinding(artifact, jobs[0], producer.run, selected[0]);
+      assert.ok(
+        !originalJobs.has(jobName),
+        "Repeated original registry producer",
+      );
+      originalJobs.set(jobName, jobs[0]);
+    }
     const original = context.artifacts.filter(
       (value) => value.name === artifact.name,
     );
@@ -325,6 +517,43 @@ export function verifyQualifiedTarget(record, expected) {
     lanes(release.matrix).length + 1,
     "Missing original public qualification artifacts",
   );
+  if (release.schemaVersion >= 7) {
+    const earlier = proof.providers.filter(
+      (entry) => entry.phase === "registry-attempt",
+    );
+    const seen = new Set();
+    for (const { provider } of earlier) {
+      const { run } = registry[0].provider;
+      const n = provider.run.run_attempt;
+      assert.ok(
+        Number.isSafeInteger(n) && n > 0 && n < run.run_attempt && !seen.has(n),
+      );
+      seen.add(n);
+      assert.equal(provider.run.id, run.id);
+      assert.equal(provider.run.head_sha, run.head_sha);
+      assert.equal(provider.run.path, run.path);
+      assert.equal(provider.run.repository.id, run.repository.id);
+      assert.deepEqual(
+        context.registryHistory?.[n - 1],
+        projectRegistryAttempt(run, n, provider.jobs, proof.artifacts),
+        "Changed signed registry attempt",
+      );
+    }
+    const accepted = verifyArchivedDecisions(release, expected.manifestSha256, {
+      context,
+      files,
+      providers: proof.providers,
+      assets: record.release.assets,
+    });
+    verifyPublicAcceptance(
+      release,
+      context,
+      accepted,
+      (name) => files.get(name),
+      registry[0].provider,
+      originalJobs,
+    );
+  }
   const security = proof.artifacts.filter((artifact) =>
     artifact.name.startsWith("public-security-"),
   );
@@ -345,14 +574,26 @@ export function verifyQualifiedTarget(record, expected) {
     String(security[0].attempt),
     { historical: true },
   );
+  const observedGitObjects = new Set();
   for (const lane of lanes(release.matrix)) {
     const prefix = `public-${lane.os}-${lane.node}/`;
+    if (release.schemaVersion >= 7) {
+      assert.deepEqual(
+        [...files.keys()]
+          .filter((name) => name.startsWith(prefix))
+          .map((name) => name.slice(prefix.length))
+          .sort(),
+        registryMembers(release, lane),
+        "Archived public proof roster differs",
+      );
+    }
     const virtual = (path) => {
       const bytes = files.get(path.replaceAll("\\", "/"));
       assert.ok(bytes, `Missing retained qualification file ${path}`);
       return bytes;
     };
     verifyLane(prefix.slice(0, -1), release, lane, "public registry", {
+      observedGitObjects,
       read: (path) => JSON.parse(virtual(path)),
       bytes: virtual,
       historical: true,
@@ -368,6 +609,8 @@ export function verifyQualifiedTarget(record, expected) {
     }
     const publication = JSON.parse(files.get(prefix + "publication.json"));
     assert.deepEqual(publication.release, release);
+    if (release.schemaVersion >= 7)
+      assert.deepEqual(publication.origins, context.packageOrigins);
     for (const layout of ["root", "isolated"]) {
       for (const name of [
         `${layout}-result.json`,
@@ -407,7 +650,13 @@ export function verifyQualifiedTarget(record, expected) {
       1,
     );
   }
-  return { release, context, files, providers: proof.providers };
+  return {
+    release,
+    context,
+    files,
+    providers: proof.providers,
+    ...(archiveSettlement ? { archiveSettlement } : {}),
+  };
 }
 
 /** Compact closure is emitted only alongside a fully verified target by the checkpoint writer. */

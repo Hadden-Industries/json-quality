@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
 import {
+  copyFileSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -9,9 +11,9 @@ import {
   realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep, dirname } from "node:path";
-import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
 import { packCandidate } from "./pack.js";
 import {
   assertNativeNpmRuntime,
@@ -19,24 +21,44 @@ import {
   qualificationEslintOverrides,
 } from "./consumer-toolchain.js";
 import { native, budgets } from "./qualification-process.js";
+import {
+  installedFailureCodes,
+  runPublicConsumer,
+} from "./qualify-installed.js";
 import { qualifyPublicApi } from "./qualify-api.js";
+import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
+import { installedRunId } from "./installed-git-identity.js";
+import {
+  archivePolicyControls,
+  readFrozenInstalledPolicy,
+  frozenDefaultPolicyDigest,
+} from "./consumer-layouts.js";
 import { installMinimalConsumer } from "./consumer-minimal.js";
 import {
   checkMinimalCliCommands,
+  qualifyInstalledGit,
   qualifyMinimalCli,
+  verifyInstalledDowngradeRefusals,
 } from "./consumer-cli-probe.js";
 import { nodeSupport } from "./node-matrix.js";
-import { verifyArchive, archiveInventory, sha256 } from "./release-contract.js";
+import {
+  verifyArchive,
+  archiveInventory,
+  sha256,
+  assertNativeExecutableModes,
+} from "./release-contract.js";
 import {
   recipientEvidence,
   isolatedNpmEnvironment,
   installedInventory,
 } from "./release-inventory.js";
 import {
-  nativePlatformSpec,
-  resolveNativePackage,
-  nativePackages,
+  resolveNativeComponent,
+  nativePlatforms,
 } from "../src/native-packages.js";
+import { verifyPackageSize } from "./package-size.js";
+import { legacyNativePackages } from "./release-identity.js";
+import { nativeInventory } from "./release-distribution.js";
 
 const { values } = parseArgs({
   options: {
@@ -45,6 +67,8 @@ const { values } = parseArgs({
     npm: { type: "string" },
     "expected-node": { type: "string" },
     "expected-npm": { type: "string" },
+    "layout-failure-codes": { type: "boolean", default: false },
+    "probe-deadline": { type: "string" },
     output: { type: "string" },
     registry: { type: "boolean", default: false },
     layout: { type: "string", default: "root" },
@@ -66,7 +90,13 @@ checkMinimalCliCommands();
 const npm = values.npm ?? process.env.npm_execpath;
 if (!npm) throw new Error("Run qualification through npm.");
 const toolchain = assertNativeNpmRuntime(npm);
-const directory = mkdtempSync(join(tmpdir(), "json-quality-transport-"));
+// The Windows loader reports long paths even when TEMP uses an 8.3 alias.
+// Establish one physical parent for installation, observation and cleanup.
+const temporary = realpathSync.native(tmpdir());
+const directory = mkdtempSync(join(temporary, "json-quality-transport-"));
+// Keep ordinary direct and registry failures unchanged. The installed-layout
+// launcher requests a bounded subphase instead of publishing private streams.
+let failureCode = installedFailureCodes["archive-source"];
 try {
   const { archive, provenance } = values.archive
     ? {
@@ -74,19 +104,13 @@ try {
         provenance: JSON.parse(readFileSync(values.provenance, "utf8")),
       }
     : packCandidate(join(directory, "archives"));
-  if (
-    createHash("sha256").update(readFileSync(archive)).digest("hex") !==
-    provenance.sha256
-  )
-    throw new Error(
-      "Transported archive hash differs from producer provenance.",
-    );
   const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
     windowsHide: true,
   }).trim();
   if (provenance.sourceCommit !== sourceCommit && !values.registry)
     throw new Error("Transported archive belongs to another source commit.");
+  failureCode = installedFailureCodes["npm-version"];
   const npmVersion = execFileSync(process.execPath, [npm, "--version"], {
     cwd: directory,
     encoding: "utf8",
@@ -96,6 +120,7 @@ try {
     throw new Error(
       "Consumer npm differs from the frozen qualification policy.",
     );
+  failureCode = installedFailureCodes["archive-verification"];
   if (!["root", "isolated"].includes(values.layout))
     throw new Error("Unknown recipient layout");
   const consumer =
@@ -103,47 +128,44 @@ try {
       ? join(directory, "consumer", "tooling", "json")
       : join(directory, "consumer");
   const fixture = join(directory, "fixture");
-  const selectedPlatform = nativePlatformSpec(),
-    platformArchive = provenance.platformPackages.find(
-      (entry) => entry.platform === selectedPlatform.platform,
-    );
-  if (
-    !platformArchive ||
-    platformArchive.name !== selectedPlatform.spec.package ||
-    platformArchive.version !== provenance.version
-  )
-    throw new Error("Missing or mismatched frozen platform package");
-  const nativeArchive = join(dirname(archive), platformArchive.archive);
-  verifyArchive(readFileSync(nativeArchive), {
-    size: readFileSync(nativeArchive).length,
-    sha256: platformArchive.sha256,
-    integrity: platformArchive.integrity,
+  const bytes = readFileSync(archive);
+  verifyArchive(bytes, {
+    size: bytes.length,
+    sha256: provenance.sha256,
+    integrity: provenance.integrity,
   });
-  const transportedPlatforms = {};
-  if (!values.registry) {
-    for (const entry of provenance.platformPackages) {
-      const spec = nativePackages[entry.platform];
-      if (
-        !spec ||
-        spec.package !== entry.name ||
-        entry.version !== provenance.version
-      )
-        throw new Error("Invalid transported platform identity");
-      const path = join(dirname(archive), entry.archive),
-        bytes = readFileSync(path);
-      verifyArchive(bytes, {
-        size: bytes.length,
-        sha256: entry.sha256,
-        integrity: entry.integrity,
-      });
-      transportedPlatforms[entry.name] = `file:${path}`;
-    }
+  const inventory = await archiveInventory(archive, npm);
+  assertNativeExecutableModes([
+    {
+      path: nativePlatforms["linux-x64"].executable,
+      mode: inventory.embeddedExecutableMode,
+    },
+  ]);
+  const coreFiles = inventory.files;
+  const policyControls = archivePolicyControls(inventory);
+  const versions = readFrozenInstalledPolicy(coreFiles, policyControls);
+  const sizes = verifyPackageSize(bytes.length, coreFiles);
+  if (
+    provenance.schemaVersion !== 2 ||
+    provenance.sizes?.compressedBytes !== sizes.compressedBytes ||
+    provenance.sizes?.unpackedBytes !== sizes.unpackedBytes ||
+    provenance.components?.length !== Object.keys(nativePlatforms).length
+  )
+    throw new Error("Missing unified package evidence");
+  for (const [platform, spec] of Object.entries(nativePlatforms)) {
+    const component = nativeInventory(inventory, platform);
+    const record = provenance.components.find(
+      (entry) => entry.platform === platform,
+    );
     if (
-      Object.keys(transportedPlatforms).length !==
-      Object.keys(nativePackages).length
+      !record ||
+      record.directory !== spec.directory ||
+      record.manifestSha256 !==
+        component.files.find((file) => file.path === "component.json")?.sha256
     )
-      throw new Error("Incomplete transported platform family");
+      throw new Error("Transported component differs from producer evidence");
   }
+  failureCode = installedFailureCodes["recipient-install"];
   mkdirSync(consumer, { recursive: true });
   mkdirSync(fixture);
   writeFileSync(
@@ -160,12 +182,7 @@ try {
             ? provenance.version
             : `file:${archive}`,
         },
-        overrides: {
-          ...qualificationEslintOverrides(),
-          ...(!values.registry
-            ? { [provenance.name]: transportedPlatforms }
-            : {}),
-        },
+        overrides: qualificationEslintOverrides(),
       },
       null,
       2,
@@ -179,6 +196,7 @@ try {
       "--timing",
       "--engine-strict",
       "--ignore-scripts",
+      "--omit=optional",
       "--no-audit",
       "--no-fund",
       "--registry=https://registry.npmjs.org/",
@@ -191,51 +209,79 @@ try {
       phase: `${values.layout}-recipient-install`,
     },
   );
+  failureCode = installedFailureCodes["installed-payload"];
   const coreRoot = join(
     consumer,
     "node_modules",
     ...provenance.name.split("/"),
   );
-  const selectedNative = await resolveNativePackage(coreRoot);
-  if (selectedNative.metadata.name !== platformArchive.name)
-    throw new Error("Installed optional package differs from its platform");
-  const installedPlatforms = (await installedInventory(consumer, npm)).filter(
-    (entry) =>
-      Object.values(nativePackages).some((spec) => spec.package === entry.name),
+  const selected = resolveNativeComponent(coreRoot);
+  const legacy = new Set(
+    Object.values(legacyNativePackages).map((spec) => spec.package),
   );
   if (
-    installedPlatforms.length !== 1 ||
-    installedPlatforms[0].name !== platformArchive.name
+    (await installedInventory(consumer, npm)).some((entry) =>
+      legacy.has(entry.name),
+    )
   )
-    throw new Error(
-      "Recipient installed an unexpected optional platform payload",
-    );
-  let coreFiles, nativeFiles;
-  for (const [path, installedRoot] of [
-    [archive, coreRoot],
-    [nativeArchive, selectedNative.directory],
-  ]) {
-    const inventory = await archiveInventory(path, npm);
-    if (path === archive) coreFiles = inventory.files;
-    else nativeFiles = inventory.files;
-    for (const member of inventory.files) {
-      const installed = readFileSync(join(installedRoot, member.path));
-      if (sha256(installed) !== member.sha256)
-        throw new Error(`Installed payload differs: ${member.path}`);
-    }
+    throw new Error("Unexpected companion package in the installed graph");
+  for (const member of coreFiles) {
+    if (sha256(readFileSync(join(coreRoot, member.path))) !== member.sha256)
+      throw new Error(`Installed payload differs: ${member.path}`);
   }
+  const nativeComponent = provenance.components.find(
+    (value) => value.platform === selected.platform,
+  );
+  // The actual installed binary must complete protocol 5 without an npm shim.
+  const python =
+    process.env.JSON_QUALITY_PYTHON ??
+    (process.platform === "win32" ? "python" : "python3");
+  const direct = JSON.parse(
+    native(
+      python,
+      [
+        fileURLToPath(
+          new URL("../tests/native/stdio_probe.py", import.meta.url),
+        ),
+        join(selected.directory, selected.spec.executable),
+        join(selected.directory, "component.json"),
+        directory,
+        String(process.pid),
+        "ordinary",
+      ],
+      { phase: "installed-standalone", cwd: consumer, timeout: budgets.read },
+    ),
+  );
+  const manifest = JSON.parse(
+    readFileSync(join(selected.directory, "component.json")),
+  );
+  if (
+    direct.ordinary?.contractSatisfied !== true ||
+    direct.ordinary.returncode !== 0 ||
+    direct.executableSha256 !==
+      manifest.artifacts[selected.spec.executable].sha256 ||
+    direct.engineSha256 !== manifest.artifacts[selected.spec.engine].sha256 ||
+    direct.sourceInputsSha256 !== manifest.sourceInputsSha256
+  )
+    throw new Error("Installed standalone verification failed");
+  if (process.platform === "linux") {
+    const { accessSync, constants } = await import("node:fs");
+    accessSync(
+      join(selected.directory, selected.spec.executable),
+      constants.X_OK,
+    );
+  }
+  failureCode = installedFailureCodes["public-api"];
   if (process.versions.node === nodeSupport.reference)
     await qualifyPublicApi({
       directory,
       archive,
-      platforms: transportedPlatforms,
       npm,
       installedRoot: coreRoot,
       files: coreFiles,
     });
   execFileSync("git", ["init", "-q", fixture], { windowsHide: true });
-  writeFileSync(
-    join(fixture, ".json-quality.json"),
+  const fixturePolicy = Buffer.from(
     JSON.stringify(
       {
         schemaVersion: 4,
@@ -257,25 +303,76 @@ try {
       2,
     ) + "\n",
   );
+  writeFileSync(join(fixture, ".json-quality.json"), fixturePolicy);
   writeFileSync(join(fixture, "source.json"), "{}\n");
   // One maintained public corpus is copied into the isolated installation.
   const corpus = readFileSync(new URL("./consumer-probe.mjs", import.meta.url));
-  writeFileSync(join(consumer, "consumer-probe.mjs"), corpus);
-  execFileSync(
-    process.execPath,
-    [join(consumer, "consumer-probe.mjs"), fixture],
-    {
-      cwd: consumer,
-      windowsHide: true,
-      timeout: budgets.suite,
-    },
+  const probe = join(consumer, "consumer-probe.mjs");
+  writeFileSync(probe, corpus);
+  copyFileSync(
+    new URL("./rewrite-diagnostic.mjs", import.meta.url),
+    join(consumer, "rewrite-diagnostic.mjs"),
   );
+  // The trusted wrapper must actually refuse a smaller scope. A child exit
+  // alone cannot establish which two requests reached the refusal boundary.
+  const qualificationEntrySha256 = coreFiles.find(
+    ({ path }) => path === "src/qualification-cli.js",
+  )?.sha256;
+  const gitContext = {
+    layout: values.layout,
+    sourceCommit: provenance.sourceCommit,
+    archiveSha256: provenance.sha256,
+    installSource: values.registry ? "registry" : "producer-archive",
+    node: process.versions.node,
+    npm: npmVersion,
+    platform: process.platform,
+  };
+  const checkPublicConsumer = (phase, probePhase, refusalsPhase) => {
+    failureCode = installedFailureCodes[probePhase];
+    const suffix = "-" + installedRunId(gitContext, phase);
+    const output = runPublicConsumer(
+      probe,
+      fixture,
+      values["layout-failure-codes"]
+        ? Number(values["probe-deadline"] ?? Date.now() + budgets.suite)
+        : undefined,
+      suffix,
+    );
+    failureCode = installedFailureCodes[refusalsPhase];
+    const downgrades = verifyInstalledDowngradeRefusals(output, suffix);
+    failureCode = installedFailureCodes[probePhase];
+    try {
+      const observations = qualifyInstalledGit({
+        root: fixture,
+        phase,
+        context: gitContext,
+        packageRoot: coreRoot,
+        policyBytes: fixturePolicy,
+        versions,
+        coreSourceInputsSha256: direct.sourceInputsSha256,
+        defaultPolicySha256: frozenDefaultPolicyDigest(coreFiles),
+        entrySha256: qualificationEntrySha256,
+      });
+      return { phase, downgrades, observations };
+    } catch (error) {
+      if (values["layout-failure-codes"])
+        process.stdout.write("immutable-git process-error");
+      throw error;
+    }
+  };
+  const initialGit = checkPublicConsumer(
+    "initial",
+    "public-consumer",
+    "public-refusals",
+  );
+  failureCode = installedFailureCodes["installed-payload"];
   const lock = JSON.parse(readFileSync(join(consumer, "package-lock.json")));
   if (
     lock.packages["node_modules/@hadden-industries/json-quality"].integrity !==
     provenance.integrity
   )
     throw new Error("Installed archive integrity differs.");
+  failureCode = installedFailureCodes["minimal-install"];
   const minimalRoot =
     values.layout === "isolated"
       ? join(directory, "minimal-consumer", "tooling", "json")
@@ -286,9 +383,6 @@ try {
     env: isolatedNpmEnvironment(directory),
     packageName: provenance.name,
     specifier: values.registry ? provenance.version : `file:${archive}`,
-    seedLock: values.registry
-      ? undefined
-      : readFileSync(join(consumer, "package-lock.json")),
     corePackage: {
       name: provenance.name,
       version: provenance.version,
@@ -296,21 +390,55 @@ try {
       sha256: provenance.sha256,
       files: coreFiles,
     },
-    nativePackage: {
-      name: platformArchive.name,
-      version: platformArchive.version,
-      integrity: platformArchive.integrity,
-      files: nativeFiles,
-    },
+    nativeComponent,
   });
+  failureCode = installedFailureCodes["installed-cli"];
   const minimalCli = qualifyMinimalCli({
     root: minimalRoot,
     npmCliPath: npm,
     env: isolatedNpmEnvironment(directory),
     timeout: budgets.read,
     packageVersion: provenance.version,
+    versions,
+    coreSourceInputsSha256: direct.sourceInputsSha256,
+    nativeVersions: manifest.components,
+  });
+  assert.equal(
+    minimalCli.policyInputsSha256,
+    versions.policyInputsSha256,
+    "Installed CLI policy inputs differ from frozen absence policy",
+  );
+  failureCode = installedFailureCodes["standalone-cli"];
+  const standaloneCli = qualifyStandaloneCli({
+    root: minimalRoot,
+    packageRoot: join(
+      minimalRoot,
+      "node_modules",
+      ...provenance.name.split("/"),
+    ),
+    directory,
+    npmCliPath: npm,
+    env: isolatedNpmEnvironment(directory),
+    timeout: budgets.read,
+    versions,
+    identity: {
+      layout: values.layout,
+      sourceCommit: provenance.sourceCommit,
+      archiveSha256: provenance.sha256,
+      installSource: values.registry ? "registry" : "producer-archive",
+      generatedLockSha256: minimalCli.generatedLockSha256,
+      coreSourceInputsSha256: direct.sourceInputsSha256,
+      node: process.versions.node,
+      npm: npmVersion,
+      platform: process.platform,
+      defaultPolicySha256: frozenDefaultPolicyDigest(coreFiles),
+      policyInputsSha256: minimalCli.policyInputsSha256,
+      nativeComponent,
+      entrySha256: coreFiles.find(({ path }) => path === "src/cli.js")?.sha256,
+    },
   });
   // Replay the native lock offline before a second real public-export probe.
+  failureCode = installedFailureCodes["offline-reinstall"];
   native(
     process.execPath,
     [
@@ -320,6 +448,7 @@ try {
       "--offline",
       "--engine-strict",
       "--ignore-scripts",
+      "--omit=optional",
       "--no-audit",
       "--no-fund",
     ],
@@ -331,16 +460,13 @@ try {
       phase: `${values.layout}-offline-reinstall`,
     },
   );
-  execFileSync(
-    process.execPath,
-    [join(consumer, "consumer-probe.mjs"), fixture],
-    {
-      cwd: consumer,
-      windowsHide: true,
-      timeout: budgets.suite,
-    },
+  const offlineGit = checkPublicConsumer(
+    "offline",
+    "offline-public-consumer",
+    "offline-public-refusals",
   );
   if (values.evidence) {
+    failureCode = installedFailureCodes["recipient-evidence"];
     await recipientEvidence({
       directory: consumer,
       npm,
@@ -358,15 +484,10 @@ try {
           version: provenance.version,
           integrity: provenance.integrity,
         },
-        {
-          path: nativeArchive,
-          name: platformArchive.name,
-          version: platformArchive.version,
-          integrity: platformArchive.integrity,
-        },
       ],
     });
   }
+  failureCode = installedFailureCodes["report-output"];
   const report = {
     status: "passed",
     sourceCommit: provenance.sourceCommit,
@@ -380,33 +501,43 @@ try {
     nativeToolchain: toolchain,
     packageVersion: provenance.version,
     installSource: values.registry ? "registry" : "producer-archive",
-    nativePackage: {
-      name: platformArchive.name,
-      version: platformArchive.version,
-      integrity: platformArchive.integrity,
-    },
+    nativeComponent,
     qualification: values.registry ? "public registry" : "transported archive",
     layout: values.layout,
-    publicExports: 7,
+    publicExports: 8,
+    sizes,
     cliPhysicalFiles: 2,
     minimalCli: { ...minimalCli, ...minimalInstallation },
+    standaloneCli,
+    policyControls,
+  };
+  report.immutableGit = {
+    schemaVersion: 1,
+    ...gitContext,
+    nativeComponent,
+    cohortVersion: versions.cohortVersion,
+    eventSchemaVersion: versions.eventSchemaVersion,
+    coreSourceInputsSha256: direct.sourceInputsSha256,
+    entrySha256: qualificationEntrySha256,
+    runs: [initialGit, offlineGit],
   };
   if (values.output)
     writeFileSync(values.output, JSON.stringify(report, null, 2) + "\n", {
       flag: "wx",
     });
-  process.stdout.write(JSON.stringify(report) + "\n");
-  const resolved = realpathSync(directory);
-  if (
-    !resolved.startsWith(
-      realpathSync(tmpdir()) + sep + "json-quality-transport-",
-    )
-  )
+  if (!values["layout-failure-codes"])
+    process.stdout.write(JSON.stringify(report) + "\n");
+  failureCode = installedFailureCodes.cleanup;
+  const resolved = realpathSync.native(directory);
+  if (resolved !== directory || dirname(resolved) !== temporary)
     throw new Error("Unsafe qualification cleanup path.");
   rmSync(resolved, { recursive: true });
 } catch (error) {
-  process.stderr.write(
-    `Qualification failed; retained disposable inputs at ${directory}\n`,
-  );
-  throw error;
+  if (values["layout-failure-codes"]) process.exitCode = failureCode ?? 1;
+  else {
+    process.stderr.write(
+      `Qualification failed; retained disposable inputs at ${directory}\n`,
+    );
+    throw error;
+  }
 }

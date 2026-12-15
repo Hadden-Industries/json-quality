@@ -35,6 +35,7 @@ export declare function verifyPackagePayload(
     integrity,
     installedRoot,
     packageFamilyBudget,
+    onVerifiedMember,
     signal,
     verificationControls,
   }: any,

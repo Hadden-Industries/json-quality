@@ -17,6 +17,14 @@ test("separately loaded binary copies reject each other's session handles", asyn
       join(verifiedComponent.directory, "json-quality.node"),
       path,
     );
+    const engine =
+      process.platform === "win32"
+        ? "json-quality-engine.dll"
+        : "json-quality-engine.so";
+    await copyFile(
+      join(verifiedComponent.directory, engine),
+      join(directory, engine),
+    );
     execFileSync(
       process.execPath,
       [

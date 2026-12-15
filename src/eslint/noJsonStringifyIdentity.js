@@ -15,6 +15,7 @@ const ASSERTIONS = new Set([
   "notDeepStrictEqual",
 ]);
 const MATCHERS = new Set(["toBe", "toEqual", "toStrictEqual"]);
+const SERIALIZER_ROOTS = new Set(["JSON", "globalThis", "global", "window"]);
 const ROOT_ROLES = new Map([
   ["JSON", "json"],
   ["Object", "object"],
@@ -78,37 +79,16 @@ const rule = {
     },
   },
   create(/** @type {*} */ context) {
-    const limits = Object.fromEntries(
-      Object.entries(DEFAULT_LIMITS).map(([name, defaultValue]) => {
-        const value =
-          context.options[0] === false
-            ? false
-            : (context.options[0]?.[name] ?? defaultValue);
-        return [name, value === false ? Infinity : value];
-      }),
-    );
     const source = context.sourceCode;
     const contracts = source
       .getAllComments()
       .filter((/** @type {*} */ comment) =>
         comment.value.trim().startsWith("json-identity-contract:"),
       );
-    const used = new Set();
-    const reported = new Set();
-    const contractsByLine = new Map();
-    for (const comment of contracts) {
-      const line = comment.loc.end.line;
-      const entries = contractsByLine.get(line) ?? [];
-      entries.push(comment);
-      contractsByLine.set(line, entries);
-    }
-    const /** @type {any[]} */ sinks = [];
-    // Prune impossible flows from native scope facts, rather than exempting
-    // generated files. Escaped identifiers have their decoded binding names.
-    const roots = new Set(["JSON", "globalThis", "global", "window"]);
+    // ESLint's scope facts include decoded names for escaped identifiers.
     function possibleRoot(/** @type {*} */ reference) {
       const id = reference.identifier;
-      if (!roots.has(id.name)) return false;
+      if (!SERIALIZER_ROOTS.has(id.name)) return false;
       const member = id.parent;
       if (
         id.name !== "JSON" ||
@@ -124,14 +104,35 @@ const rule = {
         scope.through.some(possibleRoot) ||
         scope.variables.some(
           (/** @type {*} */ bound) =>
-            roots.has(bound.name) &&
+            SERIALIZER_ROOTS.has(bound.name) &&
             !bound.defs.length &&
             bound.references.some(possibleRoot),
         ),
     );
+    if (!maySerialize && !contracts.length) return {};
+    const options = context.options[0];
+    const limit = (/** @type {keyof typeof DEFAULT_LIMITS} */ name) =>
+      options === false || options?.[name] === false
+        ? Infinity
+        : (options?.[name] ?? DEFAULT_LIMITS[name]);
+    const limits = {
+      maxFrames: limit("maxFrames"),
+      maxSteps: limit("maxSteps"),
+    };
+    const used = new Set();
+    const reported = new Set();
+    const contractsByLine = new Map();
+    for (const comment of contracts) {
+      const line = comment.loc.end.line;
+      const entries = contractsByLine.get(line) ?? [];
+      entries.push(comment);
+      contractsByLine.set(line, entries);
+    }
+    const /** @type {any[]} */ sinks = [];
     /** @type {WeakMap<object, {node: any, path: string[]}[]>} */
     const valuesByBinding = new WeakMap();
     const pathsByPattern = new WeakMap();
+    const directBindings = new WeakSet();
     const propertiesByObject = new WeakMap();
     let remainingAnalysisSteps = limits.maxSteps;
     let analysisLimited = false;
@@ -147,6 +148,15 @@ const rule = {
     // AST indexes contain only direct, context-independent facts. Recursive
     // alias results still use the caller's cycle guard and global allowance.
     function bindingPath(/** @type {*} */ pattern, /** @type {*} */ target) {
+      // A plain identifier has just one node and no projection. Charge its
+      // first visit like the full index, without building a map per variable.
+      if (pattern.type === "Identifier") {
+        if (!directBindings.has(pattern)) {
+          directBindings.add(pattern);
+          if (--remainingAnalysisSteps < 0) analysisLimited = true;
+        }
+        return pattern === target ? [] : null;
+      }
       let paths = pathsByPattern.get(pattern);
       if (!paths) {
         paths = new WeakMap();
@@ -195,43 +205,35 @@ const rule = {
       return paths.get(target) ?? null;
     }
 
-    function selectedValue(
-      /** @type {*} */ node,
-      /** @type {string[]} */ path,
-    ) {
-      for (const name of path) {
-        if (node?.type === "ObjectExpression") {
-          let properties = propertiesByObject.get(node);
-          if (!properties) {
-            properties = new Map();
-            propertiesByObject.set(node, properties);
-            for (const property of node.properties) {
-              if (--remainingAnalysisSteps < 0) {
-                analysisLimited = true;
-                break;
-              }
-              if (property.type !== "Property" || property.computed) continue;
-              const key = property.key.name ?? String(property.key.value);
-              if (!properties.has(key)) properties.set(key, property.value);
-            }
+    function selectedValue(/** @type {*} */ node, /** @type {string} */ name) {
+      if (node?.type === "ArrayExpression") return node.elements[Number(name)];
+      if (node?.type !== "ObjectExpression") return null;
+      let properties = propertiesByObject.get(node);
+      if (!properties) {
+        properties = new Map();
+        propertiesByObject.set(node, properties);
+        for (const property of node.properties) {
+          if (--remainingAnalysisSteps < 0) {
+            analysisLimited = true;
+            break;
           }
-          node = properties.get(name);
-        } else if (node?.type === "ArrayExpression")
-          node = node.elements[Number(name)];
-        else return null;
+          if (property.type !== "Property" || property.computed) continue;
+          const key = property.key.name ?? String(property.key.value);
+          if (!properties.has(key)) properties.set(key, property.value);
+        }
       }
-      return node;
+      return properties.get(name);
     }
 
     function variable(/** @type {*} */ node) {
       for (let scope = source.getScope(node); scope; scope = scope.upper) {
-        if (scope.set.has(node.name)) return scope.set.get(node.name);
+        const bound = scope.set.get(node.name);
+        if (bound) return bound;
       }
       return null;
     }
 
-    function values(/** @type {*} */ node) {
-      const bound = variable(node);
+    function values(/** @type {*} */ node, bound = variable(node)) {
       if (!bound) return [];
       // ESLint has finished scope analysis before listeners run. Cache only
       // direct writes; recursive results depend on the caller's cycle guard.
@@ -273,27 +275,41 @@ const rule = {
       return entries;
     }
 
+    // Each synchronous walk tracks only its active ancestors. Always pop on
+    // return so sibling projections can revisit the same binding independently.
     /** @returns {*} */ function projectedValues(
       /** @type {*} */ node,
       /** @type {*} */ path,
-      seen = new Set(),
+      /** @type {Set<object>} */ seen,
     ) {
       if (!node || seen.has(node) || !withinBudget(seen)) return [];
       if (!path.length) return [node];
-      seen = new Set(seen).add(node);
-      const selected = selectedValue(node, [path[0]]);
-      if (selected) return projectedValues(selected, path.slice(1), seen);
-      if (node.type === "Identifier")
-        return values(node).flatMap((entry) =>
-          projectedValues(entry.node, [...entry.path, ...path], seen),
-        );
-      if (node.type === "MemberExpression" && propertyName(node) !== null)
-        return projectedValues(
-          node.object,
-          [propertyName(node), ...path],
-          seen,
-        );
-      return [];
+      const entries = node.type === "Identifier" ? values(node) : null;
+      if (entries && !entries.length) return [];
+      seen.add(node);
+      try {
+        if (entries) {
+          if (entries.length === 1 && !entries[0].path.length)
+            return projectedValues(entries[0].node, path, seen);
+          return entries.flatMap((entry) =>
+            projectedValues(
+              entry.node,
+              entry.path.length ? [...entry.path, ...path] : path,
+              seen,
+            ),
+          );
+        }
+        const selected = selectedValue(node, path[0]);
+        if (selected) return projectedValues(selected, path.slice(1), seen);
+        if (node.type === "MemberExpression") {
+          const name = propertyName(node);
+          if (name !== null)
+            return projectedValues(node.object, [name, ...path], seen);
+        }
+        return [];
+      } finally {
+        seen.delete(node);
+      }
     }
 
     /** @returns {*} */ function rolesAt(
@@ -303,16 +319,24 @@ const rule = {
     ) {
       if (!path.length) return roles(node, seen);
       const selected = projectedValues(node, [path[0]], seen);
+      if (selected.length === 1 && path.length === 1)
+        return roles(selected[0], seen);
       if (selected.length)
         return selected.flatMap((/** @type {*} */ value) =>
           rolesAt(value, path.slice(1), seen),
         );
+      const candidates = roles(node, seen);
+      if (!candidates.length) return [];
+      if (candidates.length === 1 && path.length === 1) {
+        const role = memberRole(candidates[0], path[0]);
+        return role ? [role] : [];
+      }
       return path.reduce(
         (/** @type {*} */ current, /** @type {*} */ name) =>
           current
             .map((/** @type {*} */ role) => memberRole(role, name))
             .filter(Boolean),
-        roles(node, seen),
+        candidates,
       );
     }
 
@@ -349,219 +373,247 @@ const rule = {
       seen = new Set(),
     ) {
       if (!node || seen.has(node) || !withinBudget(seen)) return [];
-      seen = new Set(seen).add(node);
-      if (node.type === "ChainExpression") return roles(node.expression, seen);
-      if (node.type === "Identifier") {
-        const bound = variable(node);
-        if (!bound?.defs.length) {
-          const role = ROOT_ROLES.get(node.name);
-          return role ? [role] : [];
-        }
-        const imported = bound.defs.find(
-          (/** @type {*} */ definition) => definition.type === "ImportBinding",
-        );
-        if (imported) {
-          const from = imported.parent.source.value;
-          const name = imported.node.imported?.name;
-          if (["@jest/globals", "vitest"].includes(from) && name === "expect")
-            return ["expect"];
-          if (/^(?:node:)?buffer$/u.test(from))
-            return name === "Buffer"
-              ? ["buffer"]
-              : imported.node.type === "ImportSpecifier"
-                ? []
-                : ["buffer-module"];
-          if (/^(?:node:)?assert(?:\/strict)?$/u.test(from))
-            return name && ASSERTIONS.has(name) ? ["compare"] : ["assert"];
-          if (/^(?:node:)?crypto$/u.test(from))
-            return ["createHash", "createHmac"].includes(name)
-              ? ["hash-factory"]
-              : ["crypto"];
-          return [];
-        }
-        return values(node).flatMap((entry) =>
-          rolesAt(entry.node, entry.path, seen),
-        );
-      }
-      if (node.type === "MemberExpression")
-        return rolesAt(node.object, [propertyName(node)], seen);
+      if (node.type === "Literal") return [];
       if (node.type === "ArrayExpression") return ["array"];
-      if (node.type === "NewExpression")
-        return roles(node.callee, seen)
-          .map((/** @type {*} */ role) => INSTANCE_ROLES.get(role))
-          .filter(Boolean);
-      if (node.type === "CallExpression") {
-        const /** @type {any} */ called = roles(node.callee, seen);
-        const /** @type {any} */ boundRole = called.find(
-            (/** @type {*} */ role) => role.endsWith("-bound"),
+      const bound = node.type === "Identifier" ? variable(node) : null;
+      if (node.type === "Identifier" && !bound?.defs.length) {
+        const role = ROOT_ROLES.get(node.name);
+        return role ? [role] : [];
+      }
+      seen.add(node);
+      try {
+        if (node.type === "ChainExpression")
+          return roles(node.expression, seen);
+        if (node.type === "Identifier") {
+          const imported = bound.defs.find(
+            (/** @type {*} */ definition) =>
+              definition.type === "ImportBinding",
           );
-        if (boundRole) return [boundRole.slice(0, -6)];
-        if (called.includes("expect")) return ["expect-result"];
-        if (called.includes("hash-factory")) return ["hash"];
-        if (
-          node.callee.type === "MemberExpression" &&
-          propertyName(node.callee) === "update" &&
-          roles(node.callee.object, seen).includes("hash")
-        )
-          return ["hash"];
-        if (
-          node.callee.type === "Identifier" &&
-          node.callee.name === "require" &&
-          !variable(node.callee)?.defs.length
-        ) {
-          const from = node.arguments[0]?.value;
-          if (
-            typeof from === "string" &&
-            /^(?:node:)?assert(?:\/strict)?$/u.test(from)
-          )
-            return ["assert"];
-          if (typeof from === "string" && /^(?:node:)?crypto$/u.test(from))
-            return ["crypto"];
-          if (typeof from === "string" && /^(?:node:)?buffer$/u.test(from))
-            return ["buffer-module"];
+          if (imported) {
+            const from = imported.parent.source.value;
+            const name = imported.node.imported?.name;
+            if (["@jest/globals", "vitest"].includes(from) && name === "expect")
+              return ["expect"];
+            if (/^(?:node:)?buffer$/u.test(from))
+              return name === "Buffer"
+                ? ["buffer"]
+                : imported.node.type === "ImportSpecifier"
+                  ? []
+                  : ["buffer-module"];
+            if (/^(?:node:)?assert(?:\/strict)?$/u.test(from))
+              return name && ASSERTIONS.has(name) ? ["compare"] : ["assert"];
+            if (/^(?:node:)?crypto$/u.test(from))
+              return ["createHash", "createHmac"].includes(name)
+                ? ["hash-factory"]
+                : ["crypto"];
+            return [];
+          }
+          const entries = values(node, bound);
+          if (!entries.length) return [];
+          if (entries.length === 1)
+            return rolesAt(entries[0].node, entries[0].path, seen);
+          return entries.flatMap((entry) =>
+            rolesAt(entry.node, entry.path, seen),
+          );
         }
-      }
-      return [];
-    }
-
-    /** @returns {*} */ function origins(
-      /** @type {*} */ node,
-      seen = new Set(),
-    ) {
-      if (!node || seen.has(node) || !withinBudget(seen)) return [];
-      seen = new Set(seen).add(node);
-      if (node.type === "ChainExpression")
-        return origins(node.expression, seen);
-      if (node.type === "Identifier")
-        return values(node).flatMap((entry) =>
-          projectedValues(entry.node, entry.path, seen).flatMap(
-            (/** @type {*} */ value) => origins(value, seen),
-          ),
-        );
-      if (node.type === "MemberExpression" && propertyName(node) !== null)
-        return projectedValues(node.object, [propertyName(node)], seen).flatMap(
-          (/** @type {*} */ value) => origins(value, seen),
-        );
-      if (node.type === "CallExpression") {
-        const called = roles(node.callee);
-        if (called.includes("stringify")) return [node];
-        if (called.includes("buffer-from") || called.includes("string"))
-          return origins(node.arguments[0], seen);
-        if (
-          node.callee.type === "MemberExpression" &&
-          [
-            "toString",
-            "trim",
-            "trimStart",
-            "trimEnd",
-            "normalize",
-            "replace",
-            "replaceAll",
-          ].includes(propertyName(node.callee))
-        )
-          return origins(node.callee.object, seen);
-      }
-      if (node.type === "TemplateLiteral")
-        return node.expressions.flatMap((/** @type {*} */ expression) =>
-          origins(expression, seen),
-        );
-      if (node.type === "BinaryExpression" && node.operator === "+")
-        return [...origins(node.left, seen), ...origins(node.right, seen)];
-      if (node.type === "LogicalExpression")
-        return [...origins(node.left, seen), ...origins(node.right, seen)];
-      if (node.type === "ConditionalExpression")
-        return [
-          ...origins(node.consequent, seen),
-          ...origins(node.alternate, seen),
-        ];
-      if (node.type === "SequenceExpression")
-        return origins(node.expressions.at(-1), seen);
-      if (node.type === "AssignmentExpression")
-        return origins(node.right, seen);
-      if (node.type === "AwaitExpression") return origins(node.argument, seen);
-      return [];
-    }
-
-    function inspect(/** @type {*} */ node) {
-      for (const origin of origins(node)) {
-        if (reported.has(origin)) continue;
-        reported.add(origin);
-        const starts = new Set([origin.loc.start.line]);
-        for (let parent = origin.parent; parent; parent = parent.parent) {
+        if (node.type === "MemberExpression")
+          return rolesAt(node.object, [propertyName(node)], seen);
+        if (node.type === "NewExpression")
+          return roles(node.callee, seen)
+            .map((/** @type {*} */ role) => INSTANCE_ROLES.get(role))
+            .filter(Boolean);
+        if (node.type === "CallExpression") {
+          const /** @type {any} */ called = roles(node.callee, seen);
+          const /** @type {any} */ boundRole = called.find(
+              (/** @type {*} */ role) => role.endsWith("-bound"),
+            );
+          if (boundRole) return [boundRole.slice(0, -6)];
+          if (called.includes("expect")) return ["expect-result"];
+          if (called.includes("hash-factory")) return ["hash"];
           if (
-            [
-              "VariableDeclaration",
-              "ExpressionStatement",
-              "ReturnStatement",
-              "IfStatement",
-            ].includes(parent.type)
+            node.callee.type === "MemberExpression" &&
+            propertyName(node.callee) === "update" &&
+            roles(node.callee.object, seen).includes("hash")
+          )
+            return ["hash"];
+          if (
+            node.callee.type === "Identifier" &&
+            node.callee.name === "require" &&
+            !variable(node.callee)?.defs.length
           ) {
-            starts.add(parent.loc.start.line);
+            const from = node.arguments[0]?.value;
+            if (
+              typeof from === "string" &&
+              /^(?:node:)?assert(?:\/strict)?$/u.test(from)
+            )
+              return ["assert"];
+            if (typeof from === "string" && /^(?:node:)?crypto$/u.test(from))
+              return ["crypto"];
+            if (typeof from === "string" && /^(?:node:)?buffer$/u.test(from))
+              return ["buffer-module"];
+          }
+        }
+        return [];
+      } finally {
+        seen.delete(node);
+      }
+    }
+
+    // Visit origins in depth-first order. Report each one as it is found
+    // so the caller does not need to collect intermediate result arrays.
+    function inspect(/** @type {*} */ node, /** @type {Set<object>} */ seen) {
+      if (!node || seen.has(node) || !withinBudget(seen)) return;
+      if (node.type === "Literal") return;
+      seen.add(node);
+      try {
+        switch (node.type) {
+          case "ChainExpression":
+            inspect(node.expression, seen);
+            break;
+          case "Identifier":
+            for (const entry of values(node))
+              for (const value of projectedValues(entry.node, entry.path, seen))
+                inspect(value, seen);
+            break;
+          case "MemberExpression": {
+            const name = propertyName(node);
+            if (name !== null)
+              for (const value of projectedValues(node.object, [name], seen))
+                inspect(value, seen);
             break;
           }
-          if (
-            [
-              "BlockStatement",
-              "ArrowFunctionExpression",
-              "FunctionExpression",
-              "FunctionDeclaration",
-            ].includes(parent.type)
-          )
+          case "CallExpression": {
+            const called = roles(node.callee);
+            if (called.includes("stringify")) inspectOrigin(node);
+            else if (
+              called.includes("buffer-from") ||
+              called.includes("string")
+            )
+              inspect(node.arguments[0], seen);
+            else if (
+              node.callee.type === "MemberExpression" &&
+              [
+                "toString",
+                "trim",
+                "trimStart",
+                "trimEnd",
+                "normalize",
+                "replace",
+                "replaceAll",
+              ].includes(propertyName(node.callee))
+            )
+              inspect(node.callee.object, seen);
+            break;
+          }
+          case "TemplateLiteral":
+            for (const expression of node.expressions)
+              inspect(expression, seen);
+            break;
+          case "BinaryExpression":
+          case "LogicalExpression":
+            if (node.type === "LogicalExpression" || node.operator === "+") {
+              inspect(node.left, seen);
+              inspect(node.right, seen);
+            }
+            break;
+          case "ConditionalExpression":
+            inspect(node.consequent, seen);
+            inspect(node.alternate, seen);
+            break;
+          case "SequenceExpression":
+            inspect(node.expressions.at(-1), seen);
+            break;
+          case "AssignmentExpression":
+            inspect(node.right, seen);
+            break;
+          case "AwaitExpression":
+            inspect(node.argument, seen);
             break;
         }
-        let attached;
-        let attachedCount = 0;
-        for (const line of starts) {
-          const entries = contractsByLine.get(line - 1);
-          attachedCount += entries?.length ?? 0;
-          if (entries?.length) attached = entries[0];
-          if (attachedCount > 1) break;
-        }
-        if (
-          attachedCount === 1 &&
-          attached.type === "Line" &&
-          !used.has(attached) &&
-          !source.lines[attached.loc.start.line - 1]
-            .slice(0, attached.loc.start.column)
-            .trim() &&
-          CONTRACT.test(attached.value.trim()) &&
-          CONTRACT.exec(attached.value.trim())?.[2].trim()
-        ) {
-          used.add(attached);
-        } else context.report({ node: origin, messageId: "identity" });
+      } finally {
+        seen.delete(node);
       }
     }
 
-    function expectArguments(/** @type {*} */ node) {
+    function inspectOrigin(/** @type {*} */ origin) {
+      if (reported.has(origin)) return;
+      reported.add(origin);
+      if (!contracts.length)
+        return context.report({ node: origin, messageId: "identity" });
+      const starts = new Set([origin.loc.start.line]);
+      for (let parent = origin.parent; parent; parent = parent.parent) {
+        if (
+          [
+            "VariableDeclaration",
+            "ExpressionStatement",
+            "ReturnStatement",
+            "IfStatement",
+          ].includes(parent.type)
+        ) {
+          starts.add(parent.loc.start.line);
+          break;
+        }
+        if (
+          [
+            "BlockStatement",
+            "ArrowFunctionExpression",
+            "FunctionExpression",
+            "FunctionDeclaration",
+          ].includes(parent.type)
+        )
+          break;
+      }
+      let attached;
+      let attachedCount = 0;
+      for (const line of starts) {
+        const entries = contractsByLine.get(line - 1);
+        attachedCount += entries?.length ?? 0;
+        if (entries?.length) attached = entries[0];
+        if (attachedCount > 1) break;
+      }
+      if (
+        attachedCount === 1 &&
+        attached.type === "Line" &&
+        !used.has(attached) &&
+        !source.lines[attached.loc.start.line - 1]
+          .slice(0, attached.loc.start.column)
+          .trim() &&
+        CONTRACT.exec(attached.value.trim())?.[2].trim()
+      ) {
+        used.add(attached);
+      } else context.report({ node: origin, messageId: "identity" });
+    }
+
+    function collectExpectArguments(/** @type {*} */ node) {
       while (node?.type === "MemberExpression") node = node.object;
       if (
         node?.type === "CallExpression" &&
         roles(node.callee).includes("expect")
       )
-        return node.arguments;
-      return [];
+        for (const argument of node.arguments) sinks.push(argument);
     }
 
-    function matcherArguments(/** @type {*} */ node, seen = new Set()) {
-      if (!node || seen.has(node) || !withinBudget(seen)) return [];
-      seen = new Set(seen).add(node);
-      if (node.type === "ChainExpression")
-        return matcherArguments(node.expression, seen);
-      if (
-        node.type === "CallExpression" &&
-        node.callee.type === "MemberExpression" &&
-        propertyName(node.callee) === "bind"
-      )
-        return matcherArguments(node.callee.object, seen);
-      if (node.type === "Identifier")
-        return values(node).flatMap((entry) =>
-          projectedValues(entry.node, entry.path, seen).flatMap(
-            (/** @type {*} */ value) => matcherArguments(value, seen),
-          ),
-        );
-      return node.type === "MemberExpression"
-        ? expectArguments(node.object)
-        : [];
+    function collectMatcherArguments(/** @type {*} */ node, seen = new Set()) {
+      if (!node || seen.has(node) || !withinBudget(seen)) return;
+      seen.add(node);
+      try {
+        if (node.type === "ChainExpression")
+          return collectMatcherArguments(node.expression, seen);
+        if (
+          node.type === "CallExpression" &&
+          node.callee.type === "MemberExpression" &&
+          propertyName(node.callee) === "bind"
+        )
+          return collectMatcherArguments(node.callee.object, seen);
+        if (node.type === "Identifier") {
+          for (const entry of values(node))
+            for (const value of projectedValues(entry.node, entry.path, seen))
+              collectMatcherArguments(value, seen);
+        } else if (node.type === "MemberExpression")
+          collectExpectArguments(node.object);
+      } finally {
+        seen.delete(node);
+      }
     }
 
     function collectionElements(
@@ -570,29 +622,30 @@ const rule = {
       seen = new Set(),
     ) {
       if (!node || seen.has(node) || !withinBudget(seen)) return;
-      seen = new Set(seen).add(node);
-      if (node.type === "Identifier") {
-        for (const entry of values(node))
-          for (const value of projectedValues(entry.node, entry.path, seen))
-            collectionElements(value, map, seen);
-      } else if (node.type === "ArrayExpression") {
-        sinks.push(
-          ...node.elements.map((/** @type {*} */ entry) =>
-            map ? selectedValue(entry, ["0"]) : entry,
-          ),
-        );
-      } else if (
-        node.type === "CallExpression" &&
-        node.callee.type === "MemberExpression" &&
-        propertyName(node.callee) === "map"
-      ) {
-        const callback = node.arguments[0];
-        if (
-          callback?.type === "ArrowFunctionExpression" &&
-          callback.body.type !== "BlockStatement"
+      seen.add(node);
+      try {
+        if (node.type === "Identifier") {
+          for (const entry of values(node))
+            for (const value of projectedValues(entry.node, entry.path, seen))
+              collectionElements(value, map, seen);
+        } else if (node.type === "ArrayExpression") {
+          for (const entry of node.elements)
+            sinks.push(map ? selectedValue(entry, "0") : entry);
+        } else if (
+          node.type === "CallExpression" &&
+          node.callee.type === "MemberExpression" &&
+          propertyName(node.callee) === "map"
         ) {
-          sinks.push(map ? selectedValue(callback.body, ["0"]) : callback.body);
+          const callback = node.arguments[0];
+          if (
+            callback?.type === "ArrowFunctionExpression" &&
+            callback.body.type !== "BlockStatement"
+          ) {
+            sinks.push(map ? selectedValue(callback.body, "0") : callback.body);
+          }
         }
+      } finally {
+        seen.delete(node);
       }
     }
 
@@ -624,11 +677,10 @@ const rule = {
         const called = roles(node.callee);
         if (called.includes("compare"))
           sinks.push(...node.arguments.slice(0, 2));
-        if (called.includes("matcher"))
-          sinks.push(
-            ...node.arguments.slice(0, 1),
-            ...matcherArguments(node.callee),
-          );
+        if (called.includes("matcher")) {
+          if (node.arguments.length) sinks.push(node.arguments[0]);
+          collectMatcherArguments(node.callee);
+        }
         if (node.callee.type !== "MemberExpression") return;
         const receiver = roles(node.callee.object);
         const name = propertyName(node.callee);
@@ -644,7 +696,11 @@ const rule = {
           sinks.push(node.arguments[0]);
       },
       "Program:exit"(/** @type {*} */ node) {
-        sinks.forEach(inspect);
+        const seen = new Set();
+        for (const sink of sinks) {
+          if (remainingAnalysisSteps < 0) break;
+          inspect(sink, seen);
+        }
         if (analysisLimited)
           context.report({ node, messageId: "analysisLimit", data: limits });
         for (const comment of contracts) {

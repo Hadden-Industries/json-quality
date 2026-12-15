@@ -307,7 +307,7 @@ function rejectedPilotFixture(t) {
     {
       phase: "npm-family-label",
       stdout: "",
-      stderr: `npm error code E401\nnpm error 401 Unauthorized - DELETE https://registry.npmjs.org/-/package/${records[0].package.replace("/", "%2f")}/dist-tags/pilot\n`,
+      stderr: `npm error code E401\nnpm error 401 Unauthorized - DELETE https://registry.npmjs.org/-/package/${records[0].package.replaceAll("/", "%2f")}/dist-tags/pilot\n`,
     },
   ];
   const events = payloads.map((event, index) => ({

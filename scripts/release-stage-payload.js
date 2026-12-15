@@ -34,7 +34,7 @@ export function verifyStagePredecessors(refs, maximum) {
     seen.add(key);
     assert.match(ref.run, /^[1-9]\d{0,15}$/u);
     assert.match(ref.attempt, /^[1-9]\d{0,15}$/u);
-    assert.ok(["natives", "core"].includes(ref.stagePhase));
+    assert.ok(["natives", "core", "package"].includes(ref.stagePhase));
     assert.match(ref.controller, /^[a-f0-9]{40}$/u);
     for (const digest of [ref.manifestSha256, ref.reviewSha256, ref.sha256])
       assert.match(digest, sha);

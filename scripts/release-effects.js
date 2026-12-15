@@ -17,13 +17,13 @@ import {
   save,
   sha256,
   verifyDecision,
+  registryDecisionSubject,
   effectJournal,
   releasePackages,
   releaseNpmTag,
 } from "./release-contract.js";
-import { verifyNativeStageProofs } from "./qualify-native-stage.js";
 import { consumeWriterAdmission } from "./release-writer-admission.js";
-import { verifyMatrixRunner } from "./runner-policy.js";
+import { verifyPublicAcceptance } from "./registry-proof.js";
 import {
   admittedStageOrigins,
   requireHostedStageInventory,
@@ -37,15 +37,18 @@ import {
   signedTag,
   sealBundle,
   pages,
-  provider,
-  download,
-  producingAttempt,
 } from "./release-provider.js";
 import { isolatedNpmEnvironment } from "./release-inventory.js";
 import { native, npmCommand } from "./qualification-process.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
 import { verifyNativeAssets } from "./release-asset-verification.js";
 import { verifyReleaseAttestation } from "./release-attestation-readiness.js";
+import {
+  hasPairedOrigins,
+  legacyNativePackages,
+  requiresCutoverRehearsal,
+} from "./release-identity.js";
+import { priorTarget, verifyRestoreSelection } from "./restore-contract.js";
 import { bundleReleaseAssets, verifyDraftAssets } from "./release-assets.js";
 export { verifyDraftAssets } from "./release-assets.js";
 import { recordNoRequest, journalEffect } from "./release-records.js";
@@ -141,18 +144,143 @@ function npmEnvironment(directory) {
   );
   return env;
 }
+
+/** Retain only the size and digest of captured bytes, including empty streams. */
+function stageStreamIdentity(value) {
+  return value == null
+    ? null
+    : {
+        bytes: Buffer.byteLength(value),
+        sha256: sha256(value),
+      };
+}
+
+/** The unified stage journal contains only the original flushed intent at
+ * this boundary. Retain its identity and bounded diagnostics without copying
+ * provider messages, paths, command arguments or credentials into evidence. */
+function retainStageFailure(path, journal, error, response, successfulStderr) {
+  const invalid = response !== undefined;
+  const stdout = response ?? error.stdout;
+  let code = invalid ? null : error.cause?.code;
+  if (!invalid && !code && stdout && Buffer.byteLength(stdout) <= 65536) {
+    try {
+      code = JSON.parse(stdout)?.error?.code;
+    } catch {
+      // An interrupted process can return incomplete JSON. Preserve its digest.
+    }
+  }
+  const exit = invalid ? 0 : error.facts?.exit;
+  save(path, {
+    schemaVersion: 1,
+    category: invalid ? "npm-stage-invalid-response" : "npm-stage-failed",
+    intentSha256: sha256(regularBytes(journal)),
+    exit: Number.isSafeInteger(exit) ? exit : null,
+    code:
+      typeof code === "string" &&
+      /^(?:E[45]\d{2}|EOTP|ENEEDAUTH|EINTEGRITY|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ENOBUFS)$/u.test(
+        code,
+      )
+        ? code
+        : null,
+    stdout: stageStreamIdentity(stdout),
+    stderr: invalid ? successfulStderr : stageStreamIdentity(error.stderr),
+  });
+  // Node's uncaught parser/validation errors may quote the raw response.
+  return new Error(
+    "npm stage publication outcome unknown. Inspect the private writer evidence and reconcile before continuing.",
+  );
+}
+
+/** Admission already verified the full host proofs. Reopen their exact reviewed
+ * bytes after the approval wait and query only the two known companion names.
+ * The unified release's own package list deliberately no longer contains them. */
+function guardCompanionDefaults(directory, release, review, isolation) {
+  const selected = review.restoreRehearsal;
+  verifyRestoreSelection(selected);
+  let labels,
+    latestAttempt = 0;
+  for (const platform of Object.keys(legacyNativePackages)) {
+    const path = join(directory, "restore-" + platform + ".json");
+    assert.ok(
+      existsSync(path),
+      "Reviewed restore receipt missing: " + platform,
+    );
+    const bytes = regularBytes(path);
+    assert.equal(
+      sha256(bytes),
+      selected.receipts[platform],
+      "Reviewed restore receipt changed: " + platform,
+    );
+    const receipt = JSON.parse(bytes);
+    assert.equal(receipt.schemaVersion, 1);
+    assert.equal(receipt.kind, "restore-rehearsal");
+    assert.equal(receipt.platform, platform);
+    assert.equal(receipt.controller, review.controllerSource);
+    assert.equal(receipt.run, Number(selected.run));
+    assert.ok(
+      Number.isSafeInteger(receipt.attempt) &&
+        receipt.attempt > 0 &&
+        receipt.attempt <= Number(selected.attempt),
+    );
+    latestAttempt = Math.max(latestAttempt, receipt.attempt);
+    assert.deepEqual(receipt.subject.qualification, {
+      run: review.qualification.run,
+      attempt: review.qualification.attempt,
+      manifestSha256: review.manifestSha256,
+    });
+    assert.ok(receipt.labels?.npmLatest, "Missing reviewed restore defaults");
+    labels ??= receipt.labels;
+    assert.deepEqual(receipt.labels, labels, "Restore host defaults disagree");
+  }
+  assert.equal(
+    latestAttempt,
+    Number(selected.attempt),
+    "No restore host ran in the selected attempt",
+  );
+  assert.deepEqual(labels.githubLatest, review.priorAvailability.githubLatest);
+  assert.equal(
+    labels.npmLatest[release.package],
+    review.priorAvailability.npmLatest[release.package],
+  );
+  for (const { package: name } of Object.values(legacyNativePackages)) {
+    const expected = labels.npmLatest[name];
+    assert.equal(
+      expected,
+      priorTarget.version,
+      "Missing reviewed companion default: " + name,
+    );
+    const tags = npmViewObject(
+      npmCommand(
+        [
+          "view",
+          name,
+          "dist-tags",
+          "--json",
+          "--prefer-online",
+          "--registry=https://registry.npmjs.org/",
+        ],
+        { env: isolation },
+      ),
+    );
+    assert.equal(
+      tags.latest,
+      expected,
+      "Companion default changed before stage request: " + name,
+    );
+  }
+}
+
 export function stage(directory, scratch, env = process.env) {
   const { release, context } = consumeWriterAdmission(directory, "stage", env);
   const isolation = npmEnvironment(scratch);
-  const review = readJson(
-    join(
-      directory,
-      context.continuationReviewSha256
-        ? "continuation-review.json"
-        : "release-review.json",
-    ),
-  );
-  const phase = env.STAGE_PHASE || "natives";
+  // consumeWriterAdmission has compared these exact bytes with the retained decision.
+  const review = JSON.parse(env.REVIEW_JSON);
+  const phase = env.STAGE_PHASE;
+  assert.equal(phase, "package", "Only one unified package may be staged");
+  assert.ok(hasPairedOrigins(release), "Legacy releases are read-only");
+  assert.equal(context.nativeStage, undefined);
+  assert.equal(context.continuationReviewSha256, undefined);
+  assert.equal(context.packageOrigins, undefined);
   const verifyTag = () =>
     assert.equal(
       signedTag(release).reference.object.sha,
@@ -160,52 +288,8 @@ export function stage(directory, scratch, env = process.env) {
       "Original release tag object changed",
     );
   verifyTag();
-  assert.ok(["natives", "core"].includes(phase));
-  if (phase === "core") {
-    const observed = provider(env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT);
-    const reports = release.platformArchives.map((subject) => {
-      const os = release.matrix.os.find((value) =>
-        value.startsWith(
-          subject.platform === "win32-x64" ? "windows" : "ubuntu",
-        ),
-      );
-      const name = `native-public (${os})`;
-      const jobs = observed.jobs.jobs.filter((job) => job.name === name);
-      assert.equal(jobs.length, 1);
-      assert.equal(jobs[0].status, "completed");
-      assert.equal(jobs[0].conclusion, "success");
-      assert.equal(jobs[0].head_sha, env.GITHUB_SHA);
-      assert.equal(jobs[0].run_id, Number(env.GITHUB_RUN_ID));
-      assert.equal(jobs[0].run_attempt, Number(env.GITHUB_RUN_ATTEMPT));
-      verifyMatrixRunner(jobs[0], os, Boolean(observed.run.workflow_id));
-      const attempt = producingAttempt(observed, name);
-      const acquired = download(
-        env.GITHUB_RUN_ID,
-        attempt,
-        `native-public-${subject.platform}-${attempt}`,
-        scratch,
-      );
-      const record = readJson(join(acquired.directory, "native-public.json"));
-      assert.equal(record.attempt, String(attempt));
-      const signatures = regularBytes(
-        join(acquired.directory, "signatures.json"),
-      );
-      assert.equal(
-        sha256(Buffer.from(JSON.stringify(JSON.parse(signatures)))),
-        record.signaturesSha256,
-      );
-      save(join(directory, `native-public-${subject.platform}.json`), {
-        ...record,
-        artifact: acquired.identity,
-        providerJob: jobs[0],
-      });
-      return record;
-    });
-    verifyNativeStageProofs(release, context, reports, env);
-  }
-  const selected = releasePackages(release).filter((subject) =>
-    phase === "natives" ? subject.platform : !subject.platform,
-  );
+  const selected = releasePackages(release);
+  assert.equal(selected.length, 1);
   if (release.schemaVersion >= 3) {
     const latest = optionalApi("releases/latest");
     const marker = (value) =>
@@ -256,28 +340,18 @@ export function stage(directory, scratch, env = process.env) {
           ),
         ),
         tags = metadata["dist-tags"] ?? {};
-      const publicNative = phase === "core" && subject.platform;
-      if (publicNative)
-        assert.equal(
-          tags[releaseNpmTag(review)],
-          release.version,
-          "Approved native channel changed before core request",
-        );
-      const latest =
-        publicNative && releaseNpmTag(review) === "latest"
-          ? release.version
-          : review.priorAvailability.npmLatest[subject.package];
+      const latest = review.priorAvailability.npmLatest[subject.package];
       assert.equal(
         tags.latest ?? null,
         latest,
         "Package default changed before stage request",
       );
     }
+    if (requiresCutoverRehearsal(release))
+      guardCompanionDefaults(directory, release, review, isolation);
   };
   // Preflight the entire family before the first privileged effect.
-  for (const subject of phase === "natives"
-    ? releasePackages(release)
-    : selected) {
+  for (const subject of selected) {
     const metadata = npmViewObject(
       npmCommand(
         [
@@ -320,26 +394,47 @@ export function stage(directory, scratch, env = process.env) {
       { ...release, ...subject },
       `stage:${subject.package}`,
       () => {
-        const response = npmCommand(
-          stagePublishArguments(directory, subject, review),
-          { env: isolation, phase: "npm-stage" },
+        const path = join(
+          directory,
+          `stage-native-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${stages.length}.json`,
         );
+        let response, verified, stderrIdentity;
+        try {
+          response = npmCommand(
+            stagePublishArguments(directory, subject, review),
+            {
+              env: isolation,
+              phase: "npm-stage",
+              logFailureOutput: false,
+              encoding: null,
+              onSuccessStderr: (bytes) => {
+                stderrIdentity = stageStreamIdentity(bytes);
+              },
+            },
+          );
+          verified = verifyStageResponse(JSON.parse(response), subject);
+        } catch (error) {
+          throw retainStageFailure(
+            path,
+            journal,
+            error,
+            response,
+            stderrIdentity,
+          );
+        }
         save(
-          join(
-            directory,
-            `stage-native-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${stages.length}.json`,
-          ),
-          Buffer.from(response),
+          path,
+          Buffer.isBuffer(response) ? response : Buffer.from(response),
         );
-        return JSON.parse(response);
+        return verified;
       },
       {
         preRequest: stageGuards,
         env,
         guard: {
           reviewSha256: context.continuationReviewSha256 ?? env.REVIEW_SHA,
+          npmTag: releaseNpmTag(review),
         },
-        verify: (value) => verifyStageResponse(value, subject),
       },
     );
     stages.push({
@@ -370,23 +465,9 @@ export function stage(directory, scratch, env = process.env) {
       stageId: stages.find((value) => value.package === subject.package)
         .stageId,
     };
-  if (phase === "natives") context.nativeStage = origin;
-  else {
-    context.stage = origin;
-    const native = readJson(join(directory, "native-stage-outcome.json"));
-    assert.equal(native.manifestSha256, env.MANIFEST_SHA);
-    assert.deepEqual(native.origin, context.nativeStage);
-    result.stages = releasePackages(release).map((subject) =>
-      [...native.result.stages, ...stages].find(
-        (value) => value.package === subject.package,
-      ),
-    );
-  }
+  context.stage = origin;
   writeContext(directory, context);
-  const outcomePath = join(
-    directory,
-    phase === "natives" ? "native-stage-outcome.json" : "stage-outcome.json",
-  );
+  const outcomePath = join(directory, "stage-outcome.json");
   save(outcomePath, {
     schemaVersion: 2,
     manifestSha256: env.MANIFEST_SHA,
@@ -544,20 +625,36 @@ export function archive(directory, scratch, env = process.env) {
     "Original release tag object changed",
   );
   const acceptance = decisionAsset(release, "release-acceptance.json", scratch);
+  const subject = registryDecisionSubject(directory, release, context);
   const decision = verifyDecision(
     acceptance,
     env.ACCEPTANCE_SHA,
     release,
     env.MANIFEST_SHA,
     "pilot",
+    subject,
   );
   assert.equal(decision.registryRun, context.registry.run);
   assert.equal(decision.registryAttempt, context.registry.attempt);
   assert.equal(decision.reviewSha256, env.REVIEW_SHA);
+  verifyPublicAcceptance(
+    release,
+    context,
+    decision,
+    (name) => regularBytes(join(directory, name)),
+    subject?.observed,
+  );
   const acceptancePath = join(directory, "release-acceptance.json");
   if (existsSync(acceptancePath))
     assert.equal(sha256(regularBytes(acceptancePath)), sha256(acceptance));
   else save(acceptancePath, acceptance);
+  // The writer consumed these exact values before acquiring its capability.
+  // Retain them beyond the one-day admission upload for independent replay.
+  const admission = {
+    artifactId: Number(env.ADMISSION_ARTIFACT_ID),
+    digest: "sha256:" + env.ADMISSION_ARTIFACT_DIGEST.replace(/^sha256:/u, ""),
+    receiptSha256: env.ADMISSION_RECEIPT_SHA,
+  };
   if (recovery?.archive) {
     assert.equal(recovery.archive.record.disposition, "complete-read-only");
     assert.equal(context.archive.run, String(recovery.archive.record.run));
@@ -567,6 +664,18 @@ export function archive(directory, scratch, env = process.env) {
     );
     assert.ok(recovery.archive.observed.immutableRelease);
     recordNoRequest(directory, "archive", env);
+    save(
+      join(
+        directory,
+        `archive-verification-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}.json`,
+      ),
+      {
+        schemaVersion: 1,
+        admission,
+        releaseId: recovery.archive.observed.immutableRelease,
+        assets: recovery.archive.observed.attestations,
+      },
+    );
     completeSelectedAvailability(
       directory,
       scratch,
@@ -727,7 +836,23 @@ export function archive(directory, scratch, env = process.env) {
         tagSha: readJson(join(directory, "signed-tag.json")).reference.object
           .sha,
       });
-      verifyNativeAssets(release.version, readback, assets);
+      const verifiedAssets = verifyNativeAssets(
+        release.version,
+        readback,
+        assets,
+      );
+      save(
+        join(
+          directory,
+          `archive-verification-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}.json`,
+        ),
+        {
+          schemaVersion: 1,
+          admission,
+          releaseId: result.id,
+          assets: verifiedAssets,
+        },
+      );
       return { id: result.id, immutable: true, assets };
     },
     {

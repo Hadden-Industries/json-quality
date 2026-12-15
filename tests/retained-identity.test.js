@@ -261,6 +261,84 @@ for (const [index, vector] of [false, true].entries()) {
       })(...(Array.isArray(vector) ? vector : [vector])),
   );
 }
+for (const [kind, code, lines] of [
+  [
+    "values",
+    `let wire = next;
+let next = wire;
+wire = JSON.stringify(a);
+next = JSON.stringify(b);
+(next || wire) === expected;`,
+    [3, 4],
+  ],
+  [
+    "serializer roles",
+    `let encode = other;
+let other = encode;
+other = JSON.stringify;
+encode(a) === expected;`,
+    [4],
+  ],
+  [
+    "collection elements",
+    `let list = next;
+let next = list;
+list = [JSON.stringify(a)];
+next = [JSON.stringify(b)];
+new Set(list);`,
+    [3, 4],
+  ],
+  [
+    "matcher arguments",
+    `let check = other;
+let other = check;
+check = expect(JSON.stringify(a)).toBe;
+other = expect(JSON.stringify(b)).toEqual;
+check(expected);`,
+    [3, 4],
+  ],
+]) {
+  test(`cyclic aliases preserve later writes to ${kind} exactly once`, () => {
+    assert.deepEqual(
+      lint(code).map(({ messageId, line }) => [messageId, line]),
+      lines.map((line) => ["identity", line]),
+    );
+  });
+}
+
+test("sibling projections revisit a shared alias for distinct properties", () => {
+  const code = `const pair = {
+  left: JSON.stringify(a),
+  right: JSON.stringify(b),
+};
+const common = pair;
+let choice;
+({right: choice} = common);
+({left: choice} = common);
+(choice || choice) === expected;`;
+  assert.deepEqual(
+    lint(code).map(({ messageId, line }) => [messageId, line]),
+    [
+      ["identity", 2],
+      ["identity", 3],
+    ],
+  );
+});
+
+test("direct identifier bindings retain exact frame and step charges", () => {
+  const code = `const wire = JSON.stringify(a);
+const alias = wire;
+alias === expected;`;
+  const diagnostics = (options) =>
+    lint(code, options).map(({ messageId }) => messageId);
+  assert.deepEqual(diagnostics({ maxFrames: 3, maxSteps: 15 }), ["identity"]);
+  assert.deepEqual(diagnostics({ maxFrames: 2 }), ["analysisLimit"]);
+  assert.deepEqual(diagnostics({ maxSteps: 14 }), [
+    "analysisLimit",
+    "identity",
+  ]);
+});
+
 test("scope pruning permits generated alias graphs without any JSON serialization root", () => {
   const declarations = ["const v0 = 'plain';"];
   for (let index = 1; index < 100; index++)

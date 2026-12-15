@@ -1,0 +1,47 @@
+name: Observe original immutable archive completion
+on:
+  workflow_dispatch:
+    inputs:
+      archive_run:
+        description: Original archival run ID
+        required: true
+        type: string
+      archive_attempt:
+        description: Exact archival run attempt
+        required: true
+        type: string
+      history_json:
+        description: Optional signed history reference for unavailable original evidence
+        type: string
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  observe:
+    if: github.repository == 'Hadden-Industries/json-quality' && github.ref == 'refs/heads/main' && github.actor == 'MaksymShostak'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-producer
+      - name: Observe immutable publication and protected defaults
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_RUN: ${{ inputs.archive_run }}
+          ARCHIVE_ATTEMPT: ${{ inputs.archive_attempt }}
+          ARCHIVE_HISTORY_JSON: ${{ inputs.history_json }}
+        run: node scripts/complete-archive.js "${{ runner.temp }}/archive-observation" "${{ runner.temp }}/archive-observation-scratch"
+      - uses: ./.github/actions/upload-writer-evidence
+        if: always()
+        timeout-minutes: 5
+        with:
+          name: archive-observation-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/archive-observation
+          retention-days: 90

@@ -10,6 +10,7 @@ import {
   sha256,
   verifyManifest,
   verifyDecision,
+  registryDecisionSubject,
   verifyRun,
   isPrerelease,
   npmViewObject,
@@ -20,6 +21,7 @@ import {
   lanes,
 } from "./release-contract.js";
 import { refreshAdmission } from "./release-evidence.js";
+import { verifyPublicAcceptance } from "./registry-proof.js";
 import {
   api,
   optionalApi,
@@ -136,16 +138,25 @@ export function preparePromotion(
     "json",
   ]);
   const bytes = decisionAsset(release, "release-acceptance.json", scratch);
+  const subject = registryDecisionSubject(directory, release, context);
   const acceptance = verifyDecision(
     bytes,
     env.ACCEPTANCE_SHA,
     release,
     env.MANIFEST_SHA,
     "pilot",
+    subject,
   );
   assert.equal(acceptance.registryRun, context.registry.run);
   assert.equal(acceptance.registryAttempt, context.registry.attempt);
   assert.equal(acceptance.reviewSha256, env.REVIEW_SHA);
+  verifyPublicAcceptance(
+    release,
+    context,
+    acceptance,
+    (name) => regularBytes(join(directory, name)),
+    subject?.observed,
+  );
   if (env.OPERATION_JSON) {
     assert.equal(
       service,

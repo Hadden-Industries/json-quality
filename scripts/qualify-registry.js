@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Anonymous exact-version readback; all public behavior reuses qualify-package.js. */
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { retainRegistryProof } from "./registry-proof.js";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,10 +13,14 @@ import {
   regularBytes,
   save,
   verifyArchive,
-  verifyManifest,
   releasePackages,
+  releaseNpmTag,
 } from "./release-contract.js";
-import { nativePlatformSpec, nativePackages } from "../src/native-packages.js";
+import {
+  nativePlatformSpec,
+  nativePlatforms,
+  distribution,
+} from "../src/native-packages.js";
 import { verifyBundle } from "./release-evidence.js";
 import { budgets, native } from "./qualification-process.js";
 
@@ -90,6 +96,27 @@ export async function registryBytes(
     await sleep(wait);
   }
 }
+/** Fetch the package document once, keeping the tags and versions in the same observation. */
+export async function readPublicPackage(name, observation, fetcher) {
+  const metadata = JSON.parse(
+    await registryBytes(
+      "https://registry.npmjs.org/" + encodeURIComponent(name),
+      artifactLimits.metadataBytes,
+      fetcher,
+      observation,
+    ),
+  );
+  assert.equal(metadata.name, name);
+  const labels = metadata["dist-tags"];
+  assert.ok(labels && typeof labels === "object" && !Array.isArray(labels));
+  return metadata;
+}
+
+/** Public recipients need only the tag projection. */
+export async function readPublicTags(name, observation, fetcher) {
+  return (await readPublicPackage(name, observation, fetcher))["dist-tags"];
+}
+
 export function verifyPublicMetadata(metadata, release) {
   assert.equal(metadata.name, release.package);
   assert.equal(metadata.version, release.version);
@@ -102,7 +129,10 @@ export function verifyPublicMetadata(metadata, release) {
     metadata.dist.attestations?.url && metadata.dist.signatures?.length,
     "Native signatures and provenance metadata required",
   );
-  if (release.platformArchives) {
+  if (release.schemaVersion >= 5) {
+    assert.equal(metadata.optionalDependencies, undefined);
+    assert.deepEqual(metadata.jsonQuality, distribution);
+  } else if (release.platformArchives) {
     assert.deepEqual(
       metadata.optionalDependencies,
       Object.fromEntries(
@@ -113,7 +143,7 @@ export function verifyPublicMetadata(metadata, release) {
       ),
     );
   } else if (release.platform) {
-    const spec = nativePackages[release.platform];
+    const spec = nativePlatforms[release.platform];
     for (const key of ["os", "cpu", "libc"])
       assert.deepEqual(
         metadata[key],
@@ -122,13 +152,55 @@ export function verifyPublicMetadata(metadata, release) {
       );
   }
 }
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  assert.equal(process.argv.length, 4);
-  const [directory, output] = process.argv.slice(2).map((p) => resolve(p));
-  mkdirSync(output, { recursive: true });
-  const release = verifyManifest(
-    verifyBundle(directory, process.env.MANIFEST_SHA),
+/** Read the selected and default tags together on each reference runtime. */
+export async function observeRegistryChannel(
+  release,
+  context,
+  review,
+  lane,
+  observation,
+  { env = process.env, tags = readPublicTags, now = Date.now } = {},
+) {
+  assert.equal(lane.node, release.policy.reference);
+  assert.ok(release.matrix.os.includes(lane.os));
+  const tag = releaseNpmTag(review);
+  const labels = await tags(release.package, observation);
+  const selected = labels[tag],
+    latest = labels.latest ?? null;
+  assert.equal(selected, release.version, "Unexpected selected npm channel");
+  assert.equal(
+    latest,
+    tag === "latest"
+      ? release.version
+      : review.priorAvailability.npmLatest[release.package],
+    "Unexpected public npm default",
   );
+  const run = Number(env.GITHUB_RUN_ID),
+    attempt = Number(env.GITHUB_RUN_ATTEMPT),
+    checkRunId = Number(env.REGISTRY_CHECK_RUN_ID);
+  for (const id of [run, attempt, checkRunId])
+    assert.ok(Number.isSafeInteger(id) && id > 0);
+  return {
+    schemaVersion: 1,
+    package: release.package,
+    version: release.version,
+    tag,
+    selected,
+    latest,
+    stage: context.packageOrigins[release.package],
+    os: lane.os,
+    node: lane.node,
+    run,
+    attempt,
+    checkRunId,
+    observedAt: new Date(now()).toISOString(),
+  };
+}
+
+async function qualifyRegistry(directory, destination, scratch) {
+  const output = join(scratch, "reports");
+  mkdirSync(output);
+  const release = verifyBundle(directory, process.env.MANIFEST_SHA);
   const context = JSON.parse(regularBytes(join(directory, "context.json")));
   const platform = nativePlatformSpec().platform;
   const observation = {
@@ -163,9 +235,24 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     );
     verifyArchive(archive, subject.archive);
     // Public bytes have been independently acquired; install remains an anonymous registry install.
-    save(join(output, subject.archive.filename), archive);
+    save(join(scratch, subject.archive.filename), archive);
   }
-  const tarball = join(output, release.archive.filename);
+  const tarball = join(scratch, release.archive.filename);
+  // Keep the tag read inside the shared registry lookup budget. Installation
+  // runs under its own deadline and never uploads a partial report set.
+  const lane = {
+    os: process.env.REGISTRY_OS,
+    node: process.env.JSON_QUALITY_EXPECTED_NODE,
+  };
+  if (release.schemaVersion >= 7 && lane.node === release.policy.reference) {
+    const review = JSON.parse(
+      regularBytes(join(directory, "release-review.json")),
+    );
+    save(
+      join(output, "registry-channel.json"),
+      await observeRegistryChannel(release, context, review, lane, observation),
+    );
+  }
   const proof = join(directory, `${release.archive.filename}.provenance.json`);
   const publication = join(output, "publication.json");
   save(
@@ -207,4 +294,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       ],
       { phase: `public-${layout}-consumer`, timeout: budgets.suite },
     );
+  retainRegistryProof(output, destination, release, lane);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  assert.equal(process.argv.length, 4);
+  const [directory, destination] = process.argv
+    .slice(2)
+    .map((value) => resolve(value));
+  const scratch = mkdtempSync(join(tmpdir(), "registry-recipient-"));
+  try {
+    await qualifyRegistry(directory, destination, scratch);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }

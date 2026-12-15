@@ -8,9 +8,10 @@ import {
   resourceCliControls,
 } from "./commands.js";
 import {
+  cliRequestId,
   packageVersion,
   parseCliArguments,
-  failureCliResources,
+  failureBudget,
 } from "./cli-discovery.js";
 import { resolveExecutionResources } from "./execution-resources.js";
 import { createExecutionDeadline } from "./execution-deadline.js";
@@ -27,27 +28,22 @@ const qualificationOptions = {
   "candidate-commit-id": { type: "string" },
 };
 
-/** Stream cohort-4 NDJSON with backpressure and a final cleaned-up verdict.
+/** Stream immutable Git NDJSON with backpressure and a final cleaned-up verdict.
  * Output failure, cancellation or missing execution-terminal returns 2. The
  * source-only scope is declared in execution events; no candidate code runs.
  */
 export async function runJsonQualificationCli(/** @type {*} */ args) {
-  let parsed;
+  let parsed,
+    /** @type {ReturnType<typeof parseCliArguments> | undefined} */ tokens;
   const usage =
     "Usage: json-quality-qualify-git --trusted-root PATH --candidate-root PATH --trusted-commit-id COMMIT --candidate-commit-id COMMIT\n";
   try {
-    parsed = parseCliArguments(args, qualificationOptions, false);
+    parsed = parseCliArguments(args, qualificationOptions, false, (value) => {
+      tokens = value;
+    });
     const /** @type {Record<string, any>} */ values = parsed.values;
-    if (
-      values.version &&
-      (values.help ||
-        parsed.tokens.some(
-          (token) => token.kind === "option" && token.name !== "version",
-        ))
-    )
-      throw new TypeError(
-        "--version accepts no other options; use json-quality-qualify-git --version.",
-      );
+    if ((values.help || values.version) && parsed.tokens.length !== 1)
+      throw new TypeError("Use --help or --version alone.");
     const environmentKeys = [
       "JSON_QUALITY_TRUSTED_ROOT",
       "JSON_QUALITY_CANDIDATE_ROOT",
@@ -68,7 +64,7 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
           "Checks immutable Git JSON under trusted commit policy; emits versioned NDJSON.\n" +
           "No candidate scripts, installs, native/logical providers or domain validation.\n" +
           "Discovery: --help (-h), --version (-v). --request-id ID identifies events.\n" +
-          "Roots and commit IDs may instead be supplied by JSON_QUALITY_TRUSTED_ROOT, JSON_QUALITY_CANDIDATE_ROOT, JSON_QUALITY_TRUSTED_COMMIT_ID and JSON_QUALITY_CANDIDATE_COMMIT_ID.\n" +
+          "With no arguments, qualification runs when supplied by JSON_QUALITY_TRUSTED_ROOT, JSON_QUALITY_CANDIDATE_ROOT, JSON_QUALITY_TRUSTED_COMMIT_ID and JSON_QUALITY_CANDIDATE_COMMIT_ID.\n" +
           "Resource options: " +
           Object.keys({ ...RESOURCE_OPTIONS, ...RUNTIME_OPTIONS })
             .map((name) => "--" + name)
@@ -79,39 +75,37 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
         const failed = (/** @type {*} */ error) => reject(error);
         process.stdout.once("error", failed);
         process.stdout.write(text, (error) => {
-          process.stdout.removeListener("error", failed);
-          if (error) reject(error);
-          else done(undefined);
+          if (error) {
+            // The stream's error event may follow its callback. Keep the
+            // one-time listener installed for that event on a failed sink.
+            reject(error);
+          } else {
+            process.stdout.removeListener("error", failed);
+            done(undefined);
+          }
         });
       });
       return 0;
     }
   } catch (error) {
-    const [{ resolveExecutionResources }, { writeCliFailure }] =
-      await Promise.all([
-        import("./execution-resources.js"),
-        import("./cli-failure.js"),
-      ]);
-    let resources = resolveExecutionResources();
-    try {
-      resources = resolveExecutionResources(
-        {},
-        failureCliResources(args, qualificationOptions),
-      );
-    } catch {
-      /* Malformed controls cannot relax the default allowance. */
-    }
+    const { writeCliFailure } = await import("./cli-failure.js");
+    const resources = failureBudget(args, qualificationOptions, tokens);
     await writeCliFailure(
       new Error(
         String(error instanceof Error ? error.message : error) + "\n" + usage,
       ),
-      { requestId: randomUUID(), resources },
+      {
+        requestId: (tokens && cliRequestId(tokens)) ?? randomUUID(),
+        resources,
+      },
     );
     return 2;
   }
   let /** @type {*} */ qualifyGitJsonSources,
     /** @type {*} */ encodeNativeControl,
-    /** @type {*} */ assertJsonQualityEvent;
+    /** @type {*} */ commandEvidence,
+    /** @type {*} */ outcomeExit,
+    /** @type {*} */ evidence;
   const caller = new AbortController(),
     failureCaller = new AbortController(),
     began = performance.now(),
@@ -129,9 +123,14 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
     outputBytes = 0n,
     /** @type {any} */ maximumOutput = null,
     /** @type {any} */ deadline,
-    /** @type {any} */ failureResources = resolveExecutionResources(),
+    /** @type {any} */ failureResources = failureBudget(
+      args,
+      qualificationOptions,
+      tokens,
+    ),
     outputFailed = false,
-    exitCode = 2,
+    exitCode,
+    delivered = false,
     terminal;
   process.stdout.on("error", outputError);
   process.once("SIGINT", interrupt);
@@ -149,19 +148,13 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
           if (error) reject(error);
           else done(undefined);
         });
+      }).catch((error) => {
+        outputError(error);
+        throw error;
       });
     },
     emit = async (/** @type {*} */ event) => {
-      if (event.type === "execution" || event.type === "execution-terminal")
-        event = {
-          ...event,
-          operationScope: {
-            kind: "immutable-git-json",
-            policy: "trusted-git",
-            completeRepositoryCheck: false,
-          },
-        };
-      assertJsonQualityEvent(event);
+      evidence.accept(event);
       const bytes = Buffer.concat([
         encodeNativeControl(
           event,
@@ -176,17 +169,18 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
     };
   try {
     const /** @type {Record<string, any>} */ values = parsed.values;
+    requestId = values["request-id"] ?? requestId;
     const controls = resourceCliControls(values),
       resources = resolveExecutionResources({}, controls);
     failureResources = resources;
     [
       { qualifyGitJsonSources },
       { encodeNativeControl },
-      { assertJsonQualityEvent },
+      { commandEvidence, outcomeExit },
     ] = await Promise.all([
       import("./qualification.js"),
       import("./native-control.js"),
-      import("./events.js"),
+      import("./command-result.js"),
     ]);
     if (
       process.env.JSON_QUALITY_TRUSTED_SHA !== undefined ||
@@ -195,7 +189,6 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
       throw new TypeError(
         "Use JSON_QUALITY_TRUSTED_COMMIT_ID and JSON_QUALITY_CANDIDATE_COMMIT_ID.",
       );
-    requestId = values["request-id"] ?? requestId;
     maximumOutput = resources.wire.admission.maxToolOutputBytes;
     deadline = createExecutionDeadline(
       resources.runtime.maxCheckTimeMs,
@@ -203,7 +196,7 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
       { began },
     );
     signal = deadline.signal;
-    for await (const event of qualifyGitJsonSources({
+    const subject = {
       ...controls,
       signal,
       requestId,
@@ -217,7 +210,17 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
       candidateCommitId:
         values["candidate-commit-id"] ??
         process.env.JSON_QUALITY_CANDIDATE_COMMIT_ID,
-    })) {
+    };
+    evidence = commandEvidence({
+      operation: "qualify-git",
+      requestId,
+      kind: "immutable-git-json",
+      policy: "trusted-git",
+      qualification: subject,
+    });
+    for await (const event of qualifyGitJsonSources(subject)) {
+      if (terminal)
+        throw new Error("Unexpected evidence after qualification terminal.");
       if (event.type === "execution") {
         if (!event.resources) throw new Error("execution-resources-missing");
         maximumOutput = event.resources.admission.maxToolOutputBytes;
@@ -231,18 +234,34 @@ export async function runJsonQualificationCli(/** @type {*} */ args) {
         signal = deadline.signal;
       }
       if (event.type === "execution-terminal") terminal = event;
-      await emit(event);
+      else await emit(event);
     }
-    if (terminal) exitCode = terminal.contractSatisfied ? 0 : 1;
+    if (!terminal) throw new Error("Incomplete Git qualification.");
+    await emit(terminal);
+    delivered = true;
+    exitCode = outcomeExit(terminal);
+    evidence.finish({
+      status: exitCode,
+      complete: !outputFailed && !signal.aborted,
+    });
   } catch (error) {
     caller.abort(error);
     // A failed/aborted sink is already incomplete. Never retry it or block cleanup.
-    if (!outputFailed && !process.stdout.destroyed) {
+    if (!delivered && !outputFailed && !process.stdout.destroyed) {
       const { writeCliFailure } = await import("./cli-failure.js");
       outputBytes += await writeCliFailure(error, {
         requestId,
         machine: true,
         code: "qualification-failed",
+        details: {
+          stage: "check",
+          operation: "qualify-git",
+          operationScope: {
+            kind: "immutable-git-json",
+            policy: "trusted-git",
+            completeRepositoryCheck: false,
+          },
+        },
         resources: failureResources,
         usedOutputBytes: outputBytes,
         signal: failureCaller.signal,

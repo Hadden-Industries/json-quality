@@ -14,8 +14,14 @@ The policy's compatibility floor, maintained LTS families and explicit advance l
 
 ```sh
 npm ci --ignore-scripts
+npm run restore:native
 npm run test:contracts-and-identity
 ```
+
+Source checkouts need Python and both native components for tests and packaging.
+For an unpublished version, supply a process-scoped `GH_TOKEN` with read access to the repository's Actions artifacts.
+The [native setup guide](native/README.md#restore-a-source-checkout) covers public releases, offline reuse and stale files.
+The published npm package already includes both components.
 
 Markdown tooling is the root `@hadden-industries/markdown-quality` development dependency, installed by the same `npm ci --ignore-scripts` command.
 Follow the [Markdown tooling guide](docs/markdown-quality.md); do not add it to the product's runtime dependencies.
@@ -63,11 +69,11 @@ The release resolver requires reuse by default; fresh qualification needs an exp
 
 ### Choose the formatter for the file type
 
-| File type                                       | Read-only check                 | Write changes             |
-| ----------------------------------------------- | ------------------------------- | ------------------------- |
-| Markdown                                        | `npm run check:markdown`        | `npm run format:markdown` |
-| JavaScript, workflows and other Prettier inputs | `npm run check:code-formatting` | `npm run format:code`     |
-| JSON                                            | `npm run check:json`            | `npm run format:json`     |
+| File type                                       | Read-only check                 | Write changes                  |
+| ----------------------------------------------- | ------------------------------- | ------------------------------ |
+| Markdown                                        | `npm run check:markdown`        | `npm run format:markdown`      |
+| JavaScript, workflows and other Prettier inputs | `npm run check:code-formatting` | `npm run format:code`          |
+| JSON                                            | `npm run check:json`            | `npm run format:json -- --all` |
 
 For Markdown, use semantic sentence lines, preserve literal examples and check physical local links.
 The [Markdown tooling guide](docs/markdown-quality.md) shows how to preview a single file.
@@ -78,13 +84,17 @@ New workflows under `.github` enter the formatting checks automatically.
 `check:code-formatting-and-markdown` checks both and runs as part of `check:repository`.
 
 For machine-readable JSON findings, run `npm run check:json:ndjson`.
-To normalize Unicode, run `npm run normalize:json -- -- authored.json` with explicit literal paths.
+For a named repair, run `npm run format:json -- -- authored.json` or `npm run normalize:json -- -- authored.json`.
+Use `npm run normalize:json -- --all` for repository-wide NFC repair and `npm run check:json -- --all` for an explicit complete check.
+The format and normalize scripts apply changes.
+To preview, run `npm exec -- json-quality format --dry-run -- authored.json` or the corresponding `normalize` command.
 Generic formatting preserves decoded strings.
-See [CLI commands and scope](docs/cli.md#commands-and-scope) and the [consumer contract](docs/consumer-guide.md) for current syntax and the retired aggregate and `--files` forms.
+See [CLI commands and scope](docs/cli.md#commands-and-scope) and the [consumer contract](docs/consumer-guide.md) for current syntax.
 
 ### Synchronize generated metadata
 
-Select a new candidate only in `package.json.version`, then run `npm run sync:version`; `npm run check:version` checks the generated companion and lockfile metadata without writing.
+Select the candidate in `package.json.version` and run `npm run sync:version`.
+Run `npm run check:version` to check the generated lockfile metadata and guides without writing.
 
 Policy input paths and dependency names have their own dependency-cruiser projection: run `sync:policy-inputs` after changing that graph and `check:policy-inputs` to detect drift.
 The inventory contains no checksums; runtime fingerprints use actual input bytes and selected runtime dependency declarations, so unrelated package metadata changes require no inventory update.
@@ -99,8 +109,9 @@ Commit/push freely and run useful focused checks while changes accumulate.
 Consolidate and format/lint the candidate before requesting broad review; repair reviews should address the changed questions.
 
 Mark the PR **Ready for review** to qualify that exact candidate.
-Feature pushes and later `synchronize` events do not automatically run the full suite.
-After a source or base update, return to draft, batch the repairs and mark Ready again; old acceptance is obsolete.
+Opening or reopening a ready PR and pushing changes to it also start full checks.
+A newer integration cancels superseded checks for the same PR.
+While the PR is a draft, acceptance is withheld and the expensive jobs stay idle.
 
 The owner reviews sensitive workflow/test/trust-policy changes and deliberately merges only after `CI / acceptance` succeeds.
 CODEOWNERS routes that review without requiring a second maintainer or unattended merge automation.
@@ -108,15 +119,16 @@ CODEOWNERS routes that review without requiring a second maintainer or unattende
 ### After merge or a failed run
 
 The lightweight post-merge observer admits equal-input proof, including JSON, as `REUSED`.
-If it reports `FULL_REQUIRED`, explicitly dispatch **Main qualification** on `main`.
+If the observer reports `FULL_REQUIRED`, the main qualification gate fails.
+Dispatch **Main qualification** with the full profile on that exact `main` commit.
 It will not launch full tests automatically; that dispatch is separate from PR acceptance and fresh source-bound release qualification.
 
 For a classified infrastructure failure, explicitly rerun only affected failed jobs of the same candidate; retained jobs must preserve their authenticated original producing attempts.
-Source, policy, dependency or matrix changes require a new ready checkpoint.
+Source, policy, dependency or matrix changes require a new qualification of the updated integration.
 See [CI trust and recovery](docs/ci-trust.md).
 
 Dependabot proposes root npm and GitHub Actions updates for review, including Markdown tooling dependency updates.
-For a bot PR opened ready, convert it to draft and then Ready when deliberately requesting acceptance.
+A ready bot PR follows the same trigger policy and provider approval rules as other ready PRs.
 Do not retry failed assertions or increase product resource contracts to make CI pass.
 
 ## Reports and proposals
@@ -158,6 +170,6 @@ The code is AGPL-3.0-only.
 Preserve `LICENSE`, third-party attribution and corresponding source/build materials; do not add an "or later" grant.
 The adapted Code of Conduct has separate CC BY-SA 4.0 terms, recorded in [third-party notices](THIRD-PARTY-NOTICES.md).
 
-The source remains a development candidate.
+For the current package and supported platforms, see [support and release](docs/support-and-release.md).
 Follow [release operations](docs/release-operations.md) for exact-source qualification, owner decisions, staging, archival and recovery.
 A source change or metadata update does not publish a package, promote a release or update consumers.

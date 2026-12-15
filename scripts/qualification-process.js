@@ -23,6 +23,9 @@ export function acquisitionResources(
   );
 }
 
+/** A successful exit can still yield an invalid protocol response. Let the
+ * caller summarize captured stderr before stdout validation, without logging
+ * either stream or changing the ordinary stdout return value. */
 export function native(
   executable,
   args,
@@ -30,6 +33,7 @@ export function native(
     phase = "native",
     timeout = budgets.read,
     logFailureOutput = true,
+    onSuccessStderr,
     ...options
   } = {},
 ) {
@@ -66,14 +70,17 @@ export function native(
     exit: result.status,
     signal: result.signal,
     timeout: result.error?.code === "ETIMEDOUT",
-    completedNpmTimings: [
-      ...String(result.stderr ?? "").matchAll(
-        /^npm timing ([^\r\n]{1,160}) Completed in (\d{1,12})ms\r?$/gmu,
-      ),
-    ]
-      .map((m) => ({ phase: m[1], elapsedMs: Number(m[2]) }))
-      .sort((a, b) => b.elapsedMs - a.elapsedMs)
-      .slice(0, 64),
+    // Timing labels are free-form stderr and can contain private arguments.
+    completedNpmTimings: !logFailureOutput
+      ? []
+      : [
+          ...String(result.stderr ?? "").matchAll(
+            /^npm timing ([^\r\n]{1,160}) Completed in (\d{1,12})ms\r?$/gmu,
+          ),
+        ]
+          .map((m) => ({ phase: m[1], elapsedMs: Number(m[2]) }))
+          .sort((a, b) => b.elapsedMs - a.elapsedMs)
+          .slice(0, 64),
   };
   process.stderr.write(JSON.stringify(facts) + "\n");
   if (facts.state === "failed") {
@@ -96,6 +103,7 @@ export function native(
       );
     throw error;
   }
+  onSuccessStderr?.(result.stderr);
   return result.stdout;
 }
 

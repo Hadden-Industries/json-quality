@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Retained bounded explicit NFC transformation, using the shared ICU/rule facts.
+import { capacityError } from "./resource-profile.js";
 import { randomUUID, createHash } from "node:crypto";
 import { join } from "node:path";
 import { NativeSession } from "./native-session.js";
@@ -16,6 +17,23 @@ import {
   transformWorkspaceReservation,
   retainedTransformResult,
 } from "./transform-capabilities.js";
+
+// A single range fits the writer's reserved 64 KiB workspace. Consume it
+// before requesting another value. Larger values still need a separate lease.
+async function normalizedRange(
+  /** @type {*} */ values,
+  /** @type {*} */ value,
+  /** @type {string} */ length,
+) {
+  const range = await values.read(value, "nfc-utf8");
+  if (
+    range.byteOffset !== "0" ||
+    range.totalByteLength !== length ||
+    range.bytes?.length !== Number(length)
+  )
+    throw new Error("materialization-length");
+  return range.bytes;
+}
 
 /** Internal composition seam for a verified installed component. No source file
  * is written. Only string/key literal spans change; native collisions, unsafe
@@ -95,7 +113,9 @@ export async function normalizeSource(
       },
     );
     bytes = Buffer.from(text);
-    for await (const event of values.check([bytes], contract, {
+    // These are decoded string contents, where a leading U+FEFF is data.
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    for await (const event of values.check(bytes, contract, {
       retainValues: true,
       signal,
     })) {
@@ -115,26 +135,37 @@ export async function normalizeSource(
         controls.maximumNormalizationChanges !== null &&
         patches.length >= controls.maximumNormalizationChanges
       )
-        throw new Error("transform-change-capacity");
+        throw capacityError("transform-change-capacity");
       const description = await values.describe(event.value),
-        lease = await values.materialize(
-          event.value,
-          "nfc-utf8",
-          controls.maximumOutputBytes === null
-            ? String(description.nfcByteLength)
-            : String(controls.maximumOutputBytes),
-        );
+        length = Number(description.nfcByteLength),
+        maximum = controls.maximumOutputBytes ?? length,
+        lease =
+          length <= 65536 && length <= maximum
+            ? undefined
+            : await values.materialize(
+                event.value,
+                "nfc-utf8",
+                String(maximum),
+              );
       try {
+        const normalized = lease
+          ? lease.bytes
+          : await normalizedRange(
+              values,
+              event.value,
+              description.nfcByteLength,
+            );
         const replacement = encodeNativeControl(
-          new TextDecoder("utf-8", { fatal: true }).decode(lease.bytes),
+          decoder.decode(normalized),
           controls.maximumOutputBytes,
+          () => capacityError("transform-output-capacity"),
         );
         patchBytes += replacement.length;
         if (
           controls.maximumOutputBytes !== null &&
           patchBytes > controls.maximumOutputBytes
         )
-          throw new Error("transform-output-capacity");
+          throw capacityError("transform-output-capacity");
         patches.push({
           offset: Number(description.sourceByteOffset),
           length: Number(description.rawByteLength),
@@ -146,15 +177,15 @@ export async function normalizeSource(
                 decodedByteLength: description.byteLength,
                 decodedSha256: description.sha256,
                 valueKind: description.valueKind,
-                normalizedByteLength: String(lease.bytes.length),
+                normalizedByteLength: String(normalized.length),
                 normalizedSha256: createHash("sha256")
-                  .update(lease.bytes)
+                  .update(normalized)
                   .digest("hex"),
               }
             : undefined,
         });
       } finally {
-        await lease.release();
+        if (lease) await lease.release();
       }
       if (preview) {
         const pointerParts = [];
@@ -167,12 +198,12 @@ export async function normalizeSource(
             controls.maximumOutputBytes !== null &&
             patchBytes > controls.maximumOutputBytes
           )
-            throw new Error("transform-output-capacity");
+            throw capacityError("transform-output-capacity");
           pointerParts.push(Buffer.from(part));
         }
-        patches.at(-1).preview.pointer = new TextDecoder("utf-8", {
-          fatal: true,
-        }).decode(Buffer.concat(pointerParts));
+        patches.at(-1).preview.pointer = decoder.decode(
+          Buffer.concat(pointerParts),
+        );
       }
     }
     if (
@@ -194,7 +225,7 @@ export async function normalizeSource(
         controls.maximumOutputBytes !== null &&
         size > controls.maximumOutputBytes
       )
-        throw new Error("transform-output-capacity");
+        throw capacityError("transform-output-capacity");
       output = Buffer.alloc(size);
       let sourceOffset = 0,
         targetOffset = 0;
@@ -216,7 +247,7 @@ export async function normalizeSource(
       output.set(bytes.subarray(sourceOffset), targetOffset);
       // Verify the complete derived bytes with the same selected reader rules.
       let checked;
-      for await (const event of values.check([output], contract, {
+      for await (const event of values.check(output, contract, {
         retainValues: Boolean(executionCore),
         transformOf: original,
         signal,

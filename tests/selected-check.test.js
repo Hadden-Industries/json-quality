@@ -144,7 +144,7 @@ test("selected native checks pass beside invalid unselected peers without Git or
   assert.ok(
     events.every(
       (event) =>
-        event.schemaVersion === 5 && event.requestId === "selected-good",
+        event.schemaVersion === 7 && event.requestId === "selected-good",
     ),
   );
   assert.ok(
@@ -267,7 +267,10 @@ test("selected native cleanup failure withholds the aggregate terminal", async (
       create: (...args) => binding.create(...args),
       hello: (...args) => binding.hello(...args),
       cancel: (...args) => binding.cancel(...args),
-      release: (...args) => binding.release(...args),
+      release: (...args) => {
+        binding.release(...args);
+        if (args[0] === retainedHandle) retainedHandle = undefined;
+      },
       exchange(handle, bytes) {
         if (
           bytes[0] === "c".charCodeAt(0) &&
@@ -291,10 +294,12 @@ test("selected native cleanup failure withholds the aggregate terminal", async (
         ))
           delivered.push(event);
       },
-      (error) => error === original,
+      (error) => error === original && error.code === "cleanup-failed",
     );
     assert.ok(delivered.some((event) => event.type === "terminal"));
     assert.ok(!delivered.some((event) => event.type === "selection-terminal"));
+    assert.equal(closeRequests, 3);
+    assert.equal(retainedHandle, undefined);
   } finally {
     // Settle the real retained native owner after the one injected failure.
     if (retainedHandle) {

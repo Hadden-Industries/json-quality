@@ -17,8 +17,8 @@ import { jsonBytes } from "../scripts/release-contract.js";
 import { archiveInventory, sha256 } from "../scripts/release-contract.js";
 import {
   nativeSourceInputs,
+  nativeInventory,
   reconcileNativeDistribution,
-  acquireNativeProduction,
 } from "../scripts/release-distribution.js";
 import { fileURLToPath } from "node:url";
 import { runNpmPack } from "../scripts/pack.js";
@@ -36,7 +36,7 @@ function temp(t) {
   return directory;
 }
 
-test("real packed native payloads conserve original producer bytes, linked components and notices", async (t) => {
+test("real packed native payloads conserve build evidence, linked components and notices", async (t) => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const scratch = temp(t);
   const inputs = nativeSourceInputs(root),
@@ -46,21 +46,42 @@ test("real packed native payloads conserve original producer bytes, linked compo
   const origins = JSON.parse(
     readFileSync(join(root, "native/production-origins.json")),
   );
+  const packed = runNpmPack(root, {
+    npm: process.env.npm_execpath,
+    destination: scratch,
+  });
+  const file = join(scratch, packed.filename);
+  const archive = await archiveInventory(file);
   for (const platform of ["win32-x64", "linux-x64"]) {
     const directory = join(root, "native/prebuilt", platform),
       build = JSON.parse(readFileSync(join(directory, "build-evidence.json")));
-    const packed = runNpmPack(directory, {
-      npm: process.env.npm_execpath,
-      destination: scratch,
-    });
-    const file = join(scratch, packed.filename);
-    const inventory = await archiveInventory(file);
+    const inventory = nativeInventory(archive, platform);
     const subject = {
       platform,
-      package: JSON.parse(readFileSync(join(directory, "package.json"))).name,
+      directory: "native/prebuilt/" + platform,
+      package: packed.name,
       archive: { sha256: sha256(readFileSync(file)) },
     };
     const origin = origins.platforms[platform];
+    if (platform === "linux-x64") {
+      const changed = structuredClone(build);
+      delete changed.linuxSymbols.files["json-quality-engine.so.debug"];
+      const contents = new Map(inventory.contents);
+      contents.set("build-evidence.json", Buffer.from(JSON.stringify(changed)));
+      assert.throws(
+        () =>
+          reconcileNativeDistribution(
+            subject,
+            { ...inventory, contents },
+            inputs,
+            dependencies,
+            { origin, files: {} },
+          ),
+        /json-quality-engine\.so\.debug/u,
+      );
+    }
+    // This offline fixture uses the staged local build evidence. Release
+    // admission separately obtains and authenticates the original hosted bytes.
     const original = {
       origin,
       files: Object.fromEntries(
@@ -76,10 +97,7 @@ test("real packed native payloads conserve original producer bytes, linked compo
       dependencies,
       original,
     );
-    assert.equal(
-      result.sourceInputsSha256,
-      "d5d1b3766d160006f396d2b25371783b876ebe8b58b7d27f3a9743945ae70689",
-    );
+    assert.equal(result.sourceInputsSha256, build.sourceInputsSha256);
     assert.equal(
       result.artifacts["json-quality.node"].sha256,
       build.artifactFiles["json-quality.node"],
@@ -88,8 +106,52 @@ test("real packed native payloads conserve original producer bytes, linked compo
     assert.ok(
       result.notices.some(({ path }) => path === "sqlite-dedication.txt"),
     );
+    const unexpected = {
+      files: structuredClone(inventory.files),
+      contents: new Map(inventory.contents),
+    };
+    const notices = JSON.parse(
+      unexpected.contents.get("notice-inventory.json"),
+    );
+    const extra = {
+      path: "extra.txt",
+      sha256: sha256(Buffer.from("extra")),
+      bytes: 5,
+    };
+    notices.originalFiles.push(extra);
+    const unrecognized = structuredClone(build);
+    unrecognized.artifactFiles["notices/extra.txt"] = extra.sha256;
+    const noticeBytes = jsonBytes(notices);
+    unrecognized.artifactFiles["notice-inventory.json"] = sha256(noticeBytes);
+    const claimed = structuredClone(original);
+    for (const [path, data] of [
+      ["notice-inventory.json", noticeBytes],
+      ["build-evidence.json", jsonBytes(unrecognized)],
+      ["notices/extra.txt", Buffer.from("extra")],
+    ]) {
+      unexpected.contents.set(path, data);
+      const file = unexpected.files.find((f) => f.path === path);
+      const meta = { path, sha256: sha256(data), size: data.length };
+      if (file) Object.assign(file, meta);
+      else unexpected.files.push(meta);
+      claimed.files[path] = meta.sha256;
+    }
+    assert.throws(
+      () =>
+        reconcileNativeDistribution(
+          subject,
+          unexpected,
+          inputs,
+          dependencies,
+          claimed,
+        ),
+      /notice roster/u,
+    );
     for (const removed of [
       "json-quality.node",
+      platform === "linux-x64"
+        ? "json-quality-engine.so"
+        : "json-quality-engine.dll",
       "notices/sqlite-dedication.txt",
     ])
       assert.throws(() =>
@@ -123,51 +185,8 @@ test("real packed native payloads conserve original producer bytes, linked compo
         }),
       /original producer/u,
     );
-    const provider = () => ({
-      run: {
-        id: Number(origin.run),
-        run_attempt: Number(origin.attempt),
-        repository: { full_name: origins.repository },
-        head_repository: { full_name: origins.repository },
-        path: origin.workflow,
-        head_sha: origin.controller,
-        status: "completed",
-        conclusion: "success",
-      },
-      jobs: {
-        total_count: 1,
-        jobs: [
-          {
-            id: origin.jobId,
-            name: origin.job,
-            run_id: Number(origin.run),
-            run_attempt: Number(origin.attempt),
-            head_sha: origin.controller,
-            conclusion: "success",
-          },
-        ],
-      },
-    });
-    const transport = {
-      directory,
-      identity: { id: origin.artifactId, digest: origin.artifactDigest },
-    };
-    assert.deepEqual(
-      acquireNativeProduction(origin, scratch, {
-        provider,
-        download: () => transport,
-      }).files,
-      original.files,
-    );
-    assert.throws(() =>
-      acquireNativeProduction(origin, scratch, {
-        provider,
-        download: () => ({
-          ...transport,
-          identity: { ...transport.identity, id: origin.artifactId + 1 },
-        }),
-      }),
-    );
+    // Full provider, transport and original-identity refusals live in
+    // release-native-freeze.test.js, including the pre-engine producer shape.
   }
 });
 

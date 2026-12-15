@@ -27,6 +27,8 @@ import {
   releaseArtifactBytes,
   releaseTransportMaximumBytes,
   verifyProvenance,
+  releaseNpmTag,
+  isPrerelease,
 } from "./release-contract.js";
 import {
   api,
@@ -48,6 +50,41 @@ import {
 import { npmFamilyLabel, npmLabelOperation } from "./npm-availability.js";
 import { requestedIntents } from "./release-records.js";
 import { verifyStageCancellation } from "./reject-release-stages.js";
+import { hasPairedOrigins } from "./release-identity.js";
+import { verifyStableAssets } from "./release-asset-identity.js";
+
+/** Reopen the original writer's verification result. The authenticated effect
+ * or signed history supplies these bytes, never the recovery controller. */
+export function verifyArchiveBuild(build, release, controller) {
+  assert.equal(build.schemaVersion, 1);
+  assert.match(controller, /^[a-f0-9]{40}$/u);
+  assert.equal(
+    build.controller,
+    controller,
+    "Original build verification controller differs",
+  );
+  assert.deepEqual(
+    build.subjects.map((item) => item.file).sort(),
+    [
+      ...releasePackages(release).map((pkg) => pkg.archive.filename),
+      "release-manifest.json",
+    ].sort(),
+    "Incomplete native verification",
+  );
+  for (const item of build.subjects)
+    assert.ok(
+      Array.isArray(item.verification) &&
+        item.verification.length > 0 &&
+        item.verification.every(
+          (entry) =>
+            entry &&
+            typeof entry === "object" &&
+            !Array.isArray(entry) &&
+            Object.keys(entry).length > 0,
+        ),
+      "Incomplete native verification",
+    );
+}
 
 export function verifyArchiveIntent(directory, record, manifestSha) {
   assert.equal(record.disposition, "complete-read-only");
@@ -75,6 +112,214 @@ export function verifyArchiveIntent(directory, record, manifestSha) {
     names.add(asset.name);
   }
   return intent;
+}
+
+/** Common to the original upload, compact signed history and fresh readback. */
+function verifyPublicationReceipt(proof, records, intent) {
+  const requests = requestedIntents(records).filter(
+    (item) => item.operation === "archive",
+  );
+  assert.equal(requests.length, 1, "Missing or duplicate publication request");
+  const [request] = requests;
+  const outcome = records[records.indexOf(request) + 1];
+  assert.equal(proof.schemaVersion, 1);
+  assert.match(proof.admission.receiptSha256, /^[a-f0-9]{64}$/u);
+  assert.ok(
+    Number.isSafeInteger(proof.admission.artifactId) &&
+      proof.admission.artifactId > 0,
+  );
+  assert.match(proof.admission.digest, /^sha256:[a-f0-9]{64}$/u);
+  assert.ok(Number.isSafeInteger(proof.releaseId) && proof.releaseId > 0);
+  assert.deepEqual(
+    proof.assets.map((item) => item.name).sort(),
+    intent.assets.map((item) => item.name).sort(),
+  );
+  for (const asset of proof.assets)
+    assert.match(asset.nativeOutputSha256, /^[a-f0-9]{64}$/u);
+  const committed = outcome?.state === "completed";
+  if (committed)
+    assert.deepEqual(outcome.result, {
+      id: proof.releaseId,
+      immutable: true,
+      assets: intent.assets,
+    });
+  return { request, committed };
+}
+
+/** Validate files the writer can flush between its publication request and
+ * the final seal. These observations never substitute for fresh readback. */
+export function verifyInterruptedPublication(
+  directory,
+  release,
+  records,
+  intent,
+  verification,
+  signedAdmission,
+) {
+  const read = (name) => readJson(join(directory, name));
+  const proof = read(verification);
+  const { request, committed } = verifyPublicationReceipt(
+    proof,
+    records,
+    intent,
+  );
+  // Signed history retains the original admission identity, not the full
+  // registry predecessor or the interrupted writer's mutable context.
+  if (signedAdmission) {
+    assert.equal(signedAdmission.controller, request.controller);
+    assert.equal(signedAdmission.run, request.run);
+    assert.equal(signedAdmission.manifestSha256, intent.manifestSha256);
+    assert.equal(signedAdmission.receiptSha256, proof.admission.receiptSha256);
+    assert.equal(
+      intent.assets.find((asset) => asset.name === "release-manifest.json")
+        ?.sha256,
+      intent.manifestSha256,
+    );
+    assert.equal(
+      intent.assets.find((asset) => asset.name === release.archive.filename)
+        ?.sha256,
+      release.archive.sha256,
+    );
+    return;
+  }
+  const bytes = regularBytes(join(directory, "writer-admission.json"));
+  const admitted = JSON.parse(bytes);
+  assert.equal(admitted.schemaVersion, 1);
+  assert.equal(admitted.state, "admitted-read-only");
+  assert.equal(admitted.phase, "archive");
+  assert.equal(admitted.controller, request.controller);
+  assert.equal(admitted.origin.run, request.run);
+  assert.match(admitted.origin.attempt, /^[1-9]\d{0,15}$/u);
+  assert.ok(Number(admitted.origin.attempt) <= Number(request.attempt));
+  assert.deepEqual(admitted.release, release);
+  assert.equal(admitted.scope.manifestSha256, intent.manifestSha256);
+  assert.equal(admitted.context.archive, undefined);
+  assert.equal(
+    proof.admission.receiptSha256,
+    sha256(bytes),
+    "Interrupted archive admission changed",
+  );
+  for (const [name, digest] of [
+    ["release-manifest.json", intent.manifestSha256],
+    ["release-review.json", admitted.scope.reviewSha256],
+    ["release-acceptance.json", admitted.scope.acceptanceSha256],
+    [release.archive.filename, release.archive.sha256],
+  ]) {
+    assert.equal(
+      intent.assets.find((asset) => asset.name === name)?.sha256,
+      digest,
+      "Archive intent subject changed",
+    );
+    assert.equal(sha256(releaseArtifactBytes(join(directory, name))), digest);
+  }
+  const context = read("context.json");
+  if (context.archive) {
+    assert.ok(committed, "Archive context advanced before publication");
+    const { run, attempt, controller } = request;
+    assert.deepEqual(context, {
+      ...admitted.context,
+      archive: { run, attempt, controller },
+    });
+  } else assert.deepEqual(context, admitted.context);
+  const completion = existsSync(join(directory, "completion.json"));
+  if (!existsSync(join(directory, "archive-outcome.json"))) {
+    assert.ok(!completion, "Completion without an archive outcome");
+    return;
+  }
+  assert.ok(context.archive);
+  const archived = read("archive-outcome.json");
+  assert.equal(archived.schemaVersion, 1);
+  assert.equal(archived.manifestSha256, intent.manifestSha256);
+  assert.deepEqual(archived.assets, intent.assets);
+  const checkRelease = (live) => {
+    assert.equal(live.id, proof.releaseId);
+    assert.equal(live.tag_name, "v" + release.version);
+    assert.equal(live.draft, false);
+    assert.equal(live.immutable, true);
+  };
+  checkRelease(archived.release);
+  verifyStableAssets(
+    intent.assets.map(({ name, size, sha256 }) => ({
+      name,
+      size,
+      digest: "sha256:" + sha256,
+    })),
+    archived.release.assets,
+  );
+  if (!completion) return;
+  const completed = read("completion.json");
+  const review = read("release-review.json");
+  const tag = releaseNpmTag(review);
+  const prerelease = isPrerelease(release.version);
+  const stable = tag === "latest" && !prerelease;
+  assert.equal(completed.schemaVersion, 2);
+  assert.equal(completed.manifestSha256, intent.manifestSha256);
+  assert.equal(completed.source, release.source.commit);
+  assert.equal(completed.version, release.version);
+  assert.equal(completed.npmTag, tag);
+  const classifications = requestedIntents(records).filter(
+    (item) => item.operation === "github-classification",
+  );
+  assert.equal(
+    classifications.length,
+    stable ? 1 : 0,
+    "Unexpected classification in interrupted completion",
+  );
+  if (stable) {
+    const outcome = records[records.indexOf(classifications[0]) + 1];
+    assert.equal(outcome?.state, "completed");
+    assert.deepEqual(outcome.result, {
+      releaseId: proof.releaseId,
+      prerelease: false,
+      latest: true,
+    });
+  }
+  assert.equal(
+    completed.state,
+    stable
+      ? "completed-stable-default"
+      : prerelease
+        ? "completed-prerelease"
+        : "completed-pilot-publication",
+  );
+  assert.deepEqual(
+    completed.priorGithubLatest,
+    review.priorAvailability.githubLatest,
+  );
+  assert.equal(completed.packages.length, 1);
+  const [pkg] = completed.packages;
+  assert.equal(pkg.package, release.package);
+  assert.equal(pkg.integrity, release.archive.integrity);
+  assert.equal(pkg.tags[tag], release.version);
+  checkRelease(completed.github);
+  assert.equal(completed.github.prerelease, !stable);
+  verifyStableAssets(archived.release.assets, completed.github.assets);
+}
+
+/** Match the writer's exact verification bytes to the immutable index.
+ * The owner-bound asset intent authenticates the index before this read.
+ */
+function verifyArchivedBuildIdentity(
+  directory,
+  index,
+  release,
+  manifestSha,
+  controller,
+) {
+  assert.equal(index.schemaVersion, 2);
+  assert.equal(index.source, release.source.commit);
+  assert.equal(index.manifestSha256, manifestSha);
+  assert.equal(index.evidence.filename, "release-evidence.zip");
+  const name = "build-attestation-verification.json";
+  const entries = index.evidence.files.filter((file) => file.name === name);
+  const bytes = regularBytes(join(directory, name));
+  assert.ok(
+    entries.length === 1 &&
+      entries[0].size === bytes.length &&
+      entries[0].sha256 === sha256(bytes),
+    "Original bytes differ from immutable archive build verification",
+  );
+  verifyArchiveBuild(JSON.parse(bytes), release, controller);
 }
 
 export function verifyRecoveryRecord(record, release, manifestSha, journal) {
@@ -492,11 +737,19 @@ function reconcileOne(
     )
       ? readJson(join(directory, "native-stage-outcome.json"))
       : null;
+    const embedded = release.schemaVersion >= 5;
+    if (embedded)
+      assert.equal(
+        nativeOutcome,
+        null,
+        "Unexpected predecessor for a single package",
+      );
     const coreOnly =
+      !embedded &&
       attempted.length === 1 &&
       attempted[0].package === release.package &&
       nativeOutcome?.schemaVersion === 2;
-    if (attempted.length !== 3 && !coreOnly)
+    if (attempted.length !== releasePackages(release).length && !coreOnly)
       assert.ok(
         ["abandon-family", "supersede", "restore-labels"].includes(
           record.disposition,
@@ -703,14 +956,17 @@ function reconcileOne(
       run: String(record.run),
       attempt: String(record.attempt),
       controller: first.controller,
-      ...(coreOnly
-        ? { phase: "core", reviewSha256: first.guard?.reviewSha256 }
+      ...(coreOnly || embedded
+        ? {
+            phase: embedded ? "package" : "core",
+            reviewSha256: first.guard?.reviewSha256,
+          }
         : {}),
     };
-    if (coreOnly) {
-      context.nativeStage = nativeOutcome.origin;
+    if (coreOnly || embedded) {
+      if (coreOnly) context.nativeStage = nativeOutcome.origin;
       context.packageOrigins = {
-        ...nativeOutcome.origins,
+        ...(coreOnly ? nativeOutcome.origins : {}),
         [release.package]: {
           ...context.stage,
           package: release.package,
@@ -721,7 +977,7 @@ function reconcileOne(
     }
     if (!existsSync(join(directory, "stage-outcome.json")))
       save(join(directory, "stage-outcome.json"), {
-        schemaVersion: coreOnly ? 2 : 1,
+        schemaVersion: coreOnly || embedded ? 2 : 1,
         manifestSha256: env.MANIFEST_SHA,
         subject: {
           package: release.package,
@@ -735,7 +991,7 @@ function reconcileOne(
           stages,
         },
         origin: context.stage,
-        ...(coreOnly ? { origins: context.packageOrigins } : {}),
+        ...(coreOnly || embedded ? { origins: context.packageOrigins } : {}),
         journalSha256: sha256(journal),
       });
     writeFileSync(join(directory, "context.json"), jsonBytes(context), {
@@ -748,7 +1004,20 @@ function reconcileOne(
     const live = readApi(`releases/tags/v${release.version}`);
     assert.equal(live.immutable, true);
     assert.equal(live.draft, false);
+    const originalVerification = join(
+      directory,
+      `archive-verification-${record.run}-${record.attempt}.json`,
+    );
     const intent = verifyArchiveIntent(directory, record, manifestSha);
+    if (hasPairedOrigins(release) && existsSync(originalVerification)) {
+      const proof = readJson(originalVerification);
+      verifyPublicationReceipt(proof, records, intent);
+      assert.equal(
+        proof.releaseId,
+        live.id,
+        "Interrupted archive verification names another release",
+      );
+    }
     assert.deepEqual(
       live.assets.map((a) => a.name).sort(),
       intent.assets.map((a) => a.name).sort(),
@@ -762,6 +1031,7 @@ function reconcileOne(
       "--dir",
       scratch,
     ]);
+    let assetIndex;
     for (const asset of intent.assets) {
       const actual = live.assets.find((a) => a.name === asset.name);
       assert.equal(actual.digest, `sha256:${asset.sha256}`);
@@ -769,6 +1039,17 @@ function reconcileOne(
       const bytes = releaseArtifactBytes(join(scratch, asset.name));
       assert.equal(bytes.length, asset.size);
       assert.equal(sha256(bytes), asset.sha256);
+      if (asset.name === "release-assets.json") assetIndex = bytes;
+    }
+    if (hasPairedOrigins(release)) {
+      assert.ok(assetIndex, "Missing immutable archive asset index");
+      verifyArchivedBuildIdentity(
+        directory,
+        JSON.parse(assetIndex),
+        release,
+        manifestSha,
+        first.controller,
+      );
     }
     verifyReleaseAttestation(
       {

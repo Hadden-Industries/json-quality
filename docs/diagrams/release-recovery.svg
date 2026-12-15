@@ -9,15 +9,15 @@
               Reconcile before continuing a release
             </title>
             <desc id="release-recovery-desc">
-              After a possible remote effect, stop and inspect the original
-              append-only request journal and native provider state. Missing
-              journals, truncated history or an unknown outcome block another
-              effect. Preserve evidence until the owner settles the original
-              operation. A settled result alone does not authorize a retry: the
-              owner must reconcile it and explicitly approve a continuation
-              bound to the original identities. Observe acknowledged effects
-              instead of repeating them; execute only authorized remaining
-              operations.
+              Stop the failed writer and check its journal against the
+              provider’s records. A missing receipt or a 404 response cannot
+              rule out a write. Keep unresolved operations blocked and retain
+              the evidence. Reconcile the original outcome before authorizing
+              any remaining writes. If a successful archive is slow to appear,
+              run the read-only observer against the original run and attempt.
+              Restoration requires a separate owner decision. When restoring a
+              legacy package family, guard its original companion labels. Obtain
+              fresh approval before promoting again.
             </desc>
             <defs>
               <marker
@@ -176,8 +176,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="288.0" dy="0">Original effect</tspan>
-                <tspan x="288.0" dy="30">is settled?</tspan>
+                <tspan x="288.0" dy="0">Is the outcome</tspan>
+                <tspan x="288.0" dy="30">known?</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -199,8 +199,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Remain blocked;</tspan>
-                <tspan x="704.0" dy="30">preserve evidence</tspan>
+                <tspan x="704.0" dy="0">Keep the block</tspan>
+                <tspan x="704.0" dy="30">and retain evidence</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -245,8 +245,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="288.0" dy="0">Owner approves</tspan>
-                <tspan x="288.0" dy="30">remaining continuation</tspan>
+                <tspan x="288.0" dy="0">Owner authorizes</tspan>
+                <tspan x="288.0" dy="30">only remaining writes</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -268,8 +268,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="288.0" dy="0">Observe completed work;</tspan>
-                <tspan x="288.0" dy="30">run remaining effects</tspan>
+                <tspan x="288.0" dy="0">Verify prior results</tspan>
+                <tspan x="288.0" dy="30">Run approved steps only</tspan>
               </text>
             </g>
             <text
@@ -281,8 +281,7 @@
               fill="#1d2733"
             >
               <tspan x="480" dy="0">
-                Missing receipts and 404 responses do not prove no effect
-                occurred.
+                Recheck a successful archive with the read-only observer.
               </tspan>
             </text>
           </svg>

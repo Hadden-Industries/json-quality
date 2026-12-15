@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Scoped stdin operations share native capture, policy and finite transforms.
+import { capacityError, isCapacityCode } from "./resource-profile.js";
+import { requireIncluded } from "./repository-selection.js";
 import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,17 +9,27 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { installedNativeComponent } from "./installed-component.js";
 import { NativeSession } from "./native-session.js";
 import {
+  closeOwnedSession,
   createValueSession,
   createTransformValueSession,
 } from "./value-session.js";
 import { openSelectedExecution } from "./selected-check.js";
 import { resolveExecutionResources } from "./execution-resources.js";
-import { createExecutionDeadline } from "./execution-deadline.js";
+import {
+  createExecutionDeadline,
+  setupBeforeDeadline,
+} from "./execution-deadline.js";
 import { stdinContract } from "./stdin-contract.js";
 export { stdinContract } from "./stdin-contract.js";
+import {
+  localProtection,
+  requireIndependentTargets,
+  requirePolicyRewriteBytes,
+  requirePolicyRewriteCandidate,
+} from "./rewrite-eligibility.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { assertRepositoryPath } from "./paths.js";
-import { encodeNativeControl } from "./native-control.js";
+import { encodeRequestControl } from "./control-snapshot.js";
 import { sourceText } from "./retained-transform-source.js";
 import { transformResources } from "./transform-capabilities.js";
 import { assertJsonQualityEvent } from "./events.js";
@@ -35,7 +47,7 @@ export function assertVirtualSourcePath(
     current = join(current, part);
     let stat;
     try {
-      stat = lstatSync(current);
+      stat = lstatSync(current, { bigint: true });
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT")
         return;
@@ -46,14 +58,48 @@ export function assertVirtualSourcePath(
       (index === parts.length - 1 ? !stat.isFile() : !stat.isDirectory())
     )
       throw new TypeError("Nonregular virtual source path.");
-    const actual = relative(realpathSync(root), realpathSync(current))
+    const actual = relative(
+      realpathSync.native(root),
+      realpathSync.native(current),
+    )
       .split(sep)
       .join("/");
     if (actual !== parts.slice(0, index + 1).join("/"))
       throw new TypeError(
         "Virtual source path must use its actual filesystem spelling.",
       );
+    if (index === parts.length - 1) return stat;
   }
+}
+
+/** A missing Windows spelling could become the actual bootstrap file when
+ * saved. Existing names let pathname metadata distinguish a private file in
+ * a case-sensitive directory without opening either virtual file body. */
+function virtualRepairPath(
+  /** @type {string} */ root,
+  /** @type {string} */ path,
+) {
+  const file = assertVirtualSourcePath(root, path);
+  const policyPath = ".json-quality.json";
+  if (
+    process.platform !== "win32" ||
+    path === policyPath ||
+    path.toLowerCase() !== policyPath
+  )
+    return path;
+  let policy;
+  try {
+    policy = lstatSync(join(root, policyPath), { bigint: true });
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ENOENT")
+      throw error;
+  }
+  if (
+    (!file && !policy) ||
+    (file && policy && file.dev === policy.dev && file.ino === policy.ino)
+  )
+    return policyPath;
+  return path;
 }
 
 /** @returns {Promise<any>} */
@@ -79,10 +125,10 @@ async function rawOwner(/** @type {*} */ options) {
       numericResources.admission.maxRequestIdCodePoints !== null &&
       ++requestPoints > numericResources.admission.maxRequestIdCodePoints
     )
-      throw new Error("request-id-capacity");
+      throw capacityError("request-id-capacity");
   }
   const controlStateBytes = String(
-    encodeNativeControl(
+    encodeRequestControl(
       { requestId },
       numericResources.admission.maxRequestBytes,
     ).length *
@@ -110,11 +156,14 @@ async function rawOwner(/** @type {*} */ options) {
     }
   };
   try {
-    signal.throwIfAborted();
-    await core.configure(numericResources.native);
-    await core.command("adopt-control-state", {
-      byteLength: controlStateBytes,
-    });
+    await setupBeforeDeadline(signal, () =>
+      core.configure(numericResources.native),
+    );
+    await setupBeforeDeadline(signal, () =>
+      core.command("adopt-control-state", {
+        byteLength: controlStateBytes,
+      }),
+    );
     return {
       core,
       values,
@@ -127,7 +176,7 @@ async function rawOwner(/** @type {*} */ options) {
       recheck: async () => signal.throwIfAborted(),
     };
   } catch (error) {
-    await close();
+    await closeOwnedSession({ close });
     throw error;
   }
 }
@@ -144,15 +193,31 @@ function scoped(
     requestId: owner.requestId,
     ...(path === undefined ? {} : { path }),
     ...(["source", "terminal"].includes(event.type)
-      ? { operationScope: scope }
+      ? { operation: "check", operationScope: scope }
       : {}),
   });
+}
+
+/** Enforce the virtual policy file's bootstrap limit as its bytes arrive. */
+async function* policyRewriteInput(
+  /** @type {AsyncIterable<Uint8Array>} */ input,
+  /** @type {string} */ path,
+  /** @type {number} */ maximumBytes,
+) {
+  let length = 0;
+  for await (const fragment of input) {
+    if (ArrayBuffer.isView(fragment)) {
+      length += fragment.byteLength;
+      requirePolicyRewriteBytes(path, length, maximumBytes, "input");
+    }
+    yield fragment;
+  }
 }
 
 /** Internal CLI source operation. It returns source bytes only after cleanup. */
 export async function executeStdinOperation(
   /** @type {*} */ options,
-  /** @type {*} */ { emit, ready } = {},
+  /** @type {*} */ { emit, ready, admitCheck } = {},
 ) {
   const {
     operation,
@@ -166,14 +231,14 @@ export async function executeStdinOperation(
   const policyAware = root !== undefined;
   if (source?.[Symbol.asyncIterator] === undefined)
     throw new TypeError("Expected a raw byte stream.");
-  if (!["check-files", "format", "normalize"].includes(operation))
+  if (!["check", "format", "normalize"].includes(operation))
     throw new TypeError("Unsupported stdin operation.");
   if (policyAware && path === undefined)
     throw new TypeError("Policy-aware stdin requires --stdin-filepath.");
   if (policyAware && Object.keys(declared).length)
     throw new TypeError("Explicit contracts cannot replace repository policy.");
   let owner, view, transformed;
-  let result;
+  let result, targetPath;
   /** @type {unknown[]} */
   const failures = [];
   try {
@@ -186,7 +251,20 @@ export async function executeStdinOperation(
       policy: policyAware ? "repository" : "explicit-contract",
       completeRepositoryCheck: false,
     };
-    if (policyAware) assertVirtualSourcePath(owner.root, path);
+    if (policyAware) {
+      targetPath = path;
+      if (operation === "check") assertVirtualSourcePath(owner.root, path);
+      else {
+        targetPath = virtualRepairPath(owner.root, path);
+        for (const name of new Set([path, targetPath]))
+          requireIncluded(
+            owner.decide,
+            name,
+            "Stdin transform",
+            "rewrite-protected",
+          );
+      }
+    }
     const contract = policyAware
       ? owner.contractFor(path, undefined, true)
       : stdinContract(declared, path);
@@ -194,44 +272,53 @@ export async function executeStdinOperation(
       throw new TypeError(
         "Linked-document obligations require the full repository check.",
       );
-    const encoded = encodeNativeControl(
+    const encoded = encodeRequestControl(
       contract,
       owner.numericResources.admission.maxRequestBytes,
     );
     const baseBytes =
       BigInt(owner.controlStateBytes) + BigInt(encoded.length) * 5n + 4096n;
-    await owner.core.command("resize-control-state", {
-      byteLength: String(baseBytes),
-    });
+    const { core, signal } = owner;
+    await setupBeforeDeadline(signal, () =>
+      core.command("resize-control-state", {
+        byteLength: String(baseBytes),
+      }),
+    );
     const execution = { ...owner, controlStateBytes: String(baseBytes) };
-    if (operation !== "check-files") {
-      let excluded = policyAware && contract.excludeUntrackedSources;
+    if (operation !== "check") {
+      // The literal editor name and the canonical policy can be aliases.
+      // Neither spelling may grant a permission denied by the other.
+      let prohibited;
       if (policyAware) {
-        const parts = path.split("/");
-        for (let count = 1; count < parts.length; count++)
-          excluded ||= resolveJsonSourceContract(
-            parts.slice(0, count).join("/") + "/",
-            owner.policy,
-          ).excludeUntrackedSources;
-      }
-      if (
-        contract.format === "jsonl" ||
-        excluded ||
-        (policyAware &&
-          (contract.allowSourceRewrites !== true ||
-            contract.formatContract !== "prettier-json")) ||
-        (operation === "normalize" &&
-          (contract.normalization === "preserve" ||
-            contract.nfcExemptStringValues?.length))
-      )
+        const policy = owner.policy;
+        const names = new Set([path, targetPath]);
+        requireIndependentTargets(policy, names);
+        for (const name of names) {
+          prohibited = localProtection(
+            name,
+            name === path ? contract : owner.contractFor(name, undefined, true),
+            (directory) => resolveJsonSourceContract(directory, policy),
+            operation,
+          );
+          if (prohibited) break;
+        }
+      } else
+        prohibited =
+          contract.format === "jsonl" ||
+          (operation === "normalize" &&
+            (contract.normalization === "preserve" ||
+              contract.nfcExemptStringValues?.length));
+      if (prohibited)
         throw new TypeError(
           "The selected source policy does not permit this stdin transform.",
         );
     }
-    if (operation === "check-files") {
+    if (operation === "check") {
+      admitCheck?.(contract);
       await emit?.(
         assertJsonQualityEvent({
           type: "selection",
+          operation,
           schemaVersion: cohort.eventSchemaVersion,
           requestId: owner.requestId,
           root: owner.root,
@@ -258,17 +345,24 @@ export async function executeStdinOperation(
     // With that preflight contract, formatEligible admits ordinary NFC findings
     // for either repair; operation-specific eligibility belongs to the candidate.
     const originalContract =
-      operation === "check-files"
+      operation === "check"
         ? contract
         : { ...contract, checkPresentation: false };
-    for await (const event of view.check(source, originalContract, {
-      retainValues: operation !== "check-files",
+    const input =
+      policyAware &&
+      operation !== "check" &&
+      targetPath === ".json-quality.json" &&
+      owner.bootstrapPolicyBytes !== null
+        ? policyRewriteInput(source, targetPath, owner.bootstrapPolicyBytes)
+        : source;
+    for await (const event of view.check(input, originalContract, {
+      retainValues: operation !== "check",
       signal: owner.signal,
     })) {
       if (event.type === "source") originalSource = event.source;
       if (event.type === "terminal") terminal = event;
       if (
-        operation === "check-files" ||
+        operation === "check" ||
         event.type === "finding" ||
         event.type === "nfc-key-collision-risk"
       )
@@ -278,12 +372,13 @@ export async function executeStdinOperation(
       throw new Error("Incomplete stdin source assessment.");
     if (!terminal.rulesComplete || !terminal.diagnosticsComplete)
       throw new Error("Incomplete stdin source diagnostics.");
-    if (operation === "check-files") {
+    if (operation === "check") {
       if (policyAware) assertVirtualSourcePath(owner.root, path);
       await owner.recheck();
       result = {
         terminal: assertJsonQualityEvent({
           type: "selection-terminal",
+          operation,
           schemaVersion: cohort.eventSchemaVersion,
           requestId: owner.requestId,
           operationScope: scope,
@@ -332,9 +427,17 @@ export async function executeStdinOperation(
           owner: contract.owner,
           reason: contract.reason,
         });
+        if (policyAware)
+          requirePolicyRewriteCandidate(
+            targetPath,
+            operation,
+            text,
+            transformed.text,
+            owner.bootstrapPolicyBytes,
+          );
         const output = Buffer.from(transformed.text);
         let checked;
-        for await (const event of view.check([output], contract, {
+        for await (const event of view.check(output, contract, {
           retainValues: false,
           signal: owner.signal,
           transformOf: originalSource,
@@ -354,7 +457,8 @@ export async function executeStdinOperation(
               "The derived source does not satisfy its transform contract.",
           };
         else {
-          if (policyAware) assertVirtualSourcePath(owner.root, path);
+          if (policyAware && virtualRepairPath(owner.root, path) !== targetPath)
+            throw new Error("Virtual policy path changed during repair.");
           await owner.recheck();
           result = {
             output,
@@ -368,31 +472,58 @@ export async function executeStdinOperation(
     failures.push(error);
   } finally {
     // No success or source payload escapes before every owned resource settles.
+    let /** @type {{error: unknown}|undefined} */ releaseFailure;
     try {
       await transformed?.release();
     } catch (error) {
-      failures.push(error);
+      releaseFailure = { error };
     }
     try {
-      await view?.close();
+      if (view) await closeOwnedSession(view);
     } catch (error) {
       failures.push(error);
     }
     try {
-      await owner?.close();
+      if (owner) await closeOwnedSession(owner);
     } catch (error) {
       failures.push(error);
+    }
+    if (releaseFailure) {
+      const { error } = releaseFailure;
+      const primary = failures[0];
+      // A refused native quota can cancel the core before its workspace can
+      // be resized. Only a settled owner makes this release refusal harmless.
+      const settledQuotaRefusal =
+        failures.length === 1 &&
+        primary instanceof Error &&
+        "code" in primary &&
+        typeof primary.code === "string" &&
+        isCapacityCode(primary.code) &&
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "cancelled";
+      if (!settledQuotaRefusal) failures.push(error);
     }
   }
   if (failures.length === 1) throw failures[0];
   if (failures.length)
-    throw new AggregateError(
-      failures,
-      failures
-        .map((error) => String(error instanceof Error ? error.message : error))
-        .join("; "),
+    throw Object.assign(
+      new AggregateError(
+        failures,
+        failures
+          .map((error) =>
+            String(error instanceof Error ? error.message : error),
+          )
+          .join("; "),
+      ),
+      { code: "cleanup-failed" },
     );
   controls.signal?.throwIfAborted();
   if (!result) throw new Error("Missing complete stdin operation result.");
+  if (targetPath === ".json-quality.json" && result.output) {
+    await owner.bootstrapEditedPolicy(result.output);
+    if (virtualRepairPath(owner.root, path) !== targetPath)
+      throw new Error("Virtual policy path changed during repair.");
+  }
   return result;
 }

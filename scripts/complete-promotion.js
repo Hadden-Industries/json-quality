@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -10,8 +11,11 @@ import { consumeWriterAdmission } from "./release-writer-admission.js";
 import { admitAcknowledgedService } from "./promotion-pending.js";
 import { fileURLToPath } from "node:url";
 import { readJson, regularBytes, save, sha256 } from "./release-contract.js";
+import { recoveryArtifactNames } from "./release-records.js";
+import { retainedPromotionAdmission } from "./promotion-transfer.js";
 import {
   api,
+  pages,
   provider,
   producingAttempt,
   effectAttempt,
@@ -33,33 +37,102 @@ function acquireOriginalOperation(directory, scratch, env) {
   for (const value of [run, attempt]) assert.match(value, /^[1-9]\d{0,15}$/u);
   const observed = provider(run, attempt);
   assert.equal(observed.run.path, ".github/workflows/promote-release.yml");
-  assert.equal(
-    observed.run.repository.full_name,
-    "Hadden-Industries/json-quality",
-  );
+  assert.equal(observed.run.repository.full_name, releaseRepository);
   assert.equal(observed.run.event, "workflow_dispatch");
   assert.equal(observed.run.head_branch, "main");
   const admitAttempt = producingAttempt(observed, "admit");
-  const admission = download(
-    run,
-    admitAttempt,
-    `admitted-promote-${admitAttempt}`,
-    scratch,
-  );
-  const receiptBytes = regularBytes(
-      join(admission.directory, "writer-admission.json"),
-    ),
-    receipt = JSON.parse(receiptBytes);
-  assert.equal(receipt.phase, "promote");
-  assert.equal(receipt.origin.run, run);
-  assert.equal(receipt.origin.attempt, String(admitAttempt));
-  assert.equal(receipt.controller, observed.run.head_sha);
+  const promotionSources = new Map();
   const npmAttempt = effectAttempt(observed, "npm");
   const npm = download(
     run,
     npmAttempt,
     `effect-promote-npm-${npmAttempt}`,
     scratch,
+    { promotionSources },
+  );
+  promotionSources.set(npm.identity.id, npm);
+  const npmJob = observed.jobs.jobs.find((job) => job.name === "npm");
+  const githubJob = observed.jobs.jobs.find((job) => job.name === "github");
+  let github = null;
+  if (githubJob && githubJob.conclusion !== "skipped") {
+    const githubAttempt = effectAttempt(observed, "github");
+    github = download(
+      run,
+      githubAttempt,
+      `effect-promote-github-${githubAttempt}`,
+      scratch,
+      { promotionSources },
+    );
+  }
+  // A late first upload can have identical bytes to the acknowledged recovery.
+  // Every retained selection must agree, including mixed full/delta writers.
+  let ref;
+  for (const service of [npm, github]) {
+    if (!service) continue;
+    for (const candidate of [
+      service.promotionTransfer?.admission,
+      retainedPromotionAdmission(service.directory, run, admitAttempt),
+    ]) {
+      if (!candidate) continue;
+      assert.equal(candidate.attempt, admitAttempt);
+      if (ref)
+        assert.deepEqual(
+          candidate,
+          ref,
+          "Conflicting promotion admission references",
+        );
+      ref = candidate;
+    }
+  }
+  const name = `admitted-promote-${admitAttempt}`;
+  if (ref) {
+    assert.notEqual(ref.id, npm.identity.id, "Cyclic promotion reference");
+    assert.notEqual(ref.id, github?.identity.id, "Cyclic promotion reference");
+  }
+  let admission = ref && promotionSources.get(ref.id);
+  if (!admission) {
+    let listedArtifacts;
+    if (!ref) {
+      // Older full evidence recorded no immutable ID. A digest cannot choose
+      // between multiple original or recovery uploads, even after expiry.
+      const names = recoveryArtifactNames(name);
+      listedArtifacts = pages(
+        `actions/runs/${run}/artifacts?per_page=100`,
+        "artifacts",
+      ).filter((item) => names.includes(item.name));
+      assert.equal(
+        listedArtifacts.length,
+        1,
+        "Missing or ambiguous legacy promotion admission",
+      );
+    }
+    admission = download(run, admitAttempt, name, scratch, {
+      observed:
+        observed.run.run_attempt === admitAttempt
+          ? observed
+          : provider(run, admitAttempt),
+      promotionReference: ref,
+      listedArtifacts,
+    });
+  }
+  assert.equal(admission.identity.attempt, admitAttempt);
+  const receiptBytes = regularBytes(
+      join(admission.directory, "writer-admission.json"),
+    ),
+    receipt = JSON.parse(receiptBytes);
+  if (ref) {
+    assert.equal(admission.identity.id, ref.id);
+    assert.equal(admission.identity.digest, ref.digest);
+    assert.equal(sha256(receiptBytes), ref.receiptSha256);
+  }
+  assert.equal(receipt.phase, "promote");
+  assert.equal(receipt.origin.run, run);
+  assert.equal(receipt.origin.attempt, String(admitAttempt));
+  assert.equal(receipt.controller, observed.run.head_sha);
+  if (github) assert.equal(receipt.family.github.selected, true);
+  assert.deepEqual(
+    regularBytes(join(npm.directory, "writer-admission.json")),
+    receiptBytes,
   );
   assert.ok(
     !existsSync(directory) || readdirSync(directory).length === 0,
@@ -77,33 +150,21 @@ function acquireOriginalOperation(directory, scratch, env) {
       )
       .map((name) => [name, regularBytes(join(npm.directory, name))]),
   );
-  const npmJob = observed.jobs.jobs.find((job) => job.name === "npm");
-  let github = null;
-  if (receipt.family.github.selected) {
-    const githubJob = observed.jobs.jobs.find((job) => job.name === "github");
-    if (githubJob && githubJob.conclusion !== "skipped") {
-      const githubAttempt = effectAttempt(observed, "github");
-      github = download(
-        run,
-        githubAttempt,
-        `effect-promote-github-${githubAttempt}`,
-        scratch,
+  if (github) {
+    cpSync(github.directory, directory, { recursive: true });
+    for (const [name, bytes] of npmEvidence)
+      assert.deepEqual(
+        regularBytes(join(directory, name)),
+        bytes,
+        "GitHub artifact replaced original npm proof",
       );
-      cpSync(github.directory, directory, { recursive: true });
-      for (const [name, bytes] of npmEvidence)
-        assert.deepEqual(
-          regularBytes(join(directory, name)),
-          bytes,
-          "GitHub artifact replaced original npm proof",
-        );
-    }
   }
   assert.deepEqual(
     regularBytes(join(directory, "writer-admission.json")),
     receiptBytes,
     "Writer replaced original read-only admission",
   );
-  return {
+  const original = {
     ...env,
     GITHUB_RUN_ID: run,
     GITHUB_RUN_ATTEMPT: attempt,
@@ -124,12 +185,106 @@ function acquireOriginalOperation(directory, scratch, env) {
     ADMISSION_ARTIFACT_DIGEST: admission.identity.digest,
     ADMISSION_RECEIPT_SHA: sha256(receiptBytes),
     NPM_CONTINUATION_ID: String(npm.identity.id),
+    NPM_CONTINUATION_DIGEST: npm.identity.digest,
+    GITHUB_CONTINUATION_DIGEST: github?.identity.digest,
     GITHUB_CONTINUATION_ID: github ? String(github.identity.id) : "",
     NPM_RESULT: npmJob.conclusion,
     GITHUB_RESULT:
       observed.jobs.jobs.find((job) => job.name === "github")?.conclusion ??
       "skipped",
   };
+  return {
+    env: original,
+    artifacts: { npm: npm.artifact, github: github?.artifact },
+  };
+}
+
+/** Capture immutable references before any propagation wait. Independent
+ * observation already has the authenticated metadata from each download. */
+function observationBindings(directory, env, artifacts) {
+  if (!env.PROMOTION_OBSERVATION_DIRECTORY) return;
+  const source = (id, digest, attempt) => {
+    assert.match(id, /^[1-9]\d*$/u);
+    assert.match(digest, /^(?:sha256:)?[a-f0-9]{64}$/u);
+    assert.match(attempt, /^[1-9]\d*$/u);
+    return {
+      id: Number(id),
+      digest: "sha256:" + digest.replace(/^sha256:/u, ""),
+      attempt: Number(attempt),
+    };
+  };
+  const writer = (service) => {
+    const key = service.toUpperCase() + "_CONTINUATION";
+    const id = env[key + "_ID"];
+    if (!id) return null;
+    assert.match(id, /^[1-9]\d*$/u);
+    const artifact = artifacts
+      ? artifacts[service]
+      : api("actions/artifacts/" + id);
+    const name = new RegExp(
+      "^effect-promote-" + service + "-([1-9]\\d*)(?:-recovery-[23])?$",
+      "u",
+    ).exec(artifact.name);
+    assert.ok(name);
+    const ref = source(id, env[key + "_DIGEST"], name[1]);
+    assert.equal(artifact.id, ref.id);
+    assert.equal(artifact.digest, ref.digest);
+    assert.equal(artifact.workflow_run.id, Number(env.GITHUB_RUN_ID));
+    assert.equal(artifact.workflow_run.head_sha, env.GITHUB_SHA);
+    assert.equal(artifact.expired, false);
+    return ref;
+  };
+  const admission = readJson(join(directory, "writer-admission.json"));
+  return {
+    admission: {
+      ...source(
+        env.ADMISSION_ARTIFACT_ID,
+        env.ADMISSION_ARTIFACT_DIGEST,
+        admission.origin.attempt,
+      ),
+      receiptSha256: env.ADMISSION_RECEIPT_SHA,
+    },
+    writers: { npm: writer("npm"), github: writer("github") },
+    writerResults: { npm: env.NPM_RESULT, github: env.GITHUB_RESULT },
+  };
+}
+
+/** Persist the result even when propagation ends in a complete provider outage.
+ * The observation cannot substitute for either original writer's journal. */
+function publishObservation(
+  result,
+  directory,
+  destination,
+  env,
+  environment,
+  bindings,
+) {
+  if (environment.PROMOTION_OBSERVATION_DIRECTORY) {
+    const observation = {
+      ...result,
+      schemaVersion: 4,
+      controller: env.GITHUB_SHA,
+      manifestSha256: env.MANIFEST_SHA,
+      observer: {
+        run: environment.GITHUB_RUN_ID,
+        attempt: environment.GITHUB_RUN_ATTEMPT,
+        controller: environment.GITHUB_SHA,
+      },
+      observedAt: result.observedAt ?? new Date().toISOString(),
+      ...bindings,
+    };
+    mkdirSync(environment.PROMOTION_OBSERVATION_DIRECTORY, { mode: 0o700 });
+    save(
+      join(
+        environment.PROMOTION_OBSERVATION_DIRECTORY,
+        "promotion-observation.json",
+      ),
+      observation,
+    );
+  }
+  save(destination, result);
+  sealBundle(directory, env.MANIFEST_SHA);
+  return result;
 }
 
 /** Authenticate original results before allowing any completion-time propagation reads. */
@@ -139,9 +294,10 @@ export function completePromotion(
   environment = process.env,
 ) {
   mkdirSync(scratch, { recursive: true });
-  const env = environment.COMPLETION_RUN
+  const acquired = environment.COMPLETION_RUN
     ? acquireOriginalOperation(directory, scratch, environment)
-    : environment;
+    : null;
+  const env = acquired?.env ?? environment;
   const destination = join(
     directory,
     `promotion-completion-${environment.GITHUB_RUN_ID}-${environment.GITHUB_RUN_ATTEMPT}.json`,
@@ -172,6 +328,7 @@ export function completePromotion(
         ? "writer-operation-incomplete"
         : null;
     if (state) {
+      const bindings = observationBindings(directory, env, acquired?.artifacts);
       const result = {
         schemaVersion: 3,
         state,
@@ -216,9 +373,14 @@ export function completePromotion(
         result.nextAction =
           "Settle the original attempted effects; a fresh owner decision must bind remaining pilot aliases";
       }
-      save(destination, result);
-      sealBundle(directory, env.MANIFEST_SHA);
-      return result;
+      return publishObservation(
+        result,
+        directory,
+        destination,
+        env,
+        environment,
+        bindings,
+      );
     }
     prepared = promotionObservation(admitted, scratch);
     prepared.target = admitted.family.subjects.find(
@@ -228,6 +390,7 @@ export function completePromotion(
     npmOnly = githubPending;
   }
   prepared ??= preparePromotionWriter(directory, scratch, "complete", env);
+  const bindings = observationBindings(directory, env, acquired?.artifacts);
   let completed;
   if (prepared.family) {
     completed = observeFamilyCompletion(
@@ -279,9 +442,14 @@ export function completePromotion(
     ...completed,
     observedAt: new Date().toISOString(),
   };
-  save(destination, result);
-  sealBundle(directory, env.MANIFEST_SHA);
-  return result;
+  return publishObservation(
+    result,
+    directory,
+    destination,
+    env,
+    environment,
+    bindings,
+  );
 }
 
 /** Both full and prefix observers recheck the same admitted immutable identities. */
@@ -307,6 +475,32 @@ function verifyPromotionTargets(targets, deadline) {
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.equal(process.argv.length, 4);
-  const result = completePromotion(...process.argv.slice(2));
-  if (result.state !== "completed") process.exitCode = 1;
+  try {
+    const result = completePromotion(...process.argv.slice(2));
+    if (result.state !== "completed") process.exitCode = 1;
+  } catch (error) {
+    const env = process.env;
+    const target = env.PROMOTION_OBSERVATION_DIRECTORY;
+    if (target && !existsSync(target)) {
+      // Do not mirror untrusted provider output or represent a missing writer as a completed effect.
+      mkdirSync(target, { mode: 0o700 });
+      save(join(target, "promotion-observation.json"), {
+        schemaVersion: 4,
+        state: "completion-unconfirmed",
+        observedAt: new Date().toISOString(),
+        observer: {
+          run: env.GITHUB_RUN_ID,
+          attempt: env.GITHUB_RUN_ATTEMPT,
+          controller: env.GITHUB_SHA,
+        },
+        origin: {
+          run: env.COMPLETION_RUN ?? env.GITHUB_RUN_ID,
+          attempt: env.COMPLETION_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT,
+        },
+        nextAction:
+          "Reconcile original writer evidence before any further operation",
+      });
+    }
+    throw error;
+  }
 }

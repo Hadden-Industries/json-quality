@@ -1,7 +1,8 @@
 # Markdown quality
 
 Markdown Quality formats and checks this repository's Markdown as a root development dependency.
-The root `package.json` declares `@hadden-industries/markdown-quality` as `>=3.0.3`; `package-lock.json` freezes the installed graph, including the matching native companion.
+The root `package.json` declares `@hadden-industries/markdown-quality` as `>=4.0.1`.
+`package-lock.json` resolves 4.0.1, which bundles the Snapper WebAssembly formatter.
 
 ## Setup and commands
 
@@ -31,6 +32,18 @@ Omit the file arguments to format or check the full selection.
 The `format:markdown` script supplies the required `--write` flag.
 Use `check:code-formatting-and-markdown` for both the generic code formatting check and the Markdown checks.
 Its writing counterpart is `format:code-and-markdown`.
+
+### HISEW verification for the oversized JSON drafts
+
+The [resource relationships](https://github.com/Hadden-Industries/json-quality/blob/main/tooling/architecture/explicit-relationships.json) route the two linked drafts to a [scoped Markdown check](https://github.com/Hadden-Industries/json-quality/blob/main/tooling/markdown/check-planning-markdown.test.js).
+The check uses both literal paths in that manifest so the formatting, lint and link verdict covers the linked pair.
+Preview the choice with HISEW's `verify-change-execution --list-only`.
+For a change limited to the pair, the affected plan should select only the Markdown check.
+Use a matrix-enabled HISEW Store for the named test receipt.
+
+```sh
+node --test tooling/markdown/check-planning-markdown.test.js
+```
 
 ### Inspect policy or consume JSON results
 

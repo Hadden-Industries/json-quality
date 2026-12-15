@@ -5,8 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publint } from "publint";
+import { assertComponentManifest } from "../src/native-component.js";
+import {
+  distribution,
+  nativeArtifactNames,
+  nativePlatforms,
+  validateNativePlatforms,
+} from "../src/native-packages.js";
 import { stageCore } from "./package-stage.js";
 import { projectPolicyInputs } from "./project-policy-inputs.js";
+import nodeSupport from "../assets/node-support.json" with { type: "json" };
+import { packageName, repositoryUrl } from "./release-identity.js";
 
 export async function checkPackage(
   directory,
@@ -21,11 +30,11 @@ export async function checkPackage(
   } = {},
 ) {
   const metadata = JSON.parse(readFileSync(join(directory, "package.json")));
-  assert.equal(metadata.name, "@hadden-industries/json-quality");
+  assert.equal(metadata.name, packageName);
   assert.match(metadata.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u);
   assert.equal(metadata.license, "AGPL-3.0-only");
   assert.equal(metadata.type, "module");
-  assert.equal(metadata.engines.node, ">=22.13.0");
+  assert.equal(metadata.engines.node, `>=${nodeSupport.minimum}`);
   assert.deepEqual(metadata.bin, {
     "json-quality": "src/cli.js",
     "json-quality-qualify-git": "src/qualification-cli.js",
@@ -37,6 +46,7 @@ export async function checkPackage(
       ".",
       "./eslint",
       "./configuration-schema",
+      "./native-platforms",
       "./effective-policy-schema",
       "./source-contract-schema",
       "./event-schema",
@@ -52,34 +62,70 @@ export async function checkPackage(
     assert.ok(readFileSync(join(directory, entry.node.types)).length);
     assert.ok(readFileSync(join(directory, entry.node.import)).length);
   }
+  assert.equal(metadata.repository.url, `${repositoryUrl}.git`);
+  assert.equal(metadata.optionalDependencies, undefined);
+  assert.deepEqual(metadata.jsonQuality, distribution);
   assert.equal(
-    metadata.repository.url,
-    "https://github.com/Hadden-Industries/json-quality.git",
+    metadata.exports["./native-platforms"],
+    "./" + distribution.platforms,
   );
-  for (const specifier of Object.values({
-    ...metadata.dependencies,
-    ...metadata.optionalDependencies,
-  }))
-    assert.match(
-      specifier,
-      /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u,
-      "Runtime dependency must be exact",
-    );
+  validateNativePlatforms(
+    JSON.parse(readFileSync(join(directory, distribution.platforms))),
+  );
+  assert.deepEqual(
+    metadata.dependencies ?? {},
+    {},
+    "Unexpected runtime dependency",
+  );
+  assert.equal(metadata.bundledDependencies, undefined);
+  assert.equal(metadata.bundleDependencies, undefined);
   for (const specifier of Object.values(metadata.devDependencies))
     assert.match(specifier, /^>=/u);
-  assert.equal(metadata.peerDependencies.eslint, ">=9");
-  assert.equal(metadata.peerDependenciesMeta.eslint.optional, true);
+  assert.deepEqual(metadata.peerDependencies, { eslint: ">=9" });
+  assert.deepEqual(metadata.peerDependenciesMeta, {
+    eslint: { optional: true },
+  });
   assert.ok(
     !metadata.scripts || Object.keys(metadata.scripts).length === 0,
     "Published package must have no lifecycle/tooling scripts",
   );
-  for (const { path } of files)
+  const nativeMembers = new Set();
+  for (const [platform, spec] of Object.entries(nativePlatforms)) {
+    const prefix = spec.directory;
+    const manifest = JSON.parse(
+      readFileSync(join(directory, prefix, "component.json")),
+    );
+    assertComponentManifest(manifest, platform);
+    const evidence = JSON.parse(
+      readFileSync(join(directory, prefix, "build-evidence.json")),
+    );
+    const notices = JSON.parse(
+      readFileSync(join(directory, prefix, "notice-inventory.json")),
+    );
+    const expected = [
+      "component.json",
+      "notice-inventory.json",
+      "THIRD-PARTY-NOTICES.txt",
+      ...nativeArtifactNames(spec),
+      ...notices.originalFiles.map(({ path }) => "notices/" + path),
+    ];
+    assert.deepEqual(
+      Object.keys(evidence.artifactFiles).sort(),
+      expected.sort(),
+    );
+    for (const name of ["build-evidence.json", ...expected])
+      nativeMembers.add(prefix + "/" + name);
+  }
+  for (const { path } of files) {
+    if (nativeMembers.delete(path)) continue;
     assert.ok(
       !/^(?:tests|scripts|tooling|\.git|node_modules|docs\/plans|native)(?:\/|$)|(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|[^/]*\.log)$/u.test(
         path,
       ),
       `Forbidden package member: ${path}`,
     );
+  }
+  assert.equal(nativeMembers.size, 0, "Missing embedded native file");
   for (const required of [
     "package.json",
     "LICENSE",

@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  readdirSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { native, budgets } from "./qualification-process.js";
+import { installedFootprint } from "./package-size.js";
 
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const identity = ({ name, version, integrity }) => ({
@@ -30,28 +37,21 @@ export function verifyMinimalInstalledFiles(root, packages) {
   }
 }
 
-/** Reuse npm's exact transported lock routing, then let npm author the minimal lock.
- * Unpublished companion archives remain explicit file resolutions in this fixture.
- * The anonymous registry lane supplies no seed and performs an ordinary install.
- */
+/** Generate one fresh lock, then replay it offline without optional dependencies. */
 export function installMinimalConsumer({
   root,
   npmCliPath,
   env,
   packageName,
   specifier,
-  seedLock,
   corePackage,
-  nativePackage,
+  nativeComponent,
 }) {
   assert.equal(corePackage.name, packageName);
   assert.match(corePackage.sha256, /^[a-f0-9]{64}$/u);
-  for (const expected of [corePackage, nativePackage]) {
-    assert.equal(typeof expected.name, "string");
-    assert.equal(typeof expected.version, "string");
-    assert.match(expected.integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/u);
-    assert.ok(Array.isArray(expected.files) && expected.files.length > 0);
-  }
+  assert.equal(typeof corePackage.version, "string");
+  assert.match(corePackage.integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/u);
+  assert.ok(Array.isArray(corePackage.files) && corePackage.files.length > 0);
   mkdirSync(root, { recursive: true });
   execFileSync("git", ["init", "-q", root], { windowsHide: true });
   writeFileSync(
@@ -67,16 +67,15 @@ export function installMinimalConsumer({
       2,
     ) + "\n",
   );
-  if (seedLock) writeFileSync(join(root, "package-lock.json"), seedLock);
   native(
     process.execPath,
     [
       npmCliPath,
       "install",
       "--package-lock-only",
-      ...(seedLock ? ["--offline"] : []),
       "--engine-strict",
       "--ignore-scripts",
+      "--omit=optional",
       "--no-audit",
       "--no-fund",
       "--registry=https://registry.npmjs.org/",
@@ -94,22 +93,23 @@ export function installMinimalConsumer({
   });
   assert.equal(lock.packages[""].dependencies, undefined);
   assert.equal(lock.packages[""].overrides, undefined);
-  assert.equal(Object.hasOwn(lock.packages, "node_modules/eslint"), false);
-  const observed = [corePackage, nativePackage].map((expected) => {
-    const entry = lock.packages[`node_modules/${expected.name}`];
-    assert.ok(entry, `Minimal lock is missing ${expected.name}`);
-    const actual = {
-      name: expected.name,
-      version: entry.version,
-      integrity: entry.integrity,
-    };
-    assert.deepEqual(
-      actual,
-      identity(expected),
-      `Minimal lock differs from frozen package: ${expected.name}`,
-    );
-    return actual;
-  });
+  assert.deepEqual(
+    Object.keys(lock.packages).sort(),
+    ["", "node_modules/" + packageName],
+    "Minimal install must resolve only JSON Quality",
+  );
+  const entry = lock.packages[`node_modules/${packageName}`];
+  assert.ok(entry, `Minimal lock is missing ${packageName}`);
+  const observed = {
+    name: packageName,
+    version: entry.version,
+    integrity: entry.integrity,
+  };
+  assert.deepEqual(
+    observed,
+    identity(corePackage),
+    `Minimal lock differs from frozen package: ${packageName}`,
+  );
   native(
     process.execPath,
     [
@@ -118,6 +118,7 @@ export function installMinimalConsumer({
       "--offline",
       "--engine-strict",
       "--ignore-scripts",
+      "--omit=optional",
       "--no-audit",
       "--no-fund",
     ],
@@ -128,14 +129,40 @@ export function installMinimalConsumer({
       phase: "minimal-cli-offline-install",
     },
   );
-  verifyMinimalInstalledFiles(root, [corePackage, nativePackage]);
+  const modules = join(root, "node_modules");
+  const parts = packageName.split("/");
+  assert.deepEqual(
+    readdirSync(modules).filter(
+      (name) => name !== ".bin" && name !== ".package-lock.json",
+    ),
+    [parts[0]],
+  );
+  if (parts.length === 2)
+    assert.deepEqual(readdirSync(join(modules, parts[0])), [parts[1]]);
+  assert.equal(existsSync(join(modules, packageName, "node_modules")), false);
+  verifyMinimalInstalledFiles(root, [corePackage]);
+  assert.equal(
+    digest(
+      readFileSync(
+        join(
+          root,
+          "node_modules",
+          packageName,
+          nativeComponent.directory,
+          "component.json",
+        ),
+      ),
+    ),
+    nativeComponent.manifestSha256,
+  );
   return {
-    routing: seedLock
-      ? "npm-generated-lock-with-transported-file-archives"
+    routing: specifier.startsWith("file:")
+      ? "npm-generated-single-archive-lock"
       : "anonymous-registry",
     packageName,
     specifier,
-    corePackage: { ...observed[0], sha256: corePackage.sha256 },
-    nativePackage: observed[1],
+    corePackage: { ...observed, sha256: corePackage.sha256 },
+    nativeComponent,
+    installedFootprint: installedFootprint(join(root, "node_modules")),
   };
 }

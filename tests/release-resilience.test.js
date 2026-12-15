@@ -14,7 +14,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
+import nodeSupport from "../assets/node-support.json" with { type: "json" };
+import { writerWorld } from "./release-entry-fixture.mjs";
 import { gh } from "../scripts/release-provider.js";
+import { sealBundle } from "../scripts/release-records.js";
 import { budgets } from "../scripts/qualification-budgets.js";
 import { downloadEvidence } from "../scripts/download-evidence.js";
 import { registryBytes } from "../scripts/qualify-registry.js";
@@ -72,6 +75,229 @@ function release() {
     })),
   };
 }
+
+test("the 2.0.0 staging writer rechecks each companion default after approval and before the request", async (t) => {
+  for (const platform of ["linux-x64", "win32-x64"])
+    await t.test(platform, (subtest) => {
+      const world = writerWorld(subtest, "stage", { cutover: true });
+      const companion = world.release.package + "-" + platform;
+      const receipt = JSON.parse(
+        readFileSync(join(world.directory, "restore-" + platform + ".json")),
+      );
+      assert.equal(receipt.labels.npmLatest[companion], "1.0.2");
+      world.update((state) => {
+        state.npm[companion].latest = "1.0.3";
+      });
+      const result = world.run("stage");
+      assert.ifError(result.error);
+      assert.notEqual(result.status, 0);
+      assert.match(
+        result.stderr,
+        /Companion default changed before stage request/u,
+      );
+      assert.deepEqual(world.state().mutations, []);
+      const journal = readFileSync(
+        join(world.directory, "stage-17-1.jsonl"),
+        "utf8",
+      )
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.equal(journal[1].state, "request-not-sent");
+      assert.equal(journal[1].requestStarted, false);
+    });
+});
+
+test("the 2.0.0 writer refuses disappeared or altered original rehearsal receipts", async (t) => {
+  for (const [platform, missing] of [
+    ["win32-x64", true],
+    ["linux-x64", false],
+  ])
+    await t.test(platform, (subtest) => {
+      const world = writerWorld(subtest, "stage", { cutover: true });
+      const path = join(world.directory, "restore-" + platform + ".json");
+      const bytes = readFileSync(path);
+      if (missing) rmSync(path);
+      else writeFileSync(path, Buffer.concat([bytes, Buffer.from("\n")]));
+      const result = world.run("stage");
+      assert.ifError(result.error);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /restore receipt (?:changed|missing)/u);
+      assert.deepEqual(world.state().mutations, []);
+    });
+});
+
+test("the selected cutover attempt must have executed at least one original rehearsal host", (t) => {
+  const world = writerWorld(t, "stage", { cutover: true, restoreAttempt: "3" });
+  const result = world.run("stage");
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /No restore host ran in the selected attempt/u);
+  assert.deepEqual(world.state().mutations, []);
+});
+
+test("unchanged defaults allow only the unified 2.0.0 request", (t) => {
+  const world = writerWorld(t, "stage", { cutover: true });
+  const result = world.run("stage");
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const { mutations, calls } = world.state();
+  assert.deepEqual(
+    mutations.map((m) => m.package),
+    [world.release.package],
+  );
+  const reads = calls.filter(
+    ({ args }) => args[1] === "view" && args[3] === "dist-tags",
+  );
+  assert.deepEqual(reads.map(({ args }) => args[2]).sort(), [
+    "@hadden-industries/json-quality-linux-x64",
+    "@hadden-industries/json-quality-win32-x64",
+  ]);
+  const publish = calls.findIndex(
+    ({ args }) => args[1] === "stage" && args[2] === "publish",
+  );
+  assert.ok(reads.every((call) => calls.indexOf(call) < publish));
+});
+
+test("a failed native stage keeps bounded private diagnostics bound to the single unknown request", (t) => {
+  const world = writerWorld(t, "stage");
+  const marker = "sensitive-test-provider-text";
+  const stdout = JSON.stringify({
+    error: {
+      code: "E403",
+      summary: marker,
+      detail: "/private/" + marker + "y".repeat(20000),
+    },
+  });
+  const stderr =
+    "npm timing " +
+    marker +
+    " Completed in 12ms\n" +
+    "private stderr " +
+    marker;
+  world.update((state) => {
+    state.stagePublishResult = { status: 1, signal: null, stdout, stderr };
+  });
+  const summary = join(world.root, "summary");
+  const result = world.run("stage", { GITHUB_STEP_SUMMARY: summary });
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  const requests = world.state().mutations;
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].service, "stage");
+  assert.ok(requests[0].args.includes("--fetch-retries=0"));
+  const read = (name) => readFileSync(join(world.directory, name));
+  const journal = read("stage-17-1.jsonl")
+    .toString("utf8")
+    .trimEnd()
+    .split("\n");
+  assert.equal(journal.length, 2);
+  const outcome = JSON.parse(journal[1]);
+  assert.equal(outcome.state, "outcome-unknown");
+  assert.equal(outcome.requestStarted, true);
+  const intentSha256 = sha256(Buffer.from(journal[0] + "\n"));
+  assert.equal(outcome.intentSha256, intentSha256);
+  const name = "stage-native-17-1-0.json";
+  assert.ok(
+    existsSync(join(world.directory, name)),
+    "Missing private stage failure evidence",
+  );
+  const bytes = read(name);
+  assert.ok(bytes.length < 1024);
+  const capture = (value) => ({
+    bytes: Buffer.byteLength(value),
+    sha256: sha256(Buffer.from(value)),
+  });
+  assert.deepEqual(JSON.parse(bytes), {
+    schemaVersion: 1,
+    category: "npm-stage-failed",
+    intentSha256,
+    exit: 1,
+    code: "E403",
+    stdout: capture(stdout),
+    stderr: capture(stderr),
+  });
+  const index = JSON.parse(read("evidence-index.json"));
+  assert.equal(
+    index.files.find((file) => file.name === name)?.sha256,
+    sha256(bytes),
+  );
+  for (const text of [
+    result.stdout,
+    result.stderr,
+    bytes.toString("utf8"),
+    ...journal,
+    existsSync(summary) ? readFileSync(summary, "utf8") : "",
+  ])
+    assert.equal(text.includes(marker), false);
+  assert.equal(existsSync(join(world.directory, "stage-outcome.json")), false);
+});
+
+test("private stage failures never expose provider timing labels, malformed replies or unrecognized codes", async (t) => {
+  for (const [name, status, stdout] of [
+    [
+      "untrusted code",
+      1,
+      '{"error":{"code":"PRIVATE_MARKER","detail":"PRIVATE_MARKER"}}',
+    ],
+    [
+      "large provider body",
+      1,
+      JSON.stringify({
+        error: { code: "E403", detail: "PRIVATE_MARKER".repeat(6000) },
+      }),
+    ],
+    ["invalid JSON", 0, "PRIVATE_MARKER"],
+    ["wrong response", 0, '{"PRIVATE_MARKER":"PRIVATE_MARKER"}'],
+  ])
+    await t.test(name, (subtest) => {
+      const world = writerWorld(subtest, "stage");
+      const stderr =
+        "npm timing PRIVATE_MARKER Completed in 123ms\nprivate diagnostic · λ\n";
+      world.update((state) => {
+        state.stagePublishResult = { status, signal: null, stdout, stderr };
+      });
+      const result = world.run("stage");
+      assert.ifError(result.error);
+      assert.notEqual(result.status, 0);
+      assert.equal(world.state().mutations.length, 1);
+      assert.ok(
+        !result.stderr.includes("PRIVATE_MARKER"),
+        "Provider content reached stderr",
+      );
+      assert.ok(
+        !result.stdout.includes("PRIVATE_MARKER"),
+        "Provider content reached stdout",
+      );
+      const body = readFileSync(
+        join(world.directory, "stage-native-17-1-0.json"),
+        "utf8",
+      );
+      assert.ok(
+        !body.includes("PRIVATE_MARKER"),
+        "Private evidence contains provider text",
+      );
+      const diagnostic = JSON.parse(body);
+      assert.equal(diagnostic.code, null);
+      assert.equal(
+        diagnostic.category,
+        status === 0 ? "npm-stage-invalid-response" : "npm-stage-failed",
+      );
+      assert.equal(diagnostic.stdout.sha256, sha256(Buffer.from(stdout)));
+      assert.deepEqual(diagnostic.stderr, {
+        bytes: Buffer.byteLength(stderr),
+        sha256: createHash("sha256").update(stderr).digest("hex"),
+      });
+      assert.equal(
+        JSON.parse(
+          readFileSync(join(world.directory, "stage-17-1.jsonl"), "utf8")
+            .trimEnd()
+            .split("\n")[1],
+        ).state,
+        "outcome-unknown",
+      );
+    });
+});
 
 test("raw writer transport adopts an unknown upload only after exact native readback", async (t) => {
   const root = temporary(t),
@@ -324,7 +550,7 @@ test("owner rejection handles a pending subset and a 30MB archive, then resumes 
   let listFails = true;
   const invoke = (args, options) => {
     calls.push(args.slice(0, 2));
-    if (args[0] === "--version") return "12.2.2\n";
+    if (args[0] === "--version") return `${nodeSupport.producerNpm.version}\n`;
     if (args[0] === "whoami") return "MaksymShostak\n";
     if (args[1] === "view")
       return JSON.stringify({
@@ -921,6 +1147,7 @@ test("restoration reads actual bundled output and historical flat proof with exa
   );
   const check = (directory, source, assets) => {
     mkdirSync(directory);
+    const transfers = [];
     for (const name of ["release-manifest.json", "release-assets.json"])
       copyFileSync(join(source, name), join(directory, name));
     acquireArchiveEvidence(
@@ -933,12 +1160,27 @@ test("restoration reads actual bundled output and historical flat proof with exa
       })),
       requested,
       {
-        acquire: (name) =>
-          copyFileSync(join(source, name), join(directory, name)),
+        acquire: (name, scratch) => {
+          transfers.push(scratch);
+          copyFileSync(join(source, name), join(scratch, name));
+        },
       },
     );
     for (const path of requested)
       assert.deepEqual(readFileSync(join(directory, path)), content.get(path));
+    sealBundle(directory, manifestSha);
+    const sealed = JSON.parse(
+      readFileSync(join(directory, "evidence-index.json")),
+    );
+    assert.deepEqual(
+      sealed.files.map((file) => file.name).sort(),
+      ["release-manifest.json", "release-assets.json", ...requested].sort(),
+      "A new seal must contain only canonical originals",
+    );
+    assert.ok(
+      transfers.length > 0 && transfers.every((path) => !existsSync(path)),
+      "Temporary provider transfers must be retired",
+    );
   };
   check(join(root, "bundle-read"), packed.bundle, packed.assets);
   const legacy = join(root, "legacy");
@@ -955,13 +1197,45 @@ test("restoration reads actual bundled output and historical flat proof with exa
     assets,
   });
   writeFileSync(join(legacy, "release-assets.json"), legacyIndex);
-  check(join(root, "legacy-read"), legacy, [
+  const historicalAssets = [
     ...assets,
     {
       name: "release-assets.json",
       size: legacyIndex.length,
       sha256: sha256(legacyIndex),
     },
+  ];
+  check(join(root, "legacy-read"), legacy, historicalAssets);
+  const interrupted = join(root, "interrupted-flat");
+  mkdirSync(interrupted);
+  for (const name of ["release-manifest.json", "release-assets.json"])
+    copyFileSync(join(legacy, name), join(interrupted, name));
+  let fetched = 0;
+  assert.throws(
+    () =>
+      acquireArchiveEvidence(
+        interrupted,
+        subject,
+        historicalAssets.map(({ name, size, sha256 }) => ({
+          name,
+          size,
+          digest: "sha256:" + sha256,
+        })),
+        requested,
+        {
+          acquire(name, scratch) {
+            if (++fetched === 2)
+              throw new Error("Interrupted historical transfer");
+            copyFileSync(join(legacy, name), join(scratch, name));
+          },
+        },
+      ),
+    /Interrupted historical transfer/u,
+  );
+  assert.equal(fetched, 2);
+  assert.deepEqual(readdirSync(interrupted).sort(), [
+    "release-assets.json",
+    "release-manifest.json",
   ]);
   const corrupted = join(root, "corrupted");
   mkdirSync(corrupted);
@@ -979,13 +1253,17 @@ test("restoration reads actual bundled output and historical flat proof with exa
         })),
         requested,
         {
-          acquire: (name) =>
-            writeFileSync(join(corrupted, name), "substituted"),
+          acquire: (name, scratch) =>
+            writeFileSync(join(scratch, name), "substituted"),
         },
       ),
     /differs/,
   );
   assert.equal(existsSync(join(corrupted, "context.json")), false);
+  assert.deepEqual(readdirSync(corrupted).sort(), [
+    "release-assets.json",
+    "release-manifest.json",
+  ]);
 });
 
 test("reviewed RC latest can restore npm-only, rejects races and reconciles an unknown npm effect without a GitHub write", (t) => {

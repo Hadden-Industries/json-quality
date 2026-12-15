@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Typed policy admission and sparse contract resolution. Parsing belongs to the
-// shared reader; Ajv owns the complete closed control schema.
+// shared reader; generated validators enforce the closed control schema.
+import { exclusionReservation } from "./repository-selection.js";
 import validators from "./generated/configuration.cjs";
 import { assertNfcPreservationSemantics } from "./nfc-preservation.js";
 import packagedDefaults from "../assets/default-json-quality-policy.json" with { type: "json" };
 import {
+  capacityError,
   freezeControl,
   readControlOptions,
   snapshotControl,
@@ -14,17 +16,21 @@ import { isDeepStrictEqual } from "node:util";
 import { posix } from "node:path";
 import {
   isJsonLinesPath,
+  isNpmLockfile,
   jsonLinesPresentationContract,
 } from "./json-paths.js";
 
 // Closed local schema: no remote references, defaults or coercion.
+/** @template T
+ * @typedef {((value: unknown) => value is T) & {errors?: unknown}} Validator
+ */
 const validateConfiguration =
-  /** @type {import('ajv').ValidateFunction<import('./api-types.js').JsonQualityConfiguration>} */ (
-    validators.validateConfiguration
+  /** @type {Validator<import('./api-types.js').JsonQualityConfiguration>} */ (
+    /** @type {unknown} */ (validators.validateConfiguration)
   );
 const validatePolicy =
-  /** @type {import('ajv').ValidateFunction<import('./api-types.js').JsonQualityPolicy>} */ (
-    validators.validatePolicy
+  /** @type {Validator<import('./api-types.js').JsonQualityPolicy>} */ (
+    /** @type {unknown} */ (validators.validatePolicy)
   );
 
 /** Package-owned immutable value, distinct from every resolved caller snapshot. */
@@ -84,15 +90,24 @@ export function resolvePolicySnapshot(
     ...limits,
     retainedManagedBytes: input.managedReservationBytes + 512n,
   });
-  assertValidJsonQualityPolicy(effective.value);
+  const policy = assertValidJsonQualityPolicy(effective.value);
+  const managedReservationBytes =
+    effective.managedReservationBytes +
+    exclusionReservation(policy.exclude ?? []);
+  const workspaceReservationBytes =
+    input.managedReservationBytes + managedReservationBytes + 512n;
+  if (
+    limits.maximumManagedBytes !== null &&
+    workspaceReservationBytes > BigInt(limits.maximumManagedBytes)
+  )
+    throw capacityError("policy-managed-memory-capacity");
   if (performance.now() > limits.deadline)
-    throw new Error("policy-check-time-capacity");
+    throw capacityError("policy-check-time-capacity");
   freezeControl(effective.value);
   return {
     policy: effective.value,
-    managedReservationBytes: effective.managedReservationBytes,
-    workspaceReservationBytes:
-      input.managedReservationBytes + effective.managedReservationBytes + 512n,
+    managedReservationBytes,
+    workspaceReservationBytes,
   };
 }
 
@@ -170,6 +185,35 @@ function assertPolicyPatterns(/** @type {*} */ patterns) {
       throw new Error(`Unsafe JSON exception pattern: ${pattern}`);
 }
 
+// Node can normalize repeated separators and dot segments. Keep those
+// spellings, extended glob syntax and oversized patterns on its full path.
+const normalizedByGlob = /(?:^|\/)\.{1,2}(?:\/|$)|\/\/|\\/u;
+
+function matchesException(
+  /** @type {string} */ path,
+  /** @type {string} */ pattern,
+  /** @type {string | null} */ literalPath,
+) {
+  if (
+    literalPath !== null &&
+    typeof pattern === "string" &&
+    pattern.length <= 4096 &&
+    /^[a-zA-Z0-9_.*/-]+$/u.test(pattern) &&
+    !normalizedByGlob.test(pattern)
+  ) {
+    // Only reject definite misses. A wildcard can change case matching
+    // within its own segment, so stop at the preceding directory boundary.
+    const star = pattern.indexOf("*");
+    if (star === -1) {
+      if (literalPath !== pattern && !pattern.endsWith("/")) return false;
+    } else {
+      const slash = pattern.lastIndexOf("/", star);
+      if (slash > 0 && !path.startsWith(pattern.slice(0, slash))) return false;
+    }
+  }
+  return posix.matchesGlob(path, pattern);
+}
+
 /** Sparse exceptions amend mandatory defaults; contradictory overlaps fail closed.
  * @param {string} path
  * @param {import("./api-types.js").ReadonlyJsonQualityPolicy} policy
@@ -200,13 +244,7 @@ export function resolveJsonSourceContract(
       reason: "Package-owned external source boundary.",
     });
   }
-  const basename =
-    process.platform === "win32"
-      ? (parts.at(-1) ?? "").toLowerCase()
-      : (parts.at(-1) ?? "");
-  const npmLock = ["package-lock.json", "npm-shrinkwrap.json"].includes(
-    basename,
-  );
+  const npmLock = isNpmLockfile(path);
   if (npmLock) {
     contract.formatContract = "producer-json-indent";
     contract.allowSourceRewrites = false;
@@ -217,10 +255,17 @@ export function resolveJsonSourceContract(
     });
   }
   const explicit = new Map();
+  // Node also matches a literal directory name against its trailing slash.
+  const literalPath =
+    typeof path !== "string" || normalizedByGlob.test(path)
+      ? null
+      : path.endsWith("/")
+        ? path.slice(0, -1)
+        : path;
   for (const rule of policy.exceptions) {
     if (
       !rule.paths.some((/** @type {*} */ pattern) =>
-        posix.matchesGlob(path, pattern),
+        matchesException(path, pattern, literalPath),
       )
     )
       continue;

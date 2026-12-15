@@ -1,6 +1,8 @@
-/** Package-owned pure formatter options; callers receive an independent copy.
- * @returns {Promise<import("prettier").Options>}
- */
-export declare function jsonFormatOptions(): Promise<
-  import("prettier").Options
->;
+export declare const indentWidth: number;
+/** Describe the fixed writer layout. Callers receive an independent snapshot. */
+export declare function jsonFormatOptions(): Promise<{
+  tabWidth: number;
+  useTabs: boolean;
+  endOfLine: string;
+  trailingComma: string;
+}>;

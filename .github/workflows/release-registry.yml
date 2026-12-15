@@ -91,24 +91,36 @@ jobs:
         with:
           artifact-id: ${{ needs.admit.outputs.artifact-id }}
           path: ${{ runner.temp }}/admitted/
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - name: Qualify anonymous exact-version recipients with original publisher identity
         env:
+          REGISTRY_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REGISTRY_OS: ${{ matrix.os }}
           JSON_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
           JSON_QUALITY_EXPECTED_NODE: ${{ matrix.node }}
           JSON_QUALITY_VALIDATOR_ROOT: ${{ runner.temp }}/validation-tool
           GH_TOKEN: ${{ github.token }}
         run: node scripts/qualify-registry.js "${{ runner.temp }}/admitted" "${{ runner.temp }}/registry"
       - uses: ./.github/actions/upload-evidence
+        id: registryUpload
         timeout-minutes: 5
-        if: always()
+        if: success()
         with:
           name: "registry-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/registry"
           retention-days: 30
+      - name: Acknowledge the original registry upload
+        if: steps.registryUpload.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_ARTIFACT_ROLE: registry-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.registryUpload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.registryUpload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   security:
     needs: admit
     runs-on: ubuntu-26.04
@@ -133,12 +145,22 @@ jobs:
           node scripts/release-assurance.js "${{ runner.temp }}/admitted" "${{ runner.temp }}/security"
           npm run verify:release-codeql -- "${{ runner.temp }}/admitted" "${{ runner.temp }}/security"
       - uses: ./.github/actions/upload-evidence
+        id: securityUpload
         timeout-minutes: 5
         if: always()
         with:
           name: "public-security-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/security"
           retention-days: 30
+      - name: Acknowledge the original public upload
+        if: steps.securityUpload.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_ARTIFACT_ROLE: public-security
+          PRODUCER_ARTIFACT_ID: ${{ steps.securityUpload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.securityUpload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   qualified:
     if: always()
     needs: [admit, registry, security]
@@ -147,6 +169,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,9 +195,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: npm run collect:registry-evidence -- "${{ runner.temp }}/admitted" "${{ runner.temp }}/collection"
       - uses: ./.github/actions/upload-evidence
+        id: publicUpload
         timeout-minutes: 5
         if: always()
         with:
           name: "public-registry-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/admitted"
           retention-days: 90
+      - name: Acknowledge the original public upload
+        if: steps.publicUpload.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_ARTIFACT_ROLE: public-registry
+          PRODUCER_ARTIFACT_ID: ${{ steps.publicUpload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.publicUpload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js

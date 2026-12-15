@@ -1,7 +1,21 @@
 export declare const limitFlag: (/** @type {*} */ name: any) => any;
 export declare const RESOURCE_OPTIONS: any;
 export declare const RUNTIME_OPTIONS: any;
+/** Report malformed control JSON without including parser excerpts. */
+export declare function parseCliControlJson(
+  /** @type {string | undefined} */ encoded: string | undefined,
+  /** @type {string} */ control: string,
+): any;
+/** Decode one schema resource scalar, including the unlimited sentinel. */
+export declare function resourceValue(
+  /** @type {string} */ value: string,
+  /** @type {string} */ flag: string,
+): number | null;
 export declare function resourceCliLimits(
+  /** @type {*} */ values: any,
+  encoded?: string | undefined,
+): any;
+export declare function runtimeCliControls(
   /** @type {*} */ values: any,
   encoded?: string | undefined,
 ): any;
@@ -12,21 +26,22 @@ export declare function resourceCliControls(
   capacityLimits: any;
   runtimeControls: any;
 };
+/** The same public operations drive discovery, help and dispatch. */
 export declare const COMMANDS: Readonly<{
-  check: "Check complete repository obligations and deliver final execution evidence.";
-  "check-files": "Check literal selected files or virtual stdin; no complete repository verdict.";
-  "check-source": "Check raw stdin bytes under an explicit source contract; no repository policy.";
-  format: "Preflight the complete repository and explicitly format writable physical sources.";
-  normalize: "Preflight complete candidate obligations and NFC-repair explicit physical paths.";
+  check: "Check a repository, named physical files or stdin.";
+  format: "Format strict JSON without changing strings or number tokens.";
+  normalize: "Apply NFC to keys and string values, refusing key collisions.";
 }>;
 export declare const CLI_OPTIONS: any;
 export declare function transformCliControls(/** @type {*} */ values: any): any;
+/** Describe scope, delivery and control syntax without inspecting the environment. */
 export declare function commandHelp(
   /** @type {string | undefined} */ command?: string | undefined,
 ): string;
-/** Reject conflicts before context, policy, resource environment or input work. */
+/** Resolve one operation before a context factory or any input reader runs. */
 export declare function admitCommand(
   /** @type {string} */ command: string,
   /** @type {*} */ values: any,
   /** @type {string[]} */ files: string[],
-): void;
+  terminated?: boolean,
+): "raw" | "repository" | "selected" | "virtual";

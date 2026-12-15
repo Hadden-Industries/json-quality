@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { gitReadEnvironment } from "../../src/repository-discovery.js";
+import { temporaryDirectory } from "../temporary-directory.js";
 import { nativeTemporaryRoot } from "./client.mjs";
 
 const harness = fileURLToPath(
@@ -20,6 +21,39 @@ function benchmark(args, options = {}) {
     ...options,
   });
 }
+
+test("benchmark budgets one policy before admitting bulk format workloads", (t) => {
+  const unavailable = join(temporaryDirectory(t, "benchmark-cap-"), "missing");
+  // Fail as soon as the runner attempts to create a fixture, so the accepted
+  // boundary can be observed without allocating a large corpus.
+  const options = {
+    env: {
+      ...process.env,
+      TMPDIR: unavailable,
+      TEMP: unavailable,
+      TMP: unavailable,
+    },
+  };
+  for (const [workload, maximum] of [
+    ["format", 4095],
+    ["format-preview", 4095],
+    ["check", 49999],
+    ["normalize", 49999],
+  ]) {
+    const args = ["--workload", workload, "--files"];
+    const excess = benchmark([...args, String(maximum + 1)], options);
+    assert.ifError(excess.error);
+    assert.equal(excess.status, 1, workload);
+    assert.ok(
+      excess.stderr.includes(`0..${maximum} JSON documents plus one policy`),
+      excess.stderr,
+    );
+    const accepted = benchmark([...args, String(maximum)], options);
+    assert.ifError(accepted.error);
+    assert.equal(accepted.status, 1, workload);
+    assert.match(accepted.stderr, /ENOENT.+mkdtemp/u);
+  }
+});
 
 test("benchmark isolates inherited Git authority and records rewrite phases/native identity", async () => {
   const root = await mkdtemp(
@@ -93,6 +127,64 @@ test("benchmark isolates inherited Git authority and records rewrite phases/nati
   }
 });
 
+test("no-op formatting benchmark requires both permission passes", async (t) => {
+  const root = await mkdtemp(join(nativeTemporaryRoot, "benchmark-noop-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const output = join(root, "noop.json");
+  const child = benchmark([
+    "--workload",
+    "format",
+    "--files",
+    "3",
+    "--changed",
+    "0",
+    "--assert-batching",
+    "--repetitions",
+    "1",
+    "--output",
+    output,
+  ]);
+  assert.equal(child.status, 0, child.error?.message ?? child.stderr);
+  const {
+    workload,
+    samples: [sample],
+  } = JSON.parse(await readFile(output, "utf8"));
+  assert.equal(workload.maximumDocuments, 4095);
+  assert.equal(sample.counts["git-ignore"], 2);
+  assert.equal(sample.terminal.writtenPathCount, "0");
+});
+test("preview benchmark verifies both permission passes and changed candidates without writes", async () => {
+  const root = await mkdtemp(join(nativeTemporaryRoot, "benchmark-preview-")),
+    output = join(root, "preview.json");
+  try {
+    const child = benchmark([
+      "--workload",
+      "format-preview",
+      "--files",
+      "3",
+      "--changed",
+      "2",
+      "--assert-batching",
+      "--repetitions",
+      "1",
+      "--output",
+      output,
+    ]);
+    assert.equal(child.status, 0, child.error?.message ?? child.stderr);
+    const {
+      samples: [sample],
+    } = JSON.parse(await readFile(output, "utf8"));
+    assert.equal(sample.terminal.type, "format-preview-terminal");
+    assert.equal(sample.terminal.selectedPathCount, "4");
+    assert.equal(sample.terminal.changedPathCount, "2");
+    assert.equal(sample.counts["git-ignore"], 2);
+    assert.equal(sample.phases.rewrite["format-preview-change"].count, 4);
+    assert.equal(sample.phases.rewrite.written, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("failed benchmark retains the common recipe and available environment", async () => {
   const root = await mkdtemp(join(nativeTemporaryRoot, "benchmark-failure-")),
     output = join(root, "failed.json");
@@ -115,13 +207,14 @@ test("failed benchmark retains the common recipe and available environment", asy
     const report = JSON.parse(await readFile(output, "utf8"));
     assert.equal(report.status, "failed");
     assert.equal(report.workload.nonJsonRecords, 3);
+    assert.equal(report.workload.maximumDocuments, 49999);
     assert.equal(report.workload.warmups, 1);
     assert.match(report.workload.fixtureSha256, /^[a-f0-9]{64}$/u);
     assert.equal(report.environment.node, process.version);
     assert.ok(Array.isArray(report.identities));
     assert.ok(Array.isArray(report.samples));
     assert.ok(report.error.includes("missing"));
-    const overCapacity = benchmark(["--files", "50000"]);
+    const overCapacity = benchmark(["--workload", "check", "--files", "50000"]);
     assert.notEqual(overCapacity.status, 0);
     assert.match(overCapacity.stderr, /49999 JSON documents plus one policy/u);
   } finally {

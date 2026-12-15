@@ -11,38 +11,57 @@ import { discoverCli } from "../src/cli-discovery.js";
 
 test("CLI discovery parses contextual help before operation admission", () => {
   assert.match(discoverCli([]).discovery, /Usage: json-quality/u);
-  for (const command of [
-    "check",
-    "check-files",
-    "check-source",
-    "format",
-    "normalize",
-  ])
-    assert.match(
-      discoverCli([command, "--help"]).discovery,
-      new RegExp("Usage: json-quality " + command + " ", "u"),
-    );
-  assert.match(
-    discoverCli(["format", "--root", "ignored", "--help"]).discovery,
-    /policy-aware stdin/u,
-  );
+  for (const command of ["check", "format", "normalize"])
+    for (const flag of ["--help", "-h"])
+      assert.match(
+        discoverCli([command, flag]).discovery,
+        new RegExp("Usage: json-quality " + command + " ", "u"),
+      );
   assert.deepEqual(
     discoverCli(["format", "--dry-run", "--", "-file.json"]).positionals,
     ["-file.json"],
   );
   for (const args of [
+    ["check"],
+    ["check", "--all"],
+    ["check", "--", "a.json"],
+    ["check", "--stdin"],
+    ["check", "--stdin", "--raw", "--contract", "{}"],
+    ["check", "--stdin", "--stdin-filepath", "a.json"],
+    ["format", "--write", "--all"],
+    ["normalize", "--dry-run", "--all"],
+    ["normalize", "--dry-run", "--preflight", "repository", "a.json"],
+  ])
+    assert.equal(discoverCli(args).discovery, undefined, args.join(" "));
+  for (const args of [
     ["format"],
+    ["format", "--write"],
     ["normalize", "--write"],
     ["format", "--no-write"],
     ["format", "--write", "--dry-run"],
-    ["check", "--", "a.json"],
-    ["check", "--stdin"],
-    ["check-source", "--root", "."],
-    ["check-files", "--stdin"],
-    ["check-files", "--contract", "{}", "a.json"],
+    ["check", "--"],
+    ["check", "--", ""],
+    ["check", "--all", "--"],
+    ["check", "--all", "a.json"],
+    ["check", "--all", "--all"],
+    ["check", "--no-all"],
+    ["check", "--no-help"],
+    ["check", "--no-ndjson"],
+    ["check", "--no-stdin"],
+    ["check", "--all", "--stdin"],
+    ["check", "--preflight=repository", "a.json"],
+    ["check", "--stdin", "--contract", "{}"],
+    ["check", "--stdin", "--"],
+    ["check", "--stdin", "--stdin-filepath", "a.json", "--", "b.json"],
+    ["check", "--stdin", "--raw", "--stdin-filepath", "a.json", "--root", "."],
+    ["format", "--write", "--all", "--preflight=repository"],
+    ["format", "--write", "--all", "--", "a.json"],
+    ["format", "--write", "--preflight=selected", "a.json"],
+    ["normalize", "--stdin", "--all"],
     ["format", "--stdin", "--root", "."],
     ["format", "--stdin", "--write"],
     ["format", "--stdin", "a.json"],
+    ["format", "--root", "ignored", "--help"],
     ["check", "--transform-controls", "false"],
     ["check", "--quiet", "--ndjson"],
     ["check", "--diagnostic-display-level", "bad"],
@@ -50,9 +69,12 @@ test("CLI discovery parses contextual help before operation admission", () => {
     ["--help", "--version"],
     ["check", "--version"],
     ["--help", "--ndjson"],
+    ["check", "--root="],
+    ["check", "--root", ".", "--root", "."],
     ["check", "--root", "a", "--root", "b"],
     [
-      "check-source",
+      "check",
+      "--stdin",
       "--stdin-filepath",
       "a.json",
       "--stdin-filepath",
@@ -97,7 +119,7 @@ for (const filename of ["cli.js", "qualification-cli.js"]) {
       assert.equal(result.stdout, version + "\n");
       assert.equal(result.stderr, "");
     }
-    for (const args of [[], ["--help"]]) {
+    for (const args of [[], ["--help"], ["-h"]]) {
       const result = run(args);
       assert.equal(result.status, 0, result.stderr + result.stdout);
       assert.match(result.stdout, /Usage:/u);
@@ -105,6 +127,12 @@ for (const filename of ["cli.js", "qualification-cli.js"]) {
     }
     for (const args of [
       ["--version", "--help"],
+      ["-vh"],
+      ["-hv"],
+      ["--help", "--no-runtime-controls"],
+      ["--no-help"],
+      ["--no-version"],
+      ["--max-check-time-ms", "bad", "--help"],
       ["--help", "--unknown-option"],
     ]) {
       const result = run(args);
@@ -145,7 +173,7 @@ test("qualification partial and obsolete environment do not become no-operation 
 });
 
 for (const [filename, help] of [
-  ["cli.js", /check-source/u],
+  ["cli.js", /check\|format\|normalize/u],
   ["qualification-cli.js", /trusted-commit-id/u],
 ]) {
   test(`the symlinked ${filename} binary runs, while importing it stays inert`, (t) => {

@@ -2,6 +2,13 @@
 // One monotonic elapsed-time owner, including explicit unlimited selections.
 const maximumTimerDelay = 2147483647;
 
+function deadlineFailure() {
+  return Object.assign(new Error("Execution time quota exceeded."), {
+    name: "TimeoutError",
+    code: "check-time-capacity",
+  });
+}
+
 function duration(/** @type {*} */ value) {
   if (value === null) return null;
   if (typeof value !== "number" && typeof value !== "string")
@@ -33,9 +40,35 @@ export function remainingDuration(
   const selected = duration(maximum);
   if (selected === null) return null;
   const remaining = selected - (now - began);
-  if (remaining <= 0)
-    throw new DOMException("Execution time quota exceeded.", "TimeoutError");
+  if (remaining <= 0) throw deadlineFailure();
   return Math.ceil(remaining);
+}
+
+/** Restore the owning reason only for a typed native cancellation. */
+export function nativeCancellationCause(
+  /** @type {AbortSignal|undefined} */ signal,
+  /** @type {unknown} */ error,
+) {
+  return signal?.aborted &&
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "cancelled"
+    ? signal.reason
+    : error;
+}
+
+/** Native setup can surface its cancellation as a generic native fault. */
+export async function setupBeforeDeadline(
+  /** @type {AbortSignal} */ signal,
+  /** @type {() => Promise<unknown>} */ exchange,
+) {
+  signal.throwIfAborted();
+  try {
+    await exchange();
+  } catch (error) {
+    throw nativeCancellationCause(signal, error);
+  }
+  signal.throwIfAborted();
 }
 
 /** A caller-owned lifetime: dispose after settlement, or abort through a parent.
@@ -63,10 +96,7 @@ export function createExecutionDeadline(
     if (timer !== undefined) clear(timer);
     timer = undefined;
   };
-  const expire = () =>
-    controller.abort(
-      new DOMException("Execution time quota exceeded.", "TimeoutError"),
-    );
+  const expire = () => controller.abort(deadlineFailure());
   const tick = () => {
     if (selected === null) return;
     const remaining = selected - (now() - began);

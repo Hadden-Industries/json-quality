@@ -69,17 +69,41 @@ Long finite deadlines use representable timer slices.
 The retired `maxConcurrency` setting did not control execution; its rejection introduced in cohort 4 remains in effect.
 One session serializes its protocol operations; use independent sessions for parallel work.
 
-These settings do not expose backend, segment, SQLite page/cache or spill-threshold selection. The same reader starts in memory, spills once when necessary and retains stable range/reference identities.
+These settings do not expose backend, segment, SQLite page/cache or spill-threshold selection.
+The same reader starts in memory, spills once when necessary and retains stable range/reference identities.
 With an unlimited managed-allocation quota, its finite 32 MiB working target still triggers spill; it does not limit total source bytes, nesting, scratch volume or traversal work.
 
 Frame bodies stay at most 64 KiB, and backpressure bounds transport batches independently of complete-document size.
 Existing byte buffers, native allocations, SQLite pages, census/index rows, diagnostics, controls and materialization reservations participate in their declared owners.
 Scratch exhaustion or failed transition makes the operation incomplete; it never selects a different parser.
 
+### Repository exclusion costs
+
+Omitted source bodies do not consume checked-source bytes or counts.
+Patterns still consume policy and managed memory.
+Git metadata, elapsed time and emitted NDJSON still use their usual budgets.
+Directory pruning avoids child traversal.
+For an excluded tracked file that can also appear in the directory walk, discovery reserves space for its exact identity and releases that space after reconciliation.
+The CLI also reserves temporary digest blocks for distinct file and directory omissions and releases them as checked source delivery begins.
+Immutable Git qualification uses the ordered tree to detect duplicate omissions.
+If a quota prevents complete accounting, the operation fails without a successful terminal.
+
+### Repair evidence
+
+The CLI reserves space for the evidence it keeps through preflight and replacement.
+Named operations reserve their selection metadata up front.
+Repository repairs charge original assessments that need reconciliation and reserve pages for the ordered replacement evidence before writing.
+Bulk operations also reserve identity and assessment digests for eligible physical inputs.
+They let the reader match each candidate to its original and verify that an unchanged candidate preserved the original assessment.
+When a logical provider participates, the reader also keeps references between checked containers and dependent candidates.
+These reservations share the managed memory budget with the census and transform workspace.
+If the reservation fails, the operation refuses before replacing files.
+
 ### What the memory quota measures
 
 The managed allocation quota does **not bound whole-process RSS**.
-Node/V8 and native loader/code pages, OS/runtime overhead, the bounded module-level schema template, producer-owned objects and caller-retained output have separate ownership or measurement. Qualify whole-process peaks for the actual operation/platform before making an RSS claim.
+Node/V8 and native loader/code pages, OS/runtime overhead, the bounded module-level schema template, producer-owned objects and caller-retained output have separate ownership or measurement.
+Qualify whole-process peaks for the actual operation/platform before making an RSS claim.
 
 An explicit materialization can refuse even when streamed checking succeeds.
 Raising a policy-byte limit does not automatically raise the runtime workspace needed to validate its object graph.
@@ -108,8 +132,8 @@ const session = await openJsonSourceSession({
 json-quality check --root . --ndjson --max-source-bytes 134217728
 json-quality check --root . --ndjson --no-capacity-limits
 json-quality check --root . --ndjson --no-capacity-limits --no-runtime-controls
-json-quality check-source --ndjson --no-capacity-limits --no-runtime-controls --max-source-bytes 1024
-json-quality check-source --ndjson --max-managed-memory-bytes 16777216
+json-quality check --stdin --ndjson --no-capacity-limits --no-runtime-controls --max-source-bytes 1024
+json-quality check --stdin --ndjson --max-managed-memory-bytes 16777216
 ```
 
 CLI names are the schema names converted to kebab case.
@@ -136,8 +160,8 @@ The former hidden one-second qualification reporting timeout and 2,048-character
 Invalid or conflicting invocation controls cannot authorize unlimited reporting, and resource-looking filenames after `--` remain literal data.
 Failed sinks are never retried; failure-report delivery cannot turn operational exit 2 into success.
 
-The version-5 event schema admits complete diagnostic messages within the selected output budget and continues to accept historical `truncated: true` failure events.
-Consumers using an older schema copy must refresh it before accepting extended messages and the extended resource snapshot.
+Event schema 7 admits complete diagnostic messages within the selected output budget and retains the `truncated` indicator.
+Use the matching schema and semantic validator for the producer's cohort.
 
 `maxHumanPathCodePoints` and `maxHumanPointerCodePoints` select terminal display excerpts before control-character escaping; `null` keeps the full text.
 They are presentation controls: complete machine events and all integrity decisions retain their existing meaning.

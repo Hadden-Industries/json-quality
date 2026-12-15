@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Recover expired operation inputs from immutable assets plus complete owner-signed history. */
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   api,
@@ -11,7 +11,11 @@ import {
   readHistoryTarget,
 } from "./release-provider.js";
 import {
+  archiveInventory,
+  assertNativeExecutableModes,
   readJson,
+  releaseArtifactBytes,
+  verifyArchive,
   regularBytes,
   save,
   sha256,
@@ -22,11 +26,170 @@ import {
   effectJournal,
 } from "./release-contract.js";
 import { acquireArchiveEvidence } from "./release-assets.js";
+import { nativeInventory, nativeSourceDigest } from "./release-distribution.js";
+import { hasPairedOrigins } from "./release-identity.js";
 import { verifyQualifiedTarget } from "./qualified-release-contract.js";
 import { sealBundle } from "./release-records.js";
 import { originalAvailabilityEffect } from "./release-availability-contract.js";
 
-export function recoverArchivedAdmission(directory, env) {
+/** Reopen the runtime controls shipped with this build. The current controller
+ * can have a newer cohort and must not supply any missing historical bytes.
+ */
+function archivedControls(inventory) {
+  const members = new Map(inventory.files.map((file) => [file.path, file]));
+  const schemas = Object.fromEntries(
+    [
+      "configuration.schema.json",
+      "source-contract.schema.json",
+      "contract-cohort.json",
+    ].map((name) => {
+      const { sha256, size } = members.get("schemas/" + name);
+      return [name, { sha256, bytes: size }];
+    }),
+  );
+  return {
+    schemas,
+    cohort: JSON.parse(inventory.contents.get("schemas/contract-cohort.json")),
+    platforms: members.get("assets/native-packages.json").sha256,
+  };
+}
+
+/** Reconcile the independent producer and runtime records with the streamed
+ * package members, including files that are not loaded by the current host.
+ */
+function verifyArchivedComponent(release, record, native, controls) {
+  const { files, contents } = native;
+  const build = JSON.parse(contents.get("build-evidence.json"));
+  const component = JSON.parse(contents.get("component.json"));
+  const notices = JSON.parse(contents.get("notice-inventory.json"));
+  const { platform } = record;
+  assert.equal(build.schemaVersion, 1);
+  assert.equal(build.platform, platform);
+  assert.equal(component.platform, platform);
+  // Build evidence is the only member omitted from its own digest map.
+  const hashes = Object.fromEntries(
+    files
+      .filter(({ path }) => path !== "build-evidence.json")
+      .map(({ path, sha256 }) => [path, sha256]),
+  );
+  assert.deepEqual(
+    build.artifactFiles,
+    hashes,
+    "Archived native file inventory differs for " + platform,
+  );
+  // verifyManifest already requires the exact platform binary roster, sizes and
+  // digests. The verified member census ties them to this tarball.
+  assert.deepEqual(
+    component.artifacts,
+    record.artifacts,
+    "Archived native binaries differ for " + platform,
+  );
+  assert.deepEqual(
+    build.dependencies,
+    record.components,
+    "Archived native dependencies differ for " + platform,
+  );
+  assert.equal(notices.schemaVersion, 1);
+  const noticeMessage = "Archived native notices differ for " + platform;
+  assert.deepEqual(notices.originalFiles, record.notices, noticeMessage);
+  const sizes = new Map(files.map((file) => [file.path, file.size]));
+  for (const notice of notices.originalFiles)
+    assert.equal(
+      notice.bytes,
+      sizes.get("notices/" + notice.path),
+      noticeMessage,
+    );
+
+  // Both producer summaries can agree on a substituted claim. Derive
+  // the identity from this archive's input map, never the live checkout.
+  const digest = nativeSourceDigest(build.sourceInputs);
+  const message = "Archived native source digest differs for " + platform;
+  assert.equal(build.sourceInputsSha256, digest, message);
+  assert.equal(component.sourceInputsSha256, digest, message);
+  assert.equal(record.sourceInputsSha256, digest, message);
+  // Historical embedded releases predate source-bound producer origins.
+  if (hasPairedOrigins(release))
+    assert.equal(record.origin.sourceInputsSha256, digest, message);
+  const controlMessage = "Archived native controls differ for " + platform;
+  assert.deepEqual(component.controlSchemas, controls.schemas, controlMessage);
+  assert.deepEqual(component.cohort, controls.cohort, controlMessage);
+  assert.equal(
+    component.schemaVersion,
+    controls.cohort.componentSchemaVersion,
+    controlMessage,
+  );
+  assert.equal(
+    component.nodeApiVersion,
+    controls.cohort.nodeApiVersion,
+    controlMessage,
+  );
+  assert.equal(
+    component.configurationSchemaSha256,
+    controls.schemas["configuration.schema.json"].sha256,
+    controlMessage,
+  );
+  for (const [name, member] of Object.entries(controls.schemas))
+    assert.equal(
+      build.sourceInputs["schemas/" + name],
+      member.sha256,
+      controlMessage,
+    );
+  assert.equal(
+    build.sourceInputs["assets/native-packages.json"],
+    controls.platforms,
+    controlMessage,
+  );
+  assert.equal(
+    component.components.nodeApiVersion,
+    component.nodeApiVersion,
+    controlMessage,
+  );
+  return component.components;
+}
+
+/** Recompute the shipped inventory from the immutable npm archive. The
+ * caller supplies a manifest authenticated by its signed checkpoint.
+ */
+export async function replayNativeArchive(directory, release) {
+  if (release.schemaVersion < 5) return;
+  verifyManifest(release, { historical: true });
+  const path = join(directory, release.archive.filename);
+  verifyArchive(releaseArtifactBytes(path), release.archive);
+  const inventory = await archiveInventory(path);
+  const { files, embeddedExecutableMode } = inventory;
+  assertNativeExecutableModes([
+    { path: "json-quality-native", mode: embeddedExecutableMode },
+  ]);
+  assert.deepEqual(
+    files,
+    release.archive.files,
+    "Archived member census differs from authenticated native observations",
+  );
+  const controls = archivedControls(inventory);
+  // The two builds select different archives from one shared dependency policy.
+  const [first, second] = release.distribution.native.map((record) =>
+    verifyArchivedComponent(
+      release,
+      record,
+      nativeInventory(inventory, record.platform),
+      controls,
+    ),
+  );
+  assert.deepEqual(
+    first,
+    second,
+    "Archived native component versions disagree",
+  );
+}
+
+export async function recoverArchivedAdmission(directory, env) {
+  // Reconstruction creates a new index. Never treat a previous admission,
+  // partial recovery or original signed tree as its scratch directory.
+  assert.equal(
+    readdirSync(directory).length,
+    0,
+    "Expected an empty recovery directory",
+  );
   assert.equal(sha256(Buffer.from(env.OPERATION_JSON)), env.OPERATION_SHA);
   const operation = JSON.parse(env.OPERATION_JSON);
   assert.equal(operation.owner, "maksymshostak");
@@ -97,6 +260,7 @@ export function recoverArchivedAdmission(directory, env) {
     verified.release,
   );
   signedTag(verified.release);
+  await replayNativeArchive(directory, verified.release);
   const index = readJson(join(directory, "release-assets.json"));
   const names = (
     index.schemaVersion === 2

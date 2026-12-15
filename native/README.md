@@ -2,8 +2,28 @@
 
 The Node-API addon and standalone executable share one C++20 checker.
 Use this guide to produce and stage verified native payloads on Windows x64 and Linux x64/glibc.
-Consumers install the matching platform package with npm.
+One npm archive contains both payloads.
+The runtime verifies the matching component on first use.
 See the [native protocol](../docs/native-protocol.md) to call the executable from another host and the [design checkpoint](../docs/plans/2026-10-23-oversized-json-design-checkpoint.md) for its design history.
+
+## Restore a source checkout
+
+From the repository root, run `npm run restore:native` with the project's Node.js and Python versions.
+This explicit development step also works as `node scripts/restore-native.js` before installing npm dependencies.
+It verifies both platforms against `native/production-origins.json`, including the current build inputs, file membership, hashes and notices.
+An intact local pair is reusable offline.
+
+The command looks for the immutable GitHub Release matching `package.json` and extracts the native files from its self-contained npm archive.
+Before publication it uses the two original GitHub Actions artifacts pinned in the origin record.
+Supply `GH_TOKEN` or `GITHUB_TOKEN` to that process with Actions read access.
+For example, with an authenticated GitHub CLI in a POSIX shell, run `GH_TOKEN="$(gh auth token)" node scripts/restore-native.js`.
+If the uploads have expired, use a published version containing the exact pinned pair with `npm run restore:native -- --release 2.0.0`, or arrange fresh production and adoption.
+The command rejects a published archive that fails verification.
+
+After changing revisions or interrupting a restore, review any stale files before running `npm run restore:native -- --replace`.
+Use the same flag with `--release` to request a specific archive over an existing cache.
+Replacement preserves unknown files and stops if they conflict with the expected inventory.
+Keep local experiments outside the ignored `native/prebuilt/` cache.
 
 ## Reuse the maintained producer
 
@@ -24,7 +44,7 @@ The Windows producer uses its installed MSVC/Windows SDK through CMake; Linux us
 Use `--archive` when you already have a pinned archive.
 
 ```sh
-npm run build:native -- --workspace /absolute/owned/native-workspace --archive boost=/cache/boost_1_92_0.tar.gz
+npm run build:native -- --workspace /absolute/owned/native-workspace --archive boost=/cache/boost_1_93_0.tar.gz
 ```
 
 `--archive NAME=PATH` reuses only bytes matching the committed archive digest.
@@ -45,20 +65,20 @@ The focused profiles cover CLI behavior (`cli-community`) or resource controls a
 For source-bound payloads without runtime qualification, use `run_checks: false` with `verification_profile: full`.
 
 A hosted build needs the exact source ref available on GitHub; no entry point silently pushes source, rewrites a manifest or adopts a component.
-Compiler/sanitizer diagnostics remain in native job logs; only component payloads with a staging/package consumer are artifacts.
+Compiler and sanitizer diagnostics remain in the job logs.
+Linux production also retains a separate symbol artifact for the engine and both clients.
 
 ### Stage and qualify the outputs
 
-Download both platform payloads by their immutable artifact IDs from the same successful producer run.
-Verify the recorded source commit, platform and source-input identity, then stage each exact absolute artifact directory through `native/stage.py`.
-Staging independently checks the current producer/control inputs and copied member digests; it publishes `component.json` last and reports qualification as pending.
-
-Commit the resulting verified platform asset changes as a new candidate before packing: the packer requires clean committed source and consumes `native/prebuilt`, not the workflow's remote artifacts.
+Follow the [production adoption procedure](../docs/release-operations.md#prepare-the-native-payloads) to select a new pair from one designated successful run.
+Review and commit its origin record and the matching fixture digests.
+Git ignores the local component trees under `native/prebuilt/`.
+The packer requires clean committed source and verifies its private copy of both trees against the selected origins.
 The release qualification workflow does not automatically adopt a separate native build's outputs.
-Qualify the resulting frozen core/platform archives in the required Windows/Linux runtime lanes and root/isolated layouts, following [release operations](../docs/release-operations.md).
+Qualify the resulting frozen two-platform archive in the required Windows/Linux runtime lanes and root/isolated layouts, following [release operations](../docs/release-operations.md).
 
 Rebuild both platforms when any embedded first-party producer/control input changes.
-The input inventory includes the producer and configuration/source-contract schema bytes, so a dialect/identifier migration requires new binaries even if the C++ source is unchanged.
+The input inventory includes the producer, native platform map and configuration/source-contract schema bytes, so a dialect/identifier migration requires new binaries even if the C++ source is unchanged.
 
 Do not edit hashes in old component manifests to make them appear current.
 When the inputs match, reuse the existing verified component; when they differ, reuse this process and its checked dependencies to produce the new component.
@@ -85,7 +105,13 @@ Ordinary findings retain the necessary structural ancestors, while explicit valu
 `resource_policy.hpp` uses annotations projected from the configuration schema by the verified builder.
 One session accounts for source bytes and counts, records, diagnostics, transport output, retained state and materialization reservations across successive sources.
 
-Admission ceilings may be removed explicitly; finite working memory, scratch, nesting, elapsed time and the single active checking lane remain enforced.
+Disabling admission ceilings leaves the selected runtime controls in effect.
+Set `runtimeControls: false` or set individual runtime controls to `null` to remove those ceilings.
+The 32 MiB working target can still trigger spill.
+Frame bodies stay bounded at 64 KiB, and a session still serializes operations.
+Managed allocation covers declared ownership within the checker.
+Whole-process RSS has separate owners.
+See [resource limits](../docs/resource-limits.md) and the [native protocol](../docs/native-protocol.md).
 Repository and acquisition adapters apply the remaining tool, Git, cache and policy controls through their owning operations.
 
 ### Linked sources and repository inventory
@@ -112,16 +138,34 @@ The exported session API/CLI and strict policy bootstrap compose these owners; e
 
 ### Transport bindings
 
+`bindings/engine.cpp` links the checker and its private dependencies once per platform.
+`build.py` builds the engine first and separates release symbols on Linux.
+It writes the resulting size and SHA-256 into a generated header for both clients.
+Use the producer for the full build.
+A change to the final library invalidates both clients.
+
+`core/engine_library.hpp` loads the verified sibling under its fixed name without modifying process search paths.
+Windows opens the module by absolute path and checks the loaded file identity.
+Linux loads the verified descriptor through `/proc/self/fd` and keeps it open while the library is in use.
+The private versioned interface in `core/engine_api.hpp` keeps session allocation and destruction in the library.
+Callers must copy any reply bytes they retain before the callback returns.
+
 `bindings/node_api.cpp` transfers bounded byte frames through Node-API 9 asynchronous work.
 `bindings/framed_stdio.cpp` supplies the same service without a Node runtime.
 Neither binding implements grammar or quality decisions.
+
+`bindings/rewrite_access.cpp` supplies the Node writer with handle-based file identity and access checks.
+It uses Win32 security descriptors on NTFS and the Linux kernel POSIX access ACL interface.
+The framed helper and the control protocol remain independent of filesystem writes.
 Windows path boundaries convert UTF-8 explicitly to native filesystem paths and use UTF-8 for the SQLite C API.
 
 ### Build inputs and conformance tests
 
 Build only from pinned, verified dependency artifacts.
 ICU's official ZIP supplies Windows sources; its separately pinned POSIX tar archive supplies Linux sources with their original shell-script line endings.
-The producer preserves their executable mode bits on POSIX hosts while removing set-id and group/world write permissions.
+Both targets link ICU common with the upstream static stub data target.
+The Unicode conformance and ICU data tests cover the built-in tables and absence of the full ICU archive.
+The producer preserves executable mode bits on POSIX hosts while removing set-id and group/world write permissions.
 Build progress is written to standard error; standard output contains only the final JSON result.
 
 Consumer acquisition must load verified platform artifacts without lifecycle downloads, a compiler, global ICU or an alternate JavaScript reader.

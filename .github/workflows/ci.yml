@@ -2,17 +2,22 @@ name: CI
 on:
   pull_request:
     branches: [main]
-    types: [ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_call:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: deliberate-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: deliberate-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   policy:
     name: Candidate policy
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     outputs:
@@ -30,7 +35,16 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          node --input-type=module -e 'import assert from "node:assert/strict"; import {execFileSync} from "node:child_process"; const e=process.env; assert.ok(e.EVENT==="pull_request" && e.ACTION==="ready_for_review" && e.DRAFT==="false" || e.EVENT==="workflow_dispatch" && e.REF==="refs/heads/main"); assert.equal(execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),e.EXPECTED_SHA);'
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {execFileSync} from "node:child_process"; const e=process.env; assert.ok(e.EVENT==="pull_request" && ["opened","reopened","synchronize","ready_for_review"].includes(e.ACTION) && e.DRAFT==="false" || e.EVENT==="workflow_dispatch" && e.REF==="refs/heads/main"); assert.equal(execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),e.EXPECTED_SHA);'
+      - name: Restore both verified native components for source checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/restore-native.js
+      - name: Authenticate native origins before PR proof fan-out
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/native-origins.js check
       - name: Check source quality before fan-out
         run: npm run check:source
       - id: policy
@@ -45,6 +59,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
   native:
     name: Native
     needs: policy
@@ -60,14 +75,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-producer
       - name: Reject vulnerable dependency additions
         if: github.event_name == 'pull_request'
-        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
           comment-summary-in-pr: never
-      - run: npm run audit:dependencies
   codeql:
     name: CodeQL
     needs: policy
@@ -84,9 +97,15 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
       security-events: read
     steps:
+      - name: Withhold acceptance until the current integration is ready
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo 'Draft PR. Mark ready to run qualification and request acceptance.' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -102,7 +121,17 @@ jobs:
         if: github.event_name == 'pull_request' && steps.proof.outputs.path != ''
         timeout-minutes: 5
         uses: ./.github/actions/upload-evidence
+        id: proofUpload
         with:
           mode: upload
           path: ${{ steps.proof.outputs.path }}
           retention-days: 90
+      - name: Acknowledge the original ci upload
+        if: steps.proofUpload.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/ci.yml
+          PRODUCER_ARTIFACT_ROLE: ci-proof
+          PRODUCER_ARTIFACT_ID: ${{ steps.proofUpload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.proofUpload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js

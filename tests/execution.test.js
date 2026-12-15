@@ -107,7 +107,7 @@ test("tracked hidden JSON in a pruned ancestor is checked and cannot acquire wri
   execFileSync("git", ["-C", root, "add", "--force", path], {
     windowsHide: true,
   });
-  const events = await repositoryEvents({ root }, "format");
+  const events = await repositoryEvents({ root }, "format", { all: true });
   assert.equal(events.at(-1).type, "write-failure");
   assert.equal(events.at(-1).writtenPathCount, "0");
   assert.ok(
@@ -120,7 +120,9 @@ test("tracked hidden JSON in a pruned ancestor is checked and cannot acquire wri
   );
   assert.equal(readFileSync(join(root, path), "utf8"), original);
   writeFileSync(join(root, path), '{"name":"A\\u030a"}\n');
-  const normalized = await repositoryEvents({ root }, "normalize", [path]);
+  const normalized = await repositoryEvents({ root }, "normalize", {
+    files: [path],
+  });
   assert.equal(normalized.at(-1).type, "write-failure");
   assert.match(normalized.at(-1).message, /Protected/u);
 });
@@ -153,7 +155,7 @@ test(
       ],
       { windowsHide: true },
     );
-    const events = await repositoryEvents({ root }, "format");
+    const events = await repositoryEvents({ root }, "format", { all: true });
     assert.equal(events.at(-1).type, "write-failure");
     assert.equal(events.at(-1).writtenPathCount, "0");
     assert.equal(readFileSync(join(root, actualPath), "utf8"), original);
@@ -182,7 +184,7 @@ test("consumer ESLint/formatter configuration cannot weaken complete checking", 
 test("explicit formatting repairs valid authored bytes with fixed package options", async (t) => {
   const { root } = repository(t);
   writeFileSync(join(root, "source.json"), '{"x":1.00e+2}');
-  const events = await repositoryEvents({ root }, "format");
+  const events = await repositoryEvents({ root }, "format", { all: true });
   assert.equal(events.at(-1).type, "write-terminal");
   assert.equal(events.at(-1).writtenPathCount, "1");
   assert.equal(
@@ -194,7 +196,9 @@ test("an invalid unselected peer blocks every formatting write", async (t) => {
   const { root } = repository(t);
   writeFileSync(join(root, "source.json"), '{"x":1}');
   writeFileSync(join(root, "peer.json"), '{"x":1,"x":2}');
-  const events = await repositoryEvents({ root }, "format", ["source.json"]);
+  const events = await repositoryEvents({ root }, "format", {
+    files: ["source.json"],
+  });
   assert.equal(events.at(-1).type, "write-failure");
   assert.equal(events.at(-1).writtenPathCount, "0");
   assert.equal(readFileSync(join(root, "source.json"), "utf8"), '{"x":1}');
@@ -211,9 +215,9 @@ test("producer presentation protects both formatting and normalization effects",
   const bytes = '{"x":"e\\u0301"}\n';
   writeFileSync(join(root, "producer.json"), bytes);
   for (const operation of ["format", "normalize"]) {
-    const events = await repositoryEvents({ root }, operation, [
-      "producer.json",
-    ]);
+    const events = await repositoryEvents({ root }, operation, {
+      files: ["producer.json"],
+    });
     assert.equal(events.at(-1).type, "write-failure");
     assert.equal(events.at(-1).writtenPathCount, "0");
     assert.match(events.at(-1).message, /Protected/u);
@@ -251,7 +255,9 @@ test("a real source above 32 MiB is streamed only after raising source byte capa
 test("literal brackets in selected filenames cannot become tool globs", async (t) => {
   const { root } = repository(t);
   writeFileSync(join(root, "data[1].json"), '{"x":1}');
-  const events = await repositoryEvents({ root }, "format", ["data[1].json"]);
+  const events = await repositoryEvents({ root }, "format", {
+    files: ["data[1].json"],
+  });
   assert.equal(events.at(-1).type, "write-terminal");
   assert.equal(
     readFileSync(join(root, "data[1].json"), "utf8"),
@@ -264,7 +270,9 @@ test("malformed UTF-8 never authorizes normalization or replaces original bytes"
       0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d,
     ]);
   writeFileSync(join(root, "data.json"), bytes);
-  const events = await repositoryEvents({ root }, "normalize", ["data.json"]);
+  const events = await repositoryEvents({ root }, "normalize", {
+    files: ["data.json"],
+  });
   assert.equal(events.at(-1).type, "write-failure");
   assert.equal(events.at(-1).writtenPathCount, "0");
   assert.deepEqual(readFileSync(join(root, "data.json")), bytes);
@@ -277,7 +285,7 @@ test("late peer mutation reports earlier writes and leaves subsequent files unto
   let terminal;
   try {
     for await (const event of session.check()) terminal = event;
-    for await (const event of session.rewrite("format")) {
+    for await (const event of session.rewrite("format", { all: true })) {
       if (event.type === "written" && event.path === "a.json")
         writeFileSync(join(root, "b.json"), '{"changed":true}');
       terminal = event;

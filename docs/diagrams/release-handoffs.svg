@@ -9,14 +9,15 @@
               Release automation and owner handoffs
             </title>
             <desc id="release-handoffs-desc">
-              Resolve reusable qualification evidence and original archives,
-              then have the owner review identities, sign the tag and choose the
-              npm channel. Automation stages the native packages; the owner
-              approves both with npm 2FA. After their public checks, automation
-              stages core and the owner approves it. Qualify the public family
-              and archive the immutable GitHub release. Verify availability
-              against the reviewed decision. Direct latest publication does not
-              require a pilot-to-latest promotion.
+              Reuse qualified bytes or explicitly request fresh qualification.
+              When the release requires a restore rehearsal, verify the round
+              trip on both supported platforms. The owner reviews the evidence,
+              signs the tag and chooses the npm channel. Automation stages one
+              npm archive. The owner compares the staged bytes and approves
+              publication with npm two-factor authentication. After publication,
+              test public installs on both platforms. The owner accepts the
+              results for GitHub archival. Archive the release, then
+              independently verify immutability, assets and defaults.
             </desc>
             <defs>
               <marker
@@ -134,8 +135,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Resolve qualified</tspan>
-                <tspan x="256.0" dy="30">candidate and archives</tspan>
+                <tspan x="256.0" dy="0">Qualify the package</tspan>
+                <tspan x="256.0" dy="30">Rehearse if required</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -157,7 +158,7 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Review identity, sign tag</tspan>
+                <tspan x="704.0" dy="0">Review proof, sign tag</tspan>
                 <tspan x="704.0" dy="30">and choose npm channel</tspan>
               </text>
             </g>
@@ -180,7 +181,7 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Stage native packages</tspan>
+                <tspan x="256.0" dy="0">Stage one npm archive</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -202,8 +203,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Approve both native</tspan>
-                <tspan x="704.0" dy="30">stages with npm 2FA</tspan>
+                <tspan x="704.0" dy="0">Compare staged bytes</tspan>
+                <tspan x="704.0" dy="30">Publish with npm 2FA</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -225,8 +226,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Verify public natives;</tspan>
-                <tspan x="256.0" dy="30">stage core</tspan>
+                <tspan x="256.0" dy="0">Test public installs</tspan>
+                <tspan x="256.0" dy="30">on both platforms</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -248,8 +249,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Approve core stage</tspan>
-                <tspan x="704.0" dy="30">with npm 2FA</tspan>
+                <tspan x="704.0" dy="0">Accept test results</tspan>
+                <tspan x="704.0" dy="30">for GitHub archival</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -271,8 +272,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Verify public family;</tspan>
-                <tspan x="256.0" dy="30">archive immutable release</tspan>
+                <tspan x="256.0" dy="0">Archive on GitHub</tspan>
+                <tspan x="256.0" dy="30">and verify immutability</tspan>
               </text>
             </g>
             <text
@@ -284,7 +285,7 @@
               fill="#1d2733"
             >
               <tspan x="480" dy="0">
-                Verify the reviewed channel; promote or restore only if needed.
+                Confirm the release ID, assets and defaults in a read-only job.
               </tspan>
             </text>
             <text

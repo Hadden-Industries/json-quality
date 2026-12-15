@@ -11,6 +11,8 @@ import {
   rmSync,
   renameSync,
   statSync,
+  cpSync,
+  readdirSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
@@ -23,9 +25,9 @@ import {
 } from "../src/installation.js";
 import { readPackReport } from "../scripts/pack.js";
 import {
-  nativePackages,
+  nativePlatforms,
   nativePlatformSpec,
-  resolveNativePackage,
+  resolveNativeComponent,
 } from "../src/native-packages.js";
 
 const name = "@hadden-industries/json-quality";
@@ -74,11 +76,31 @@ async function installation(
     name,
     version: "1.2.3",
     type: "module",
-    files: ["index.js", "src/check.js"],
-    optionalDependencies: Object.fromEntries(
-      Object.values(nativePackages).map((spec) => [spec.package, "1.2.3"]),
-    ),
+    jsonQuality: {
+      layout: "embedded-v2",
+      cohortVersion: 10,
+      platforms: "assets/native-packages.json",
+    },
+    exports: { "./native-platforms": "./assets/native-packages.json" },
+    files: [
+      "index.js",
+      "src/check.js",
+      "assets/native-packages.json",
+      "native/prebuilt",
+      "schemas",
+    ],
   };
+  for (const path of [
+    "assets/native-packages.json",
+    "native/prebuilt",
+    "schemas/contract-cohort.json",
+    "schemas/configuration.schema.json",
+    "schemas/source-contract.schema.json",
+  ]) {
+    cpSync(new URL("../" + path, import.meta.url), join(producer, path), {
+      recursive: true,
+    });
+  }
   const payload = "export const approved = true;\n";
   const implementation = "export const checked = true;\n";
   const binary = nativeBinary
@@ -129,13 +151,7 @@ async function installation(
   const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
   const toolingRoot = join(root, "consumer");
   const installedRoot = join(toolingRoot, "node_modules", name);
-  mkdirSync(installedRoot, { recursive: true });
-  writeFileSync(join(installedRoot, "package.json"), JSON.stringify(manifest));
-  writeFileSync(join(installedRoot, "index.js"), payload);
-  mkdirSync(join(installedRoot, "src"));
-  if (nativeBinary)
-    copyFileSync(binary, join(installedRoot, "native-component.node"));
-  writeFileSync(join(installedRoot, "src/check.js"), implementation);
+  cpSync(producer, installedRoot, { recursive: true });
   writeFileSync(
     join(toolingRoot, "package.json"),
     JSON.stringify({ private: true, devDependencies: { [name]: source } }),
@@ -150,57 +166,11 @@ async function installation(
           ? source
           : "https://registry.npmjs.org/@hadden-industries/json-quality/-/json-quality-1.2.3.tgz",
         integrity,
-        optionalDependencies: manifest.optionalDependencies,
       },
     },
   };
   const { spec } = nativePlatformSpec();
-  const nativeProducer = join(root, "native-producer"),
-    nativeRoot = join(toolingRoot, "node_modules", spec.package),
-    nativeManifest = {
-      name: spec.package,
-      version: "1.2.3",
-      os: spec.os,
-      cpu: spec.cpu,
-      ...(spec.libc ? { libc: spec.libc } : {}),
-      exports: { "./package.json": "./package.json" },
-      files: ["binding.txt"],
-    };
-  mkdirSync(nativeProducer);
-  mkdirSync(nativeRoot, { recursive: true });
-  for (const path of [nativeProducer, nativeRoot]) {
-    writeFileSync(join(path, "package.json"), JSON.stringify(nativeManifest));
-    writeFileSync(
-      join(path, "binding.txt"),
-      "independently packed native payload\n",
-    );
-  }
-  const nativePacked = readPackReport(
-    execFileSync(
-      process.env.JSON_QUALITY_PRODUCER_NODE ?? process.execPath,
-      [
-        process.env.JSON_QUALITY_PRODUCER_NPM ?? npm,
-        "pack",
-        "--ignore-scripts",
-        "--json",
-        "--pack-destination",
-        root,
-      ],
-      { cwd: nativeProducer, encoding: "utf8", windowsHide: true },
-    ),
-  );
-  const nativeBytes = readFileSync(join(root, nativePacked.filename));
-  await npmRequire("cacache").put(
-    join(cachePath, "_cacache"),
-    "independent-native-fixture",
-    nativeBytes,
-  );
-  lock.packages[`node_modules/${spec.package}`] = {
-    version: "1.2.3",
-    resolved: `https://registry.npmjs.org/${spec.package}/-/fixture-1.2.3.tgz`,
-    integrity: nativePacked.integrity,
-    optional: true,
-  };
+  const nativeRoot = join(installedRoot, spec.directory);
   writeFileSync(join(toolingRoot, "package-lock.json"), JSON.stringify(lock));
   // Fixture bookkeeping is not part of the closed public verifier request.
   return Object.defineProperties(
@@ -216,7 +186,7 @@ async function installation(
 test("native packed fixture validates cached bytes independently of installed files", async (t) => {
   const context = await installation(t);
   const result = await verifyJsonQualityInstallation(context);
-  assert.equal(result.fileCount, 5);
+  assert.equal(result.fileCount, 35);
   writeFileSync(
     join(context.installedRoot, "index.js"),
     "export const approved = false;\n",
@@ -243,7 +213,7 @@ test("verification quotas can be removed individually and together without weake
         verificationControls: { maximumArchiveBytes: null },
       })
     ).fileCount,
-    5,
+    35,
   );
   assert.equal(
     (
@@ -253,7 +223,7 @@ test("verification quotas can be removed individually and together without weake
         verificationControls: false,
       })
     ).fileCount,
-    5,
+    35,
   );
   writeFileSync(join(context.installedRoot, "index.js"), "changed\n");
   await assert.rejects(
@@ -283,84 +253,117 @@ test("unlimited verification reads metadata past the former fixed allocation", a
         verificationControls: false,
       })
     ).fileCount,
-    5,
+    35,
   );
 });
 
-test("the selected optional package has independent locked archive and installed-byte proof", async (t) => {
+test("one SRI covers both the selected and inactive component", async (t) => {
   const context = await installation(t);
-  const result = await verifyJsonQualityInstallation(context);
-  assert.equal(result.native.name, nativePlatformSpec().spec.package);
-  assert.equal(result.native.fileCount, 2);
-  writeFileSync(
-    join(context.nativeRoot, "binding.txt"),
-    "changed native payload\n",
-  );
+  const { native } = await verifyJsonQualityInstallation(context);
+  const { platform } = nativePlatformSpec();
+  assert.equal(native.selectedPlatform, platform);
+  assert.deepEqual(Object.keys(native.components).sort(), [
+    "linux-x64",
+    "win32-x64",
+  ]);
+  for (const [key, spec] of Object.entries(nativePlatforms)) {
+    const component = native.components[key];
+    assert.equal(component.directory, spec.directory);
+    assert.equal(component.fileCount, 14);
+    assert.deepEqual(
+      Object.keys(component.artifacts).sort(),
+      ["json-quality.node", spec.engine, spec.executable].sort(),
+    );
+    for (const name of [spec.executable, spec.engine]) {
+      const file = join(context.installedRoot, spec.directory, name);
+      const bytes = readFileSync(file);
+      assert.equal(
+        component.artifacts[name].sha256,
+        createHash("sha256").update(bytes).digest("hex"),
+      );
+      writeFileSync(file, "changed native payload");
+      await assert.rejects(
+        verifyJsonQualityInstallation(context),
+        /payload differs/u,
+      );
+      writeFileSync(file, bytes);
+    }
+  }
+});
+
+test("missing embedded components fail without an acquisition fallback", async (t) => {
+  const context = await installation(t);
+  rmSync(context.nativeRoot, { recursive: true });
   await assert.rejects(
     verifyJsonQualityInstallation(context),
     /payload differs/u,
   );
 });
 
-test("omitting the optional package fails explicitly without an acquisition fallback", async (t) => {
+test("a missing active component cannot resolve from an ancestor", async (t) => {
   const context = await installation(t);
-  rmSync(context.nativeRoot, { recursive: true });
-  await assert.rejects(
-    verifyJsonQualityInstallation(context),
-    /matching optional JSON Quality platform package/u,
+  const ancestor = join(
+    context.toolingRoot,
+    "..",
+    "native",
+    "prebuilt",
+    nativePlatformSpec().platform,
   );
-});
-
-test("runtime resolution refuses a same-version native package from an ancestor installation", async (t) => {
-  const context = await installation(t),
-    ancestor = join(
-      context.toolingRoot,
-      "..",
-      "node_modules",
-      nativePlatformSpec().spec.package,
-    );
   mkdirSync(dirname(ancestor), { recursive: true });
   renameSync(context.nativeRoot, ancestor);
-  await assert.rejects(
-    resolveNativePackage(context.installedRoot),
-    /outside its installation/u,
+  assert.throws(() => resolveNativeComponent(context.installedRoot));
+});
+
+test("a nested installation always selects its own component", async (t) => {
+  const context = await installation(t);
+  const nested = join(
+    context.toolingRoot,
+    "node_modules",
+    "parent",
+    "node_modules",
+    name,
+  );
+  mkdirSync(dirname(nested), { recursive: true });
+  renameSync(context.installedRoot, nested);
+  assert.equal(
+    resolveNativeComponent(nested).directory,
+    join(nested, nativePlatformSpec().spec.directory),
   );
 });
 
-test("runtime resolution retains native npm's ordinary nested core and hoisted optional package", async (t) => {
-  const context = await installation(t),
-    nested = join(
-      context.toolingRoot,
-      "node_modules",
-      "parent",
-      "node_modules",
-      name,
-    );
-  mkdirSync(dirname(nested), { recursive: true });
-  renameSync(context.installedRoot, nested);
-  const resolved = await resolveNativePackage(nested);
-  assert.equal(resolved.directory, context.nativeRoot);
-});
-
-test(
-  "producer links retain identity when Windows checkout spelling changes case",
-  { skip: process.platform !== "win32" },
-  async () => {
-    const root = fileURLToPath(new URL("../", import.meta.url));
-    const resolved = await resolveNativePackage(root.toLowerCase());
-    assert.equal(resolved.metadata.name, nativePlatformSpec().spec.package);
-  },
-);
-
-test("a mismatched optional package version cannot load as the selected core's native component", async (t) => {
+test("the verified archive refuses a lock that silently restores companions", async (t) => {
   const context = await installation(t);
-  const metadataPath = join(context.nativeRoot, "package.json"),
-    metadata = JSON.parse(readFileSync(metadataPath));
-  metadata.version = "9.9.9";
-  writeFileSync(metadataPath, JSON.stringify(metadata));
+  context.lock.packages["node_modules/" + name].optionalDependencies = {
+    [name + "-linux-x64"]: "1.2.3",
+  };
+  writeFileSync(
+    join(context.toolingRoot, "package-lock.json"),
+    JSON.stringify(context.lock),
+  );
   await assert.rejects(
     verifyJsonQualityInstallation(context),
-    /package identities differ/u,
+    /distribution differs/u,
+  );
+});
+
+test("the verified archive refuses undeclared installations and restored runtime dependencies", async (t) => {
+  const context = await installation(t);
+  const entry = context.lock.packages["node_modules/" + name];
+  const lock = join(context.toolingRoot, "package-lock.json");
+  entry.dependencies = { arbitrary: "1.0.0" };
+  writeFileSync(lock, JSON.stringify(context.lock));
+  await assert.rejects(
+    verifyJsonQualityInstallation(context),
+    /distribution differs/u,
+  );
+  delete entry.dependencies;
+  writeFileSync(lock, JSON.stringify(context.lock));
+  mkdirSync(join(context.installedRoot, "node_modules", "arbitrary"), {
+    recursive: true,
+  });
+  await assert.rejects(
+    verifyJsonQualityInstallation(context),
+    /Unexpected installed dependency directory/u,
   );
 });
 
@@ -373,7 +376,7 @@ test("a real native binary member is streamed under package transport quotas", a
         installationControls: { maximumPackageFamilyBytes: null },
       })
     ).fileCount,
-    6,
+    36,
   );
   const binary = join(context.installedRoot, "native-component.node");
   const bytes = readFileSync(binary);
@@ -415,17 +418,19 @@ test("installation verification rejects unknown controls and honors pre-aborted 
   );
 });
 
-test("family quotas admit two payloads exactly once and constrain the remaining archive", async (t) => {
-  const context = await installation(t),
-    bytes = [
-      join(context.installedRoot, "package.json"),
-      join(context.installedRoot, "index.js"),
-      join(context.installedRoot, "src/check.js"),
-      join(context.nativeRoot, "package.json"),
-      join(context.nativeRoot, "binding.txt"),
-    ].reduce((total, path) => total + statSync(path).size, 0);
+test("family quotas count both embedded trees once", async (t) => {
+  const context = await installation(t);
+  const bytes = readdirSync(context.installedRoot, {
+    recursive: true,
+    withFileTypes: true,
+  })
+    .filter((entry) => entry.isFile())
+    .reduce(
+      (sum, entry) => sum + statSync(join(entry.parentPath, entry.name)).size,
+      0,
+    );
   for (const installationControls of [
-    { maximumPackageFamilyFiles: 5, maximumPackageFamilyBytes: bytes },
+    { maximumPackageFamilyFiles: 35, maximumPackageFamilyBytes: bytes },
     { maximumPackageFamilyFiles: null, maximumPackageFamilyBytes: bytes },
     true,
     false,
@@ -437,10 +442,10 @@ test("family quotas admit two payloads exactly once and constrain the remaining 
           installationControls,
         })
       ).fileCount,
-      5,
+      35,
     );
   for (const installationControls of [
-    { maximumPackageFamilyFiles: 4 },
+    { maximumPackageFamilyFiles: 34 },
     { maximumPackageFamilyBytes: bytes - 1 },
   ])
     await assert.rejects(
@@ -508,7 +513,7 @@ test("default verification uses the selected npm CLI's native cache configuratio
           toolingRoot: context.toolingRoot,
         })
       ).fileCount,
-      5,
+      35,
     );
   } finally {
     if (previous === undefined) delete process.env.npm_config_cache;
@@ -568,10 +573,10 @@ test("payload bounds can be raised or bypassed without waiving file identity", a
     (
       await verifyJsonQualityInstallation({
         ...context,
-        installationControls: { maximumPackageFamilyFiles: 10 },
+        installationControls: { maximumPackageFamilyFiles: 40 },
       })
     ).fileCount,
-    5,
+    35,
   );
   assert.equal(
     (
@@ -580,7 +585,7 @@ test("payload bounds can be raised or bypassed without waiving file identity", a
         installationControls: false,
       })
     ).fileCount,
-    5,
+    35,
   );
   writeFileSync(join(context.installedRoot, "unexpected.js"), "unexpected\n");
   await assert.rejects(

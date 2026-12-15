@@ -18,7 +18,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { isPathContained } from "../src/paths.js";
 import { assertNativeExecutableModes } from "./release-contract.js";
 import { stageCore } from "./package-stage.js";
-import { nativePackages } from "../src/native-packages.js";
+import { nativePlatforms } from "../src/native-packages.js";
+import { verifyPackageSize } from "./package-size.js";
 import { producerToolchain } from "./qualification-process.js";
 import { synchronizePackageVersion } from "./project-package-version.js";
 
@@ -94,49 +95,17 @@ export function packCandidate(destination) {
   const sourceCommit = git(["rev-parse", "HEAD"]);
   const sourceTree = git(["rev-parse", "HEAD^{tree}"]);
   const stage = mkdtempSync(join(tmpdir(), "json-quality-core-"));
-  let packed;
-  const platformPackages = [];
+  let packed, components;
   try {
-    for (const [platform, spec] of Object.entries(nativePackages)) {
-      const directory = join(root, "native", "prebuilt", platform),
-        metadata = JSON.parse(readFileSync(join(directory, "package.json")));
-      if (
-        metadata.name !== spec.package ||
-        metadata.version !==
-          JSON.parse(readFileSync(join(root, "package.json"))).version
-      )
-        throw new Error("Platform package metadata differs from its core");
-      const nativePacked = runNpmPack(directory, { npm, destination });
-      if (platform === "linux-x64")
-        assertNativeExecutableModes(nativePacked.files);
-      const original = join(destination, nativePacked.filename),
-        archive = nativePacked.filename.replace(
-          /\.tgz$/u,
-          `-${sourceCommit}.tgz`,
-        );
-      copyFileSync(
-        original,
-        join(destination, archive),
-        constants.COPYFILE_EXCL,
-      );
-      unlinkSync(original);
-      const bytes = readFileSync(join(destination, archive));
-      platformPackages.push({
-        platform,
-        name: nativePacked.name,
-        version: nativePacked.version,
-        archive,
-        sha256: hash(bytes),
-        integrity: nativePacked.integrity,
-        files: nativePacked.files.map(({ path, size, mode }) => ({
-          path,
-          size,
-          mode,
-        })),
-      });
-    }
     const core = join(stage, "core");
     stageCore(root, core);
+    components = Object.entries(nativePlatforms).map(([platform, spec]) => ({
+      platform,
+      directory: spec.directory,
+      manifestSha256: hash(
+        readFileSync(join(core, spec.directory, "component.json")),
+      ),
+    }));
     packed = runNpmPack(core, { npm, destination });
   } finally {
     rmSync(stage, { recursive: true, force: true });
@@ -153,8 +122,14 @@ export function packCandidate(destination) {
   unlinkSync(original);
   const bytes = readFileSync(archive);
   const manifest = JSON.parse(readFileSync(resolve(root, "package.json")));
+  const linux = nativePlatforms["linux-x64"].directory + "/";
+  assertNativeExecutableModes(
+    packed.files
+      .filter(({ path }) => path.startsWith(linux))
+      .map((file) => ({ ...file, path: file.path.slice(linux.length) })),
+  );
   const provenance = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     name: packed.name,
     version: packed.version,
     sourceCommit,
@@ -169,20 +144,15 @@ export function packCandidate(destination) {
       workflow: process.env.GITHUB_WORKFLOW_REF ?? null,
       job: process.env.GITHUB_JOB ?? null,
       scope:
-        "package-family packing; native production has independent origins",
+        "One package containing both independently produced native components",
     },
     archive: archive.split(/[\\/]/u).at(-1),
     sha256: hash(bytes),
     integrity: packed.integrity,
     lockSha256: hash(readFileSync(resolve(root, "package-lock.json"))),
-    dependencies: manifest.dependencies,
-    optionalDependencies: Object.fromEntries(
-      Object.values(nativePackages).map((spec) => [
-        spec.package,
-        manifest.version,
-      ]),
-    ),
-    platformPackages,
+    dependencies: manifest.dependencies ?? {},
+    sizes: verifyPackageSize(bytes.length, packed.files, packed.unpackedSize),
+    components,
     files: packed.files.map(({ path, size, mode }) => ({ path, size, mode })),
   };
   if (

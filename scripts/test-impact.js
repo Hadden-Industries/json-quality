@@ -3,10 +3,59 @@
 export const fullFiles = new Set([
   "src/installation.js", // Reads the installed source/lock/metadata graph as data.
   "src/installed-component.js", // Fixed installed native assets are non-import inputs.
-  "src/native-packages.js", // Native npm platform packages are resolved dynamically.
+  "src/native-packages.js", // The host selects an embedded platform directory at runtime.
   "src/native-component.js", // Admission binds binary and generated-control bytes.
 ]);
 export const relations = [
+  ...["cli-stdin", "edited-policy", "cli-failure-resources"].map((name) => ({
+    dependency: "src/cli.js",
+    consumer: "tests/" + name + ".test.js",
+    kind: "node-process",
+  })),
+  {
+    dependency: "src/qualification-cli.js",
+    consumer: "tests/cli-failure-resources.test.js",
+    kind: "node-process",
+  },
+  {
+    dependency: "src/cli.js",
+    consumer: "tests/selection-workload.test.js",
+    kind: "node-process",
+  },
+  ...[
+    "bench-selection.mjs",
+    "selection-performance-probe.mjs",
+    "selection-native-observer.mjs",
+  ].map((file) => ({
+    dependency: "scripts/" + file,
+    consumer: "tests/selection-workload.test.js",
+    kind: "node-process",
+  })),
+  {
+    dependency: "scripts/observe-process-tree.py",
+    consumer: "tests/selection-workload.test.js",
+    kind: "python-process",
+  },
+  {
+    dependency: "scripts/standalone-cli-observer.js",
+    consumer: "tests/consumer-standalone-proof.test.js",
+    kind: "node-process",
+  },
+  {
+    dependency: "src/cli.js",
+    consumer: "tests/npm-selection.test.js",
+    kind: "node-process",
+  },
+  {
+    dependency: "tests/cli-effect-probe.mjs",
+    consumer: "tests/cli-delivery.test.js",
+    kind: "node-process",
+  },
+  {
+    dependency: "src/cli.js",
+    consumer: "tests/cli-delivery.test.js",
+    kind: "node-process",
+  },
   {
     dependency: "tests/native/process-observer-cleanup.py",
     consumer: "tests/native/process-observer.test.mjs",

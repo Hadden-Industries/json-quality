@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
+import { posix } from "node:path";
 import {
   resolveJsonQualityPolicy,
   defaultJsonQualityPolicy,
@@ -161,6 +162,31 @@ test("resolver enforces invocation bytes, nesting, memory and exact UTF-8 cost",
   assert.throws(() => resolveJsonQualityPolicy(deep), /nesting-capacity/u);
 });
 
+test("policy string blocks charge escaped keys and split Unicode pairs exactly", () => {
+  const key = "x".repeat(4095) + "😀",
+    value = '\b\t\n\f\r"\\\u0000é東京😀'.repeat(1024),
+    input = { [key]: value },
+    bytes = Buffer.byteLength(JSON.stringify(input)),
+    memory = bytes * 5 + 2 * 256;
+  assert.equal(
+    snapshotControl(input, { maximumBytes: bytes, maximumManagedBytes: memory })
+      .encodedByteLength,
+    BigInt(bytes),
+  );
+  assert.throws(
+    () => snapshotControl(input, { maximumBytes: bytes - 1 }),
+    /policy-byte-capacity/u,
+  );
+  assert.throws(
+    () => snapshotControl(input, { maximumManagedBytes: memory - 1 }),
+    /policy-managed-memory-capacity/u,
+  );
+  assert.throws(
+    () => snapshotControl("x".repeat(4095) + "\ud800"),
+    /policy-control-string/u,
+  );
+});
+
 test("policy snapshots reserve outstanding siblings before expanding nested containers", () => {
   const inner = Array(100).fill(null),
     outer = Array(100).fill(null),
@@ -233,6 +259,91 @@ test("policy snapshots reserve outstanding siblings before expanding nested cont
         retainedManagedBytes,
       }),
     /policy-managed-memory-capacity/u,
+  );
+});
+
+test("exception filtering agrees with Node for literal, wildcard and normalized paths", () => {
+  const patterns = [
+    ["src/a.json", "src/*.json"],
+    ["src/A.json"],
+    ["src/**"],
+    ["src/**/a.json"],
+    ["src/*/*.json"],
+    ["src/.*"],
+    [".hidden/**"],
+    ["src"],
+    ["src/**/files/**"],
+    ["**/a.json"],
+    ["!src/**"],
+    ["#src/**"],
+    ["{src,lib}/a.json"],
+    ["+(src|lib)/[a-c].json"],
+    ["日本語/文.json"],
+    ["a.b/c-d/e_f/*.json"],
+  ];
+  const exceptions = patterns.map((paths, i) => ({
+    paths,
+    owner: String(i),
+    reason: "Managed file",
+    allowSourceRewrites: false,
+  }));
+  const policy = resolveJsonQualityPolicy({ exceptions });
+  for (const path of [
+    "src/a.json",
+    "src/A.JSON",
+    "SRC/a.json",
+    "src/a.json/",
+    "src/.a.json",
+    "src/",
+    "src",
+    "src/a/files/doc.json",
+    "other/a.json",
+    "lib/b.json",
+    "src//a.json",
+    "src/./a.json",
+    "other/../src/a.json",
+    "./src/a.json",
+    ".hidden/a.json",
+    "日本語/文.json",
+    "a.b/c-d/e_f/name.json",
+    "!src/a.json",
+    "#src/a.json",
+    "src\\a.json",
+    "src2/a.json",
+  ]) {
+    const expected = exceptions.filter(({ paths }) =>
+      paths.some((pattern) => posix.matchesGlob(path, pattern)),
+    );
+    const result = resolveJsonSourceContract(path, policy);
+    assert.deepEqual(
+      result.exceptions,
+      expected.map(({ owner, reason }) => ({ owner, reason })),
+      path,
+    );
+    assert.equal(result.allowSourceRewrites, !expected.length, path);
+  }
+});
+
+test("overlapping literal and glob exceptions still report conflicting policy", () => {
+  const policy = resolveJsonQualityPolicy({
+    exceptions: [
+      {
+        paths: ["assets/one.json"],
+        owner: "a",
+        reason: "exact",
+        normalization: "preserve",
+      },
+      {
+        paths: ["assets/*.json"],
+        owner: "b",
+        reason: "group",
+        normalization: "NFC",
+      },
+    ],
+  });
+  assert.throws(
+    () => resolveJsonSourceContract("assets/one.json", policy),
+    /Conflicting JSON exceptions/u,
   );
 });
 

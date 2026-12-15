@@ -7,10 +7,14 @@ import { resolveExecutionResources } from "./execution-resources.js";
 import {
   createExecutionDeadline,
   remainingDuration,
+  setupBeforeDeadline,
 } from "./execution-deadline.js";
+import { repositorySelection } from "./repository-selection.js";
+import { requireWorktreeRoot } from "./repository-discovery.js";
 import { resolveJsonSourceContract } from "./configuration.js";
 import { sourcePresentationContract } from "./source-presentation.js";
 import { NativeSession } from "./native-session.js";
+import { closeOwnedSession } from "./value-session.js";
 import { checkRepository } from "./repository-check.js";
 import { logicalInventory } from "./logical-inventory.js";
 import { encodeNativeControl } from "./native-control.js";
@@ -58,15 +62,26 @@ export async function createRepositoryExecution(
   const abort = () => core.cancel();
   operationSignal.addEventListener("abort", abort, { once: true });
   try {
+    await setupBeforeDeadline(operationSignal, () =>
+      core.configure({
+        ...selected.native,
+        maxCheckTimeMs: remaining === null ? null : String(remaining),
+      }),
+    );
+    await setupBeforeDeadline(operationSignal, () =>
+      core.command("adopt-control-state", {
+        byteLength: admitted.controlStateReservationBytes,
+      }),
+    );
+    const decide = repositorySelection(admitted.policy, deadline.remaining);
     operationSignal.throwIfAborted();
-    await core.configure({
-      ...selected.native,
-      maxCheckTimeMs: remaining === null ? null : String(remaining),
-    });
-    await core.command("adopt-control-state", {
-      byteLength: admitted.controlStateReservationBytes,
-    });
-    operationSignal.throwIfAborted();
+    await requireWorktreeRoot(
+      root,
+      selected.admission,
+      gitExecutable,
+      operationSignal,
+      selected.runtime.terminationGraceMs,
+    );
     if (
       Object.keys(nativeProviders).some(
         (name) =>
@@ -118,6 +133,7 @@ export async function createRepositoryExecution(
         definition,
         inventory: logicalInventory(core, entry.inventory, {
           definition,
+          decide,
           resources: selected.wire,
           signal: operationSignal,
         }),
@@ -127,14 +143,24 @@ export async function createRepositoryExecution(
       /** @type {*} */ path,
       /** @type {*} */ source = {},
     ) => {
-      // Native presentation is a producer default. Sparse path contracts keep
+      // Replaying a dependency starts from its frozen census member, without
+      // another inventory call. Resolve the original provider by that identity.
+      let definition = source.definition;
+      if (!definition && source.identity?.kind === "logical") {
+        definition = logicalProviders.find(
+          (/** @type {*} */ provider) =>
+            provider.definition.id === source.identity.provider,
+        )?.definition;
+        if (!definition) throw new Error("Missing logical source provider.");
+      }
+      // Provider presentation is a default. Sparse path contracts keep
       // their established precedence, including exact source-map exceptions.
-      const policy = source.definition?.formatContract
+      const policy = definition?.formatContract
         ? {
             ...admitted.policy,
             defaults: {
               ...admitted.policy.defaults,
-              formatContract: source.definition.formatContract,
+              formatContract: definition.formatContract,
             },
           }
         : admitted.policy;
@@ -143,8 +169,7 @@ export async function createRepositoryExecution(
       });
       if (
         source.identity &&
-        (source.definition ||
-          ["native", "logical"].includes(source.identity.kind))
+        (definition || ["native", "logical"].includes(source.identity.kind))
       ) {
         contract = sourcePresentationContract(
           contract,
@@ -158,13 +183,16 @@ export async function createRepositoryExecution(
       closed = false;
     return {
       core,
+      rewriteBinding: component.binding,
       implementationIdentity: {
         coreSourceInputsSha256: component.manifest.sourceInputsSha256,
         icuVersion: component.manifest.components.icuVersion,
         unicodeVersion: component.manifest.components.unicodeVersion,
       },
       contractFor,
+      decide,
       policyObservation: admitted.observation,
+      bootstrapPolicyBytes: bootstrap.admission.maxPolicyBytes,
       policyTransformControls: admitted.policy.transformControls,
       controlStateBytes: admitted.controlStateReservationBytes,
       numericResources: {
@@ -203,7 +231,14 @@ export async function createRepositoryExecution(
           root,
           session: core,
           contractFor,
+          // Only an exception in the admitted policy can attach linked
+          // document expectations. Provider defaults affect presentation.
+          hasLinkedDocuments: admitted.policy.exceptions.some(
+            (/** @type {*} */ rule) => rule.expected?.linkedDocuments,
+          ),
+          decide,
           capacities: selected.wire.admission,
+          terminationGraceMs: selected.runtime.terminationGraceMs,
           nativeProviders: supplied,
           logicalProviders,
           requiredOutputs,
@@ -225,7 +260,7 @@ export async function createRepositoryExecution(
   } catch (error) {
     deadline.dispose();
     operationSignal.removeEventListener("abort", abort);
-    await core.close();
+    await closeOwnedSession(core);
     throw error;
   }
 }

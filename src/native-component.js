@@ -8,6 +8,7 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
+import { nativeArtifactNames, nativePlatforms } from "./native-packages.js";
 import { readPackageMetadata } from "./package-payload.js";
 
 /** Trusted component identity has no implicit metadata-size quota. The shared
@@ -74,15 +75,7 @@ async function verifyMember(/** @type {*} */ path, /** @type {*} */ expected) {
 export async function loadNativeComponent(/** @type {*} */ directory) {
   if (!isAbsolute(directory)) throw new TypeError("native-component-directory");
   const manifest = await readManifest(join(directory, "component.json"));
-  if (
-    manifest.schemaVersion !== cohort.componentSchemaVersion ||
-    !isDeepStrictEqual(manifest.cohort, cohort) ||
-    manifest.platform !== process.platform + "-" + process.arch ||
-    manifest.nodeApiVersion !== cohort.nodeApiVersion ||
-    Number(process.versions.napi) < manifest.nodeApiVersion ||
-    !/^[a-f0-9]{64}$/u.test(manifest.sourceInputsSha256)
-  )
-    throw new Error("native-component-cohort");
+  assertComponentManifest(manifest, process.platform + "-" + process.arch);
   for (const name of [
     "configuration.schema.json",
     "source-contract.schema.json",
@@ -92,20 +85,36 @@ export async function loadNativeComponent(/** @type {*} */ directory) {
       fileURLToPath(new URL("../schemas/" + name, import.meta.url)),
       manifest.controlSchemas?.[name],
     );
-  const executable =
-    process.platform === "win32"
-      ? "json-quality-native.exe"
-      : "json-quality-native";
-  await verifyMember(
-    join(directory, "json-quality.node"),
-    manifest.artifacts?.["json-quality.node"],
-  );
-  await verifyMember(
-    join(directory, executable),
-    manifest.artifacts?.[executable],
-  );
+  // Both entry points independently pin these same engine bytes before loading.
+  for (const name of nativeArtifactNames(nativePlatforms[manifest.platform]))
+    await verifyMember(join(directory, name), manifest.artifacts[name]);
   const binding = createRequire(import.meta.url)(
     join(directory, "json-quality.node"),
   );
   return Object.freeze({ manifest, binding, directory });
+}
+
+/** Both the offline inventory and the runtime require the same component contract. */
+export function assertComponentManifest(
+  /** @type {*} */ manifest,
+  /** @type {string} */ platform,
+) {
+  if (
+    manifest.schemaVersion !== cohort.componentSchemaVersion ||
+    !isDeepStrictEqual(manifest.cohort, cohort) ||
+    manifest.platform !== platform ||
+    manifest.nodeApiVersion !== cohort.nodeApiVersion ||
+    Number(process.versions.napi) < manifest.nodeApiVersion ||
+    !/^[a-f0-9]{64}$/u.test(manifest.sourceInputsSha256)
+  )
+    throw new Error("native-component-cohort");
+  const spec = nativePlatforms[platform];
+  if (
+    !spec ||
+    !isDeepStrictEqual(
+      Object.keys(manifest.artifacts ?? {}).sort(),
+      nativeArtifactNames(spec).sort(),
+    )
+  )
+    throw new Error("Unexpected native artifact set.");
 }

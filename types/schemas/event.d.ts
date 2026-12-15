@@ -11,7 +11,7 @@ export type JsonQualityEvent = {
     trustedPolicyBlobId?: string;
     scope: "immutable-git-json";
   };
-  schemaVersion: 5;
+  schemaVersion: 7;
   requestId: string;
   type:
     | "source"
@@ -31,7 +31,9 @@ export type JsonQualityEvent = {
     | "selection"
     | "selection-terminal"
     | "format-preview-change"
-    | "format-preview-terminal";
+    | "format-preview-terminal"
+    | "source-excluded"
+    | "directory-excluded";
   path?: string;
   source?: SourceReference;
   reference?: ValueReference;
@@ -129,7 +131,7 @@ export type JsonQualityEvent = {
   message?: string;
   truncated?: boolean;
   complete?: boolean;
-  operation?: "format" | "normalize";
+  operation?: "check" | "qualify-git" | "format" | "normalize";
   selectedPathCount?: UnsignedIntegerText;
   changedPathCount?: UnsignedIntegerText;
   preflightComplete?: boolean;
@@ -215,6 +217,32 @@ export type JsonQualityEvent = {
   changed?: boolean;
   candidateSha256?: string;
   candidateByteLength?: UnsignedIntegerText;
+  pattern?: string;
+  matchedPath?: string;
+  tracked?: boolean;
+  excludedSourceCount?: UnsignedIntegerText;
+  prunedDirectoryCount?: UnsignedIntegerText;
+  selectionBasis?: "named" | "all";
+  skippedPathCounts?: {
+    protected: UnsignedIntegerText;
+    preserved: UnsignedIntegerText;
+    nonphysical: UnsignedIntegerText;
+    stream: UnsignedIntegerText;
+    ignored: UnsignedIntegerText;
+  };
+  stage?:
+    | "admission"
+    | "input"
+    | "check"
+    | "preflight"
+    | "candidate"
+    | "replacement"
+    | "cleanup"
+    | "delivery";
+  candidateKind?: "physical" | "logical";
+  normalizationChangesSha256?: string;
+  checkedPhysicalSha256?: string;
+  selectedPhysicalSha256?: string;
 } & (
   | {
       schemaVersion?: unknown;
@@ -227,6 +255,13 @@ export type JsonQualityEvent = {
       sha256?: string;
       type?: "source";
       operationScope?: unknown;
+      operation?: "check";
+      candidateKind?: unknown;
+      normalizationChangesSha256?: unknown;
+      sourceSha256?: unknown;
+      sourceByteLength?: unknown;
+      changed?: unknown;
+      inputKind?: "physical";
     }
   | {
       schemaVersion?: unknown;
@@ -249,7 +284,7 @@ export type JsonQualityEvent = {
       record?: unknown;
       nfcByteLength?: unknown;
       type?: "value";
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion?: unknown;
@@ -270,7 +305,7 @@ export type JsonQualityEvent = {
       linkedExpectationsComplete?: unknown;
       record?: unknown;
       type?: "finding";
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion?: unknown;
@@ -301,6 +336,7 @@ export type JsonQualityEvent = {
       formatEligible: unknown;
       normalizeEligible: unknown;
       operationScope?: unknown;
+      operation?: "check";
     }
   | {
       schemaVersion?: unknown;
@@ -315,8 +351,10 @@ export type JsonQualityEvent = {
       policyInputsSha256: unknown;
       configurationBytesSha256?: unknown;
       configurationByteLength?: unknown;
-      operationScope?: unknown;
+      operationScope: unknown;
       root?: unknown;
+      operation: unknown;
+      selectionBasis?: unknown;
     }
   | {
       schemaVersion?: unknown;
@@ -331,8 +369,12 @@ export type JsonQualityEvent = {
       qualityPassed: unknown;
       contractSatisfied: unknown;
       type?: "execution-terminal";
-      operationScope?: unknown;
+      operationScope: unknown;
       root?: unknown;
+      excludedSourceCount: UnsignedIntegerText;
+      prunedDirectoryCount: UnsignedIntegerText;
+      operation: unknown;
+      selectionBasis?: unknown;
     }
   | {
       schemaVersion?: unknown;
@@ -342,32 +384,41 @@ export type JsonQualityEvent = {
       truncated: unknown;
       type?: "failure";
       operationScope?: unknown;
+      operation?: unknown;
+      selectionBasis?: unknown;
+      stage?: unknown;
+      writtenPathCount?: unknown;
+      uncertainPath?: unknown;
     }
   | {
       schemaVersion: unknown;
       requestId: unknown;
       type: "write-preflight";
-      operation: unknown;
+      operation: "format" | "normalize";
       selectedPathCount: unknown;
       changedPathCount: unknown;
       preflightComplete: true;
-      operationScope?: unknown;
+      operationScope: unknown;
+      selectionBasis: unknown;
+      skippedPathCounts?: unknown;
+      checkedPhysicalSha256?: unknown;
+      selectedPhysicalSha256?: unknown;
     }
   | {
       schemaVersion: unknown;
       requestId: unknown;
       type: "written";
-      operation: unknown;
+      operation: "format" | "normalize";
       path: unknown;
       byteLength: unknown;
       sha256: unknown;
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion: unknown;
       requestId: unknown;
       type: "write-terminal";
-      operation: unknown;
+      operation: "format" | "normalize";
       selectedPathCount: unknown;
       changedPathCount: unknown;
       complete: true;
@@ -377,19 +428,35 @@ export type JsonQualityEvent = {
       writtenPathCount: unknown;
       qualityPassed: unknown;
       findingCount: unknown;
-      operationScope?: unknown;
+      operationScope: unknown;
+      selectionBasis: unknown;
+      skippedPathCounts?: unknown;
     }
   | {
       schemaVersion: unknown;
       requestId: unknown;
       type: "write-failure";
-      operation: unknown;
+      operation: "format" | "normalize";
       complete: false;
       preflightComplete: unknown;
       uncertainPath: unknown;
       message: unknown;
       writtenPathCount: unknown;
-      operationScope?: unknown;
+      operationScope: unknown;
+      selectionBasis: unknown;
+      skippedPathCounts?: unknown;
+      code:
+        | "rewrite-unsafe-source"
+        | "rewrite-candidate-not-accepted"
+        | "rewrite-peer-preflight-failed"
+        | "rewrite-failed"
+        | "rewrite-protected"
+        | "rewrite-stale"
+        | "rewrite-capacity"
+        | "rewrite-cancelled"
+        | "rewrite-incomplete"
+        | "rewrite-dependency";
+      stage: "preflight" | "candidate" | "replacement";
     }
   | {
       schemaVersion: unknown;
@@ -413,12 +480,12 @@ export type JsonQualityEvent = {
       normalizedSha256: unknown;
       normalizedByteLength: unknown;
       type?: "nfc-key-collision-risk";
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion: unknown;
       requestId: unknown;
-      operation: unknown;
+      operation: "normalize";
       path: unknown;
       sourceSha256: unknown;
       sourceByteLength: unknown;
@@ -434,15 +501,15 @@ export type JsonQualityEvent = {
       type?: "normalization-preview-change";
       decodedByteLength: unknown;
       decodedSha256: unknown;
-      operationScope?: unknown;
+      operationScope?: never;
     }
   | {
       schemaVersion: unknown;
       requestId: unknown;
-      operation: unknown;
-      complete: unknown;
+      operation: "normalize";
+      complete: true;
       preflightComplete: unknown;
-      sourceObservationsComplete: unknown;
+      sourceObservationsComplete: true;
       selectedPathCount?: unknown;
       changedPathCount?: unknown;
       qualityPassed?: unknown;
@@ -452,7 +519,10 @@ export type JsonQualityEvent = {
       coreSourceInputsSha256: unknown;
       icuVersion: unknown;
       unicodeVersion: unknown;
-      operationScope?: unknown;
+      operationScope: unknown;
+      selectionBasis: unknown;
+      skippedPathCounts?: unknown;
+      code?: RewriteQualityRefusal;
     }
   | {
       schemaVersion: unknown;
@@ -490,7 +560,10 @@ export type JsonQualityEvent = {
       inputKind: unknown;
       selectedSourceCount: unknown;
       resources: unknown;
-      configurationOrigin: unknown;
+      configurationOrigin: {
+        kind?: "repository-file" | "repository-absence";
+        [k: string]: unknown | undefined;
+      };
       defaultPolicySha256: unknown;
       policyResolverInputsSha256: unknown;
       configurationBytesSha256?: unknown;
@@ -498,6 +571,8 @@ export type JsonQualityEvent = {
       policyInputsSha256: unknown;
       coreSourceInputsSha256: unknown;
       type: "selection";
+      operation: "check" | "format" | "normalize";
+      selectionBasis?: unknown;
     }
   | {
       schemaVersion: unknown;
@@ -536,7 +611,7 @@ export type JsonQualityEvent = {
       selectedSourceCount: unknown;
       completedSourceCount: unknown;
       complete: true;
-      diagnosticsComplete: unknown;
+      diagnosticsComplete: true;
       qualityPassed: unknown;
       contractSatisfied: unknown;
       policyObservationComplete: true;
@@ -545,11 +620,12 @@ export type JsonQualityEvent = {
       findingCount?: unknown;
       coreSourceInputsSha256?: unknown;
       type: "selection-terminal";
+      operation: "check";
     }
   | {
       schemaVersion: unknown;
       requestId: unknown;
-      operationScope?: unknown;
+      operationScope?: never;
       operation: "format";
       path: unknown;
       changed: unknown;
@@ -568,7 +644,7 @@ export type JsonQualityEvent = {
       operation: "format";
       complete: true;
       preflightComplete: unknown;
-      sourceObservationsComplete: unknown;
+      sourceObservationsComplete: true;
       selectedPathCount?: unknown;
       changedPathCount?: unknown;
       qualityPassed?: unknown;
@@ -578,7 +654,27 @@ export type JsonQualityEvent = {
       coreSourceInputsSha256: unknown;
       icuVersion: unknown;
       unicodeVersion: unknown;
-      operationScope?: unknown;
+      operationScope: unknown;
+      selectionBasis: unknown;
+      skippedPathCounts?: unknown;
+      code?: RewriteQualityRefusal;
+    }
+  | {
+      schemaVersion: unknown;
+      requestId: unknown;
+      type: "source-excluded";
+      path: string;
+      pattern: string;
+      matchedPath: string;
+      tracked: boolean;
+    }
+  | {
+      schemaVersion: unknown;
+      requestId: unknown;
+      type: "directory-excluded";
+      path: string;
+      pattern: string;
+      matchedPath: string;
     }
 );
 /**
@@ -622,7 +718,14 @@ export type NfcExemptStringValuePins = [
   }[],
 ];
 /**
- * Native refusal identities carried by the existing v5 write-failure message before any replacement.
+ * Root-relative repository exclusions. Match names and directory ancestors case-sensitively. A wildcard cannot begin a hidden name. Explicit reads still check the source.
+ *
+ * This interface was referenced by `undefined`'s JSON-Schema
+ * via the `definition` "repositoryExclusions".
+ */
+export type RepositoryExclusions = string[];
+/**
+ * Typed quality refusals before any replacement.
  *
  * This interface was referenced by `undefined`'s JSON-Schema
  * via the `definition` "rewriteQualityRefusal".

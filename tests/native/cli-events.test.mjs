@@ -34,7 +34,9 @@ const cli = fileURLToPath(new URL("../../src/cli.js", import.meta.url)),
 test("CLI consumes raw source bytes and delivers correlated complete NDJSON", () => {
   const result = run(
       [
-        "check-source",
+        "check",
+        "--stdin",
+        "--raw",
         "--ndjson",
         "--request-id",
         "cli-request",
@@ -46,15 +48,38 @@ test("CLI consumes raw source bytes and delivers correlated complete NDJSON", ()
     delivered = events(result);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.equal(delivered[0].type, "source");
+  assert.ok(delivered.every((event) => event.schemaVersion === 7));
   assert.ok(delivered.every((event) => event.requestId === "cli-request"));
   assert.equal(delivered.at(-1).type, "terminal");
   assert.equal(delivered.at(-1).contractSatisfied, true);
+  for (const event of [delivered[0], delivered.at(-1)]) {
+    for (const operation of ["format", "normalize", "qualify-git", undefined])
+      assert.equal(validateJsonQualityEvent({ ...event, operation }), false);
+    assert.equal(
+      validateJsonQualityEvent({
+        ...event,
+        operationScope: {
+          kind: "selected-files",
+          policy: "repository",
+          completeRepositoryCheck: false,
+        },
+      }),
+      false,
+    );
+  }
   assert.equal(Object.hasOwn(delivered.at(-1), "documents"), false);
 });
 
 test("CLI JSONL byte rejection never publishes admitted record counts", () => {
   const result = run(
-      ["check-source", "--ndjson", "--contract", '{"format":"jsonl"}'],
+      [
+        "check",
+        "--stdin",
+        "--raw",
+        "--ndjson",
+        "--contract",
+        '{"format":"jsonl"}',
+      ],
       Buffer.concat([Buffer.from("0\n"), Buffer.from([255])]),
     ),
     delivered = events(result);
@@ -65,10 +90,18 @@ test("CLI JSONL byte rejection never publishes admitted record counts", () => {
 
 test("CLI rejects obsolete envelopes/flags and keeps finite controls active under admission bypass", () => {
   for (const args of [
-    ["check-source", "--ndjson", "--request", "-"],
-    ["check-source", "--ndjson", "--contract", '{"contentBase64":"MA=="}'],
+    ["check", "--stdin", "--ndjson", "--request", "-"],
     [
-      "check-source",
+      "check",
+      "--stdin",
+      "--raw",
+      "--ndjson",
+      "--contract",
+      '{"contentBase64":"MA=="}',
+    ],
+    [
+      "check",
+      "--stdin",
       "--ndjson",
       "--no-capacity-limits",
       "--max-concurrency",
@@ -88,7 +121,7 @@ test("CLI rejects obsolete envelopes/flags and keeps finite controls active unde
 
 test("CLI source capacity failure cannot return success or a parser verdict", () => {
   const result = run(
-      ["check-source", "--ndjson", "--max-source-bytes", "2"],
+      ["check", "--stdin", "--ndjson", "--max-source-bytes", "2"],
       "123\n",
     ),
     delivered = events(result);
@@ -131,6 +164,7 @@ test("CLI formats through the installed fixed component with a final write termi
     const result = run([
         "format",
         "--write",
+        "--preflight=repository",
         "--root",
         root,
         "--ndjson",
@@ -155,7 +189,9 @@ test("failed CLI output delivery closes its source session and exits incomplete"
     process.execPath,
     [
       cli,
-      "check-source",
+      "check",
+      "--stdin",
+      "--raw",
       "--ndjson",
       "--contract",
       '{"formatContract":"producer-json-compact-body"}',

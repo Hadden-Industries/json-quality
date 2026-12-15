@@ -27,6 +27,10 @@ permissions:
 jobs:
   producer:
     name: Reference producer
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     outputs:
@@ -38,14 +42,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
+      - name: Restore both verified native components for tests and packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/restore-native.js
       - id: policy
         name: Freeze minimum, current and reference lanes
         env:
           FROZEN_MATRIX: ${{ inputs.matrix }}
           RELEASE_MODE: ${{ inputs.release-mode }}
         run: npm run emit:node-matrix
-      - name: Qualify the reference producer after source admission
-        run: npm run check:product
+      - name: Audit the producer lock once before every runtime lane
+        run: npm run audit:dependencies
+      - name: Run reference producer tests after source admission
+        run: npm run test:producer
       - name: Record reference orchestration performance
         shell: bash
         run: |
@@ -73,10 +83,23 @@ jobs:
           name: "qualified-producer-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/json-quality-archive"
           retention-days: "${{ (inputs.release-mode || inputs.emit-proof) && 90 || 1 }}"
+      - name: Acknowledge the original qualified upload
+        if: steps.archive.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_ARTIFACT_ROLE: qualified-producer
+          PRODUCER_ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
 
   qualification:
     name: Qualify ${{ matrix.os }} / Node ${{ matrix.node }}
     needs: producer
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -87,6 +110,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
+      - name: Restore verified native components for source and performance tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/restore-native.js
       - name: Retain the producer toolchain and provision the native consumer npm
         shell: bash
         env:
@@ -95,11 +122,13 @@ jobs:
           npm run export:producer-node-and-npm-paths
           npm run install:consumer-npm -- "${{ runner.temp }}/consumer-npm"
       - uses: ./.github/actions/download-evidence
+        env:
+          QUALIFICATION_PRODUCER: product
         timeout-minutes: 15
         with:
           artifact-id: ${{ needs.producer.outputs.archive-id }}
           path: ${{ runner.temp }}/json-quality-archive/
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
@@ -116,12 +145,13 @@ jobs:
       - name: Record orchestration performance on the frozen runtime lane
         shell: bash
         run: |
-          node scripts/bench-orchestration.js --workload check --files 30 --repetitions 5 --output "${{ runner.temp }}/perf-check.json"
-          node scripts/bench-orchestration.js --workload format --files 50 --repetitions 5 --assert-batching --output "${{ runner.temp }}/perf-format.json"
+          node scripts/bench-orchestration.js --workload check --files 30 --repetitions 5 --output "${{ runner.temp }}/release-lane/perf-check.json"
+          node scripts/bench-orchestration.js --workload format --files 50 --repetitions 5 --assert-batching --output "${{ runner.temp }}/release-lane/perf-format.json"
       - name: Record complete packed consumer and performance proof
         id: receipt
-        if: inputs.emit-proof
+        if: inputs.release-mode || inputs.emit-proof
         env:
+          CI_FRESH: ${{ inputs.release-mode }}
           CI_RELEASE_EVIDENCE: ${{ inputs.emit-proof }}
           JSON_QUALITY_ARCHIVE_DIRECTORY: ${{ runner.temp }}/json-quality-archive
           CI_OS: ${{ matrix.os }}
@@ -130,20 +160,40 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-command.js lane
       - name: Retain only the compact proof needed by acceptance
-        if: inputs.emit-proof
+        if: inputs.emit-proof && !inputs.release-mode
         timeout-minutes: 5
         uses: ./.github/actions/upload-evidence
+        id: laneUpload
         with:
           mode: upload
           path: ${{ steps.receipt.outputs.path }}
           retention-days: 1
+      - name: Acknowledge the original ci upload
+        if: steps.laneUpload.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_ARTIFACT_ROLE: ci-lane-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.laneUpload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.laneUpload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
       - uses: ./.github/actions/upload-evidence
+        id: consumer
         timeout-minutes: 5
         if: (inputs.release-mode || inputs.emit-proof) && success()
         with:
           name: "consumer-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/release-lane"
           retention-days: 90
+      - name: Acknowledge the original consumer upload
+        if: steps.consumer.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_ARTIFACT_ROLE: consumer-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.consumer.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.consumer.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
 
   complete:
     name: Complete runtime qualification

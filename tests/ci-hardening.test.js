@@ -29,6 +29,51 @@ function reader(fetchImpl, limit = 120000) {
   });
 }
 
+test("cleanup refreshes every page and reuses bytes only on a matching provider response", async () => {
+  const path = "/actions/runs?per_page=100&page=1";
+  const calls = [];
+  const first = {
+    total_count: 1,
+    workflow_runs: [{ id: 15, status: "completed" }],
+  };
+  const fresh = {
+    total_count: 1,
+    workflow_runs: [{ id: 15, status: "queued" }],
+  };
+  const changed = () => Response.json(fresh, { headers: { etag: '"next"' } });
+  const read = createRepositoryReader({
+    repository: "Hadden-Industries/json-quality",
+    token: "fixture",
+    revalidateInventories: true,
+    fetchImpl: async (url, options) => {
+      calls.push(options.headers["If-None-Match"]);
+      if (calls.length === 1)
+        return Response.json(first, { headers: { etag: 'W/"first"' } });
+      if (calls.length === 3) return changed();
+      if (calls.length === 4)
+        return new Response(null, {
+          status: 304,
+          headers: { etag: '"different"' },
+        });
+      return new Response(null, { status: 304 });
+    },
+  });
+  (await read(path)).workflow_runs[0].status = "modified locally";
+  assert.deepEqual(await read(path), first);
+  assert.deepEqual(await read(path), fresh);
+  await assert.rejects(read(path), /validator/u);
+  await assert.rejects(read("/actions/runs?per_page=100&page=2"), /validator/u);
+  await assert.rejects(read("/git/ref/heads/main"), /validator/u);
+  assert.deepEqual(calls, [
+    undefined,
+    'W/"first"',
+    'W/"first"',
+    '"next"',
+    undefined,
+    undefined,
+  ]);
+});
+
 test("release collection has bounded scoped request capacity while ordinary readers retain their limit", async () => {
   const make = (maximumRequests) =>
     createRepositoryReader({
@@ -402,9 +447,9 @@ test("partial reruns authenticate original executions despite mutable attempt an
   const latest = { ...job, id: 99, run_attempt: 2 };
   assert.equal(sameJobExecution(job, latest), true);
   const run = { id: 7, run_attempt: 2, head_sha: job.head_sha };
-  await verifyProducingAttempt(latest, 1, run, async () => ({
+  await verifyProducingAttempt(latest, 1, run, async (path) => ({
     total_count: 1,
-    jobs: [job],
+    jobs: [path.includes("/attempts/2/") ? latest : job],
   }));
   await assert.rejects(
     verifyProducingAttempt(latest, 2, run, async (path) => ({
@@ -433,6 +478,13 @@ test("skipped mandatory work and incomplete audit data remain blocking", () => {
       auditReportVersion: 2,
       vulnerabilities: {},
       metadata: {},
+    }),
+  );
+  assert.throws(() =>
+    requireCleanAudit({
+      auditReportVersion: 2,
+      vulnerabilities: {},
+      metadata: { vulnerabilities: { low: 0 } },
     }),
   );
   assert.throws(() =>

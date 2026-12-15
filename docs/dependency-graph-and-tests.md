@@ -48,7 +48,11 @@ Complete JSON source checking also precedes the dependency audit, test suite and
 The deliberate CI and release workflows run formatting, Markdown and JavaScript lint in their existing admission jobs before expensive jobs fan out.
 
 `check:repository` composes `check:source` and `check:product` for complete local assurance.
-CI and release admission run the source, contract, type and package checks once through `check:source`; the reusable producer runs the audit, tests and installed-package qualification through `check:product` after that prerequisite.
+CI and release admission run `check:source` before product qualification.
+For a fresh build, the hosted producer audits dependencies, runs `test:producer` and freezes the package for runtime consumers.
+[Release reuse](ci-trust.md#interpret-the-main-observer-result) checks the original evidence and current audits without repeating the producer or runtime matrix.
+Missing evidence stops reuse.
+Only an explicit fresh release request starts a new matrix for that release.
 
 Every maintained caller must retain that source gate, and the workflow validator checks the dependency.
 Independent expensive jobs remain parallel after admission.
@@ -70,7 +74,8 @@ It validates the complete projection batch before writing; malformed later input
 The [root manifest](https://github.com/Hadden-Industries/json-quality/blob/main/package.json) owns the selected patched `minimatch` overrides for ESLint and `@eslint/config-array`, addressing [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
 The root also owns the override for `readdir-glob`'s matcher and selects a patched `glob` beneath `archiver-utils` for [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4).
 
-These overrides apply to development tooling; product runtime dependencies retain their existing versions and identities.
+These overrides apply to development tooling.
+JSON Quality has no required npm runtime dependencies.
 Markdown Quality is a root development dependency; the root lockfile freezes its published package and platform dependencies.
 
 Remove each override when its parent dependency admits a patched version and the regenerated complete graph passes `npm run audit:dependencies`.

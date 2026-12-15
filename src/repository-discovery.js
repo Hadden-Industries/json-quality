@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Stream Git and owned-tree discovery into the execution's adaptive census.
+import { capacityError } from "./resource-profile.js";
+import { runBoundedTool } from "./bounded-process.js";
+import { adjustDiscoveryReservation } from "./repository-selection.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
@@ -11,8 +14,9 @@ const openByteDirectory =
   /** @type {(path: string, options: {bufferSize: number, encoding: "buffer"}) => Promise<{read: () => Promise<import("node:fs").Dirent<Buffer> | null>, close: () => Promise<void>}>} */ (
     /** @type {unknown} */ (opendir)
   );
-import { isAbsolute, resolve, posix } from "node:path";
+import { relative, sep, isAbsolute, resolve, posix } from "node:path";
 import { sourceObservation } from "./source-observation.js";
+import { staleObservation } from "./repository-source.js";
 import { observeRegularFile } from "./regular-file-observation.js";
 import {
   JSON_SUFFIX,
@@ -26,8 +30,7 @@ import {
   isPathContained,
 } from "./paths.js";
 
-const pathDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }),
-  EMPTY_BUFFER = Buffer.alloc(0);
+const pathDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** Raw Git reads use the selected checkout, without inherited Git directory,
  * replacement, configuration injection or network/lazy-fetch redirection.
@@ -46,11 +49,11 @@ export function gitReadEnvironment() {
   };
 }
 
-/** Read NUL-delimited Git output with bounded fragments and backpressure.
+/** Read raw Git output with bounded fragments and backpressure.
  * Stdout and stderr share the declared Git-output ceiling. Every exit, error,
  * timeout or interrupted consumer settles the owned process before returning.
  */
-export async function* gitRecords(
+async function* gitOutput(
   /** @type {*} */ executable,
   /** @type {*} */ root,
   /** @type {*} */ args,
@@ -72,7 +75,6 @@ export async function* gitRecords(
   let bytes = 0n,
     /** @type {*} */ failure,
     /** @type {Buffer[]} */ stderr = [],
-    pending = EMPTY_BUFFER,
     timer;
   const fail = (/** @type {*} */ error) => {
     failure ??= error;
@@ -84,10 +86,14 @@ export async function* gitRecords(
       capacities.maxGitOutputBytes !== null &&
       bytes > BigInt(capacities.maxGitOutputBytes)
     )
-      fail(new Error("git-output-byte-capacity"));
+      fail(capacityError("git-output-byte-capacity"));
   };
   const abort = () =>
     fail(signal.reason ?? new Error("Repository discovery cancelled."));
+  const checkpoint = () => {
+    signal?.throwIfAborted();
+    if (failure) throw failure;
+  };
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
   const deadline = capacities.maxGitTimeMs;
@@ -97,7 +103,7 @@ export async function* gitRecords(
     const began = performance.now();
     const expire = () => {
       const remaining = Number(deadline) - (performance.now() - began);
-      if (remaining <= 0) fail(new Error("git-time-capacity"));
+      if (remaining <= 0) fail(capacityError("git-time-capacity"));
       else timer = setTimeout(expire, Math.min(remaining, 2147483647));
     };
     expire();
@@ -109,24 +115,8 @@ export async function* gitRecords(
   try {
     for await (const chunk of child.stdout) {
       admit(chunk.length);
-      if (failure) throw failure;
-      let offset = 0;
-      while (offset < chunk.length) {
-        const end = chunk.indexOf(0, offset),
-          stop = end < 0 ? chunk.length : end,
-          part = chunk.subarray(offset, stop);
-        const entry = pending.length ? Buffer.concat([pending, part]) : part;
-        if (end < 0) {
-          pending = Buffer.from(entry);
-          break;
-        }
-        pending = EMPTY_BUFFER;
-        if (!entry.length) throw new Error("Empty Git path record.");
-        signal?.throwIfAborted();
-        if (failure) throw failure;
-        yield pathDecoder.decode(entry);
-        offset = stop + 1;
-      }
+      checkpoint();
+      yield { chunk, checkpoint };
     }
     const result = await completed;
     if (failure) throw failure;
@@ -135,13 +125,150 @@ export async function* gitRecords(
       throw new Error(
         `Git discovery failed: ${Buffer.concat(stderr).toString("utf8")}`,
       );
-    if (pending.length) throw new Error("Truncated Git path record.");
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
     if (child.exitCode === null) child.kill();
     await completed;
   }
+}
+
+/** A nested cwd gives Git a valid but partial ls-files inventory. An empty
+ * prefix and a positive worktree answer are both required before claiming
+ * repository coverage. Compare bounded bytes without parsing a root name. */
+export async function requireWorktreeRoot(
+  /** @type {string} */ root,
+  /** @type {*} */ capacities,
+  /** @type {*} */ gitExecutable,
+  /** @type {*} */ signal,
+  /** @type {number | null | undefined} */ terminationGraceMs = undefined,
+) {
+  const actual = repositoryRoot(root, gitExecutable);
+  const marker = lstatSync(resolve(actual, ".git"), { throwIfNoEntry: false });
+  const failure = () =>
+    Object.assign(
+      new Error(
+        "Repository operations require the actual Git worktree root. Supply --root with root-relative names.",
+      ),
+      { code: "worktree-root-required" },
+    );
+  if (
+    !marker ||
+    marker.isSymbolicLink() ||
+    (!marker.isFile() && !marker.isDirectory())
+  )
+    throw failure();
+  const expected = Buffer.from("\ntrue\n");
+  let offset = 0;
+  try {
+    await runBoundedTool(
+      gitExecutable ?? "git",
+      ["-C", actual, "rev-parse", "--show-prefix", "--is-inside-work-tree"],
+      {
+        cwd: actual,
+        env: gitReadEnvironment(),
+        signal,
+        timeout:
+          capacities.maxGitTimeMs === null
+            ? null
+            : Number(capacities.maxGitTimeMs),
+        terminationGraceMs,
+        maximumOutputBytes:
+          capacities.maxGitOutputBytes === null
+            ? null
+            : Number(capacities.maxGitOutputBytes),
+        onStdout(/** @type {Buffer} */ chunk) {
+          if (!chunk.equals(expected.subarray(offset, offset + chunk.length)))
+            throw failure();
+          offset += chunk.length;
+        },
+      },
+    );
+  } catch (error) {
+    if (!signal?.aborted && error instanceof Error && "code" in error) {
+      if (error.code === "native-tool-output-capacity")
+        throw Object.assign(capacityError("git-output-byte-capacity"), {
+          cause: error,
+        });
+      if (error.code === "native-tool-time-capacity")
+        throw Object.assign(capacityError("git-time-capacity"), {
+          cause: error,
+        });
+    }
+    throw error;
+  }
+  if (offset !== expected.length) throw failure();
+}
+
+/** Decode one pipe chunk at a time. Each process owns its decoder because a
+ * UTF-8 character can span chunks, even when two inventories run concurrently.
+ */
+export async function* gitRecords(
+  /** @type {*} */ executable,
+  /** @type {*} */ root,
+  /** @type {*} */ args,
+  /** @type {*} */ capacities,
+  /** @type {*} */ signal,
+  /** @type {{ observation?: import("node:crypto").Hash, include?: (entry: string) => boolean }} */
+  { observation, include } = {},
+) {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  let pending = "";
+  for await (const { chunk, checkpoint } of gitOutput(
+    executable,
+    root,
+    args,
+    capacities,
+    signal,
+  )) {
+    observation?.update(chunk);
+    const text = decoder.decode(chunk, { stream: true });
+    let start = 0;
+    while (start < text.length) {
+      const end = text.indexOf("\0", start);
+      if (end < 0) {
+        pending += text.slice(start);
+        break;
+      }
+      const entry = pending + text.slice(start, end);
+      if (!entry.length) throw new Error("Empty Git path record.");
+      pending = "";
+      checkpoint();
+      if (!include || include(entry)) yield entry;
+      start = end + 1;
+    }
+  }
+  if (decoder.decode() || pending)
+    throw new Error("Truncated Git path record.");
+}
+
+// Check every stage record, but avoid an async iterator handoff for each
+// unrelated file. The raw inventory digest still includes the whole index.
+function jsonStageRecord(/** @type {string} */ entry) {
+  if (!entry.includes("\t")) throw new Error("Invalid Git stage record.");
+  return JSON_SUFFIX.test(entry);
+}
+
+/** Decode one complete NUL-delimited index record. Both inventory extents
+ * reject merge stages and non-file modes before touching the named body.
+ * Only a well-formed record can invalidate a prior membership observation. */
+export function trackedJsonEntry(
+  /** @type {string} */ entry,
+  /** @type {(message: string) => Error} */ invalidMembership = (message) =>
+    new Error(message),
+) {
+  const tab = entry.indexOf("\t");
+  const path = entry.slice(tab + 1);
+  assertRepositoryPath(path);
+  const header = entry
+    .slice(0, tab)
+    .match(/^([0-7]{6}) ((?:[a-f0-9]{40}|[a-f0-9]{64})) ([0-3])$/u);
+  if (!header) throw new Error(`Unmerged JSON entry: ${path}`);
+  if (header[3] !== "0")
+    throw invalidMembership(`Unmerged JSON entry: ${path}`);
+  if (!["100644", "100755"].includes(header[1]))
+    throw invalidMembership(`Nonregular Git JSON entry: ${path}`);
+  return { path, mode: header[1] };
 }
 
 /** Unsupported JSON dialects are obligations that fail admission, not filters. */
@@ -176,11 +303,81 @@ function repositoryRoot(/** @type {*} */ root, /** @type {*} */ gitExecutable) {
   return root;
 }
 
+/** On Windows the index spelling and the real directory entry can disagree.
+ * Never cross a pruned ancestor to inspect the contents beneath it. A missing
+ * excluded path is still a known Git omission.
+ * @param {string} root @param {string} path
+ * @param {import("./repository-selection.js").PathDecision} decide
+ * @param {string} [includedFile]
+ */
+function observedSpelling(root, path, decide, includedFile) {
+  let subject = path,
+    directory = false;
+  if (!includedFile) {
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
+      const parent = path.slice(0, i);
+      if (decide(parent, true)) {
+        subject = parent;
+        directory = true;
+        break;
+      }
+    }
+  }
+  try {
+    const absolute =
+      includedFile ??
+      (directory
+        ? assertRegularDirectory(root, subject)
+        : assertRegularSource(root, subject));
+    const actual = relative(
+      realpathSync.native(root),
+      realpathSync.native(absolute),
+    )
+      .split(sep)
+      .join("/");
+    if (
+      actual !== subject &&
+      Boolean(decide(actual, directory)) !== (includedFile === undefined)
+    )
+      throw new Error(
+        `Conflicting repository exclusion for Git path ${subject} and filesystem path ${actual}`,
+      );
+    return actual;
+  } catch (error) {
+    if (
+      !includedFile &&
+      /** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT"
+    )
+      return subject;
+    throw error;
+  }
+}
+
+/** Reuse the same decision during discovery and post-write rechecks.
+ * An existing operational boundary wins before user omission accounting.
+ * @param {string} path @param {import("node:fs").Dirent<Buffer>} entry
+ * @param {*} contractFor @param {import("./repository-selection.js").PathDecision|undefined} decide
+ */
+function treeDecision(path, entry, contractFor, decide) {
+  const directory = entry.isDirectory();
+  if (
+    contractFor(directory ? path + "/" : path).excludeUntrackedSources ||
+    (entry.isSymbolicLink() && contractFor(path + "/").excludeUntrackedSources)
+  )
+    return "boundary";
+  if (entry.isSymbolicLink())
+    throw new Error(`Nonregular JSON discovery path: ${path}`);
+  if (!decide || (!directory && !JSON_SUFFIX.test(path))) return null;
+  if (!directory && !entry.isFile())
+    throw new Error(`Nonregular source path: ${path}`);
+  return decide(path, directory);
+}
+
 /** Discover all required physical sources without retaining a JS inventory.
  * The trusted caller supplies policy matching and a configured native session.
  * Provider inventory closure does not assert that any source has been checked.
  */
-export async function discoverRepositorySources(
+export async function* discoverRepositorySources(
   /** @type {*} */ {
     root,
     session,
@@ -188,6 +385,8 @@ export async function discoverRepositorySources(
     capacities,
     gitExecutable,
     requiredOutputs = [],
+    decide,
+    omissions,
     signal,
   },
 ) {
@@ -200,96 +399,126 @@ export async function discoverRepositorySources(
   };
   for (const id of ["git", "tree"])
     await command("census-provider", { id, kind: "physical", minimum: "0" });
-  const gitHash = createHash("sha256");
-  for await (const entry of gitRecords(
-    gitExecutable ?? "git",
-    root,
-    ["ls-files", "--stage", "-z"],
-    capacities,
-    signal,
-  )) {
-    gitHash.update(entry).update("\0");
-    const tab = entry.indexOf("\t");
-    if (tab < 0) throw new Error("Invalid Git stage record.");
-    const path = entry.slice(tab + 1);
-    if (!JSON_SUFFIX.test(path)) continue;
-    assertQualified(path);
-    const header = entry
-      .slice(0, tab)
-      .match(/^([0-7]{6}) ([a-f0-9]{40,64}) ([0-3])$/u);
-    if (!header || header[3] !== "0")
-      throw new Error(`Unmerged JSON entry: ${path}`);
-    const absolute = assertRegularSource(root, path, header[1]);
-    await command("census-add", {
-      provider: "git",
-      path,
-      observation: sourceObservation(observeRegularFile(absolute)),
-    });
-  }
-  await command("census-close-inventory", {
-    provider: "git",
-    observation: gitHash.digest("hex"),
-  });
-  await command("census-enqueue-directory", { provider: "tree", path: "" });
-  while (true) {
-    const { directory } = (
-      await command("census-take-directory", { provider: "tree" })
-    ).result;
-    if (directory === null) break;
-    const absolute = assertRegularDirectory(root, directory),
-      before = lstatSync(absolute, { bigint: true }),
-      handle = await openByteDirectory(absolute, {
-        bufferSize: 16,
-        encoding: "buffer",
-      });
-    try {
-      while (true) {
-        const entry = await handle.read();
-        if (!entry) break;
-        const name = pathDecoder.decode(entry.name),
-          path = directory ? directory + "/" + name : name,
-          contract = contractFor(path + (entry.isDirectory() ? "/" : "")),
-          directoryContract = entry.isSymbolicLink()
-            ? contractFor(path + "/")
-            : contract;
-        if (
-          contract.excludeUntrackedSources ||
-          directoryContract.excludeUntrackedSources
-        )
-          continue;
-        if (entry.isSymbolicLink())
-          throw new Error(`Nonregular JSON discovery path: ${path}`);
-        if (entry.isDirectory())
-          await command("census-enqueue-directory", { provider: "tree", path });
-        else if (JSON_SUFFIX.test(path)) {
-          assertQualified(path);
-          const absolute = assertRegularSource(root, path);
-          await command("census-add", {
-            provider: "tree",
-            path,
-            observation: sourceObservation(observeRegularFile(absolute)),
-          });
+  // Only an individually omitted tracked file can reappear in the tree.
+  // Reserve exact path keys in small batches against the live native ledger.
+  const excludedFiles = new Set();
+  let charge = 0n,
+    reserved = 0n;
+  try {
+    const gitHash = createHash("sha256");
+    for await (const entry of gitRecords(
+      gitExecutable ?? "git",
+      root,
+      ["ls-files", "--stage", "-z"],
+      capacities,
+      signal,
+      { observation: gitHash, include: jsonStageRecord },
+    )) {
+      const { path, mode } = trackedJsonEntry(entry);
+      const match = decide?.(path);
+      if (match) {
+        const slash = path.lastIndexOf("/");
+        const pruned = slash >= 0 && decide(path.slice(0, slash), true);
+        const observed =
+          process.platform === "win32"
+            ? observedSpelling(root, path, decide)
+            : path;
+        if (!pruned) {
+          if (excludedFiles.has(observed))
+            throw new Error(`Duplicate excluded Git source: ${path}`);
+          charge += 256n + 2n * BigInt(observed.length);
+          if (charge > reserved) {
+            const next = charge + 4096n;
+            await adjustDiscoveryReservation(session, next - reserved);
+            reserved = next;
+          }
+          // A retained substring could otherwise pin the whole decoded chunk
+          // beyond its byte reservation. Keep just the well-formed path.
+          excludedFiles.add(Buffer.from(observed).toString("utf8"));
         }
+        yield omissions.source(path, match, true);
+        continue;
       }
-    } finally {
-      await handle.close();
+      assertQualified(path);
+      const absolute = assertRegularSource(root, path, mode);
+      if (decide && process.platform === "win32")
+        observedSpelling(root, path, decide, absolute);
+      await command("census-add", {
+        provider: "git",
+        path,
+        observation: sourceObservation(observeRegularFile(absolute)),
+      });
     }
-    const after = lstatSync(assertRegularDirectory(root, directory), {
-      bigint: true,
+    await command("census-close-inventory", {
+      provider: "git",
+      observation: gitHash.digest("hex"),
     });
-    if (
-      before.dev !== after.dev ||
-      before.ino !== after.ino ||
-      before.mtimeNs !== after.mtimeNs
-    )
-      throw new Error(`Directory changed during discovery: ${directory}`);
-    await command("census-close-directory", {
-      provider: "tree",
-      path: directory,
-      observation: directoryObservation(after),
-    });
+    await command("census-enqueue-directory", { provider: "tree", path: "" });
+    while (true) {
+      const { directory } = (
+        await command("census-take-directory", { provider: "tree" })
+      ).result;
+      if (directory === null) break;
+      const absolute = assertRegularDirectory(root, directory),
+        before = lstatSync(absolute, { bigint: true }),
+        handle = await openByteDirectory(absolute, {
+          bufferSize: 16,
+          encoding: "buffer",
+        });
+      try {
+        while (true) {
+          const entry = await handle.read();
+          if (!entry) break;
+          const name = pathDecoder.decode(entry.name),
+            path = directory ? directory + "/" + name : name;
+          signal?.throwIfAborted();
+          const match = treeDecision(path, entry, contractFor, decide);
+          if (match === "boundary") continue;
+          if (match) {
+            if (entry.isDirectory()) yield omissions.directory(path, match);
+            else if (!excludedFiles.has(path))
+              yield omissions.source(path, match, false);
+            continue;
+          }
+          if (entry.isDirectory())
+            await command("census-enqueue-directory", {
+              provider: "tree",
+              path,
+            });
+          else if (JSON_SUFFIX.test(path)) {
+            assertQualified(path);
+            const absolute = assertRegularSource(root, path);
+            await command("census-add", {
+              provider: "tree",
+              path,
+              observation: sourceObservation(observeRegularFile(absolute)),
+            });
+          }
+        }
+      } finally {
+        await handle.close();
+      }
+      const after = lstatSync(assertRegularDirectory(root, directory), {
+        bigint: true,
+      });
+      if (
+        before.dev !== after.dev ||
+        before.ino !== after.ino ||
+        before.mtimeNs !== after.mtimeNs
+      )
+        throw new Error(`Directory changed during discovery: ${directory}`);
+      await command("census-close-directory", {
+        provider: "tree",
+        path: directory,
+        observation: directoryObservation(after),
+      });
+    }
+    await command("census-close-inventory", { provider: "tree" });
+  } finally {
+    excludedFiles.clear();
+    if (reserved && !signal?.aborted)
+      await adjustDiscoveryReservation(session, -reserved);
   }
-  await command("census-close-inventory", { provider: "tree" });
   // Required patterns are bounded caller control data. Iterate the indexed
   // census for each obligation rather than materializing the file inventory.
   for (const pattern of requiredOutputs) {
@@ -308,9 +537,6 @@ export async function discoverRepositorySources(
     }
     if (!found) throw new Error(`Missing required generated JSON: ${pattern}`);
   }
-  // Native owners can supply the repository's only checked JSON. Empty physical
-  // discovery is not an empty execution; the execution owner closes that claim.
-  return (await command("census-status")).result;
 }
 
 /** Verify Git index membership and every walked directory remain unchanged.
@@ -318,10 +544,24 @@ export async function discoverRepositorySources(
  * before publishing overall success; census membership alone is insufficient.
  */
 export async function recheckRepositoryDiscovery(
-  /** @type {*} */ { root, session, capacities, gitExecutable, signal },
+  /** @type {*} */ {
+    root,
+    session,
+    capacities,
+    gitExecutable,
+    signal,
+    terminationGraceMs,
+  },
 ) {
   root = repositoryRoot(root, gitExecutable);
-  await recheckGitInventory(root, session, capacities, gitExecutable, signal);
+  await recheckGitInventory(
+    root,
+    session,
+    capacities,
+    gitExecutable,
+    signal,
+    terminationGraceMs,
+  );
   let after = null;
   while (true) {
     signal?.throwIfAborted();
@@ -337,7 +577,9 @@ export async function recheckRepositoryDiscovery(
       directoryObservation(lstatSync(absolute, { bigint: true })) !==
       directory.observation
     )
-      throw new Error(`Directory changed after discovery: ${directory.path}`);
+      throw staleObservation(
+        `Directory changed after discovery: ${directory.path}`,
+      );
     after = directory.path;
   }
 }
@@ -348,21 +590,41 @@ async function recheckGitInventory(
   /** @type {*} */ capacities,
   /** @type {*} */ gitExecutable,
   /** @type {*} */ signal,
+  /** @type {number | null | undefined} */ terminationGraceMs,
 ) {
+  try {
+    await requireWorktreeRoot(
+      root,
+      capacities,
+      gitExecutable,
+      signal,
+      terminationGraceMs,
+    );
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "worktree-root-required"
+    )
+      throw staleObservation("Git worktree changed after discovery.", error);
+    throw error;
+  }
   const hash = createHash("sha256");
-  for await (const entry of gitRecords(
+  // The initial pass admitted every NUL record and its UTF-8. Rehash every
+  // byte (including non-JSON entries) and reject any difference at EOF.
+  for await (const { chunk } of gitOutput(
     gitExecutable ?? "git",
     root,
     ["ls-files", "--stage", "-z"],
     capacities,
     signal,
   ))
-    hash.update(entry).update("\0");
+    hash.update(chunk);
   const before = (
     await session.command("census-provider-observation", { provider: "git" })
   ).result.observation;
   if (hash.digest("hex") !== before)
-    throw new Error("Git inventory changed after discovery.");
+    throw staleObservation("Git inventory changed after discovery.");
 }
 
 /** After explicit owned replacements, mtime changes are expected. Re-enumerate
@@ -377,11 +639,20 @@ export async function recheckRepositoryWriteDiscovery(
     capacities,
     gitExecutable,
     signal,
+    terminationGraceMs,
     contractFor,
+    decide,
   },
 ) {
   root = repositoryRoot(root, gitExecutable);
-  await recheckGitInventory(root, session, capacities, gitExecutable, signal);
+  await recheckGitInventory(
+    root,
+    session,
+    capacities,
+    gitExecutable,
+    signal,
+    terminationGraceMs,
+  );
   let after = null;
   while (true) {
     signal?.throwIfAborted();
@@ -398,7 +669,7 @@ export async function recheckRepositoryWriteDiscovery(
       directory.observation.split(":").slice(0, 2).join(":") !==
       [before.dev, before.ino].join(":")
     )
-      throw new Error(
+      throw staleObservation(
         `Directory object changed after discovery: ${directory.path}`,
       );
     const handle = await openByteDirectory(absolute, {
@@ -427,7 +698,7 @@ export async function recheckRepositoryWriteDiscovery(
           missingIndex >= paths.length
         )
           throw new Error("Invalid census membership reply.");
-        throw new Error(
+        throw staleObservation(
           `New JSON source during replacement: ${paths[missingIndex]}`,
         );
       }
@@ -440,25 +711,15 @@ export async function recheckRepositoryWriteDiscovery(
         if (!entry) break;
         signal?.throwIfAborted();
         const name = pathDecoder.decode(entry.name),
-          path = directory.path ? directory.path + "/" + name : name,
-          contract = contractFor(path + (entry.isDirectory() ? "/" : ""));
-        if (
-          contract.excludeUntrackedSources ||
-          (entry.isSymbolicLink() &&
-            contractFor(path + "/").excludeUntrackedSources)
-        )
-          continue;
-        if (entry.isSymbolicLink())
-          throw new Error(
-            `Nonregular discovery path during replacement: ${path}`,
-          );
+          path = directory.path ? directory.path + "/" + name : name;
+        if (treeDecision(path, entry, contractFor, decide)) continue;
         if (entry.isDirectory()) {
           assertRegularDirectory(root, path);
           if (
             (await session.command("rewrite-directory", { path })).result
               .observation === null
           )
-            throw new Error(`New directory during replacement: ${path}`);
+            throw staleObservation(`New directory during replacement: ${path}`);
         } else if (JSON_SUFFIX.test(path)) {
           assertQualified(path);
           assertRegularSource(root, path);
@@ -474,7 +735,9 @@ export async function recheckRepositoryWriteDiscovery(
             // Batching cannot impose a new path or request quota. Retain the
             // previously admitted singleton exchange for oversized names.
             if (!(await session.command("census-get", { path })).result.member)
-              throw new Error(`New JSON source during replacement: ${path}`);
+              throw staleObservation(
+                `New JSON source during replacement: ${path}`,
+              );
           } else {
             paths.push(path);
             bytes += size;
@@ -489,7 +752,7 @@ export async function recheckRepositoryWriteDiscovery(
       directoryObservation(before) !==
       directoryObservation(lstatSync(absolute, { bigint: true }))
     )
-      throw new Error(
+      throw staleObservation(
         `Directory changed during replacement recheck: ${directory.path}`,
       );
     after = directory.path;

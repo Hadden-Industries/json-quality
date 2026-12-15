@@ -6,6 +6,16 @@ export declare const DEFAULT_JSON_PRODUCER_LIMITS: Readonly<{
  * objects and reflection metadata belong to the producer; this helper does not
  * promise scalable traversal of a pre-existing JavaScript object graph.
  */
+export declare function prepareProducerSource(
+  /** @type {*} */ value: any,
+  /** @type {*} */ producerControls: any,
+  /** @type {*} */ transformControls?: any,
+  format?: boolean,
+): {
+  text: string;
+  compactBytes: number;
+};
+/** Compact serialization with the same producer admission and byte quota. */
 export declare function serializeProducerJson(
   /** @type {*} */ value: any,
   /** @type {*} */ producerControls: any,

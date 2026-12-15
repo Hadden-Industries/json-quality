@@ -17,9 +17,11 @@ import {
   jsonBytes,
   releasePackages,
   verifyDecision,
+  expectedJobs,
   verifyManifest,
 } from "../scripts/release-contract.js";
 import { prepareWriterAdmission } from "../scripts/release-writer-admission.js";
+import { fixtureOrigin } from "./native-origin-fixture.js";
 import { verifyOperationDecision } from "../scripts/release-availability-contract.js";
 import { verifyBuildEvidence } from "../scripts/release-promotion-evidence.js";
 import writerBaseline from "../assets/release-writer-baseline.json" with { type: "json" };
@@ -31,12 +33,49 @@ const legacy = JSON.parse(
   ),
 );
 const repository = "Hadden-Industries/json-quality";
+export function qualificationResult(release, id, attempt) {
+  const run = {
+    id,
+    run_attempt: attempt,
+    repository: { full_name: "Hadden-Industries/json-quality" },
+    path: ".github/workflows/release-qualification.yml",
+    event: "workflow_dispatch",
+    head_branch: "main",
+    head_sha: release.promotion?.releaseCommit ?? release.source.commit,
+    status: "completed",
+    conclusion: "success",
+    updated_at: "2026-11-12T00:00:00Z",
+  };
+  const jobs = (
+    release.promotion
+      ? ["resolve", "product", "codeql", "security", "qualified"]
+      : expectedJobs("qualification", release.matrix)
+  ).map((name) => ({
+    name,
+    run_id: id,
+    run_attempt: attempt,
+    status: "completed",
+    head_sha: run.head_sha,
+    conclusion: ["product", "codeql"].includes(name) ? "skipped" : "success",
+    completed_at: run.updated_at,
+  }));
+  return { run, jobs: { total_count: jobs.length, jobs } };
+}
+
 export function writerWorld(
   t,
   phase,
-  { npmTag, schema3 = false, promoted = false, pilotRetirement = false } = {},
+  {
+    npmTag,
+    schema3 = false,
+    promoted = false,
+    pilotRetirement = false,
+    cutover = false,
+    restoreAttempt = "2",
+    embedded = phase === "stage",
+  } = {},
 ) {
-  schema3 ||= promoted;
+  schema3 ||= promoted || embedded;
   const root = mkdtempSync(join(tmpdir(), "json-writer-entry-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const directory = join(root, "admitted"),
@@ -45,10 +84,11 @@ export function writerWorld(
   mkdirSync(scratch);
   const release = JSON.parse(Buffer.from(legacy.manifest, "base64")),
     packages = releasePackages(release);
+  if (cutover) {
+    assert.ok(phase === "stage" && embedded && !promoted);
+    release.version = "2.0.0";
+  }
   if (schema3 || promoted) {
-    const origins = JSON.parse(
-      readFileSync(join(repositoryRoot, "native/production-origins.json")),
-    );
     release.schemaVersion = 3;
     release.distribution = {
       schemaVersion: 1,
@@ -82,9 +122,62 @@ export function writerWorld(
           .filter((file) => file.path.startsWith("notices/"))
           .map((file) => ({ path: file.path.slice(8), sha256: file.sha256 })),
         components: [{ name: "retained-native-components" }],
-        origin: origins.platforms[subject.platform],
+        // The historical three-package shape is independent of today's
+        // production selection and has no current embedded proof.
+        origin: { artifactDigest: "sha256:" + subject.archive.sha256 },
       })),
     };
+    if (embedded) {
+      // Model a new archive separately from the retained three-subject fixture.
+      // Real packed-byte and independent producer checks live in recipient-inventory.
+      release.schemaVersion = 7;
+      release.distribution.schemaVersion = 2;
+      for (const component of release.distribution.native) {
+        const directory = "native/prebuilt/" + component.platform;
+        const read = (path) =>
+          readFileSync(join(repositoryRoot, directory, path));
+        const build = JSON.parse(read("build-evidence.json"));
+        const manifest = JSON.parse(read("component.json"));
+        Object.assign(component, {
+          origin: fixtureOrigin(
+            component.platform,
+            {
+              "build-evidence.json": sha256(read("build-evidence.json")),
+              ...build.artifactFiles,
+            },
+            manifest.sourceInputsSha256,
+          ),
+          package: release.package,
+          directory,
+          archiveSha256: release.archive.sha256,
+          buildEvidenceSha256: sha256(read("build-evidence.json")),
+          sourceInputsSha256: manifest.sourceInputsSha256,
+          artifacts: manifest.artifacts,
+          components: build.dependencies,
+          notices: JSON.parse(read("notice-inventory.json")).originalFiles,
+        });
+        for (const name of [
+          "build-evidence.json",
+          ...Object.keys(build.artifactFiles),
+        ]) {
+          const bytes = read(name);
+          release.archive.files.push({
+            path: directory + "/" + name,
+            size: bytes.length,
+            sha256: sha256(bytes),
+          });
+        }
+      }
+      release.platformArchives = [];
+      packages.splice(0, packages.length, ...releasePackages(release));
+      release.distribution.subjects = [
+        {
+          package: release.package,
+          archiveSha256: release.archive.sha256,
+          files: release.archive.files,
+        },
+      ];
+    }
     verifyManifest(release);
   }
   if (promoted) {
@@ -95,7 +188,7 @@ export function writerWorld(
     release.source.lockSha256 = sha256(lock);
     const build = jsonBytes(release);
     const proof = jsonBytes({
-      schemaVersion: 3,
+      schemaVersion: embedded ? 5 : 3,
       mode: "FULL",
       repository,
       repositoryId: 11,
@@ -117,7 +210,7 @@ export function writerWorld(
         })),
       ),
     });
-    release.schemaVersion = 4;
+    release.schemaVersion = embedded ? 8 : 4;
     release.promotion = {
       schemaVersion: 1,
       repository,
@@ -144,12 +237,31 @@ export function writerWorld(
       ? jsonBytes(release)
       : Buffer.from(legacy.manifest, "base64");
   writeFileSync(join(directory, "release-manifest.json"), manifest);
-  writeFileSync(join(directory, "signed-tag.json"), jsonBytes(legacy.tag));
-  const controller = "a".repeat(40),
+  // The cutover has no published tag. Its signature service alone is simulated
+  // by the provider fixture. Ordinary cases retain their real historical tag.
+  const tag = cutover
+    ? {
+        reference: {
+          ref: "refs/tags/v2.0.0",
+          object: { type: "tag", sha: "d".repeat(40) },
+        },
+        annotation: {
+          sha: "d".repeat(40),
+          tag: "v2.0.0",
+          object: { type: "commit", sha: release.source.commit },
+          verification: { verified: true, reason: "valid" },
+        },
+      }
+    : legacy.tag;
+  writeFileSync(join(directory, "signed-tag.json"), jsonBytes(tag));
+  const controller = embedded
+      ? (release.promotion?.releaseCommit ?? release.source.commit)
+      : "a".repeat(40),
     run = "17",
     attempt = "1";
   const env = {
     ...process.env,
+    TEST_CUTOVER_TAG: cutover ? "true" : "false",
     // Provider fixtures run without hosted effects, even when the test host is Actions.
     GITHUB_ACTIONS: "false",
     GITHUB_REPOSITORY: repository,
@@ -170,7 +282,7 @@ export function writerWorld(
     EXPECTED_LABELS: "",
     RESTORE_VERSION: "",
     RESTORATION_SHA: "",
-    STAGE_PHASE: "natives",
+    STAGE_PHASE: embedded ? "package" : "natives",
     CONTINUATION_REVIEW_SHA: "",
     NPM_TOKEN: "",
     NODE_AUTH_TOKEN: "",
@@ -183,8 +295,18 @@ export function writerWorld(
     RELEASE_PROVIDER_FIXTURE: join(root, "provider.json"),
     RELEASE_ADMITTED_DIRECTORY: directory,
   };
+  const qualification = { run: "16", attempt: "1" };
   const review = {
-    schemaVersion: 1,
+    schemaVersion: embedded ? 2 : 1,
+    ...(embedded
+      ? {
+          qualification,
+          landedCommit: controller,
+          controllerSource: controller,
+          controlDeltaSha256: sha256(Buffer.alloc(0)),
+          npmTag: npmTag ?? "pilot",
+        }
+      : {}),
     phase: "review",
     owner: "maksymshostak",
     source: release.source.commit,
@@ -220,20 +342,69 @@ export function writerWorld(
       ]),
     ),
   };
+  if (cutover) {
+    const labels = {
+      githubLatest: { id: 448596014, tag_name: "v1.0.2", prerelease: false },
+      npmLatest: {
+        [release.package]: "1.0.2",
+        "@hadden-industries/json-quality-win32-x64": "1.0.2",
+        "@hadden-industries/json-quality-linux-x64": "1.0.2",
+      },
+    };
+    review.priorAvailability = {
+      githubLatest: labels.githubLatest,
+      npmLatest: { [release.package]: "1.0.2" },
+    };
+    review.restoreRehearsal = {
+      run: "62",
+      attempt: restoreAttempt,
+      receipts: {},
+    };
+    // Reproduce only the admitted receipt fields consumed at the write guard.
+    // The full restoration contract has its own two-host fixtures.
+    for (const [i, platform] of ["linux-x64", "win32-x64"].entries()) {
+      const raw = jsonBytes({
+        schemaVersion: 1,
+        kind: "restore-rehearsal",
+        platform,
+        run: 62,
+        attempt: i + 1,
+        checkRunId: 100 + i,
+        controller,
+        labels,
+        subject: {
+          qualification: { ...qualification, manifestSha256: env.MANIFEST_SHA },
+        },
+      });
+      writeFileSync(join(directory, "restore-" + platform + ".json"), raw);
+      review.restoreRehearsal.receipts[platform] = sha256(raw);
+    }
+  }
   const reviewBytes = jsonBytes(review);
   env.REVIEW_SHA = sha256(reviewBytes);
+  const observed = qualificationResult(release, 16, 1);
+  if (embedded) {
+    env.QUALIFICATION_RUN = qualification.run;
+    env.QUALIFICATION_ATTEMPT = qualification.attempt;
+    env.REVIEW_JSON = reviewBytes.toString("utf8");
+    writeFileSync(
+      join(directory, "qualification-provider.json"),
+      jsonBytes(observed),
+    );
+  }
   verifyDecision(
     reviewBytes,
     env.REVIEW_SHA,
     release,
     env.MANIFEST_SHA,
     "review",
+    { qualification, controller, observed },
   );
   writeFileSync(join(directory, "release-review.json"), reviewBytes);
   const context = {
     schemaVersion: 1,
     repository,
-    qualification: { run: "16", attempt: "1" },
+    qualification,
     artifacts: [],
   };
   writeFileSync(join(directory, "context.json"), jsonBytes(context));
@@ -328,10 +499,19 @@ export function writerWorld(
         jobs,
       },
       "actions/artifacts/50": artifact(50, `admitted-${phase}-1`),
-      "git/ref/tags/v1.0.0": legacy.tag.reference,
-      [`git/tags/${legacy.tag.annotation.sha}`]: legacy.tag.annotation,
+      [`git/ref/tags/${tag.annotation.tag}`]: tag.reference,
+      [`git/tags/${tag.annotation.sha}`]: tag.annotation,
     },
   };
+  if (cutover) {
+    state.github.latest = {
+      ...prior,
+      ...review.priorAvailability.githubLatest,
+    };
+    state.npm[release.package].latest = "1.0.2";
+    for (const platform of ["linux-x64", "win32-x64"])
+      state.npm[release.package + "-" + platform] = { latest: "1.0.2" };
+  }
   let prepared = null;
   if (phase === "promote") {
     const family = {
@@ -492,8 +672,11 @@ export function writerWorld(
       inventory.total_count++;
       current.binary ??= {};
       current.binary[`actions/artifacts/${id}/zip`] = bytes.toString("base64");
-      const writer = /^effect-promote-(npm|github)-1$/u.exec(name);
+      const writer =
+        /^effect-promote-(npm|github)-1(?:-recovery-([23]))?$/u.exec(name);
       if (writer) {
+        const step = Number(writer[2] ?? 1);
+        const action = ["first", "second", "third"][step - 1];
         const provider = current.routes[
           `actions/runs/${env.GITHUB_RUN_ID}/attempts/1/jobs?per_page=100`
         ].jobs.find((job) => job.name === writer[1]);
@@ -514,7 +697,7 @@ export function writerWorld(
           run: Number(env.GITHUB_RUN_ID),
           attempt: 1,
           job: writer[1],
-          step: 1,
+          step,
           id,
           name,
           digest: identity.digest,
@@ -522,9 +705,9 @@ export function writerWorld(
         };
         current.binary[`actions/jobs/${provider.id}/logs`] = Buffer.from(
           [
-            "##[start-action display=Reconcile writer evidence upload 1;id=__self_3.first]",
+            `##[start-action display=Reconcile writer evidence upload ${step};id=__self_3.${action}]`,
             JSON.stringify(receipt),
-            "##[end-action id=__self_3.first;outcome=success;conclusion=success;duration_ms=100]",
+            `##[end-action id=__self_3.${action};outcome=success;conclusion=success;duration_ms=100]`,
           ]
             .map((line) => `2026-11-13T00:01:01.1Z ${line}\n`)
             .join(""),

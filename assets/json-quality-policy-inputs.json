@@ -15,9 +15,8 @@
     "src/paths.js",
     "src/policy-inputs.js",
     "src/policy-provenance.js",
+    "src/repository-selection.js",
     "src/resource-profile.js"
   ],
-  "dependencies": [
-    "ajv"
-  ]
+  "dependencies": []
 }

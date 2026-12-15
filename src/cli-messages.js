@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Human presentation only: never changes event evidence or execution decisions.
-import { resourceDefaults } from "./resource-profile.js";
+import { isCapacityCode, resourceDefaults } from "./resource-profile.js";
 
 const defaults = resourceDefaults("capacityLimits");
 
@@ -102,27 +102,80 @@ function location(
   );
 }
 
+/** Remediation is selected by the responsible owner, never by a filename
+ * or text translated for the human recipient. */
 function failureAdvice(/** @type {*} */ event) {
-  const text = String(event.code ?? "") + " " + String(event.message ?? "");
-  if (/capacity|quota|maximum|byte-limit/u.test(text))
-    return "Reduce the selected input or explicitly review the applicable resource control; integrity checks remain required.";
-  if (/stale|changed|freshness/u.test(text))
-    return "Rerun against fresh source and policy observations; do not reuse this preview.";
-  if (/protected|ownership|producer|permission|rewrites-disabled/u.test(text))
-    return "Update the owning source or regenerate through its producer; this command cannot grant rewrite authority.";
-  return "Correct the reported cause and rerun; this operation did not establish successful completion.";
+  if (isCapacityCode(event.code))
+    return "Reduce the selected input or explicitly review the applicable resource control. Integrity checks remain required.";
+  switch (event.code) {
+    case "rewrite-stale":
+    case "source-stale":
+      return "Rerun against fresh source and policy observations. A preview grants no write permission.";
+    case "rewrite-protected":
+    case "protected-path":
+      return "Update the owning source or regenerate through its producer. This command cannot grant rewrite authority.";
+    case "rewrite-dependency":
+      return "Run the trusted repository adapter with --preflight=repository and the same literal names.";
+    case "worktree-root-required":
+      return "Supply the worktree root and root-relative filenames, or use named files outside Git.";
+    case "rewrite-unsafe-source":
+    case "rewrite-candidate-not-accepted":
+    case "rewrite-peer-preflight-failed":
+      return "Correct the reported source findings and preview the same selection again.";
+    case "ENOENT":
+      return "Check the root and exact spelling of each literal name.";
+    case "interrupted":
+    case "rewrite-cancelled":
+      return "Inspect any changed destinations before retrying.";
+    default:
+      return "Correct the reported cause and rerun. This operation did not establish successful completion.";
+  }
 }
 
-function context(/** @type {*} */ event, /** @type {number | null} */ maximum) {
+/** Only observed ineligible members count here. Discovery omissions are
+ * accounted independently on the enclosing repository preflight. */
+function rewriteSkips(/** @type {*} */ event) {
+  const counts = event.skippedPathCounts;
+  return counts
+    ? ". Skipped targets by reason (" +
+        ["protected", "preserved", "nonphysical", "stream", "ignored"]
+          .map((reason) => reason + " " + escapeHumanText(counts[reason], 24))
+          .join(", ") +
+        ")"
+    : "";
+}
+
+function context(
+  /** @type {*} */ event,
+  /** @type {number | null} */ maximum,
+  /** @type {string|undefined} */ mode,
+) {
   const scope = event.operationScope;
   const description =
-    scope?.kind === "selected-files"
-      ? "Selected-file check"
-      : scope?.kind === "stdin"
-        ? "Stdin operation"
-        : scope?.kind === "immutable-git-json"
-          ? "Immutable-Git JSON qualification"
-          : "Repository operation";
+    scope?.kind === "stdin" && event.operation
+      ? "Stdin " + event.operation
+      : event.operation === "format" || event.operation === "normalize"
+        ? event.operation +
+          " " +
+          (mode ?? "operation") +
+          " (" +
+          (scope?.kind ?? "unknown") +
+          " preflight, " +
+          (event.selectionBasis ?? "stdin") +
+          (event.selectedSourceCount
+            ? " " + escapeHumanText(event.selectedSourceCount, 24)
+            : "") +
+          ")"
+        : scope?.kind === "selected-files"
+          ? "Selected-file check" +
+            (event.selectedSourceCount
+              ? " (" + escapeHumanText(event.selectedSourceCount, 24) + ")"
+              : "")
+          : scope?.kind === "stdin"
+            ? "Stdin operation"
+            : scope?.kind === "immutable-git-json"
+              ? "Immutable-Git JSON qualification"
+              : "Repository check";
   const origin = event.configurationOrigin;
   return (
     description +
@@ -142,12 +195,13 @@ function context(/** @type {*} */ event, /** @type {number | null} */ maximum) {
 
 /** Render one bounded human event without I/O or changes to machine evidence.
  * @param {*} event
- * @param {{quiet?: boolean, level?: 'info'|'warning'|'error', maxPathCodePoints?: number | null, maxPointerCodePoints?: number | null}} [options]
+ * @param {{quiet?: boolean, mode?: string, level?: 'info'|'warning'|'error', maxPathCodePoints?: number | null, maxPointerCodePoints?: number | null}} [options]
  */
 export function renderHumanEvent(
   event,
   {
     quiet = false,
+    mode,
     level = "info",
     maxPathCodePoints = defaults.maxHumanPathCodePoints,
     maxPointerCodePoints = defaults.maxHumanPointerCodePoints,
@@ -181,9 +235,43 @@ export function renderHumanEvent(
           ". Decoded keys remain preserved; reconcile the owning keys before normalizing. (json-quality/nfc-strings/collision-risk)\n";
   if (event.type === "failure")
     return (
+      (event.operation
+        ? event.operation +
+          " (" +
+          event.operationScope.kind +
+          ", " +
+          event.stage +
+          ") "
+        : event.stage
+          ? event.stage + " "
+          : "") +
+      (event.writtenPathCount !== undefined
+        ? "confirmed writes " +
+          escapeHumanText(event.writtenPathCount, 24) +
+          (event.uncertainPath
+            ? ", uncertain path " +
+              escapeHumanText(event.uncertainPath, maxPathCodePoints)
+            : "") +
+          ". "
+        : "") +
       escapeHumanText(event.code, null) +
       ": " +
       escapeHumanText(event.message, String(event.message ?? "").length) +
+      " " +
+      failureAdvice(event) +
+      "\n"
+    );
+  if (
+    event.type === "write-failure" &&
+    event.stage === "candidate" &&
+    event.writtenPathCount === "0" &&
+    event.uncertainPath === null
+  )
+    return (
+      "Preview incomplete. No files replaced" +
+      rewriteSkips(event) +
+      ". " +
+      escapeHumanText(event.message, null) +
       " " +
       failureAdvice(event) +
       "\n"
@@ -197,7 +285,10 @@ export function renderHumanEvent(
     return (
       "Rewrite preflight failed before any files were replaced: " +
       escapeHumanText(event.message, String(event.message ?? "").length) +
-      ".\n"
+      rewriteSkips(event) +
+      ". " +
+      failureAdvice(event) +
+      "\n"
     );
   if (event.type === "write-failure")
     return (
@@ -209,6 +300,7 @@ export function renderHumanEvent(
         : "") +
       ": " +
       escapeHumanText(event.message, String(event.message ?? "").length) +
+      rewriteSkips(event) +
       ". Inspect confirmed writes and any uncertain path, then rerun fresh preflight.\n"
     );
   if (event.type === "selection-terminal") {
@@ -216,7 +308,7 @@ export function renderHumanEvent(
       event.complete === false || event.contractSatisfied === false;
     if (quiet && !failed) return "";
     return (
-      "Selected files " +
+      (event.inputKind === "stdin" ? "Virtual stdin " : "Selected files ") +
       (event.complete === false ? "incomplete" : "checked") +
       ": " +
       escapeHumanText(
@@ -255,10 +347,39 @@ export function renderHumanEvent(
         ? ""
         : "; " +
           escapeHumanText(event.message, String(event.message ?? "").length)) +
+      rewriteSkips(event) +
       ". No source files were replaced. Run check for the full repository verdict.\n"
     );
   }
+  // Detailed omission records are available in NDJSON. Human output reports
+  // only the two observed totals, never a guess about pruned descendants.
+  if (event.type === "source-excluded" || event.type === "directory-excluded")
+    return "";
+  if (
+    event.type === "terminal" &&
+    (event.scope || event.operationScope?.policy === "repository")
+  )
+    return "";
   if (event.type === "execution-terminal" || event.type === "terminal") {
+    const {
+      excludedSourceCount: excluded = "0",
+      prunedDirectoryCount: pruned = "0",
+    } = event;
+    const counts =
+      event.type === "execution-terminal" &&
+      (excluded !== "0" || pruned !== "0")
+        ? `; ${event.inventoryMemberCount} ${event.inventoryMemberCount === "1" ? "source" : "sources"} checked, ${excluded} known ${excluded === "1" ? "file" : "files"} excluded, ${pruned} ${pruned === "1" ? "directory" : "directories"} pruned`
+        : "";
+    if (event.type === "execution-terminal" && event.selectionBasis) {
+      if (quiet) return "";
+      return (
+        "Repository preflight for " +
+        event.operation +
+        (event.contractSatisfied ? " satisfied" : " has findings") +
+        counts +
+        ". Repair outcome pending.\n"
+      );
+    }
     if (quiet && event.contractSatisfied) return "";
     const scope = event.operationScope;
     const label =
@@ -273,6 +394,7 @@ export function renderHumanEvent(
       (event.contractSatisfied ? "satisfied" : "failed") +
       "; shared quality " +
       (event.qualityPassed ? "passed" : "has findings") +
+      counts +
       (scope?.kind === "immutable-git-json" || event.type === "terminal"
         ? "; repository-wide obligations were not assessed"
         : "") +
@@ -285,7 +407,7 @@ export function renderHumanEvent(
     event.type === "selection" ||
     event.type === "operation"
   )
-    return context(event, maxPathCodePoints);
+    return context(event, maxPathCodePoints, mode);
   if (event.type === "written")
     return "Written " + escapeHumanText(event.path, maxPathCodePoints) + "\n";
   if (event.type === "write-terminal")
@@ -294,6 +416,7 @@ export function renderHumanEvent(
       escapeHumanText(event.writtenPathCount, 24) +
       "; remaining quality findings " +
       escapeHumanText(event.findingCount, 24) +
+      rewriteSkips(event) +
       ". Run check for the full repository verdict.\n"
     );
   if (event.type === "format-preview-change")

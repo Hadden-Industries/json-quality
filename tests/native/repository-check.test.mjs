@@ -128,8 +128,20 @@ test("an empty logical provider cannot discharge a required container pin", asyn
 test("a changed physical source after its terminal prevents the execution verdict", async () => {
   await fixture(async (options) => {
     let verdict = false;
+    const contractFor = options.contractFor;
+    options.contractFor = (path, context) => {
+      assert.equal(
+        context?.identity,
+        undefined,
+        "unnecessary linked-document lookup",
+      );
+      return contractFor(path);
+    };
     await assert.rejects(async () => {
-      for await (const event of checkRepository(options)) {
+      for await (const event of checkRepository({
+        ...options,
+        hasLinkedDocuments: false,
+      })) {
         if (event.type === "terminal")
           await writeFile(join(options.root, "container.json"), "1");
         verdict ||= event.type === "execution-terminal";

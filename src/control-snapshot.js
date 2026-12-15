@@ -1,6 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Descriptor-only, iterative admission for caller-owned JSON control data.
 import { types } from "node:util";
+import { chargeStringContents, encodeNativeControl } from "./native-control.js";
+
+/** Preserve a quota's stable identity through CLI and SDK delivery. */
+export function capacityError(/** @type {string} */ code) {
+  return Object.assign(new Error(code), { code });
+}
+
+/** Attribute request serialization limits at their owner, without matching text. */
+export function encodeRequestControl(
+  /** @type {*} */ input,
+  /** @type {number|null} */ maximum,
+) {
+  return encodeNativeControl(input, maximum, () =>
+    capacityError("request-byte-capacity"),
+  );
+}
 
 /** Copy plain JSON data without invoking input code. Bounds describe encoded
  * UTF-8 bytes, container depth and a conservative managed-workspace estimate;
@@ -12,6 +28,7 @@ export function snapshotControl(
     maximumBytes = null,
     maximumDepth = null,
     maximumManagedBytes = null,
+    request = false,
     deadline = Infinity,
     retainedManagedBytes = 0n,
   } = {},
@@ -20,20 +37,23 @@ export function snapshotControl(
     nodes = 0n,
     pendingValueNodes = 1n;
   const byteLimit = maximumBytes === null ? null : BigInt(maximumBytes),
+    byteCode = request ? "request-byte-capacity" : "policy-byte-capacity",
+    memoryCode = request
+      ? "managed-memory-capacity"
+      : "policy-managed-memory-capacity",
     memoryLimit =
       maximumManagedBytes === null ? null : BigInt(maximumManagedBytes),
     ancestors = new Set();
   const checkpoint = () => {
     if (performance.now() > deadline)
-      throw new Error("policy-check-time-capacity");
-    if (byteLimit !== null && bytes > byteLimit)
-      throw new Error("policy-byte-capacity");
+      throw capacityError("policy-check-time-capacity");
+    if (byteLimit !== null && bytes > byteLimit) throw capacityError(byteCode);
     if (
       memoryLimit !== null &&
       retainedManagedBytes + bytes * 5n + (nodes + pendingValueNodes) * 256n >
         memoryLimit
     )
-      throw new Error("policy-managed-memory-capacity");
+      throw capacityError(memoryCode);
   };
   const add = (/** @type {number | bigint} */ amount) => {
     bytes += BigInt(amount);
@@ -41,21 +61,10 @@ export function snapshotControl(
   };
   const stringBytes = (/** @type {string} */ value) => {
     if (byteLimit !== null && bytes + BigInt(value.length) + 2n > byteLimit)
-      throw new Error("policy-byte-capacity");
+      throw capacityError(byteCode);
     if (!value.isWellFormed()) throw new TypeError("policy-control-string");
     add(2);
-    for (let index = 0; index < value.length; index++) {
-      const code = value.charCodeAt(index);
-      if (code === 34 || code === 92 || [8, 9, 10, 12, 13].includes(code))
-        add(2);
-      else if (code < 32) add(6);
-      else if (code < 128) add(1);
-      else if (code < 2048) add(2);
-      else if (code >= 0xd800 && code <= 0xdbff) {
-        add(4);
-        index++;
-      } else add(3);
-    }
+    chargeStringContents(value, add);
   };
   let result;
   checkpoint();
@@ -97,7 +106,7 @@ export function snapshotControl(
       )
         throw new TypeError("policy-control-prototype");
       if (maximumDepth !== null && depth > maximumDepth)
-        throw new Error("policy-nesting-capacity");
+        throw capacityError("policy-nesting-capacity");
       for (
         let current = value;
         current;
@@ -123,11 +132,10 @@ export function snapshotControl(
           (nodes + pendingValueNodes + BigInt(childCount)) * 256n >
           memoryLimit
       )
-        throw new Error("policy-managed-memory-capacity");
+        throw capacityError(memoryCode);
       pendingValueNodes += BigInt(childCount);
       add(2 + Math.max(0, childCount - 1));
-      // Ordinary owned prototypes keep Ajv's JSON equality implementation
-      // compatible; defineProperty below keeps __proto__ a data member.
+      // Define own data properties so __proto__ stays an ordinary JSON key.
       copy = array ? [] : {};
       ancestors.add(value);
       pending.push({ input: value, depth, parent: null, key: "", exit: true });

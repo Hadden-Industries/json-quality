@@ -13,9 +13,13 @@ import {
 import { securityScans } from "../scripts/security-scans.js";
 import { ubuntuRunner, windowsRunner } from "../scripts/runner-policy.js";
 
-function promotedSecurity(t) {
-  const world = writerWorld(t, "stage", { schema3: true });
+function assuranceFixture(t, { historical = false } = {}) {
+  const world = writerWorld(t, "stage", {
+    schema3: true,
+    embedded: !historical,
+  });
   const original = structuredClone(world.release);
+  assert.equal(original.schemaVersion, historical ? 3 : 7);
   const lock = Buffer.from('{"lockfileVersion":3,"packages":{}}\n');
   original.source.lockSha256 = sha256(lock);
   const manifestBytes = jsonBytes(original);
@@ -67,8 +71,10 @@ function promotedSecurity(t) {
       ],
     }),
   };
+  // The earlier main-branch record never went through current promotion.
+  if (historical) return { world, original, analyses, readers };
   const receipt = {
-    schemaVersion: 3,
+    schemaVersion: 5,
     mode: "FULL",
     repository: "Hadden-Industries/json-quality",
     repositoryId: 11,
@@ -110,6 +116,7 @@ function promotedSecurity(t) {
     releaseSource: "f".repeat(40),
     selection: { run: { id: 71, run_attempt: 2 }, pr: { number: 17 } },
   });
+  assert.equal(promoted.schemaVersion, 8);
   for (const [name, bytes] of [
     ["release-manifest.json", jsonBytes(promoted)],
     ["build-manifest.json", manifestBytes],
@@ -122,7 +129,7 @@ function promotedSecurity(t) {
 }
 
 test("promoted admission retains its bundle-backed original analysis proof", (t) => {
-  const f = promotedSecurity(t);
+  const f = assuranceFixture(t);
   const result = qualifySecurity(f.world.directory, {
     historical: true,
     ...f.readers,
@@ -134,7 +141,7 @@ test("promoted admission retains its bundle-backed original analysis proof", (t)
 });
 
 test("promoted admission rejects changed retained lock bytes before provider reads", (t) => {
-  const f = promotedSecurity(t);
+  const f = assuranceFixture(t);
   writeFileSync(
     join(f.world.directory, "build-package-lock.json"),
     "substituted",
@@ -144,7 +151,7 @@ test("promoted admission rejects changed retained lock bytes before provider rea
 });
 
 test("promoted admission refuses a clean analysis with changed query identity", (t) => {
-  const f = promotedSecurity(t);
+  const f = assuranceFixture(t);
   assert.throws(
     () =>
       qualifySecurity(f.world.directory, {
@@ -160,7 +167,7 @@ test("promoted admission refuses a clean analysis with changed query identity", 
 });
 
 test("legacy admission reads its source and exact manifest bytes from the same bundle", (t) => {
-  const f = promotedSecurity(t);
+  const f = assuranceFixture(t, { historical: true });
   const bytes = jsonBytes(f.original);
   writeFileSync(join(f.world.directory, "release-manifest.json"), bytes);
   const result = qualifySecurity(f.world.directory, {

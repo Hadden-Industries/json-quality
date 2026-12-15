@@ -75,11 +75,13 @@ function deliver(
  */
 export async function writeCliFailure(
   /** @type {*} */ error,
-  /** @type {{requestId: string, machine?: boolean, resources?: any, usedOutputBytes?: bigint, code?: string, signal?: AbortSignal}} */ {
+  /** @type {{requestId: string, machine?: boolean, resources?: any, usedOutputBytes?: bigint, code?: string, signal?: AbortSignal, details?: any, writeFailure?: any}} */ {
     requestId,
     machine = false,
     resources = resolveExecutionResources(),
     usedOutputBytes = 0n,
+    details,
+    writeFailure,
     code,
     signal,
   },
@@ -99,21 +101,30 @@ export async function writeCliFailure(
       "Operation failed.";
     if (remaining !== null && BigInt(Buffer.byteLength(message)) > remaining)
       return 0n;
-    const event = assertJsonQualityEvent({
-      schemaVersion: cohort.eventSchemaVersion,
-      requestId:
-        typeof requestId === "string" && requestId && requestId.isWellFormed()
-          ? requestId
-          : randomUUID(),
-      type: "failure",
-      code:
-        code ??
-        (typeof error?.code === "string"
-          ? error.code.slice(0, 256)
-          : "operation-failed"),
-      message,
-      truncated: false,
-    });
+    if (
+      writeFailure !== undefined &&
+      (writeFailure.type !== "write-failure" ||
+        writeFailure.requestId !== requestId)
+    )
+      throw new TypeError("Inconsistent write failure.");
+    const event = assertJsonQualityEvent(
+      writeFailure ?? {
+        schemaVersion: cohort.eventSchemaVersion,
+        requestId:
+          typeof requestId === "string" && requestId && requestId.isWellFormed()
+            ? requestId
+            : randomUUID(),
+        type: "failure",
+        ...details,
+        code:
+          code ??
+          (typeof error?.code === "string"
+            ? error.code.slice(0, 256)
+            : "operation-failed"),
+        message,
+        truncated: false,
+      },
+    );
     const bytes = machine
       ? Buffer.concat([
           encodeNativeControl(

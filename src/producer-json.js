@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Native serialization of an already materialized, caller-owned producer value.
 // This finite convenience is never used by scalable source checking.
-import { encodeNativeControl } from "./native-control.js";
+import { measureNativeControl } from "./native-control.js";
+import { indentWidth } from "./format-options.js";
 import { DEFAULT_JSON_TRANSFORM_LIMITS } from "./transform-capabilities.js";
 import {
   resourceDefaults,
@@ -19,10 +20,11 @@ export const DEFAULT_JSON_PRODUCER_LIMITS = Object.freeze({
  * objects and reflection metadata belong to the producer; this helper does not
  * promise scalable traversal of a pre-existing JavaScript object graph.
  */
-export function serializeProducerJson(
+export function prepareProducerSource(
   /** @type {*} */ value,
   /** @type {*} */ producerControls,
   /** @type {*} */ transformControls = DEFAULT_JSON_TRANSFORM_LIMITS,
+  format = true,
 ) {
   const selected = resolveResourceProfile(
       resourceDefaults("producerControls"),
@@ -34,7 +36,8 @@ export function serializeProducerJson(
       maximumEncodedBytes: transformControls.maximumSourceBytes,
     };
   const ancestors = new Set();
-  let totalValues = 0;
+  let totalValues = 0,
+    layoutBytes = 1; // Final LF.
   const inspect = (/** @type {*} */ item, /** @type {*} */ depth) => {
     // Charge each serialized occurrence, including containers and the root.
     // Property names are metadata; shared acyclic objects are visited again.
@@ -82,6 +85,14 @@ export function serializeProducerJson(
       throw new Error("producer-value-capacity");
     if (array && keys.length !== item.length + 1)
       throw new TypeError("Sparse or extended arrays are not JSON data.");
+    // Nonempty containers add a line per child and one for the closing
+    // delimiter. Object members also have a space after the colon.
+    const children = keys.length - (array ? 1 : 0);
+    if (children)
+      layoutBytes +=
+        children * (1 + (depth + 1) * indentWidth + (array ? 0 : 1)) +
+        1 +
+        depth * indentWidth;
     ancestors.add(item);
     for (const key of keys) {
       if (array && key === "length") continue;
@@ -103,7 +114,37 @@ export function serializeProducerJson(
     ancestors.delete(item);
   };
   inspect(value, 0);
-  return encodeNativeControl(value, capabilities.maximumEncodedBytes).toString(
-    "utf8",
-  );
+  // Capture the value synchronously. A bounded producer can supply the final
+  // layout as its sole source, with no intermediate compact text to transform.
+  // Leave larger expansions to the yielding writer and its workspace checks.
+  const compactBytes = measureNativeControl(
+      value,
+      capabilities.maximumEncodedBytes,
+    ),
+    formattedBytes = compactBytes + layoutBytes,
+    direct =
+      format &&
+      formattedBytes <= 65536 &&
+      !exceedsQuota(formattedBytes, transformControls.maximumSourceBytes) &&
+      !exceedsQuota(formattedBytes, transformControls.maximumOutputBytes);
+  const text = direct
+    ? JSON.stringify(value, null, indentWidth) + "\n"
+    : JSON.stringify(value);
+  if (Buffer.byteLength(text) !== (direct ? formattedBytes : compactBytes))
+    throw new Error("native-control-serialization");
+  return { text, compactBytes };
+}
+
+/** Compact serialization with the same producer admission and byte quota. */
+export function serializeProducerJson(
+  /** @type {*} */ value,
+  /** @type {*} */ producerControls,
+  /** @type {*} */ transformControls = DEFAULT_JSON_TRANSFORM_LIMITS,
+) {
+  return prepareProducerSource(
+    value,
+    producerControls,
+    transformControls,
+    false,
+  ).text;
 }

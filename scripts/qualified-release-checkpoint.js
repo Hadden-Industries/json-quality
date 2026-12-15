@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Signed history retains public qualification independently of writer settlements. */
+import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { verifyStableAssets } from "./release-asset-identity.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
-import { mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   readJson,
@@ -12,9 +13,12 @@ import {
   sha256,
   verifyManifest,
   verifyRun,
+  effectJournal,
   lanes,
 } from "./release-contract.js";
 import { verifyQualifiedTarget } from "./qualified-release-contract.js";
+import { verifyRegistryBinding } from "./registry-binding.js";
+import { projectRegistryAttempt } from "./registry-proof.js";
 import { verifyLane, verifySecurity } from "./release-evidence.js";
 import {
   api,
@@ -36,10 +40,16 @@ import {
 export function collectQualifiedTarget(
   directory,
   scratch,
-  { checkpoint } = {},
+  { checkpoint, archiveObserver, retainedArchiveProvider } = {},
 ) {
   try {
-    return collectOriginalQualifiedTarget(directory, scratch);
+    return collectOriginalQualifiedTarget(
+      directory,
+      scratch,
+      checkpoint,
+      archiveObserver,
+      retainedArchiveProvider,
+    );
   } catch (error) {
     if (!checkpoint || !artifactUnavailable(error)) throw error;
     const release = verifyManifest(
@@ -49,13 +59,13 @@ export function collectQualifiedTarget(
       live = api(`releases/tags/v${release.version}`);
     assert.equal(live.immutable, true);
     assert.equal(live.draft, false);
-    signedTag(release);
+    const tag = signedTag(release);
     gh([
       "release",
       "verify",
       `v${release.version}`,
       "--repo",
-      "Hadden-Industries/json-quality",
+      releaseRepository,
       "--format",
       "json",
     ]);
@@ -73,14 +83,111 @@ export function collectQualifiedTarget(
       manifestSha256,
       releaseId: live.id,
     });
-    verifyStableAssets(record.release.assets, live.assets);
-    for (const [name, bytes] of checked.files)
-      if (name.startsWith("public-"))
-        assert.deepEqual(regularBytes(join(directory, name)), bytes);
+    compareSignedTarget(record, checked, directory, live, tag);
+    if (archiveObserver) {
+      const retained = checked.providers.find(
+        (item) => item.phase === "archive-observer",
+      );
+      assert.deepEqual(
+        retained?.archiveObservation,
+        archiveObserver.archiveObservation,
+        "Signed checkpoint lacks the selected archive observation",
+      );
+      assert.deepEqual(retained.writerReceipt, archiveObserver.writerReceipt);
+    }
     return { record, signatureDueBy: null };
   }
 }
-function collectOriginalQualifiedTarget(directory, scratch) {
+/** Reopen the exact acknowledged ID, never a later same-name recovery.
+ * Earlier multi-package targets predate these authenticated upload bindings.
+ */
+export function reopenRegistryArtifact(
+  observed,
+  context,
+  release,
+  jobName,
+  role,
+  scratch,
+  { read = api, observe = provider, bytes, cache = new Map() } = {},
+) {
+  cache.set(observed.run.run_attempt, observed);
+  const attempt = producingAttempt(observed, jobName, observe, cache);
+  const name = role + "-" + attempt;
+  const args = [context.registry.run, attempt, name, scratch];
+  // The registry binding predates the paired native origin contract. Preserve
+  // it whenever the authenticated registry context recorded acknowledgements.
+  const boundRun = context.artifacts.some(
+    (item) => item.run === observed.run.id && Object.hasOwn(item, "binding"),
+  );
+  if (release.schemaVersion < 7 && !boundRun) return download(...args);
+  const originals = context.artifacts.filter(
+    (item) => item.run === observed.run.id && item.binding?.role === role,
+  );
+  assert.equal(
+    originals.length,
+    1,
+    "Missing or duplicate original registry binding",
+  );
+  const [original] = originals;
+  const previous = cache.get(attempt);
+  const job = previous.jobs.jobs.find((entry) => entry.name === jobName);
+  const selected = observed.jobs.jobs.filter((entry) => entry.name === jobName);
+  assert.equal(selected.length, 1);
+  verifyRegistryBinding(original, job, previous.run, selected[0]);
+  const metadata = read("actions/artifacts/" + original.id);
+  assert.equal(metadata.id, original.id);
+  assert.equal(metadata.name, original.name);
+  assert.equal(metadata.size_in_bytes, original.binding.size);
+  assert.equal(metadata.digest, original.digest);
+  assert.equal(
+    metadata.workflow_run.repository_id,
+    original.binding.repositoryId,
+  );
+  assert.equal(
+    metadata.workflow_run.head_repository_id,
+    original.binding.headRepositoryId,
+  );
+  const acquired = download(...args, {
+    observed: previous,
+    listedArtifacts: [metadata],
+    api: read,
+    bytes,
+  });
+  const identity = { ...acquired.identity, binding: original.binding };
+  assert.deepEqual(
+    identity,
+    original,
+    "Registry artifact differs from original binding",
+  );
+  return { ...acquired, identity };
+}
+
+/** Only an authenticated recovery entry can replace an unavailable publication
+ * inventory. A live contradiction must never select the retained fallback. */
+export function archiveProviderForTarget(origin, retained, observe = provider) {
+  let selected;
+  try {
+    selected = observe(origin.run, origin.attempt);
+  } catch (error) {
+    if (!retained || !artifactUnavailable(error)) throw error;
+    selected = retained;
+  }
+  assert.equal(selected.run.id, Number(origin.run));
+  assert.equal(selected.run.run_attempt, Number(origin.attempt));
+  if (origin.controller !== undefined || retained)
+    assert.equal(selected.run.head_sha, origin.controller);
+  assert.equal(selected.run.repository.full_name, releaseRepository);
+  assert.equal(selected.run.path, ".github/workflows/github-release.yml");
+  return selected;
+}
+
+function collectOriginalQualifiedTarget(
+  directory,
+  scratch,
+  checkpoint,
+  archiveObserver,
+  retainedArchiveProvider,
+) {
   const release = verifyManifest(
       readJson(join(directory, "release-manifest.json")),
       { historical: true },
@@ -95,7 +202,7 @@ function collectOriginalQualifiedTarget(directory, scratch) {
     "verify",
     `v${release.version}`,
     "--repo",
-    "Hadden-Industries/json-quality",
+    releaseRepository,
     "--format",
     "json",
   ]);
@@ -105,26 +212,28 @@ function collectOriginalQualifiedTarget(directory, scratch) {
     `v${release.version}`,
     join(directory, "release-manifest.json"),
     "--repo",
-    "Hadden-Industries/json-quality",
+    releaseRepository,
     "--format",
     "json",
   ]);
   const observed = provider(context.registry.run, context.registry.attempt);
   verifyRun(observed, "registry", context.registry.controller, release.matrix);
   const artifacts = [];
+  const cache = new Map();
+  const observedGitObjects = new Set();
   for (const lane of lanes(release.matrix)) {
-    const original = producingAttempt(
+    const acquired = reopenRegistryArtifact(
       observed,
+      context,
+      release,
       `registry (${lane.os}, ${lane.node})`,
-    );
-    const acquired = download(
-      context.registry.run,
-      original,
-      `registry-${lane.os}-${lane.node}-${original}`,
+      `registry-${lane.os}-${lane.node}`,
       scratch,
+      { cache },
     );
     verifyLane(acquired.directory, release, lane, "public registry", {
       historical: true,
+      observedGitObjects,
     });
     const archived = join(directory, `public-${lane.os}-${lane.node}`);
     for (const name of readdirSync(archived).filter((name) =>
@@ -137,12 +246,14 @@ function collectOriginalQualifiedTarget(directory, scratch) {
       );
     artifacts.push(acquired.identity);
   }
-  const securityAttempt = producingAttempt(observed, "security");
-  const security = download(
-    context.registry.run,
-    securityAttempt,
-    `public-security-${securityAttempt}`,
+  const security = reopenRegistryArtifact(
+    observed,
+    context,
+    release,
+    "security",
+    "public-security",
     scratch,
+    { cache },
   );
   assert.deepEqual(
     regularBytes(join(directory, "public-security.json")),
@@ -162,11 +273,24 @@ function collectOriginalQualifiedTarget(directory, scratch) {
   const manifestSha256 = sha256(
     regularBytes(join(directory, "release-manifest.json")),
   );
+  if (release.schemaVersion >= 7) {
+    for (let n = 1; n < observed.run.run_attempt; n++) {
+      const prior = cache.get(n) ?? provider(observed.run.id, n);
+      assert.equal(prior.run.head_sha, observed.run.head_sha);
+      assert.equal(prior.run.path, observed.run.path);
+      assert.equal(prior.run.repository.id, observed.run.repository.id);
+      assert.deepEqual(
+        context.registryHistory?.[n - 1],
+        projectRegistryAttempt(observed.run, n, prior.jobs, artifacts),
+        "Earlier registry attempt differs from the original collection",
+      );
+    }
+  }
   for (const attempt of new Set(artifacts.map((artifact) => artifact.attempt)))
     if (attempt !== Number(context.registry.attempt))
       providers.push({
         phase: "registry-attempt",
-        provider: provider(context.registry.run, attempt),
+        provider: cache.get(attempt),
       });
   for (const [phase, origin] of [
     ["qualification", context.qualification],
@@ -190,9 +314,60 @@ function collectOriginalQualifiedTarget(directory, scratch) {
               },
               stageHistory,
             )
-          : provider(origin.run, origin.attempt),
+          : phase === "archive"
+            ? archiveProviderForTarget(origin, retainedArchiveProvider)
+            : provider(origin.run, origin.attempt),
     });
   }
+  // An availability operation may still have the original publication
+  // bundle. Recover the whole signed target, including the later settlement.
+  const archive = providers.find((item) => item.phase === "archive")?.provider;
+  if (
+    !archiveObserver &&
+    checkpoint &&
+    archive &&
+    archive.run.conclusion !== "success"
+  ) {
+    const expected = {
+      version: release.version,
+      manifestSha256,
+      releaseId: liveRelease.id,
+    };
+    const retained = readHistoryTarget(readHistoryRecord(checkpoint), expected);
+    const prior = verifyQualifiedTarget(retained, expected);
+    compareSignedTarget(retained, prior, directory, liveRelease, tag);
+    const observer = prior.providers.find(
+      (item) => item.phase === "archive-observer",
+    );
+    assert.ok(
+      observer,
+      "Signed target lacks the original successful observation",
+    );
+    const publication = prior.providers.find(
+      (entry) => entry.phase === "archive",
+    ).provider;
+    assert.equal(publication.run.conclusion, archive.run.conclusion);
+    assert.deepEqual(
+      publication.jobs,
+      archive.jobs,
+      "Original archive job inventory changed",
+    );
+    // Revalidate the live inventories against the signed evidence without
+    // rewriting the previously authenticated target or losing its receipts.
+    verifyQualifiedTarget(
+      {
+        ...retained,
+        qualification: {
+          ...retained.qualification,
+          providers: [...providers, observer],
+          artifacts,
+        },
+      },
+      expected,
+    );
+    return { record: retained, signatureDueBy: null };
+  }
+  if (archiveObserver) providers.push(archiveObserver);
   const record = captureQualifiedTarget(directory, {
     providers,
     release,
@@ -205,6 +380,35 @@ function collectOriginalQualifiedTarget(directory, scratch) {
     .filter(Boolean)
     .sort();
   return { record, signatureDueBy: expires[0] ?? null };
+}
+
+function compareSignedTarget(record, checked, directory, live, tag) {
+  verifyStableAssets(record.release.assets, live.assets);
+  assert.equal(record.tag.reference.object.sha, tag.reference.object.sha);
+  const context = readJson(join(directory, "context.json"));
+  assert.deepEqual(checked.context.registry, context.registry);
+  if (context.archive) {
+    assert.deepEqual(checked.context.archive, context.archive);
+    if (checked.providers.some((entry) => entry.phase === "archive-observer")) {
+      const journal = effectJournal("archive", context.archive);
+      assert.deepEqual(
+        regularBytes(join(directory, journal)),
+        checked.files.get(journal),
+        "Original archive journal changed",
+      );
+    }
+  }
+  for (const [name, bytes] of checked.files)
+    if (
+      name.startsWith("public-") ||
+      ([
+        "release-review.json",
+        "release-acceptance.json",
+        "archive-assets-intent.json",
+      ].includes(name) &&
+        existsSync(join(directory, name)))
+    )
+      assert.deepEqual(regularBytes(join(directory, name)), bytes);
 }
 
 /** Capture exact evidence bytes only after original native providers and immutable custody pass. */
@@ -222,6 +426,20 @@ export function captureQualifiedTarget(
   assert.equal(liveRelease.draft, false);
   assert.equal(liveRelease.tag_name, `v${release.version}`);
   assert.equal(tag.annotation.object.sha, releaseCommit(release));
+  const observer = providers.find(
+    (entry) => entry.phase === "archive-observer",
+  );
+  const writer = observer?.archiveObservation.receipt.writer;
+  const verification =
+    writer && `archive-verification-${writer.run}-${writer.attempt}.json`;
+  // The original publication may have stopped immediately after writing
+  // verification. Its release ID cannot be reconstructed from a later writer.
+  const publicationVerification =
+    context.archive &&
+    `archive-verification-${context.archive.run}-${context.archive.attempt}.json`;
+  const marker =
+    observer?.recoveryWriter &&
+    `no-effect-archive-${writer.run}-${writer.attempt}.json`;
   const files = readdirSync(directory, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => ({
@@ -232,6 +450,9 @@ export function captureQualifiedTarget(
     }))
     .filter(
       ({ name }) =>
+        name === verification ||
+        name === publicationVerification ||
+        name === marker ||
         (name.startsWith("public-") && name.endsWith(".json")) ||
         /^(?:context|release-manifest|build-manifest|build-qualification|build-package-lock|release-review|release-acceptance|signed-tag|recovery-records|recovery-observations|stage-outcome|native-stage-outcome|registry-reconciliation|archive-outcome|archive-assets-intent|public-security|qualification-provider)\.json$/u.test(
           name,
@@ -288,6 +509,7 @@ export function captureQualifiedTarget(
 
 export function materializeQualifiedTarget(record, expected, directory) {
   const verified = verifyQualifiedTarget(record, expected);
+  const observedGitObjects = new Set();
   for (const [name, bytes] of verified.files) {
     const path = join(directory, name);
     mkdirSync(dirname(path), { recursive: true });
@@ -299,7 +521,7 @@ export function materializeQualifiedTarget(record, expected, directory) {
       verified.release,
       lane,
       "public registry",
-      { historical: true },
+      { historical: true, observedGitObjects },
     );
   const security = record.qualification.artifacts.find((artifact) =>
     artifact.name.startsWith("public-security-"),

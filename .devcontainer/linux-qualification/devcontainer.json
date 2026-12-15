@@ -1,0 +1,12 @@
+{
+  "name": "JSON Quality on Ubuntu 26.04",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/sshd:1": {
+      "version": "latest"
+    }
+  },
+  "remoteUser": "ubuntu"
+}

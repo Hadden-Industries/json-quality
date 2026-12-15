@@ -1,0 +1,658 @@
+{
+  "checkpoint": "release-history-20261117-1.0.2",
+  "targetSha256": "99d46243e28cbad049bfdfb903ddfa03b7051fdd6ffb32066baa3c07ce266d73",
+  "legacy": {
+    "schemaVersion": 4,
+    "package": "@hadden-industries/json-quality",
+    "version": "1.0.2",
+    "source": {
+      "commit": "c869611ccf8decccba8d63c84b48b6ecfc7fd985",
+      "tree": "1a617d97464b7c3fc922aa8a57a7a18522f6db91",
+      "lockSha256": "b78ebc9706c561adedd5b30cf93486a88301e73aa2dacc7b04ff396ea0e8e360",
+      "clean": true
+    },
+    "promotion": {
+      "schemaVersion": 1,
+      "repository": "Hadden-Industries/json-quality",
+      "workflow": ".github/workflows/ci.yml",
+      "repositoryId": 1417928678,
+      "buildCommit": "c869611ccf8decccba8d63c84b48b6ecfc7fd985",
+      "releaseCommit": "e1a4a4671e6db94ce64bf76c249a1a2851b2e5e7",
+      "tree": "1a617d97464b7c3fc922aa8a57a7a18522f6db91",
+      "parents": [
+        "c8c74cc6847d1c34c1d86de861d1a6a6b4d26317",
+        "8879fcccb7b6b87b00c721b4d23d05c17d91d905"
+      ],
+      "buildManifestSha256": "ad00ad6e99dcce6a2e4504ecd42e33600aa69b885bb9cebb4522fbace645ee75",
+      "proofSha256": "21dd31048a9028358cf2342bcd1474d6d2c0639d03175a48decaf58723d856f7",
+      "run": 44078326519,
+      "attempt": 1,
+      "pullRequest": 31
+    },
+    "archive": {
+      "sha256": "2b8b2f4d6260e1273fac54e7d6058401b06c0e7cfb89a327b2a4e46ab941a3b6",
+      "size": 297373,
+      "integrity": "sha512-xxqqK2rXajuXrayn6rMqbgNgNADpfNbHObPGZ5F+SGC3AcGFKmsap8s7gxshl44ZtDwMCDkxSHTo54YWHt8CyA==",
+      "files": [
+        {
+          "path": "assets/default-json-quality-policy.json",
+          "size": 165,
+          "sha256": "5c57ca0cfd157b8baf63f83bd08fe3d485db413ffa8c6aea566b49132db34469"
+        }
+      ]
+    },
+    "platformArchives": [
+      {
+        "platform": "linux-x64",
+        "package": "@hadden-industries/json-quality-linux-x64",
+        "version": "1.0.2",
+        "archive": {
+          "sha256": "3384b4d443cc8c617b6f681435a5cbb37d04f7a7704e7d90fe07a2944e084e8b",
+          "size": 30368393,
+          "integrity": "sha512-TXiZNELufm9LVFDTjPADYNn/5dEZ3vg6OsNw1lVKHZJM6EQGpNt7QWYp0zATZUbvt2Dn+mC9CRaIyidgOYnxKg=="
+        }
+      },
+      {
+        "platform": "win32-x64",
+        "package": "@hadden-industries/json-quality-win32-x64",
+        "version": "1.0.2",
+        "archive": {
+          "sha256": "01e8f15706273ed3a6b144954fe707118abb1a1f54283c65e13126c6df0ac449",
+          "size": 29627400,
+          "integrity": "sha512-LIjoST4eRsCzlmV+L8seoKynkf/KRMlwhty25kL6+e+ZhmNnSaQZYrBjkzslYhye1mRCSz5oz6o9Ql8QVt7Dsg=="
+        }
+      }
+    ]
+  },
+  "cli": {
+    "status": "passed",
+    "packageVersion": "1.0.2",
+    "cohortVersion": 6,
+    "policy": "package-defaults",
+    "defaultPolicySha256": "5c57ca0cfd157b8baf63f83bd08fe3d485db413ffa8c6aea566b49132db34469",
+    "command": "npm exec -- json-quality",
+    "cases": [
+      "version-and-contextual-help",
+      "explicit-write-mode-required",
+      "format-preview-zero-writes",
+      "selected-check-beside-invalid-peer",
+      "raw-stdin-transforms-and-check",
+      "policy-aware-virtual-input",
+      "satisfied-with-generated-lock",
+      "presentation-only-format",
+      "nfc-only-normalize",
+      "zero-write-preview",
+      "mixed-format-then-normalize",
+      "mixed-normalize-then-format",
+      "canonical-key-collision-refusal",
+      "invalid-source-zero-writes",
+      "generated-lock-write-protected",
+      "sparse-global-preserve",
+      "ndjson-current-cohort",
+      "retired-cli-name-refusal"
+    ],
+    "commands": [
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "--version"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality-qualify-git",
+          "--version"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "--help"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--help"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--root",
+          ".",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 2
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "normalize",
+          "--root",
+          ".",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 2
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--root",
+          ".",
+          "--dry-run",
+          "--ndjson",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check-files",
+          "--ndjson",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--stdin",
+          "--stdin-filepath",
+          "virtual.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "normalize",
+          "--stdin",
+          "--stdin-filepath",
+          "virtual.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check-source",
+          "--stdin-filepath",
+          "virtual.json",
+          "--ndjson"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check-files",
+          "--stdin",
+          "--stdin-filepath",
+          "authored.json",
+          "--ndjson"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--stdin",
+          "--root",
+          ".",
+          "--stdin-filepath",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--stdin",
+          "--root",
+          ".",
+          "--stdin-filepath",
+          "package-lock.json"
+        ],
+        "exitCode": 2
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--root",
+          ".",
+          "--write",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "normalize",
+          "--root",
+          ".",
+          "--dry-run",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "normalize",
+          "--root",
+          ".",
+          "--write",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--root",
+          ".",
+          "--write",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "normalize",
+          "--root",
+          ".",
+          "--write",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "normalize",
+          "--root",
+          ".",
+          "--write",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--root",
+          ".",
+          "--write",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "normalize",
+          "--root",
+          ".",
+          "--write",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--root",
+          ".",
+          "--write",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 1
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "format",
+          "--write",
+          "--root",
+          ".",
+          "--",
+          "package-lock.json"
+        ],
+        "exitCode": 2
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--root",
+          "."
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "normalize",
+          "--root",
+          ".",
+          "--write",
+          "--",
+          "authored.json"
+        ],
+        "exitCode": 2
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--ndjson"
+        ],
+        "exitCode": 0
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "check",
+          "--json"
+        ],
+        "exitCode": 2
+      },
+      {
+        "argv": [
+          "npm",
+          "exec",
+          "--",
+          "json-quality",
+          "source"
+        ],
+        "exitCode": 2
+      }
+    ],
+    "routing": "anonymous-registry",
+    "packageName": "@hadden-industries/json-quality",
+    "specifier": "1.0.2",
+    "corePackage": {
+      "name": "@hadden-industries/json-quality",
+      "version": "1.0.2",
+      "integrity": "sha512-xxqqK2rXajuXrayn6rMqbgNgNADpfNbHObPGZ5F+SGC3AcGFKmsap8s7gxshl44ZtDwMCDkxSHTo54YWHt8CyA==",
+      "sha256": "2b8b2f4d6260e1273fac54e7d6058401b06c0e7cfb89a327b2a4e46ab941a3b6"
+    }
+  }
+}

@@ -14,7 +14,8 @@
  * @typedef {boolean | import("../types/schemas/configuration.js").AcquisitionControls} AcquisitionControls
  * @typedef {JsonSourceContract & {path: string, excludeUntrackedSources: boolean, exceptions: {owner: string, reason: string}[]}} JsonContract
  * @typedef {{toolingRoot: string, npmCliPath?: string, cachePath?: string, installationControls?: InstallationControls, verificationControls?: VerificationControls, signal?: AbortSignal}} InstallationVerificationOptions
- * @typedef {{specifier: string, coordinate: {kind: "registry", version: string}, integrity: string, fileCount: number, native: {name: string, version: string, integrity: string, fileCount: number}}} InstallationVerification
+ * @typedef {{directory: string, manifestSha256: string, sourceInputsSha256: string, fileCount: number, artifacts: Record<string, {sha256: string, bytes: number}>}} InstalledComponent
+ * @typedef {{specifier: string, coordinate: {kind: "registry", version: string}, integrity: string, fileCount: number, native: {selectedPlatform: string, components: Record<string, InstalledComponent>}}} InstallationVerification
  * @typedef {{capacityLimits?: CapacityLimits, runtimeControls?: RuntimeControls, temporaryDirectory?: string, signal?: AbortSignal}} SessionOptions
  * @typedef {{readonly kind: "source", readonly referenceId: string, readonly byteLength?: string, readonly sha256?: string}} SourceReference
  * @typedef {{readonly kind: "value", readonly referenceId: string, readonly valueKind?: ValueKind}} ValueReference
@@ -36,8 +37,8 @@
  * @typedef {JsonValueSession & {check: (source: JsonSource, contract?: JsonSourceContract, options?: SourceCheckOptions) => AsyncIterable<JsonQualityEvent>}} JsonSourceSession
  * @typedef {SessionOptions & {root: string, nativeProviders?: Record<string, NativeProvider>, logicalProviders?: LogicalProvider[], requiredOutputs?: string[], gitExecutable?: string, retainValues?: boolean, requestId?: string}} RepositoryOptions
  * @typedef {SessionOptions & {root: string, files: string[], requestId?: string}} FileCheckOptions
- * @typedef {{files?: string[], transformControls?: TransformControls, dryRun?: boolean}} RepositoryRewriteOptions
- * @typedef {JsonValueSession & {check: () => AsyncIterable<JsonQualityEvent>, rewrite: (operation: "format" | "normalize", options?: RepositoryRewriteOptions) => AsyncIterable<JsonQualityEvent>}} JsonRepositorySession
+ * @typedef {({files: [string, ...string[]], all?: never} | {all: true, files?: never}) & {transformControls?: TransformControls, dryRun?: boolean}} RepositoryRewriteOptions
+ * @typedef {JsonValueSession & {check: () => AsyncIterable<JsonQualityEvent>, rewrite: (operation: "format" | "normalize", options: RepositoryRewriteOptions) => AsyncIterable<JsonQualityEvent>}} JsonRepositorySession
  * @typedef {Partial<Pick<RepositoryOptions, "root" | "nativeProviders" | "logicalProviders" | "requiredOutputs">>} CliContext
  * @typedef {SessionOptions & {transformControls?: TransformControls, producerControls?: ProducerControls, contract?: Pick<JsonSourceContract, "normalization" | "allowEmptyKeys" | "nfcExemptStringValues" | "allowSourceRewrites" | "owner" | "reason">}} WriterOptions
  * @typedef {null | boolean | number | string | JsonValue[] | {[key: string]: JsonValue}} JsonValue
@@ -82,6 +83,19 @@ export type InstallationVerificationOptions = {
   verificationControls?: VerificationControls;
   signal?: AbortSignal;
 };
+export type InstalledComponent = {
+  directory: string;
+  manifestSha256: string;
+  sourceInputsSha256: string;
+  fileCount: number;
+  artifacts: Record<
+    string,
+    {
+      sha256: string;
+      bytes: number;
+    }
+  >;
+};
 export type InstallationVerification = {
   specifier: string;
   coordinate: {
@@ -91,10 +105,8 @@ export type InstallationVerification = {
   integrity: string;
   fileCount: number;
   native: {
-    name: string;
-    version: string;
-    integrity: string;
-    fileCount: number;
+    selectedPlatform: string;
+    components: Record<string, InstalledComponent>;
   };
 };
 export type SessionOptions = {
@@ -276,8 +288,16 @@ export type FileCheckOptions = SessionOptions & {
   files: string[];
   requestId?: string;
 };
-export type RepositoryRewriteOptions = {
-  files?: string[];
+export type RepositoryRewriteOptions = (
+  | {
+      files: [string, ...string[]];
+      all?: never;
+    }
+  | {
+      all: true;
+      files?: never;
+    }
+) & {
   transformControls?: TransformControls;
   dryRun?: boolean;
 };
@@ -285,7 +305,7 @@ export type JsonRepositorySession = JsonValueSession & {
   check: () => AsyncIterable<JsonQualityEvent>;
   rewrite: (
     operation: "format" | "normalize",
-    options?: RepositoryRewriteOptions,
+    options: RepositoryRewriteOptions,
   ) => AsyncIterable<JsonQualityEvent>;
 };
 export type CliContext = Partial<

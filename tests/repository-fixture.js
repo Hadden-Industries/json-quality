@@ -5,16 +5,14 @@ import { openJsonRepositorySession } from "../src/index.js";
 export async function* fixtureStream(...items) {
   yield* items;
 }
-export async function repositoryEvents(options, operation, files) {
+/** Read the complete check, then forward any explicit rewrite options. */
+export async function repositoryEvents(options, operation, rewriteOptions) {
   const session = await openJsonRepositorySession(options),
     events = [];
   try {
     for await (const event of session.check()) events.push(event);
     if (operation)
-      for await (const event of session.rewrite(
-        operation,
-        files === undefined ? {} : { files },
-      ))
+      for await (const event of session.rewrite(operation, rewriteOptions))
         events.push(event);
     return events;
   } finally {

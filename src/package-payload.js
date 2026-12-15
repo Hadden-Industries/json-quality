@@ -231,6 +231,7 @@ export async function verifyPackagePayload(
     integrity,
     installedRoot,
     packageFamilyBudget,
+    onVerifiedMember,
     signal,
     verificationControls,
   },
@@ -384,12 +385,6 @@ export async function verifyPackagePayload(
           const member = await handle.read();
           if (!member) break;
           operationSignal.throwIfAborted();
-          if (
-            directory === installedRoot &&
-            member.name === "node_modules" &&
-            member.isDirectory()
-          )
-            continue;
           const path = join(directory, member.name),
             key = relative(installedRoot, path).split(sep).join("/");
           if (member.isDirectory()) {
@@ -422,6 +417,7 @@ export async function verifyPackagePayload(
               (maximumTotal !== null && installedBytes > BigInt(maximumTotal))
             )
               throw new Error("Installed package resource limit exceeded.");
+            onVerifiedMember?.(key, actual);
             expected.delete(key);
           }
         }

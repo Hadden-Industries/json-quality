@@ -1,5 +1,5 @@
 {
-  "title": "JSON Quality event, schema 5",
+  "title": "JSON Quality event, schema 7",
   "description": "One delivered event. Absence of the applicable terminal means incomplete delivery. Serialized reference identities are labels, never access capabilities.",
   "type": "object",
   "additionalProperties": false,
@@ -36,7 +36,7 @@
       }
     },
     "schemaVersion": {
-      "const": 5
+      "const": 7
     },
     "requestId": {
       "type": "string",
@@ -61,7 +61,9 @@
         "selection",
         "selection-terminal",
         "format-preview-change",
-        "format-preview-terminal"
+        "format-preview-terminal",
+        "source-excluded",
+        "directory-excluded"
       ]
     },
     "path": {
@@ -580,6 +582,8 @@
     },
     "operation": {
       "enum": [
+        "check",
+        "qualify-git",
         "format",
         "normalize"
       ]
@@ -879,6 +883,87 @@
     },
     "candidateByteLength": {
       "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+    },
+    "pattern": {
+      "type": "string",
+      "minLength": 1
+    },
+    "matchedPath": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tracked": {
+      "type": "boolean"
+    },
+    "excludedSourceCount": {
+      "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+    },
+    "prunedDirectoryCount": {
+      "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+    },
+    "selectionBasis": {
+      "enum": [
+        "named",
+        "all"
+      ]
+    },
+    "skippedPathCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protected",
+        "preserved",
+        "nonphysical",
+        "stream",
+        "ignored"
+      ],
+      "properties": {
+        "protected": {
+          "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+        },
+        "preserved": {
+          "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+        },
+        "nonphysical": {
+          "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+        },
+        "stream": {
+          "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+        },
+        "ignored": {
+          "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+        }
+      }
+    },
+    "stage": {
+      "enum": [
+        "admission",
+        "input",
+        "check",
+        "preflight",
+        "candidate",
+        "replacement",
+        "cleanup",
+        "delivery"
+      ]
+    },
+    "candidateKind": {
+      "enum": [
+        "physical",
+        "logical"
+      ]
+    },
+    "normalizationChangesSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "checkedPhysicalSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "selectedPhysicalSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
     }
   },
   "oneOf": [
@@ -899,7 +984,18 @@
         "type": {
           "const": "source"
         },
-        "operationScope": true
+        "operationScope": true,
+        "operation": {
+          "const": "check"
+        },
+        "candidateKind": true,
+        "normalizationChangesSha256": true,
+        "sourceSha256": true,
+        "sourceByteLength": true,
+        "changed": true,
+        "inputKind": {
+          "const": "physical"
+        }
       },
       "required": [
         "source"
@@ -930,7 +1026,7 @@
         "type": {
           "const": "value"
         },
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "source",
@@ -970,7 +1066,7 @@
         "type": {
           "const": "finding"
         },
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "source",
@@ -1018,7 +1114,10 @@
         },
         "formatEligible": true,
         "normalizeEligible": true,
-        "operationScope": true
+        "operationScope": true,
+        "operation": {
+          "const": "check"
+        }
       },
       "required": [
         "source",
@@ -1060,7 +1159,9 @@
         "configurationBytesSha256": true,
         "configurationByteLength": true,
         "operationScope": true,
-        "root": true
+        "root": true,
+        "operation": true,
+        "selectionBasis": true
       },
       "required": [
         "resources",
@@ -1068,7 +1169,9 @@
         "configurationOrigin",
         "defaultPolicySha256",
         "policyResolverInputsSha256",
-        "policyInputsSha256"
+        "policyInputsSha256",
+        "operationScope",
+        "operation"
       ],
       "allOf": [
         {
@@ -1146,7 +1249,15 @@
           "const": "execution-terminal"
         },
         "operationScope": true,
-        "root": true
+        "root": true,
+        "excludedSourceCount": {
+          "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+        },
+        "prunedDirectoryCount": {
+          "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/unsignedIntegerText"
+        },
+        "operation": true,
+        "selectionBasis": true
       },
       "required": [
         "inventoryComplete",
@@ -1156,7 +1267,11 @@
         "domainComplete",
         "inventoryMemberCount",
         "qualityPassed",
-        "contractSatisfied"
+        "contractSatisfied",
+        "excludedSourceCount",
+        "prunedDirectoryCount",
+        "operationScope",
+        "operation"
       ]
     },
     {
@@ -1170,7 +1285,12 @@
         "type": {
           "const": "failure"
         },
-        "operationScope": true
+        "operationScope": true,
+        "operation": true,
+        "selectionBasis": true,
+        "stage": true,
+        "writtenPathCount": true,
+        "uncertainPath": true
       },
       "required": [
         "code",
@@ -1187,13 +1307,22 @@
         "type": {
           "const": "write-preflight"
         },
-        "operation": true,
+        "operation": {
+          "enum": [
+            "format",
+            "normalize"
+          ]
+        },
         "selectedPathCount": true,
         "changedPathCount": true,
         "preflightComplete": {
           "const": true
         },
-        "operationScope": true
+        "operationScope": true,
+        "selectionBasis": true,
+        "skippedPathCounts": true,
+        "checkedPhysicalSha256": true,
+        "selectedPhysicalSha256": true
       },
       "required": [
         "schemaVersion",
@@ -1202,7 +1331,9 @@
         "operation",
         "selectedPathCount",
         "changedPathCount",
-        "preflightComplete"
+        "preflightComplete",
+        "operationScope",
+        "selectionBasis"
       ]
     },
     {
@@ -1214,11 +1345,16 @@
         "type": {
           "const": "written"
         },
-        "operation": true,
+        "operation": {
+          "enum": [
+            "format",
+            "normalize"
+          ]
+        },
         "path": true,
         "byteLength": true,
         "sha256": true,
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "schemaVersion",
@@ -1239,7 +1375,12 @@
         "type": {
           "const": "write-terminal"
         },
-        "operation": true,
+        "operation": {
+          "enum": [
+            "format",
+            "normalize"
+          ]
+        },
         "selectedPathCount": true,
         "changedPathCount": true,
         "complete": {
@@ -1257,7 +1398,9 @@
         "writtenPathCount": true,
         "qualityPassed": true,
         "findingCount": true,
-        "operationScope": true
+        "operationScope": true,
+        "selectionBasis": true,
+        "skippedPathCounts": true
       },
       "required": [
         "schemaVersion",
@@ -1272,7 +1415,9 @@
         "preflightComplete",
         "sourceObservationsComplete",
         "qualityPassed",
-        "findingCount"
+        "findingCount",
+        "operationScope",
+        "selectionBasis"
       ]
     },
     {
@@ -1284,7 +1429,12 @@
         "type": {
           "const": "write-failure"
         },
-        "operation": true,
+        "operation": {
+          "enum": [
+            "format",
+            "normalize"
+          ]
+        },
         "complete": {
           "const": false
         },
@@ -1292,11 +1442,78 @@
         "uncertainPath": true,
         "message": true,
         "writtenPathCount": true,
-        "operationScope": true
+        "operationScope": true,
+        "selectionBasis": true,
+        "skippedPathCounts": true,
+        "code": {
+          "enum": [
+            "rewrite-unsafe-source",
+            "rewrite-candidate-not-accepted",
+            "rewrite-peer-preflight-failed",
+            "rewrite-failed",
+            "rewrite-protected",
+            "rewrite-stale",
+            "rewrite-capacity",
+            "rewrite-cancelled",
+            "rewrite-incomplete",
+            "rewrite-dependency"
+          ]
+        },
+        "stage": {
+          "enum": [
+            "preflight",
+            "candidate",
+            "replacement"
+          ]
+        }
       },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "stage": {
+                "const": "replacement"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "preflightComplete": {
+                "const": true
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "writtenPathCount": {
+                "const": "0"
+              },
+              "uncertainPath": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "stage": {
+                "const": "preflight"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "preflightComplete": {
+                "const": false
+              }
+            }
+          }
+        }
+      ],
       "if": {
         "properties": {
-          "message": {
+          "code": {
             "$ref": "#/$defs/rewriteQualityRefusal"
           }
         }
@@ -1323,7 +1540,11 @@
         "preflightComplete",
         "writtenPathCount",
         "uncertainPath",
-        "message"
+        "stage",
+        "message",
+        "operationScope",
+        "selectionBasis",
+        "code"
       ]
     },
     {
@@ -1352,7 +1573,7 @@
         "type": {
           "const": "nfc-key-collision-risk"
         },
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "schemaVersion",
@@ -1378,7 +1599,9 @@
       "properties": {
         "schemaVersion": true,
         "requestId": true,
-        "operation": true,
+        "operation": {
+          "const": "normalize"
+        },
         "path": true,
         "sourceSha256": true,
         "sourceByteLength": true,
@@ -1396,7 +1619,7 @@
         },
         "decodedByteLength": true,
         "decodedSha256": true,
-        "operationScope": true
+        "operationScope": false
       },
       "required": [
         "schemaVersion",
@@ -1423,10 +1646,16 @@
       "properties": {
         "schemaVersion": true,
         "requestId": true,
-        "operation": true,
-        "complete": true,
+        "operation": {
+          "const": "normalize"
+        },
+        "complete": {
+          "const": true
+        },
         "preflightComplete": true,
-        "sourceObservationsComplete": true,
+        "sourceObservationsComplete": {
+          "const": true
+        },
         "selectedPathCount": true,
         "changedPathCount": true,
         "qualityPassed": true,
@@ -1438,7 +1667,12 @@
         "coreSourceInputsSha256": true,
         "icuVersion": true,
         "unicodeVersion": true,
-        "operationScope": true
+        "operationScope": true,
+        "selectionBasis": true,
+        "skippedPathCounts": true,
+        "code": {
+          "$ref": "#/$defs/rewriteQualityRefusal"
+        }
       },
       "required": [
         "schemaVersion",
@@ -1449,7 +1683,52 @@
         "sourceObservationsComplete",
         "coreSourceInputsSha256",
         "icuVersion",
-        "unicodeVersion"
+        "unicodeVersion",
+        "operationScope",
+        "selectionBasis"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "preflightComplete": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "selectedPathCount",
+              "changedPathCount",
+              "qualityPassed",
+              "findingCount"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "message"
+                  ]
+                },
+                {
+                  "required": [
+                    "code"
+                  ]
+                }
+              ],
+              "properties": {
+                "message": true,
+                "code": true
+              }
+            }
+          },
+          "else": {
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        }
       ]
     },
     {
@@ -1538,7 +1817,17 @@
         "inputKind": true,
         "selectedSourceCount": true,
         "resources": true,
-        "configurationOrigin": true,
+        "configurationOrigin": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "repository-file",
+                "repository-absence"
+              ]
+            }
+          }
+        },
         "defaultPolicySha256": true,
         "policyResolverInputsSha256": true,
         "configurationBytesSha256": true,
@@ -1547,7 +1836,15 @@
         "coreSourceInputsSha256": true,
         "type": {
           "const": "selection"
-        }
+        },
+        "operation": {
+          "enum": [
+            "check",
+            "format",
+            "normalize"
+          ]
+        },
+        "selectionBasis": true
       },
       "required": [
         "schemaVersion",
@@ -1562,7 +1859,57 @@
         "defaultPolicySha256",
         "policyResolverInputsSha256",
         "policyInputsSha256",
-        "coreSourceInputsSha256"
+        "coreSourceInputsSha256",
+        "operation"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "configurationOrigin": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "repository-file",
+                      "git-blob"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "configurationBytesSha256",
+              "configurationByteLength"
+            ],
+            "properties": {
+              "configurationBytesSha256": true,
+              "configurationByteLength": true
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "configurationBytesSha256"
+                  ]
+                },
+                {
+                  "required": [
+                    "configurationByteLength"
+                  ]
+                }
+              ],
+              "properties": {
+                "configurationBytesSha256": true,
+                "configurationByteLength": true
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1654,7 +2001,9 @@
         "complete": {
           "const": true
         },
-        "diagnosticsComplete": true,
+        "diagnosticsComplete": {
+          "const": true
+        },
         "qualityPassed": true,
         "contractSatisfied": true,
         "policyObservationComplete": {
@@ -1666,6 +2015,11 @@
         "coreSourceInputsSha256": true,
         "type": {
           "const": "selection-terminal"
+        },
+        "operation": {
+          "enum": [
+            "check"
+          ]
         }
       },
       "required": [
@@ -1680,7 +2034,8 @@
         "diagnosticsComplete",
         "qualityPassed",
         "contractSatisfied",
-        "policyObservationComplete"
+        "policyObservationComplete",
+        "operation"
       ],
       "allOf": [
         {
@@ -1735,7 +2090,7 @@
       "properties": {
         "schemaVersion": true,
         "requestId": true,
-        "operationScope": true,
+        "operationScope": false,
         "operation": {
           "const": "format"
         },
@@ -1780,7 +2135,9 @@
           "const": true
         },
         "preflightComplete": true,
-        "sourceObservationsComplete": true,
+        "sourceObservationsComplete": {
+          "const": true
+        },
         "selectedPathCount": true,
         "changedPathCount": true,
         "qualityPassed": true,
@@ -1792,7 +2149,12 @@
         "coreSourceInputsSha256": true,
         "icuVersion": true,
         "unicodeVersion": true,
-        "operationScope": true
+        "operationScope": true,
+        "selectionBasis": true,
+        "skippedPathCounts": true,
+        "code": {
+          "$ref": "#/$defs/rewriteQualityRefusal"
+        }
       },
       "required": [
         "schemaVersion",
@@ -1803,7 +2165,9 @@
         "sourceObservationsComplete",
         "coreSourceInputsSha256",
         "icuVersion",
-        "unicodeVersion"
+        "unicodeVersion",
+        "operationScope",
+        "selectionBasis"
       ],
       "allOf": [
         {
@@ -1820,22 +2184,105 @@
               "changedPathCount",
               "qualityPassed",
               "findingCount"
-            ]
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "message"
+                  ]
+                },
+                {
+                  "required": [
+                    "code"
+                  ]
+                }
+              ],
+              "properties": {
+                "message": true,
+                "code": true
+              }
+            }
           },
           "else": {
             "required": [
+              "code",
               "message"
             ]
           }
         }
       ]
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": true,
+        "requestId": true,
+        "type": {
+          "const": "source-excluded"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "matchedPath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tracked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "requestId",
+        "type",
+        "path",
+        "pattern",
+        "matchedPath",
+        "tracked"
+      ]
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": true,
+        "requestId": true,
+        "type": {
+          "const": "directory-excluded"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "matchedPath": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "requestId",
+        "type",
+        "path",
+        "pattern",
+        "matchedPath"
+      ]
     }
   ],
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Hadden-Industries/json-quality/schema/event/v5",
+  "$id": "https://github.com/Hadden-Industries/json-quality/schema/event/v7",
   "$defs": {
     "rewriteQualityRefusal": {
-      "description": "Native refusal identities carried by the existing v5 write-failure message before any replacement.",
+      "description": "Typed quality refusals before any replacement.",
       "enum": [
         "rewrite-unsafe-source",
         "rewrite-candidate-not-accepted",

@@ -191,7 +191,7 @@ for (const [name, mutate] of [
     writeFileSync(join(f.root, "authored.json"), '{"x":1}');
     const before = readFileSync(join(f.root, "authored.json"));
     mutate(f);
-    await assert.rejects(repositoryEvents(f.options, "format"));
+    await assert.rejects(repositoryEvents(f.options, "format", { all: true }));
     assert.deepEqual(readFileSync(join(f.root, "authored.json")), before);
   });
 
@@ -287,6 +287,39 @@ test("native payload, inventory and diagnostic capacities cannot be bypassed by 
     /diagnostic/iu,
   );
 });
+
+test("excluded authorities and native members cannot be silently discarded", async (t) => {
+  for (const authority of [true, false]) {
+    const f = fixture(t, true);
+    f.policy.exclude = [authority ? "manifest.txt" : f.path];
+    f.savePolicy();
+    let closed = false;
+    f.options.nativeProviders.owner = async () => ({
+      ...suppliedStreams(f.supplied),
+      close() {
+        closed = true;
+      },
+    });
+    await assert.rejects(
+      repositoryEvents(f.options),
+      authority
+        ? /Native authority is excluded/u
+        : /Native provider document is excluded/u,
+    );
+    assert.equal(closed, true);
+  }
+});
+
+test("an admitted native provider prevents the policy-only refusal", async (t) => {
+  const f = fixture(t, true);
+  f.policy.exclude = ["omit.json"];
+  f.savePolicy();
+  writeFileSync(join(f.root, "omit.json"), "{");
+  const terminal = (await repositoryEvents(f.options)).at(-1);
+  assert.equal(terminal.type, "execution-terminal");
+  assert.equal(terminal.excludedSourceCount, "1");
+  assert.equal(terminal.inventoryMemberCount, "2");
+});
 test("standalone CLI cannot silently omit a configured native owner", (t) => {
   const f = fixture(t),
     response = spawnSync(
@@ -321,10 +354,12 @@ test("native JSON authorities are protected before formatting and explicit norma
   writeFileSync(join(f.root, pin.path), bytes);
   f.supplied.authorities.push(pin);
   writeFileSync(join(f.root, "authored.json"), '{"x":1}');
-  const events = await repositoryEvents(f.options, "format");
+  const events = await repositoryEvents(f.options, "format", { all: true });
   assert.equal(events.at(-1).type, "write-failure");
   assert.equal(events.at(-1).writtenPathCount, "0");
-  const normalized = await repositoryEvents(f.options, "normalize", [pin.path]);
+  const normalized = await repositoryEvents(f.options, "normalize", {
+    files: [pin.path],
+  });
   assert.equal(normalized.at(-1).type, "write-failure");
   assert.match(normalized.at(-1).message, /Protected/u);
   assert.deepEqual(readFileSync(join(f.root, pin.path)), bytes);
@@ -353,9 +388,9 @@ test(
       bytes = Buffer.from('{"authority":"e\\u0301"}\n');
     writeFileSync(join(f.root, "manifest.json"), bytes);
     f.supplied.authorities.push(identity("MANIFEST.json", bytes));
-    const events = await repositoryEvents(f.options, "normalize", [
-      "manifest.json",
-    ]);
+    const events = await repositoryEvents(f.options, "normalize", {
+      files: ["manifest.json"],
+    });
     assert.equal(events.at(-1).type, "write-failure");
     assert.equal(events.at(-1).message, "rewrite-native-authority-protected");
     assert.deepEqual(readFileSync(join(f.root, "manifest.json")), bytes);
@@ -385,7 +420,9 @@ test(
       f.policy.nativeSources[0].formatContract = "producer-json-compact";
       f.savePolicy();
       f.supplied.authorities.push(identity(alias, bytes));
-      const events = await repositoryEvents(f.options, "normalize", [name]);
+      const events = await repositoryEvents(f.options, "normalize", {
+        files: [name],
+      });
       assert.equal(events.at(-1).type, "write-failure");
       assert.match(events.at(-1).message, /protected/iu);
       assert.equal(events.at(-1).writtenPathCount, "0");

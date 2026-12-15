@@ -1,6 +1,11 @@
 name: Retain narrow writer evidence
 description: Upload deterministic raw ZIP bytes with original-attempt reconciliation and no project dependency graph
 inputs:
+  writer-result:
+    {
+      required: false,
+      description: Original service step outcome for promotion custody,
+    }
   name: { required: true, description: Original attempt-specific artifact name }
   path: { required: true, description: Owned evidence directory }
   retention-days: { required: true, description: Consumer retention }
@@ -17,6 +22,9 @@ runs:
     - id: prepare
       shell: bash
       env:
+        GH_TOKEN: ${{ inputs.writer-result == 'success' && github.token || '' }}
+        WRITER_RESULT: ${{ inputs.writer-result }}
+        PROMOTION_INPUT_INDEX: ${{ runner.temp }}/promotion-input.json
         EVIDENCE_PATH: ${{ inputs.path }}
         EVIDENCE_NAME: ${{ inputs.name }}
       run: node scripts/writer-evidence.js prepare "$EVIDENCE_PATH" "$EVIDENCE_NAME"

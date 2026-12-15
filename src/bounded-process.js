@@ -14,10 +14,13 @@ export async function runBoundedTool(
     signal,
     timeout,
     maximumOutputBytes,
+    maximumStdoutBytes = null,
     terminationGraceMs = defaultGrace,
     acceptedExitCodes = [0],
     cwd,
     captureOutput = false,
+    discardStderr = false,
+    onStdout,
     env,
   },
 ) {
@@ -26,6 +29,8 @@ export async function runBoundedTool(
     (timeout !== null && (!Number.isSafeInteger(timeout) || timeout < 1)) ||
     (maximumOutputBytes !== null &&
       (!Number.isSafeInteger(maximumOutputBytes) || maximumOutputBytes < 1)) ||
+    (maximumStdoutBytes !== null &&
+      (!Number.isSafeInteger(maximumStdoutBytes) || maximumStdoutBytes < 1)) ||
     (terminationGraceMs !== null &&
       (!Number.isSafeInteger(terminationGraceMs) || terminationGraceMs < 1))
   )
@@ -38,9 +43,11 @@ export async function runBoundedTool(
   });
   let /** @type {any} */ failure,
     outputBytes = 0n,
+    stdoutBytes = 0n,
     /** @type {*} */ termination;
   const /** @type {Buffer[] | null} */ stdoutChunks = captureOutput ? [] : null;
-  const /** @type {Buffer[] | null} */ stderrChunks = captureOutput ? [] : null;
+  const /** @type {Buffer[] | null} */ stderrChunks =
+      captureOutput && !discardStderr ? [] : null;
   const stop = (/** @type {*} */ error) => {
       failure ??= error;
       if (stdoutChunks) stdoutChunks.length = 0;
@@ -61,9 +68,12 @@ export async function runBoundedTool(
       stop(
         signal?.aborted
           ? (signal.reason ?? new Error("Native tool cancelled."))
-          : new Error("Native tool time capacity exceeded.", {
-              cause: deadline.signal.reason,
-            }),
+          : Object.assign(
+              new Error("Native tool time capacity exceeded.", {
+                cause: deadline.signal.reason,
+              }),
+              { code: "native-tool-time-capacity" },
+            ),
       );
   deadline.signal.addEventListener("abort", abort, { once: true });
   if (deadline.signal.aborted) abort();
@@ -76,20 +86,29 @@ export async function runBoundedTool(
       for (const output of [child.stdout, child.stderr])
         output.on("error", stop).on("data", (chunk) => {
           if (failure) return;
-          outputBytes += BigInt(chunk.length);
+          const bytes = BigInt(chunk.length),
+            fromStdout = output === child.stdout;
+          outputBytes += bytes;
+          if (fromStdout) stdoutBytes += bytes;
           if (
-            maximumOutputBytes !== null &&
-            outputBytes > BigInt(maximumOutputBytes)
+            (maximumOutputBytes !== null &&
+              outputBytes > BigInt(maximumOutputBytes)) ||
+            (maximumStdoutBytes !== null &&
+              stdoutBytes > BigInt(maximumStdoutBytes))
           ) {
             const /** @type {NodeJS.ErrnoException} */ error = new Error(
                 "Native tool output capacity exceeded.",
               );
             error.code = "native-tool-output-capacity";
             stop(error);
-          } else if (stdoutChunks && output === child.stdout)
-            stdoutChunks.push(chunk);
-          else if (stderrChunks && output === child.stderr)
-            stderrChunks.push(chunk);
+          } else if (fromStdout) {
+            try {
+              onStdout?.(chunk);
+              stdoutChunks?.push(chunk);
+            } catch (error) {
+              stop(error);
+            }
+          } else stderrChunks?.push(chunk);
         });
       child.once("close", (code) => {
         try {
@@ -109,12 +128,8 @@ export async function runBoundedTool(
           else
             resolve({
               code,
-              stdout: captureOutput
-                ? Buffer.concat(/** @type {Buffer[]} */ (stdoutChunks))
-                : undefined,
-              stderr: captureOutput
-                ? Buffer.concat(/** @type {Buffer[]} */ (stderrChunks))
-                : undefined,
+              stdout: stdoutChunks ? Buffer.concat(stdoutChunks) : undefined,
+              stderr: stderrChunks ? Buffer.concat(stderrChunks) : undefined,
             });
         } catch (error) {
           reject(error);

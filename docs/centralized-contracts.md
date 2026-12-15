@@ -7,7 +7,8 @@ Independent test expectations and consumer-specific checks have their own owners
 
 - **Package version.**
   Root `package.json.version`.
-  `npm run sync:version` projects lockfile and platform package metadata; `npm run check:version` rejects drift.
+  `npm run sync:version` projects lockfile metadata and documentation.
+  `npm run check:version` rejects drift.
 - **Contract versions and native ABI cohort.** `schemas/contract-cohort.json`.
   Configuration/event/source controls, component loader, Node-API and executable protocol reject incompatible cohorts.
 - **Package installation integrity.** `installation.js`, `package-payload.js`, maintained npm SDK.
@@ -26,7 +27,8 @@ Independent test expectations and consumer-specific checks have their own owners
   ICU 79.1/Unicode 18 through `unicode_normalization.hpp`.
   Decoded values, collisions, preservation and explicit NFC repair share native facts.
 - **Presentation options.** `src/json-format-options.json`.
-  Native observation, finite Prettier formatting/debug-check and producer oracle tests.
+  The finite writer in `src/json-layout.js` and the independent native observer enforce the fixed layout.
+  Development tests compare the bytes with Prettier.
 - **Six presentation contracts.** `producer_presentation.hpp`.
   Same parser callbacks and bounded serializer primitives; no document-sized comparison DOM.
 - **JSONL dialect/framing selection.** `src/json-paths.js`, native `json_lines.hpp`.
@@ -35,7 +37,7 @@ Independent test expectations and consumer-specific checks have their own owners
 ## Configuration, events and resources
 
 - **Policy and selected controls.** `schemas/configuration.schema.json`, `schemas/source-contract.schema.json`.
-  Local Ajv admission and builder-projected native controls; no downloaded schemas.
+  Standalone validators and builder-projected native controls use the local schemas.
 - **Event shape.** `schemas/event.schema.json`.
   CLI/API delivery and public serialized-event admission; serialization never mints capabilities.
 - **Resource defaults.**
@@ -52,6 +54,9 @@ Independent test expectations and consumer-specific checks have their own owners
   Independent inventory and actual delivery close separately; adapters retain archive/domain discovery authority.
 - **Scoped value authority.** `src/value-session.js`.
   Weak session capabilities, bounded reads, streamed pointers and explicit materialization leases.
+
+- **Repository exclusions.** `src/repository-selection.js` owns ordered pattern matching, the hidden-name rule, required path conflicts and omission totals for discovery and trusted Git checks.
+  Explicit reads and guarded writes have separate scope rules.
 
 ## Transformations and protected writes
 
@@ -73,7 +78,8 @@ Independent test expectations and consumer-specific checks have their own owners
 
 ## Independent contracts
 
-The retired v1 runtime and document/result schemas are absent from the package. `tests/oracles/finite-v1` retains immutable baseline bytes solely for independent finite/performance comparison.
+The retired v1 runtime and document/result schemas are absent from the package.
+`tests/oracles/finite-v1` retains immutable baseline bytes solely for independent finite/performance comparison.
 It is development input, never a runtime backend.
 
 Consumer domain schemas, archive census meaning, RDF interpretation, canonical hashes and historical identity protocols remain with their existing native authorities.

@@ -3,16 +3,20 @@
 Import the typed ESM API from `@hadden-industries/json-quality` in Node.js.
 Use Node-aware TypeScript resolution such as `NodeNext`.
 The root export includes declarations generated from source JSDoc and the public schemas.
-Use package exports for supported entry points.
+Use public package exports for supported entry points.
+
+- [Read an exact number or string](consumer-guide.md#stream-a-source-and-read-lossless-values) in a source session.
+- [Check selected files](#repository-operations) or [check a complete Git repository](consumer-guide.md#complete-repository-checks-and-trusted-adapters).
+- [Format text in memory](consumer-guide.md#explicit-transformations-and-replacements) or [preview a file rewrite](consumer-guide.md#preview-and-apply-a-repository-rewrite).
 
 ## Exports by task
 
 ### Check and read sources
 
 - **`openJsonSourceSession(options?)`** returns a promise for a source/value session.
-  Opening verifies the installed native companion.
+  Opening verifies the matching embedded native component.
   The session owns memory and scratch until `close()`.
-  Invalid controls, a missing or mismatched companion, and native failures reject.
+  Invalid controls, a missing or mismatched component, and native failures reject.
 - **`checkJsonFiles(options)`** streams events for named physical files under root policy without writing them.
   An invalid selection, stale source or cleanup failure prevents a successful `selection-terminal`.
   See the [selected-file example](#repository-operations).
@@ -46,7 +50,9 @@ A writer can reject input that exceeds its materialization limits even when stre
   Call the resolver for an independent snapshot.
 - **`resolveJsonSourceContract(path, policy, {tracked?}?)`** synchronously selects a contract for a repository-relative POSIX path.
   Conflicting exceptions throw.
-  Tracked files under excluded installed trees still receive a contract.
+  The contract describes how to validate a source.
+  The root `exclude` list separately determines automatic discovery.
+  Explicit checks still receive the source contract.
 - **`validateJsonQualityEvent(value)`** is a synchronous type predicate for serialized events.
   Invalid events return `false`.
   Access to retained data requires a reference from the owning session.
@@ -180,18 +186,32 @@ Neither field establishes domain-specific validity or complete repository accept
 
 ### Check a complete repository and rewrite files
 
+A repository session resolves the [root exclusion policy](configuration.md#exclude-files-and-directories) once.
+Iterate `source-excluded` and `directory-excluded` events as metadata.
+They create no source or value references.
+Compare those counts with `excludedSourceCount` and `prunedDirectoryCount` on the execution terminal.
+The terminal covers configured membership and all required dependencies.
+A missing terminal cannot establish success.
+
 `session.check()` reconciles complete physical/native/logical inventory and emits `execution-terminal` only after source, observation, diagnostic and linkage obligations settle.
 The lazy iterator can be claimed once and must reach `execution-terminal`.
 
-After complete checking, `session.rewrite("format" | "normalize", {files?, transformControls?, dryRun?})` selects eligible physical paths for guarded replacement.
-Normalize requires a nonempty explicit `files` list; `dryRun: true` performs complete actual-candidate no-write preflight for either operation.
+After a complete retained check, pass either nonempty `files` or `all: true` to `session.rewrite("format", options)` or `session.rewrite("normalize", options)`.
+For example, `session.rewrite("format", { files: ["data/authored.json"], dryRun: true })` previews a named replacement after the repository check.
+`session.rewrite("normalize", { all: true })` applies eligible NFC replacements across the repository.
+Both option forms accept `transformControls` and `dryRun`.
+The latter performs actual-candidate preflight without writes.
+Omitted, empty or conflicting selections are invalid.
+Named targets narrow possible effects while the SDK session still checks the complete repository.
 Format preview ends in `format-preview-terminal`; normalize preview ends in `normalization-preview-terminal`.
 
 Format preserves decoded strings and may leave only ordinary NFC drift; normalize preserves presentation outside patched string spans and may leave presentation findings.
 Strict syntax, exact duplicates, enforced collisions, numbers, expectations, ownership and complete peer checks still block unsafe effects.
 Successful requested effects and overall quality are separate: inspect `qualityPassed` and `findingCount` on the terminal.
 
-The write stream ends with `write-terminal`; a later failure preserves confirmed writes and reports any uncertain path.
+Require the matching request ID, selection basis and final outcome.
+The write stream reports `write-terminal` on completion; a failure preserves confirmed writes and reports any uncertain path.
+Use the typed failure `code` separately from the human message.
 There is no automatic rollback or batch-atomicity promise.
 Checking and read APIs perform no network acquisition; trusted provider openers and explicit installation tooling retain their own effects.
 
@@ -202,6 +222,8 @@ The [packed consumer corpus](https://github.com/Hadden-Industries/json-quality/b
 
 `@hadden-industries/json-quality/eslint` exports the typed plugin and recommended flat configuration described in the [rule reference](rules/no-json-stringify-identity.md).
 `configuration-schema`, `effective-policy-schema`, `source-contract-schema`, `event-schema` and `contract-cohort` export the package's actual JSON files.
+`@hadden-industries/json-quality/native-platforms` exports the JSON map of embedded component directories and executable names.
+See [standalone discovery](native-protocol.md#verify-the-executable-and-cohort) and [installation verification](migration-guide.md#update-installation-verification).
 Use [the schema identifiers and offline registration procedure](configuration.md).
 
 ## Provider declarations

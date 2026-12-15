@@ -1,3 +1,6 @@
+export type Validator<T> = ((value: unknown) => value is T) & {
+  errors?: unknown;
+};
 /** @type {import('./api-types.js').ReadonlyJsonQualityPolicy} */
 export declare const defaultJsonQualityPolicy: import("./api-types.js").ReadonlyJsonQualityPolicy;
 export declare const defaultPolicyReservationBytes: bigint;

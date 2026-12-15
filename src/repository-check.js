@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Internal execution owner: stream sources, reconcile obligations and revalidate
 // observations before yielding an execution verdict. No source writes occur here.
+import { ExclusionReport } from "./repository-selection.js";
 import { resolve } from "node:path";
 import { nativeJsonSourceFormat } from "./json-paths.js";
 import {
@@ -22,7 +23,7 @@ import { recheckPolicyObservation } from "./policy-bootstrap.js";
 /** Linkage is an execution obligation. The core checks the source byte and
  * diagnostic expectations; this owner discharges the separate indexed linkage.
  */
-function sourceContract(
+export function repositorySourceContract(
   /** @type {*} */ path,
   /** @type {*} */ contract,
   /** @type {*} */ context = undefined,
@@ -104,8 +105,11 @@ export async function* checkRepository(
     root,
     session,
     capacities,
+    terminationGraceMs,
     contractFor,
+    hasLinkedDocuments = true,
     requiredOutputs,
+    decide,
     gitExecutable,
     nativeProviders = [],
     logicalProviders = [],
@@ -125,7 +129,10 @@ export async function* checkRepository(
         member: policyObservation,
         signal,
       });
-    await discoverRepositorySources({
+    const omissions = new ExclusionReport();
+    yield* discoverRepositorySources({
+      decide,
+      omissions,
       root,
       session,
       capacities,
@@ -142,7 +149,10 @@ export async function* checkRepository(
       logicalProviders.some((/** @type {*} */ { definition }) =>
         isLogicalContainer(definition, path),
       ) ||
-      Boolean((contract ?? contractFor(path)).expected?.linkedDocuments);
+      (hasLinkedDocuments &&
+        Boolean((contract ?? contractFor(path)).expected?.linkedDocuments));
+    // Physical capture and freshness reads run serially within this execution.
+    const buffer = Buffer.alloc(65536);
     // Retain values only when declared pointer consumers or policy obligations need them.
     // Retention participates in the same native allocation/spill ledger.
     for await (const member of repositoryMembers(session, signal)) {
@@ -154,11 +164,13 @@ export async function* checkRepository(
         member,
         session,
         signal,
-        contract: sourceContract(member.path, contract),
+        buffer,
+        contract: repositorySourceContract(member.path, contract),
         retainValues: keepValues(member.path, contract),
       });
       yield {
         type: "source",
+        inputKind: "physical",
         source: captured.source,
         byteLength: captured.byteLength,
         sha256: captured.sha256,
@@ -181,10 +193,11 @@ export async function* checkRepository(
     for (const provider of ["git", "tree"])
       await session.command("census-close-provider", { provider });
     const adaptedContract = (/** @type {*} */ path, /** @type {*} */ context) =>
-      sourceContract(path, contractFor(path, context), context);
+      repositorySourceContract(path, contractFor(path, context), context);
     for (const supplied of nativeProviders)
       for await (const event of checkNativeProvider({
         ...supplied,
+        decide,
         root,
         session,
         signal,
@@ -196,6 +209,7 @@ export async function* checkRepository(
     for (const supplied of logicalProviders)
       for await (const event of checkLogicalProvider({
         ...supplied,
+        decide,
         session,
         signal,
         contractFor: adaptedContract,
@@ -204,16 +218,17 @@ export async function* checkRepository(
       }))
         yield { ...event, scope: "source", linkedExpectationsComplete: false };
     for await (const member of repositoryMembers(session, signal)) {
-      await reconcileLinkage(
-        session,
-        member,
-        contractFor(member.path, {
-          tracked: member.provider === "git",
-          identity: member,
-        }),
-      );
+      if (hasLinkedDocuments)
+        await reconcileLinkage(
+          session,
+          member,
+          contractFor(member.path, {
+            tracked: member.provider === "git",
+            identity: member,
+          }),
+        );
       if (member.kind === "physical")
-        await recheckRepositorySource({ root, member, signal });
+        await recheckRepositorySource({ root, member, signal, buffer });
     }
     await recheckNativeAuthorities({ root, session, signal });
     if (policyObservation !== undefined)
@@ -226,6 +241,7 @@ export async function* checkRepository(
       root,
       session,
       capacities,
+      terminationGraceMs,
       gitExecutable,
       signal,
     });
@@ -240,6 +256,7 @@ export async function* checkRepository(
       diagnosticsComplete: true,
       domainComplete: false,
       inventoryMemberCount: status.inventoryMemberCount,
+      ...(await omissions.complete(session, status.inventoryMemberCount)),
       qualityPassed: status.qualityPassed,
       contractSatisfied: status.contractSatisfied,
     };

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Preserve the tested build while binding promotion to its equal-tree landed merge. */
+import {
+  currentManifest,
+  repository as releaseRepository,
+} from "./release-identity.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256 } from "./release-records.js";
+import { restoreCiReceipt } from "./ci-receipt.js";
 
 /** Resolve authorization identity without rewriting original production provenance. */
 export function releaseCommit(release) {
@@ -12,13 +17,13 @@ export function releaseCommit(release) {
 }
 
 export function verifyPromotion(release) {
-  if (release.schemaVersion !== 4) {
+  if (![4, 6, currentManifest.promoted].includes(release.schemaVersion)) {
     assert.equal(release.promotion, undefined);
     return;
   }
   const p = release.promotion;
   assert.equal(p.schemaVersion, 1);
-  assert.equal(p.repository, "Hadden-Industries/json-quality");
+  assert.equal(p.repository, releaseRepository);
   assert.equal(p.workflow, ".github/workflows/ci.yml");
   assert.equal(p.buildCommit, release.source.commit);
   assert.equal(p.tree, release.source.tree);
@@ -39,7 +44,7 @@ export function verifyBuildEvidence(
   { read = readFileSync } = {},
 ) {
   verifyPromotion(release);
-  assert.equal(release.schemaVersion, 4);
+  assert.ok([4, 6, currentManifest.promoted].includes(release.schemaVersion));
   const p = release.promotion;
   const manifest = read(join(directory, "build-manifest.json"));
   const proof = read(join(directory, "build-qualification.json"));
@@ -47,7 +52,7 @@ export function verifyBuildEvidence(
   assert.equal(sha256(proof), p.proofSha256);
   const original = { ...release };
   delete original.promotion;
-  original.schemaVersion = 3;
+  original.schemaVersion = release.schemaVersion - 1;
   assert.deepEqual(
     JSON.parse(manifest),
     original,
@@ -60,7 +65,7 @@ export function verifyBuildEvidence(
   const receipt = JSON.parse(proof);
   assert.equal(
     receipt.schemaVersion,
-    3,
+    original.schemaVersion === 3 ? 3 : 5,
     "Release-capable original proof required",
   );
   assert.equal(receipt.mode, "FULL");
@@ -87,5 +92,5 @@ export function verifyBuildEvidence(
     assert.equal(lane.releaseEvidence?.manifestSha256, p.buildManifestSha256);
     assert.equal(lane.consumers.root.archiveSha256, release.archive.sha256);
   }
-  return receipt;
+  return restoreCiReceipt(receipt);
 }

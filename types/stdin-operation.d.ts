@@ -3,16 +3,16 @@ export { stdinContract } from "./stdin-contract.js";
 export declare function assertVirtualSourcePath(
   /** @type {*} */ root: any,
   /** @type {*} */ path: any,
-): void;
+): import("node:fs").BigIntStats | undefined;
 /** Internal CLI source operation. It returns source bytes only after cleanup. */
 export declare function executeStdinOperation(
   /** @type {*} */ options: any,
-  /** @type {*} */ { emit, ready }?: any,
+  /** @type {*} */ { emit, ready, admitCheck }?: any,
 ): Promise<
   | {
+      message?: undefined;
       qualityPassed?: undefined;
       findingCount?: undefined;
-      message?: undefined;
       terminal: import("../types/schemas/event.js").JsonQualityEvent;
       refused?: undefined;
       output?: undefined;

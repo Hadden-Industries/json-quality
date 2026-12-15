@@ -1,14 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Deterministic synthetic repositories, raw samples and structural startup gates.
+import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  lstat,
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  writeFile,
+  rm,
+} from "node:fs/promises";
 import { cpus, freemem, totalmem, tmpdir, release } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual, parseArgs } from "node:util";
+import { parseArgs } from "node:util";
+import {
+  supervisorNeverStarted,
+  supervisorReceipt,
+} from "./performance-domain.js";
+import currentCohort from "../schemas/contract-cohort.json" with { type: "json" };
+import {
+  controllerFields,
+  expectedIgnoreStarts,
+  hashPerformanceInput,
+  hashPerformanceManifests,
+  legacyPerformancePaths,
+  performancePaths,
+  validateNoOpSample,
+  validateOrchestrationDomain,
+  validateOrchestrationTrial,
+  validateTimeline,
+} from "./performance-contract.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
+import { assertComponentManifest } from "../src/native-component.js";
+import { resolveNativeComponent } from "../src/native-packages.js";
+import {
+  readPackageMetadata,
+  readPackageMetadataBytes,
+} from "../src/package-payload.js";
+import { assertRegularSource } from "../src/paths.js";
+import { DEFAULT_JSON_TRANSFORM_LIMITS } from "../src/transform-capabilities.js";
 
 const project = dirname(dirname(fileURLToPath(import.meta.url))),
   { values } = parseArgs({
@@ -17,6 +51,8 @@ const project = dirname(dirname(fileURLToPath(import.meta.url))),
       files: { type: "string", default: "50" },
       changed: { type: "string", default: "0" },
       records: { type: "string", default: "0" },
+      "excluded-files": { type: "string", default: "0" },
+      "pruned-files": { type: "string", default: "0" },
       repetitions: { type: "string", default: "5" },
       baseline: { type: "string" },
       output: { type: "string" },
@@ -26,18 +62,37 @@ const project = dirname(dirname(fileURLToPath(import.meta.url))),
   files = Number(values.files),
   changed = Number(values.changed),
   records = Number(values.records),
+  excluded = Number(values["excluded-files"]),
+  pruned = Number(values["pruned-files"]),
   repetitions = Number(values.repetitions),
+  maximumSources =
+    resolveExecutionResources().admission.maxPhysicalAndNativeSources,
+  bulkFormatting = ["format", "format-preview"].includes(values.workload),
+  // The formatter's all-files selection includes the synthetic policy.
   maximumDocuments =
-    resolveExecutionResources().admission.maxPhysicalAndNativeSources - 1;
+    (bulkFormatting
+      ? Math.min(
+          maximumSources,
+          DEFAULT_JSON_TRANSFORM_LIMITS.maximumWritePaths,
+        )
+      : maximumSources) - 1;
 if (
-  !["check", "format", "normalize"].includes(values.workload) ||
-  ![files, changed, records, repetitions].every(Number.isSafeInteger) ||
+  !["check", "format", "format-preview", "normalize"].includes(
+    values.workload,
+  ) ||
+  ![files, changed, records, excluded, pruned, repetitions].every(
+    Number.isSafeInteger,
+  ) ||
   files < 0 ||
   files > maximumDocuments ||
   changed < 0 ||
   changed > files ||
   records < 0 ||
   records > 100000 ||
+  excluded < 0 ||
+  excluded > 100000 ||
+  pruned < 0 ||
+  pruned > 100000 ||
   repetitions < 1 ||
   repetitions > 100
 )
@@ -46,30 +101,39 @@ if (
   );
 if (values.workload === "normalize" && files === 0)
   throw new TypeError("Normalization benchmark requires a physical file.");
-const scratch = await mkdtemp(join(tmpdir(), "json-quality-benchmark-")),
+const scratchParent = resolve(tmpdir()),
+  scratch = await mkdtemp(join(scratchParent, "json-quality-benchmark-")),
   root = join(scratch, "fixture"),
   document = (index, dirty) =>
     dirty ? `{"value":${index}}` : `{\n  "value": ${index}\n}\n`,
   samples = [],
+  warmups = [],
   observations = [],
   identities = [],
   workload = {
     operation: values.workload,
     files,
+    maximumDocuments,
     changed,
     nonJsonRecords: records,
+    excludedFiles: excluded,
+    prunedFiles: pruned,
     repetitions,
     warmups: 1,
   };
-let environment;
+let environment, failure, cleanupError, summaries;
+let safeToRemove = true;
 const reportContext = () => ({
   schemaVersion: 2,
   workload,
   environment,
   identities,
+  warmups,
   samples,
   observations,
 });
+const record = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
 const git = (...args) =>
   execFileSync("git", ["-C", root, ...args], {
     windowsHide: true,
@@ -78,6 +142,12 @@ const git = (...args) =>
     env: gitReadEnvironment(),
   });
 async function sourceIdentity(source) {
+  const legacy =
+    execFileSync(
+      "git",
+      ["-C", source, "ls-files", "--cached", "--", "native/prebuilt"],
+      { windowsHide: true, env: gitReadEnvironment() },
+    ).length > 0;
   const paths = execFileSync(
     "git",
     [
@@ -89,15 +159,7 @@ async function sourceIdentity(source) {
       "--others",
       "--exclude-standard",
       "--",
-      "src",
-      "schemas",
-      "package.json",
-      "package-lock.json",
-      "assets/native-packages.json",
-      "scripts/bench-orchestration.js",
-      "scripts/performance-probe.js",
-      "scripts/observe-process-tree.py",
-      "scripts/performance-contract.js",
+      ...(legacy ? legacyPerformancePaths : performancePaths),
     ],
     { encoding: "utf8", windowsHide: true, env: gitReadEnvironment() },
   )
@@ -106,16 +168,43 @@ async function sourceIdentity(source) {
     .sort();
   if (!paths.length) throw new Error("Empty benchmark source inventory.");
   const hash = createHash("sha256");
+  let cohort;
   for (const path of paths) {
     const bytes = await readFile(join(source, path));
-    hash
-      .update(path)
-      .update("\0")
-      .update(String(bytes.length))
-      .update("\0")
-      .update(bytes);
+    if (path === "schemas/contract-cohort.json") cohort = JSON.parse(bytes);
+    hashPerformanceInput(hash, path, bytes);
   }
+  if (!legacy) {
+    const manifests = {};
+    for (const platform of ["linux-x64", "win32-x64"]) {
+      try {
+        const path = assertRegularSource(
+          source,
+          "native/prebuilt/" + platform + "/component.json",
+        );
+        manifests[platform] = createHash("sha256")
+          .update(await readPackageMetadataBytes(path))
+          .digest("hex");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    hashPerformanceManifests(hash, manifests);
+  }
+  const { eventSchemaVersion } = cohort ?? {};
+  if (eventSchemaVersion === currentCohort.eventSchemaVersion)
+    assert.deepEqual(
+      cohort,
+      currentCohort,
+      "Incompatible current measurement cohort",
+    );
+  else
+    assert.ok(
+      [5, 6].includes(eventSchemaVersion),
+      "Unsupported historical measurement cohort",
+    );
   return {
+    eventSchemaVersion,
     sourceSha256: hash.digest("hex"),
     head: execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
       encoding: "utf8",
@@ -153,6 +242,14 @@ try {
     JSON.stringify(
       {
         schemaVersion: 4,
+        ...(excluded || pruned
+          ? {
+              exclude: [
+                ...(excluded ? ["excluded/*.json"] : []),
+                ...(pruned ? ["generated/**"] : []),
+              ],
+            }
+          : {}),
         defaults: {
           formatContract: "prettier-json",
           normalization: "NFC",
@@ -186,20 +283,20 @@ try {
         "synthetic\n",
       );
   }
+  async function omitted(folder, count) {
+    if (!count) return;
+    await mkdir(join(root, folder));
+    for (let i = 0; i < count; i++) {
+      const path = folder + "/" + i + ".json";
+      await writeFile(join(root, path), "{");
+      fixtureHash.update(path).update("\0{");
+    }
+  }
+  await omitted("excluded", excluded);
+  // The product enumerates the Git index. Stage known omissions and leave
+  // the pruned population untracked so only its parent should be visited.
   git("add", ".");
-  git(
-    "-c",
-    "core.hooksPath=",
-    "-c",
-    "user.name=Benchmark",
-    "-c",
-    "user.email=benchmark@example.invalid",
-    "commit",
-    "--no-gpg-sign",
-    "--quiet",
-    "-m",
-    "Synthetic fixture",
-  );
+  await omitted("generated", pruned);
   const variants = values.baseline
     ? [
         ["baseline", resolve(values.baseline)],
@@ -207,11 +304,36 @@ try {
       ]
     : [["candidate", project]];
   workload.fixtureSha256 = fixtureHash.digest("hex");
-  for (const [variant, source] of variants)
-    identities.push({
-      variant,
-      ...(await sourceIdentity(source)),
-    });
+  // A comparison can use the current probe. Select its contract from the
+  // measured cohort, and pin the manifest from that same source directory.
+  for (const [variant, source] of variants) {
+    const identity = { variant, ...(await sourceIdentity(source)) };
+    identities.push(identity);
+    if (identity.eventSchemaVersion !== currentCohort.eventSchemaVersion) {
+      assert.equal(
+        variant,
+        "baseline",
+        "Candidate requires the current probe protocol",
+      );
+      continue;
+    }
+    const { platform, directory } = resolveNativeComponent(source);
+    const manifest = await readPackageMetadata(
+      join(directory, "component.json"),
+      false,
+    );
+    assertComponentManifest(manifest, platform);
+    identity.nativeIdentity = {
+      coreSourceInputsSha256: manifest.sourceInputsSha256,
+      nodeApiVersion: manifest.nodeApiVersion,
+      components: {
+        icu: manifest.components.icuVersion,
+        unicode: manifest.components.unicodeVersion,
+        sqlite: manifest.components.sqliteVersion,
+      },
+    };
+  }
+  const requests = new Set();
   for (let repetition = -1; repetition < repetitions; repetition++) {
     for (const [variant, source] of repetition % 2
       ? [...variants].reverse()
@@ -221,6 +343,11 @@ try {
           join(root, String(index).padStart(6, "0") + ".json"),
           document(index, true),
         );
+      const requestId = randomUUID();
+      const identity = identities.find((entry) => entry.variant === variant);
+      const current =
+        identity.eventSchemaVersion === currentCohort.eventSchemaVersion;
+      safeToRemove = false;
       const before = performance.now(),
         child = spawnSync(
           process.env.PYTHON ?? "python",
@@ -230,10 +357,15 @@ try {
             "180",
             "--",
             process.execPath,
-            join(project, "scripts/performance-probe.js"),
+            // Each measured revision owns its SDK spelling. The probe bytes
+            // are included in sourceIdentity for exactly this reason.
+            join(source, "scripts/performance-probe.js"),
             source,
             root,
             values.workload,
+            JSON.stringify(workload),
+            // A historical probe can ignore the trailing request argument.
+            requestId,
           ],
           {
             cwd: project,
@@ -243,78 +375,164 @@ try {
             encoding: "utf8",
           },
         );
-      let tree;
+      const wallMs = performance.now() - before;
+      safeToRemove = supervisorNeverStarted(child);
+      const {
+        tree,
+        workloadOutput,
+        supervisorOutput,
+        failure: outerFailure,
+      } = supervisorReceipt(child);
+      const attempt = { ...tree, variant, repetition };
+      observations.push(attempt);
       try {
-        tree = JSON.parse(child.stdout);
-      } catch {
-        throw new Error(
-          child.error?.message ??
-            `Malformed process observation: ${child.stderr}`,
+        if (!tree) throw outerFailure;
+        const { stdout, stderr } = workloadOutput;
+        const observation = tree;
+
+        // Retain a parsed observation even if transport or a later admission
+        // check fails. Only an entirely admitted report reaches aggregation.
+        let result, trial, parseError;
+        try {
+          assert.equal(typeof stdout, "string", "Missing workload stdout");
+          result = JSON.parse(stdout);
+          assert.ok(record(result), "Malformed workload observation");
+          trial = {
+            ...result,
+            variant,
+            repetition,
+            wallMs,
+            counts: undefined,
+            tree: observation,
+          };
+          (repetition < 0 ? warmups : samples).push(trial);
+        } catch (error) {
+          parseError = error;
+        }
+        if (outerFailure) throw outerFailure;
+        if (
+          tree.status !== "passed" ||
+          tree.cleanup !== "passed" ||
+          tree.quiescence !== "passed"
+        )
+          throw new Error(
+            [tree.error, stderr].find(
+              (detail) => typeof detail === "string" && detail.trim(),
+            ) ?? "Process observation failed",
+          );
+        if (parseError) throw parseError;
+        assert.equal(typeof stderr, "string", "Missing workload stderr");
+        assert.ok(
+          !controllerFields.some((field) => Object.hasOwn(observation, field)),
+          "Benchmark supervisor supplied controller metadata",
         );
-      }
-      const { stdout, stderr, ...observation } = tree;
-      observations.push({ variant, repetition, ...observation });
-      if (
-        child.error ||
-        child.status !== 0 ||
-        tree.status !== "passed" ||
-        tree.cleanup !== "passed" ||
-        tree.quiescence !== "passed"
-      ) {
-        observations.at(-1).workloadOutput = { stdout, stderr };
-        throw new Error(
-          child.error?.message ??
-            tree.error ??
-            stderr ??
-            "Process observation failed",
+        assert.ok(
+          Array.isArray(result.children),
+          "Missing benchmark child observations",
         );
-      }
-      let result;
-      try {
-        result = JSON.parse(stdout);
+        // Establish that the domain which finished covers this invocation
+        // before retiring its fixture, independently of the SDK outcome.
+        if (current) {
+          assert.ok(
+            !requests.has(result.requestId),
+            "Reused performance trial",
+          );
+          assert.equal(
+            result.requestId,
+            requestId,
+            "Benchmark request ID differs from the planned trial",
+          );
+        }
+        validateOrchestrationDomain(trial, process.platform, {
+          historical: !current,
+          stderr,
+        });
+        // The current probe supplies an observed sequence as well as a
+        // duration. Require the complete launch sequence before disposal.
+        if (current) validateTimeline(trial, workload);
+        safeToRemove = true;
+        if (current)
+          assert.ok(
+            !controllerFields.some((field) => Object.hasOwn(result, field)),
+            "Benchmark worker supplied controller metadata",
+          );
+        const counts = Object.fromEntries(
+          ["git-root", "git-ignore", "git-census", "other"].map((role) => [
+            role,
+            result.children.filter((entry) => entry.role === role).length,
+          ]),
+        );
+        trial.counts = counts;
+        if (
+          (excluded || pruned) &&
+          (result.census?.inventoryMemberCount !== String(files + 1) ||
+            result.census.excludedSourceCount !== String(excluded) ||
+            result.census.prunedDirectoryCount !== String(pruned ? 1 : 0) ||
+            (result.phases?.census?.["source-excluded"]?.count ?? 0) !==
+              excluded ||
+            (result.phases?.census?.["directory-excluded"]?.count ?? 0) !==
+              (pruned ? 1 : 0))
+        )
+          throw new Error(
+            "Benchmark exclusion accounting differs from fixture",
+          );
+        assert.ok(
+          result.identity?.coreSourceInputsSha256,
+          "Missing benchmark native identity.",
+        );
+        if (current) {
+          assert.deepEqual(
+            result.identity,
+            identity.nativeIdentity,
+            "Benchmark native identity differs from the verified component",
+          );
+          validateOrchestrationTrial(trial, workload, environment);
+          if (
+            !changed &&
+            !records &&
+            !excluded &&
+            !pruned &&
+            ["check", "format"].includes(values.workload)
+          )
+            validateNoOpSample(result, workload);
+        } else {
+          if (identity.nativeIdentity)
+            assert.deepEqual(
+              result.identity,
+              identity.nativeIdentity,
+              "Benchmark native identity changed during sampling.",
+            );
+          identity.nativeIdentity ??= result.identity;
+        }
+        const preview = values.workload === "format-preview";
+        if (
+          preview &&
+          (result.terminal.selectedPathCount !== String(files + 1) ||
+            result.terminal.changedPathCount !== String(changed) ||
+            result.phases.rewrite["format-preview-change"]?.count !==
+              files + 1 ||
+            result.phases.rewrite.written)
+        )
+          throw new Error("Benchmark preview differs from fixture");
+        if (
+          values["assert-batching"] &&
+          current &&
+          (preview || (values.workload === "format" && changed === 0)) &&
+          counts["git-ignore"] !== expectedIgnoreStarts(files)
+        )
+          throw new Error(
+            `Ignore startup regression: ${counts["git-ignore"]} children for ${files + 1} eligible paths.`,
+          );
+        if (current) requests.add(requestId);
       } catch (error) {
-        observations.at(-1).workloadOutput = { stdout, stderr };
+        attempt.plannedRequestId = requestId;
+        if (workloadOutput) attempt.workloadOutput = workloadOutput;
+        attempt.supervisorOutput = supervisorOutput;
         throw error;
       }
-      const identity = identities.find((entry) => entry.variant === variant),
-        counts = Object.fromEntries(
-          ["git-ignore", "git-census", "prettier-debug", "other"].map(
-            (role) => [
-              role,
-              result.children.filter((entry) => entry.role === role).length,
-            ],
-          ),
-        );
-      if (!result.identity?.coreSourceInputsSha256)
-        throw new Error("Missing benchmark native identity.");
-      if (
-        identity.nativeIdentity &&
-        !isDeepStrictEqual(identity.nativeIdentity, result.identity)
-      )
-        throw new Error("Benchmark native identity changed during sampling.");
-      identity.nativeIdentity ??= result.identity;
-      if (repetition >= 0)
-        samples.push({
-          variant,
-          repetition,
-          wallMs: performance.now() - before,
-          ...result,
-          counts,
-          tree: observation,
-        });
-      if (
-        values["assert-batching"] &&
-        variant === "candidate" &&
-        values.workload === "format" &&
-        changed === 0 &&
-        counts["git-ignore"] !== Math.ceil((files + 1) / 256)
-      )
-        throw new Error(
-          `Ignore startup regression: ${counts["git-ignore"]} children for ${files + 1} eligible paths.`,
-        );
     }
   }
-  const summaries = Object.fromEntries(
+  summaries = Object.fromEntries(
     variants.map(([variant]) => {
       const timings = samples
         .filter((sample) => sample.variant === variant)
@@ -331,49 +549,70 @@ try {
       ];
     }),
   );
-  const report = {
-    ...reportContext(),
-    status: "passed",
-    summaries,
-    timingGate: "diagnostic-only; no calibrated platform budget accepted",
-  };
   for (const [variant, source] of variants)
     if (
       (await sourceIdentity(source)).sourceSha256 !==
       identities.find((entry) => entry.variant === variant).sourceSha256
     )
       throw new Error("Benchmark source changed during sampling.");
-  if (values.output)
-    await writeFile(
-      resolve(values.output),
-      JSON.stringify(report, null, 2) + "\n",
-    );
-  process.stdout.write(
-    JSON.stringify({
-      workload: report.workload,
-      summaries,
-      counts: variants.map(([variant]) => ({
-        variant,
-        firstSample: samples.find((sample) => sample.variant === variant)
-          .counts,
-      })),
-    }) + "\n",
-  );
 } catch (error) {
-  if (values.output)
-    await writeFile(
-      resolve(values.output),
-      JSON.stringify(
-        {
-          ...reportContext(),
-          status: "failed",
-          error: String(error.stack ?? error),
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-  throw error;
+  failure = error instanceof Error ? error : new Error(String(error));
 } finally {
-  await rm(scratch, { recursive: true, force: true });
+  if (safeToRemove) {
+    try {
+      const verified = await realpath(scratch);
+      assert.equal(
+        verified,
+        join(await realpath(scratchParent), basename(scratch)),
+      );
+      assert.ok(
+        (await lstat(scratch)).isDirectory(),
+        "Benchmark scratch directory changed",
+      );
+      await rm(scratch, { recursive: true, force: true });
+    } catch (error) {
+      safeToRemove = false;
+      cleanupError =
+        "Benchmark fixture cleanup failed: " +
+        (error?.message ?? String(error));
+      failure ??= new Error(cleanupError);
+    }
+  }
 }
+
+// Do not publish a passing summary while cleanup can still fail.
+const report = {
+  ...reportContext(),
+  ...(failure
+    ? {
+        status: "failed",
+        error: String(failure.stack ?? failure),
+        ...(safeToRemove ? {} : { retainedScratch: scratch }),
+        ...(cleanupError ? { cleanupError } : {}),
+      }
+    : {
+        status: "passed",
+        summaries,
+        timingGate: "diagnostic-only; no calibrated platform budget accepted",
+      }),
+};
+if (report.retainedScratch)
+  process.stderr.write(
+    "Benchmark fixture retained at " + report.retainedScratch + "\n",
+  );
+if (values.output)
+  await writeFile(
+    resolve(values.output),
+    JSON.stringify(report, null, 2) + "\n",
+  );
+if (failure) throw failure;
+process.stdout.write(
+  JSON.stringify({
+    workload,
+    summaries,
+    counts: identities.map(({ variant }) => ({
+      variant,
+      firstSample: samples.find((sample) => sample.variant === variant).counts,
+    })),
+  }) + "\n",
+);

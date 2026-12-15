@@ -7,11 +7,11 @@ import { fileURLToPath } from "node:url";
 import { runNpmPack } from "./pack.js";
 import { npmCli } from "./qualification-process.js";
 import { verifyShippedLinks } from "./release-contract.js";
-import { projectNativePackages } from "./project-native-packages.js";
+import { verifyPackageSize } from "./package-size.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-projectNativePackages();
 const pack = runNpmPack(root, { npm: npmCli() });
+verifyPackageSize(pack.size, pack.files, pack.unpackedSize);
 const contents = new Map(
   pack.files
     .filter(({ path }) => path.endsWith(".md"))
@@ -21,7 +21,7 @@ verifyShippedLinks(pack.files, contents);
 const schema = JSON.parse(
   readFileSync(join(root, "schemas/release-manifest.schema.json")),
 );
-assert.deepEqual(schema.properties.schemaVersion.enum, [2, 3, 4]);
+assert.deepEqual(schema.properties.schemaVersion.enum, [2, 3, 4, 5, 6, 7, 8]);
 console.log(
   JSON.stringify({ shipmentLinks: "passed", members: pack.files.length }),
 );

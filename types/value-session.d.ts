@@ -145,6 +145,13 @@ declare class ValueSession {
   cancel(): void;
   close(): any;
 }
+/** A refused native close keeps its handle. Give an internally owned session
+ * one cleanup-only retry. Even successful disposal cannot restore the verdict. */
+export declare function closeOwnedSession(
+  /** @type {{close:()=>Promise<unknown>}} */ owner: {
+    close: () => Promise<unknown>;
+  },
+): Promise<void>;
 /** Internal composition seam: the supplied core is already verified/configured.
  * Kept outside supported package exports; public factories own acquisition.
  */

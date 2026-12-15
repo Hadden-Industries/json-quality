@@ -1,4 +1,4 @@
-/** Quotas for the core and selected platform payload family. */
+/** Quotas for the complete package, including both native components. */
 export declare function installationResources(
   /** @type {*} */ selected: any,
 ): any;

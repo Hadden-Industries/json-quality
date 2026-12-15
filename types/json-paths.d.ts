@@ -4,6 +4,10 @@ export declare const STRICT_JSON_GLOBS: string[];
 export declare function isStrictJsonPath(/** @type {*} */ path: any): boolean;
 /** JSONL uses strict JSON grammar at each physical record boundary. */
 export declare function isJsonLinesPath(/** @type {*} */ path: any): any;
+/** npm owns these basenames at any depth, independently of local exceptions. */
+export declare function isNpmLockfile(
+  /** @type {string} */ path: string,
+): boolean;
 /** A checked source's literal identity selects its grammar/framing contract. */
 export declare function jsonSourceFormat(
   /** @type {*} */ path: any,

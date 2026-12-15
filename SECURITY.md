@@ -25,17 +25,15 @@ Maksym Shostak / Hadden Industries handles reports manually.
 Response and resolution times are not guaranteed.
 Coordinate disclosure privately while a fix or effective mitigation is investigated and qualified.
 
-## Development and support status
+## Supported versions
 
-This repository is a development candidate, not a declared stable support line.
-Report issues against the exact source or package you used; historical commits and downloadable artifacts do not imply backport support.
+See the [current release and platform requirements](docs/support-and-release.md).
+Include the exact installed version or source commit in your report.
+Older versions remain available for reference.
+Backports require a separate decision from the project owner.
 
-The [runtime compatibility policy](docs/node-runtime-compatibility.md) separates consumer minima, current-family qualification and producer tooling.
-A compatibility floor is not a recommendation to run an outdated security patch.
-Use current security patches within the supported families.
-
-Release support and promotion require explicit owner decisions under [release operations](https://github.com/Hadden-Industries/json-quality/blob/main/docs/release-operations.md).
-Source checks alone do not establish a published release's support or downstream acceptance.
+Use current security patches within a [supported Node.js family](docs/node-runtime-compatibility.md).
+The minimum compatible version can lack later security fixes.
 
 ## Security-relevant behavior
 

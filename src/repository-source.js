@@ -7,6 +7,29 @@ import { observeRegularFile } from "./regular-file-observation.js";
 import { assertRegularSource } from "./paths.js";
 import { sourceObservation } from "./source-observation.js";
 
+/** Use one refusal code when an observation no longer matches. */
+export function staleObservation(
+  /** @type {string} */ message,
+  /** @type {unknown} */ cause = undefined,
+) {
+  return Object.assign(new Error(message, { cause }), { code: "source-stale" });
+}
+
+/** Loss of an observed path proves a change. Other I/O errors retain their own
+ * cause, including access failures and resource exhaustion. */
+export function observedPathError(
+  /** @type {unknown} */ error,
+  /** @type {string} */ message,
+) {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    ["ENOENT", "ENOTDIR", "ELOOP"].includes(String(error.code))
+  )
+    return staleObservation(message, error);
+  return error;
+}
+
 /** Observe one regular repository source for later bounded capture/revalidation. */
 export function observeRepositorySource(
   /** @type {*} */ root,
@@ -25,21 +48,33 @@ export function observeRepositorySource(
  * The returned check repeats both identities after EOF. Every failure closes it.
  */
 async function openDiscovered(/** @type {*} */ root, /** @type {*} */ member) {
-  const absolute = assertRegularSource(root, member.path);
-  const descriptor = await open(
-    absolute,
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
-  );
+  if (!member.observation)
+    throw new Error(`Missing source observation: ${member.path}`);
+  const message = `Source changed after discovery: ${member.path}`;
+  const openObserved = async () => {
+    try {
+      return await open(
+        assertRegularSource(root, member.path),
+        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+      );
+    } catch (error) {
+      throw observedPathError(error, message);
+    }
+  };
+  const descriptor = await openObserved();
   try {
     const assertUnchanged = async () => {
-      const path = assertRegularSource(root, member.path);
-      if (
-        !member.observation ||
-        sourceObservation(await descriptor.stat({ bigint: true })) !==
-          member.observation ||
-        sourceObservation(observeRegularFile(path)) !== member.observation
-      )
-        throw new Error(`Source changed after discovery: ${member.path}`);
+      try {
+        const path = assertRegularSource(root, member.path);
+        if (
+          sourceObservation(await descriptor.stat({ bigint: true })) !==
+            member.observation ||
+          sourceObservation(observeRegularFile(path)) !== member.observation
+        )
+          throw staleObservation(message);
+      } catch (error) {
+        throw observedPathError(error, message);
+      }
     };
     await assertUnchanged();
     return { descriptor, assertUnchanged };
@@ -67,11 +102,11 @@ async function* sourceFragments(
 
 /** Stream one observed source, checking the descriptor/path again at EOF. */
 export async function* repositorySourceFragments(
-  /** @type {*} */ { root, member, signal },
+  /** @type {*} */ { root, member, signal, buffer },
 ) {
   const { descriptor, assertUnchanged } = await openDiscovered(root, member);
   try {
-    yield* sourceFragments(descriptor, signal);
+    yield* sourceFragments(descriptor, signal, buffer);
     await assertUnchanged();
   } finally {
     await descriptor.close();
@@ -82,7 +117,7 @@ export async function* repositorySourceFragments(
  * capture. Both passes must still match the same filesystem observation.
  */
 export async function identifyRepositorySource(
-  /** @type {*} */ { root, member, signal },
+  /** @type {*} */ { root, member, signal, buffer },
 ) {
   const hash = createHash("sha256");
   let length = 0n;
@@ -90,6 +125,7 @@ export async function identifyRepositorySource(
     root,
     member,
     signal,
+    buffer,
   })) {
     hash.update(fragment);
     length += BigInt(fragment.length);
@@ -105,6 +141,7 @@ export async function captureRepositorySource(
     session,
     contract,
     signal,
+    buffer,
     retainValues = false,
     sourceKind = "physical",
     identity,
@@ -113,7 +150,7 @@ export async function captureRepositorySource(
   const { descriptor, assertUnchanged } = await openDiscovered(root, member);
   try {
     const captured = await session.capture(
-      sourceFragments(descriptor, signal),
+      sourceFragments(descriptor, signal, buffer),
       contract,
       {
         includeValueEvents: false,
@@ -146,7 +183,7 @@ export async function recheckRepositorySource(
       hash.digest("hex") !== member.sha256 ||
       length !== BigInt(member.byteLength)
     )
-      throw new Error(`Source changed after capture: ${member.path}`);
+      throw staleObservation(`Source changed after capture: ${member.path}`);
   } finally {
     await descriptor.close();
   }

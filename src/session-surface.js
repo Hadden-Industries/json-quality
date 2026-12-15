@@ -2,19 +2,27 @@
 // Internal verified-component composition. Supported factories resolve their
 // installed component themselves; callers cannot select a checker backend.
 import { randomUUID } from "node:crypto";
+import { types } from "node:util";
+import { capacityError, exceedsQuota } from "./resource-profile.js";
+import { transformResources } from "./transform-capabilities.js";
 import { realpath, lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { NativeSession } from "./native-session.js";
-import { createValueSession } from "./value-session.js";
+import { closeOwnedSession, createValueSession } from "./value-session.js";
 import { resolveExecutionResources } from "./execution-resources.js";
-import { createExecutionDeadline } from "./execution-deadline.js";
+import {
+  createExecutionDeadline,
+  setupBeforeDeadline,
+} from "./execution-deadline.js";
 import { requireAsyncStream } from "./source-streams.js";
 import { isPathContained } from "./paths.js";
 import { sourceContract } from "./source-contract.js";
+import { readControlOptions, snapshotControl } from "./control-snapshot.js";
 import { encodeNativeControl } from "./native-control.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 import { assertJsonQualityEvent } from "./events.js";
+import { adjustDiscoveryReservation } from "./repository-selection.js";
 
 const sourceOptions = [
     "capacityLimits",
@@ -90,7 +98,7 @@ function correlate(requestId = randomUUID(), /** @type {*} */ resources) {
     for (const point of requestId) {
       void point;
       if (++characters > Number(maximum))
-        throw new Error("request-id-capacity");
+        throw capacityError("request-id-capacity");
     }
   }
   return requestId;
@@ -342,9 +350,7 @@ export async function createSourceSession(
   const abort = () => values.cancel();
   signal.addEventListener("abort", abort, { once: true });
   try {
-    signal.throwIfAborted();
-    await core.configure(selected.native);
-    signal.throwIfAborted();
+    await setupBeforeDeadline(signal, () => core.configure(selected.native));
     return surface(values, component, context, {
       resources: selected.wire,
       signal,
@@ -357,7 +363,7 @@ export async function createSourceSession(
   } catch (error) {
     deadline.dispose();
     signal.removeEventListener("abort", abort);
-    await values.close();
+    await closeOwnedSession(values);
     throw error;
   }
 }
@@ -368,6 +374,7 @@ export async function createSourceSession(
 export async function createRepositorySession(
   /** @type {*} */ component,
   /** @type {*} */ options = {},
+  /** @type {((event:any,policyControls?:any)=>bigint)|undefined} */ evidenceGrowth = undefined,
 ) {
   admitOptions(options, repositoryOptions);
   const root = await realpath(resolve(options.root ?? process.cwd())),
@@ -402,8 +409,38 @@ export async function createRepositorySession(
     return surface(values, component, context, {
       events: async function* () {
         for await (const event of execution.events()) {
+          // Keep the admitted named index through discovery, then charge
+          // original assessments and effects alongside it through close.
+          const growth =
+            evidenceGrowth?.(event, execution.policyTransformControls) ?? 0n;
+          if (growth !== 0n) {
+            const byteLength = String(
+              BigInt(execution.controlStateBytes) + growth,
+            );
+            if (
+              event.type === "source-excluded" ||
+              event.type === "directory-excluded"
+            )
+              await adjustDiscoveryReservation(execution.core, growth);
+            else
+              await execution.core.command("resize-control-state", {
+                byteLength,
+              });
+            execution.controlStateBytes = byteLength;
+          }
           if (event.type === "execution-terminal") checked = true;
-          yield event;
+          yield event.type === "execution" ||
+          event.type === "execution-terminal"
+            ? {
+                ...event,
+                operation: "check",
+                operationScope: {
+                  kind: "repository",
+                  policy: "repository",
+                  completeRepositoryCheck: true,
+                },
+              }
+            : event;
         }
       },
       rewrite: (
@@ -414,14 +451,107 @@ export async function createRepositorySession(
           throw new Error("repository-check-required-before-rewrite");
         if (options.retainValues === false)
           throw new Error("repository-rewrite-needs-retained-values");
-        return (async function* () {
-          const { rewriteRepository } = await import("./repository-rewrite.js");
-          yield* rewriteRepository(
-            execution,
-            { root, gitExecutable: options.gitExecutable },
-            operation,
-            rewriteOptions,
+        // Freeze caller data at the public call boundary. In particular a
+        // new all selector must not replace a named selection during import.
+        const requested = readControlOptions(rewriteOptions, [
+          "files",
+          "all",
+          "dryRun",
+          "transformControls",
+        ]);
+        if (
+          Object.hasOwn(requested, "files") ===
+            Object.hasOwn(requested, "all") ||
+          (Object.hasOwn(requested, "all") && requested.all !== true)
+        )
+          throw new TypeError("Choose nonempty files or all: true.");
+        if (Object.hasOwn(requested, "files")) {
+          const files = requested.files;
+          if (
+            types.isProxy(files) ||
+            !Array.isArray(files) ||
+            Object.getPrototypeOf(files) !== Array.prototype ||
+            !files.length
+          )
+            throw new TypeError("Expected a nonempty plain array of files.");
+          const limits = transformResources(
+            execution.policyTransformControls,
+            requested.transformControls,
           );
+          if (exceedsQuota(files.length, limits.maximumWritePaths))
+            throw Object.assign(
+              new TypeError("Explicit write-path quota exceeded."),
+              { code: "rewrite-capacity" },
+            );
+        }
+        const snapshot = snapshotControl(
+          Object.fromEntries(
+            Object.entries(requested).filter(
+              ([, value]) => value !== undefined,
+            ),
+          ),
+          {
+            request: true,
+            maximumBytes: execution.numericResources.admission.maxRequestBytes,
+            maximumManagedBytes:
+              execution.numericResources.runtime.maxManagedMemoryBytes,
+            retainedManagedBytes: BigInt(execution.controlStateBytes),
+          },
+        );
+        return (async function* () {
+          const { rewritePhysicalSources } =
+            await import("./repository-rewrite.js");
+          // Keep the copied selection charged alongside the policy for the
+          // entire one-shot rewrite, including every workspace resize.
+          const controlStateBytes = String(
+            BigInt(execution.controlStateBytes) +
+              snapshot.managedReservationBytes,
+          );
+          await execution.core.command("resize-control-state", {
+            byteLength: controlStateBytes,
+          });
+          let terminal, cleanupFailure;
+          try {
+            for await (const event of rewritePhysicalSources(
+              { ...execution, controlStateBytes },
+              { root, gitExecutable: options.gitExecutable },
+              operation,
+              snapshot.value,
+            )) {
+              if (
+                [
+                  "write-failure",
+                  "write-terminal",
+                  "format-preview-terminal",
+                  "normalization-preview-terminal",
+                ].includes(event.type)
+              )
+                terminal = event;
+              else yield event;
+            }
+          } finally {
+            // Release temporary selection storage before publishing the verdict.
+            // An already cancelled engine only supports close. Keep its failure.
+            if (!execution.signal.aborted) {
+              try {
+                await execution.core.command("resize-control-state", {
+                  byteLength: execution.controlStateBytes,
+                });
+              } catch (error) {
+                // A failed native request may have revoked the core already.
+                // Never let a secondary cleanup fault erase recovery evidence.
+                if (
+                  terminal?.type !== "write-failure" &&
+                  terminal?.preflightComplete !== false
+                )
+                  cleanupFailure = error;
+              }
+            }
+          }
+          if (cleanupFailure) throw cleanupFailure;
+          if (terminal?.type !== "write-failure")
+            execution.signal.throwIfAborted();
+          if (terminal) yield terminal;
         })();
       },
       resources: execution.resources,

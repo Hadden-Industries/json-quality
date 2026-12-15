@@ -272,6 +272,9 @@
           "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/transformControls"
         }
       ]
+    },
+    "exclude": {
+      "$ref": "https://github.com/Hadden-Industries/json-quality/schema/configuration/v4#/$defs/repositoryExclusions"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

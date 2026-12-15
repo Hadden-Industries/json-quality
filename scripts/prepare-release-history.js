@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Prepare complete recovery evidence; publication and owner signing remain separate actions. */
+import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson, save, sha256, regularBytes } from "./release-records.js";
+import { archiveJobNames } from "./release-contract.js";
 import {
   provider,
   effectAttempt,
@@ -13,8 +15,8 @@ import {
   readHistoryRecord,
   exportHistoryRecord,
   carryHistoryStages,
-  mergeStageWriterHistory,
 } from "./release-provider.js";
+import { preparationHistorySources } from "./release-evidence.js";
 import { collectQualifiedTarget } from "./qualified-release-checkpoint.js";
 import { writeQualifiedTargetBundle } from "./release-history-targets.js";
 import { selectedStageCheckpoint } from "./stage-predecessor.js";
@@ -30,10 +32,9 @@ export function prepareReleaseHistory(
   mkdirSync(output, { recursive: true });
   mkdirSync(scratch, { recursive: true });
   const observed = provider(run, attempt);
-  assert.equal(
-    observed.run.repository.full_name,
-    "Hadden-Industries/json-quality",
-  );
+  assert.equal(observed.run.id, Number(run));
+  assert.equal(observed.run.run_attempt, Number(attempt));
+  assert.equal(observed.run.repository.full_name, releaseRepository);
   assert.equal(observed.run.head_branch, "main");
   assert.equal(observed.run.status, "completed");
   const phase =
@@ -54,12 +55,32 @@ export function prepareReleaseHistory(
         ? "github"
         : "npm";
   const readinessPath = join(output, "checkpoint-readiness.json");
+  const completions = observed.jobs.jobs.filter(
+    (value) => value.name === "complete",
+  );
+  // A successful writer does not certify a failed or skipped independent observer.
+  // Historical archive workflows predate the separate completion job.
+  const needsCompletion =
+    phase === "promote" || archiveJobNames(observed.run).includes("complete");
+  const completedOperation =
+    observed.run.conclusion === "success" &&
+    ((!needsCompletion && !completions.length) ||
+      (completions.length === 1 &&
+        completions[0].status === "completed" &&
+        completions[0].conclusion === "success"));
   const readiness = {
     schemaVersion: 1,
     originalOperation: { run, attempt },
     originalWriter: job,
     originalConclusion: observed.jobs.jobs.find((value) => value.name === job)
       ?.conclusion,
+    originalOperationConclusion: observed.run.conclusion,
+    ...(needsCompletion
+      ? {
+          originalCompletionConclusion:
+            completions[0]?.conclusion ?? "unavailable",
+        }
+      : {}),
     publicationVerification: "unresolved",
     recoveryEligibility: "incomplete",
     note: "Unknown writer effects remain unknown. Sign the entire prepared directory in one commit under a fresh release-history tag only after reviewing readiness.",
@@ -91,30 +112,14 @@ export function prepareReleaseHistory(
     const stageHistory = stageSelection
       ? readHistoryRecord(stageSelection)
       : null;
-    const history = readEffectHistory(
-      {},
-      scratch,
-      checkpoint,
-      previous
-        ? {
-            checkpoint: () =>
-              stageHistory
-                ? mergeStageWriterHistory(previous, stageHistory)
-                : previous.entries,
-            writerRunClosures: [
-              ...new Map(
-                [
-                  ...(stageHistory?.writerRunClosures ?? []),
-                  ...(previous.writerRunClosures ?? []),
-                ].map((closure) => [
-                  `${closure.phase}/${closure.run.id}`,
-                  closure,
-                ]),
-              ).values(),
-            ],
-          }
-        : {},
+    const sources = preparationHistorySources(
+      directory,
+      previous,
+      stageHistory,
+      observed.run.repository.id,
+      readHistoryRecord,
     );
+    const history = readEffectHistory({}, scratch, checkpoint, sources);
     const base = {
       ...exportHistoryRecord(history),
       ...carryHistoryStages(previous, output, stageHistory),
@@ -135,15 +140,77 @@ export function prepareReleaseHistory(
         readiness.publicationVerification =
           "source-stage-only-selected-restoration-targets-verified";
       } else {
+        let archiveObserver;
+        const recovery =
+          phase === "archive" &&
+          readdirSync(directory).includes("context.json") &&
+          readJson(join(directory, "context.json")).archive?.run !== run;
+        if (recovery)
+          assert.ok(
+            completedOperation && completions.length === 1,
+            "An unresolved recovery cannot supply a qualified archive target",
+          );
+        if (
+          phase === "archive" &&
+          completedOperation &&
+          completions.length &&
+          (recovery || original < Number(attempt))
+        ) {
+          // A partial rerun relabels the successful writer. Its uploaded bytes
+          // belong to the original attempt, the completion to the selected one.
+          const entries = history.filter(
+            (entry) =>
+              entry.phase === "archive" && entry.run.id === observed.run.id,
+          );
+          const selected = entries.filter(
+            (entry) => entry.run.run_attempt === Number(attempt),
+          );
+          const writers = entries.filter(
+            (entry) => entry.run.run_attempt === original,
+          );
+          assert.equal(selected.length, 1);
+          assert.equal(writers.length, 1);
+          assert.equal(
+            selected[0].originalAttempt,
+            original === Number(attempt) ? undefined : original,
+          );
+          assert.deepEqual(writers[0].writerReceipt, acquired.writerReceipt);
+          assert.ok(
+            selected[0].archiveObservation,
+            "Missing successful archive observer receipt",
+          );
+          archiveObserver = {
+            phase: "archive-observer",
+            provider: observed,
+            archiveObservation: selected[0].archiveObservation,
+            writerReceipt: acquired.writerReceipt,
+          };
+          if (recovery) {
+            const writer = writers[0];
+            assert.deepEqual(
+              writer.noEffect,
+              readJson(
+                join(directory, `no-effect-archive-${run}-${original}.json`),
+              ),
+            );
+            assert.ok(!writer.journal?.length);
+            archiveObserver.recoveryWriter = {
+              run: writer.run,
+              jobs: writer.jobs,
+            };
+          }
+          readiness.originalWriterAttempt = String(original);
+        }
         const current = collectQualifiedTarget(directory, scratch, {
           checkpoint,
+          archiveObserver,
+          retainedArchiveProvider: sources.archiveRecovery?.entry.provider,
         });
         additions.push(current.record);
         readiness.signatureDueBy = current.signatureDueBy;
-        readiness.publicationVerification =
-          observed.run.conclusion === "success"
-            ? "public-qualification-and-original-operation-verified"
-            : "qualified-target-verified-writer-outcome-unresolved";
+        readiness.publicationVerification = completedOperation
+          ? "public-qualification-and-original-operation-verified"
+          : "qualified-target-verified-writer-outcome-unresolved";
       }
     } catch (error) {
       readiness.targetCollection = {
@@ -183,7 +250,9 @@ export function prepareReleaseHistory(
       ? "awaiting-owner-signature"
       : "writer-history-only-awaiting-owner-signature";
     readiness.state =
-      readiness.originalConclusion === "success" && !readiness.targetCollection
+      completedOperation &&
+      readiness.originalConclusion === "success" &&
+      !readiness.targetCollection
         ? "prepared"
         : "prepared-with-unresolved-effects";
     persist();

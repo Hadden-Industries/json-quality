@@ -1,20 +1,45 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Node-API 9 binding: byte frames only, no parser/rule implementation here.
 // Async work keeps parsing/normalization off the JavaScript event loop.
-#include "../core/session.hpp"
+#include "../core/engine_library.hpp"
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <node_api.h>
+#include <string>
+#include <vector>
+napi_status defineRewriteAccess(napi_env env, napi_value exports);
 // A handle belongs to this loaded module, including when another binary copy
 // with the same compiled source cohort is loaded into the process.
 static unsigned char moduleIdentity;
 static const napi_type_tag bindingTag = {
     static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&moduleIdentity)),
     0xa8432cc67b3242dfULL};
+using Library = std::shared_ptr<engine_loader::Library>;
+using Bytes = std::vector<unsigned char>;
+static bool collect(void *target, const unsigned char *data, std::size_t size) noexcept {
+  try {
+    auto &bytes = *static_cast<Bytes *>(target);
+    bytes.insert(bytes.end(), data, data + size);
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
 struct Binding {
-  CoreSession core;
+  Library library;
+  const EngineApi &api;
+  void *core;
   std::atomic<bool> busy{false};
-  explicit Binding(std::string path) : core(std::move(path)) {}
+  Binding(const Library &owner, const std::string &path) : library(owner), api(library->api()) {
+    EngineError error{};
+    core = api.create(path.data(), path.size(), &error);
+    if (!core)
+      throw Fault(error.message);
+  }
+  Binding(const Binding &) = delete;
+  Binding &operator=(const Binding &) = delete;
+  ~Binding() { api.destroy(core); }
 };
 struct Job {
   napi_env env = nullptr;
@@ -52,7 +77,10 @@ static napi_value create(napi_env env, napi_callback_info info) {
     std::string path(length + 1, 0);
     status(napi_get_value_string_utf8(env, args[0], path.data(), path.size(), &length));
     path.resize(length);
-    auto binding = std::make_unique<Binding>(std::move(path));
+    void *owner = nullptr;
+    status(napi_get_instance_data(env, &owner));
+    require(owner != nullptr, "native-engine-owner");
+    auto binding = std::make_unique<Binding>(*static_cast<Library *>(owner), path);
     napi_value object;
     status(napi_create_object(env, &object));
     status(napi_type_tag_object(env, object, &bindingTag));
@@ -74,7 +102,9 @@ static napi_value hello(napi_env env, napi_callback_info info) {
     status(napi_get_cb_info(env, info, &argc, args, nullptr, nullptr));
     require(argc == 1, "hello-arguments");
     auto binding = unwrap(env, args[0]);
-    auto bytes = encodeFrames({jsonFrame(binding->core.hello())});
+    Bytes bytes;
+    EngineError error{};
+    require(binding->api.hello(binding->core, collect, &bytes, &error), error.message);
     napi_value output;
     status(napi_create_buffer_copy(env, bytes.size(), bytes.data(), nullptr, &output));
     return output;
@@ -123,23 +153,14 @@ static napi_value exchange(napi_env env, napi_callback_info info) {
           // multi-thread build protects shared runtime state across independent
           // sessions; no process-wide worker lock can block the JS thread.
           try {
-            std::size_t offset = 0;
-            unsigned frames = 0;
-            while (offset < task.size) {
-              require(++frames <= 32 && task.size - offset >= 5, "batch-frame-boundary");
-              auto header = task.bytes + offset;
-              std::uint32_t size = header[1] | std::uint32_t(header[2]) << 8 |
-                                   std::uint32_t(header[3]) << 16 | std::uint32_t(header[4]) << 24;
-              require(size <= 65536 && size <= task.size - offset - 5, "frame-buffer-length");
-              auto output = encodeFrames(task.binding->core.exchange(static_cast<char>(header[0]),
-                                                                     std::span(header + 5, size)));
-              require(task.output.size() + output.size() <= 131082, "batch-output-capacity");
-              task.output.insert(task.output.end(), output.begin(), output.end());
-              offset += 5 + size;
-            }
+            EngineError failure{};
+            auto &client = *task.binding;
+            require(client.api.exchange(client.core, task.bytes, task.size, collect, &task.output,
+                                        &failure),
+                    failure.message);
           } catch (const std::exception &error) {
             task.error = error.what();
-            task.binding->core.cancelled.store(true);
+            task.binding->api.cancel(task.binding->core);
           }
         },
         [](napi_env env, napi_status completed, void *pointer) {
@@ -161,7 +182,9 @@ static napi_value exchange(napi_env env, napi_callback_info info) {
             if (!output && !task->error.empty() &&
                 napi_create_string_utf8(env, task->error.c_str(), task->error.size(), &text) ==
                     napi_ok &&
-                napi_create_error(env, nullptr, text, &specific) == napi_ok) {
+                // The engine reports a fault identifier. Keep it as a code so
+                // control flow never has to interpret diagnostic prose.
+                napi_create_error(env, text, text, &specific) == napi_ok) {
               output = specific;
             }
             if (!output)
@@ -209,7 +232,8 @@ static napi_value cancel(napi_env env, napi_callback_info info) {
     napi_value args[1];
     status(napi_get_cb_info(env, info, &argc, args, nullptr, nullptr));
     require(argc == 1, "cancel-arguments");
-    unwrap(env, args[0])->core.cancelled.store(true);
+    auto binding = unwrap(env, args[0]);
+    binding->api.cancel(binding->core);
     napi_value output;
     status(napi_get_undefined(env, &output));
     return output;
@@ -225,8 +249,7 @@ static napi_value release(napi_env env, napi_callback_info info) {
     status(napi_get_cb_info(env, info, &argc, args, nullptr, nullptr));
     require(argc == 1, "release-arguments");
     auto binding = unwrap(env, args[0]);
-    require(!binding->busy.load() &&
-                (binding->core.closed || (!binding->core.configured && !binding->core.store)),
+    require(!binding->busy.load() && binding->api.releasable(binding->core),
             "release-active-session");
     void *pointer = nullptr;
     status(napi_remove_wrap(env, args[0], &pointer));
@@ -241,6 +264,13 @@ static napi_value release(napi_env env, napi_callback_info info) {
 }
 static napi_value initialize(napi_env env, napi_value exports) {
   try {
+    // Each environment owns its module's verified image. A pending job
+    // retains its Binding through the existing strong N-API reference.
+    auto library = std::make_unique<Library>(std::make_shared<engine_loader::Library>());
+    status(napi_set_instance_data(
+        env, library.get(),
+        [](napi_env, void *value, void *) { delete static_cast<Library *>(value); }, nullptr));
+    library.release();
     napi_property_descriptor properties[] = {
         {"create", nullptr, create, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"hello", nullptr, hello, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -248,6 +278,7 @@ static napi_value initialize(napi_env env, napi_value exports) {
         {"cancel", nullptr, cancel, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"release", nullptr, release, nullptr, nullptr, nullptr, napi_default, nullptr}};
     status(napi_define_properties(env, exports, 5, properties));
+    status(defineRewriteAccess(env, exports));
     return exports;
   } catch (const std::exception &error) {
     napi_throw_error(env, nullptr, error.what());

@@ -2,70 +2,66 @@
 
 # Support and release
 
-JSON Quality 1.0.2 is a compatible patch of 1.0.1.
-Start with [upgrade instructions](migration-guide.md#from-101-to-102) for an existing installation, or [install and run a first check](../README.md#install-and-first-check).
-Release maintainers should follow the [release runbook](release-operations.md).
+**JSON Quality 2.0.0** runs on Windows x64 and Linux x64 with glibc.
+Use Node.js 22.13.0 or later.
+
+- [Install and check a file](../README.md#install-and-first-check)
+- [Upgrade from 1.0.2](migration-guide.md#from-102-to-200)
+- [Report a vulnerability privately](../SECURITY.md)
 
 ## Compatibility
 
-The CLI, SDK, configuration and public schemas need no migration from 1.0.1.
-Contract cohort 6, event schema 5, configuration/source-contract schema 4, native protocol 5 and Node-API 9 remain unchanged.
-The consumer minimum remains Node.js 22.13.0.
-Supported native packages target Windows x64 and Linux x64 with glibc.
+One npm package includes both native builds.
+It installs without lifecycle scripts or optional dependencies.
+The CLI and SDK have no required npm runtime dependencies.
+For the optional ESLint integration, use ESLint 9 or later.
 
-The core and both native companions share version 1.0.2.
-Keep npm optional dependencies enabled so npm can install the matching companion.
-Use the [runtime compatibility policy](node-runtime-compatibility.md) to distinguish consumer minima, maintained-family qualification and producer tooling.
-For vulnerability reports and support expectations, see the [security policy](../SECURITY.md).
+Use `json-quality` for files, repositories and stdin.
+Use `json-quality-qualify-git` to check a commit under a separately trusted policy.
+For a non-Node host, select the verified executable from the [platform map](native-protocol.md#verify-the-executable-and-cohort).
 
-## Changes since 1.0.1
+See [Node.js and npm compatibility](node-runtime-compatibility.md) for supported release families.
+If you maintain an integration, match the [contract cohort](../schemas/contract-cohort.json) to your installed version.
 
-The `v1.0.1` Git tag defines the source baseline.
-The [1.0.2 changelog entry](../CHANGELOG.md#102) records the complete dependency comparison, including bundled and transitive packages, and historical details.
+- Contract cohort 10 and event schema 7
+- Configuration and source contract schema 4
+- Native protocol 5, component schema 5 and Node-API 9
 
-- **Publish the archives CI tested.**
-  An eligible ordinary merge promotes the original package family after checking its tree, ordered parents, runtime lanes and producing attempts.
-  Original build provenance stays separate from the landed release commit and any later controller.
-- **Stop when evidence is missing.**
-  Release qualification requires reuse by default.
-  Missing, expired or contradictory proof stops before a matrix starts; `force-fresh` explicitly selects complete requalification.
-- **Refresh the qualified graphs.**
-  Advisory checks use the original producer and recipient locks without reinstalling packages or running lifecycle scripts.
-  Reused analyses retain their scanner/query identities and must match required policy.
-  Public registry installation, signatures and provenance are still checked after publication approval.
-- **Recover without repeating a write.**
-  Native upload receipts, original job attempts, signed writer reservations and fresh private stage inventories bind each effect.
-  Interrupted staging can retain separately approved recovery custody; an unknown request outcome stays unresolved until native evidence settles it.
-  Temporary readback failures wait for the acknowledged artifact's exact ID.
-  Completed native requests survive an upload-only failure without changing the original failed outcome or repeating staging.
-- **Retain the evidence each consumer needs.**
-  Candidates request up to 90 days of native Actions custody, with safe replacement after the successor is admitted.
-  Active or unresolved consumers prevent cleanup.
-  Signed history keeps original authenticated subjects and stable asset identities; fresh assurance retains compact observations rather than duplicate downloads.
-- **Keep operator decisions explicit.**
-  Complete-request preflight, prerequisite and permission checks, skip-resistant gates and cold writer rehearsals catch failures before hosted execution.
-  Pilot alias retirement remains a separately authorized family operation.
-  Read-only completion observes an acknowledged prefix, and an authenticated rejected removal needs a fresh decision before another request.
-- **Preserve the original execution context.**
-  Signed history accounts for retained and deleted writer attempts, including their reservations and original upload representations.
-  Windows and Ubuntu checks follow the same frozen runner policy; archived evidence retains its historical platform identity.
-  Private npm output stays out of logs and uncaught errors while exact structured rejection evidence remains available for admission.
+## Changes since 1.0.2
 
-These changes affect release and development tooling.
-Existing JSON checks, source repairs and configuration keep their documented behavior; development dependency updates can change repository tooling diagnostics.
+- **Checking.**
+  Use [one check command](cli.md#commands-and-scope) for files, stdin or a Git repository.
+  [Exclusions](configuration.md#exclude-files-and-directories) apply to tracked and untracked paths.
+- **Repairs.**
+  Choose a preview or a write, then name files or select `--all`.
+  [Named repairs](cli.md#preview-or-write-files) check only the selected files by default.
+- **Integrations.**
+  Update [event readers](migration-guide.md#update-event-readers-and-repository-selection) and [formatter options](migration-guide.md#check-formatter-integrations).
+- **Installation.**
+  Remove separate platform packages.
+  The addon and standalone executable share one engine per platform.
 
-## Upgrade and verify
+See the [full release notes](../CHANGELOG.md#200) for packaging and API changes.
 
-Follow the [consumer upgrade](migration-guide.md#from-101-to-102), commit npm's updated lockfile and run the project's normal checks.
-Use explicit filenames for a limited repair: a filesystem `format --write` command without a selection targets all eligible writable files.
-See [CLI selection and repair behavior](../README.md#preview-and-apply-a-repair).
+### Windows performance
+
+On one Windows x64 machine, the installed package and its runtime dependencies shrank from 83.3 MiB in 1.0.2 to 9.0 MiB in the 2.0.0 build at `6a3b9df3` (89% smaller).
+The table shows median CLI times from five runs with a 150 KiB payload, a policy file and 64 other JSON files totaling 10 MiB.
+For single-file repairs, 1.0.2 checked the whole repository first, while 2.0.0 checks the selected files by default.
+
+| Operation                    |    1.0.2 |    2.0.0 | Change in time |
+| ---------------------------- | -------: | -------: | -------------: |
+| Check one file               |   339 ms |   199 ms |           −41% |
+| Preview formatting one file  | 2,449 ms |   831 ms |           −66% |
+| Format and write one file    | 2,334 ms | 1,111 ms |           −52% |
+| Normalize and write one file | 2,887 ms | 1,296 ms |           −55% |
+| Check the repository         | 1,116 ms | 1,060 ms |            −5% |
+| Preview formatting all files | 7,836 ms | 3,468 ms |           −56% |
+
+With `--preflight=repository` to keep the earlier checks, formatting and writing one file took 3,021 ms in 2.0.0, 29% longer than in 1.0.2.
+In a repository containing only the target and policy, the same write took 17% longer with the new default.
+See the [timing ranges, smaller repository and test method](javascript-performance.md#windows-cli-comparison).
 
 ## Release operations
 
-Choose the version in `package.json`, synchronize its projections and qualify clean committed source.
-Keep current documentation in the maintained templates and the comparison baseline in `docs/release-versions.json`.
-Historical changelog entries, approvals, source identities and native build evidence retain their original versions.
-
-Follow [qualification and owner review](release-operations.md#qualification-and-owner-review), then stage the native companions before the core package.
-Owner approval, real registry qualification, immutable archival and availability promotion remain separate operations.
-Local tests and documentation preparation do not establish hosted acceptance or authorize publication.
+Maintainers can find qualification, staging and recovery instructions in the [release runbook](release-operations.md).

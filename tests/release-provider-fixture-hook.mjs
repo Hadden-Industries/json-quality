@@ -3,6 +3,7 @@
 import { registerHooks, isBuiltin } from "node:module";
 import { pathToFileURL } from "node:url";
 import { dirname } from "node:path";
+import nodeSupport from "../assets/node-support.json" with { type: "json" };
 
 const npmRoot = pathToFileURL(
   dirname(dirname(process.env.JSON_QUALITY_PRODUCER_NPM)),
@@ -11,6 +12,7 @@ const transport = `
   import * as real from "child_process";
   export * from "child_process";
   import {readFileSync,writeFileSync} from "node:fs";
+  import {createHash} from "node:crypto";
   import {basename} from "node:path";
   export function spawnSync(executable,args,options) {
     const path=process.env.RELEASE_PROVIDER_FIXTURE;
@@ -25,6 +27,16 @@ const transport = `
     }
     if(args[0]?.endsWith("github-evidence.js")) {
       const route=args[1].startsWith("/")?args[1].slice(1):args[1];
+      if(state.observationOutage) {
+        if(state.observationOutage.offlineAt){persist();throw new Error("Provider offline after observation");}
+        if(route==="releases/latest"){
+          state.observationOutage.offlineAt=state.calls.length;
+          persist();
+          return {status:1,signal:null,stdout:"",stderr:JSON.stringify({githubEvidenceError:{
+            httpStatus:429,retryable:true,retryAt:state.observationOutage.retryAt,
+          }})};
+        }
+      }
       if (args.includes("--binary") && state.binary?.[route]) { persist(); return {status:0, signal:null, stdout:Buffer.from(state.binary[route],"base64"), stderr:Buffer.alloc(0)}; }
       if(route==="releases/latest") return ok(state.github.latest);
       if(route.startsWith("releases/")) {
@@ -37,7 +49,7 @@ const transport = `
     }
     if(args[0]===process.env.JSON_QUALITY_PRODUCER_NPM) {
       const command=args.slice(1);
-      if(command[0]==="--version") return ok("12.2.2");
+      if(command[0]==="--version") return ok(${JSON.stringify(nodeSupport.producerNpm.version)});
       if(command[0]==="view") {
         if(state.failAfterNpmWrites && state.mutations.filter(value=>value.service==="npm").length===state.failAfterNpmWrites) throw new Error("Readback unavailable after acknowledged request");
         const name=command[1];
@@ -50,8 +62,15 @@ const transport = `
         const release=receipt.release;
         const subject=[...release.platformArchives,{package:release.package,version:release.version,archive:release.archive}].find(v=>v.archive.filename===basename(command[2]));
         if(!subject) throw new Error("Unadmitted stage archive");
+        let integrity=subject.archive.integrity;
+        if(process.env.TEST_CAPTURE_STAGE_FILE){
+          const bytes=readFileSync(command[2]);
+          writeFileSync(process.env.TEST_CAPTURE_STAGE_FILE,bytes,{flag:"wx"});
+          integrity="sha512-"+createHash("sha512").update(bytes).digest("base64");
+        }
         state.mutations.push({service:"stage",package:subject.package,args:command});
-        return ok({[subject.package]:{name:subject.package,version:subject.version,integrity:subject.archive.integrity,stageId:"stage-"+state.mutations.length}});
+        if(state.stagePublishResult){persist();return state.stagePublishResult;}
+        return ok({[subject.package]:{name:subject.package,version:subject.version,integrity,stageId:"stage-"+state.mutations.length}});
       }
       if(command[0]==="dist-tag") {
         if(!command.includes("--fetch-retries=0")) throw new Error("Mutation retries were not disabled");
@@ -79,6 +98,23 @@ registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "node:child_process")
       return { url: nativeModule, shortCircuit: true };
+    // Only the isolated, explicitly synthetic cutover lacks a published tag.
+    // Keep the actual provider/ref and controller checks in release-provider.
+    if (
+      specifier === "./release-signing.js" &&
+      process.env.TEST_CUTOVER_TAG === "true"
+    ) {
+      const verifier = `import assert from "node:assert/strict";
+        export function verifyOwnerTagSignature(tag,id,source) {
+          assert.equal(tag,"v2.0.0");
+          assert.equal(id,"d".repeat(40));
+          assert.equal(source,process.env.GITHUB_SHA);
+        }`;
+      return {
+        url: "data:text/javascript," + encodeURIComponent(verifier),
+        shortCircuit: true,
+      };
+    }
     if (
       !isBuiltin(specifier) &&
       !/^(?:file:|data:|[./]|[A-Za-z]:)/u.test(specifier) &&

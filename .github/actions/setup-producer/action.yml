@@ -6,7 +6,7 @@ runs:
     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version-file: .python-version
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: .node-version
         package-manager-cache: false
@@ -26,3 +26,27 @@ runs:
     - name: Retain producer executables for direct evidence commands and floor lanes
       shell: bash
       run: npm run export:producer-node-and-npm-paths
+    - name: Select NTFS scratch for Windows rewrite qualification
+      id: windows-scratch
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        # The installed writer requires NTFS. Leave runner.temp and all
+        # artifact transfers alone, even when the workspace uses ReFS.
+        function Get-ScratchFormat([string] $Directory) {
+          if (![IO.Path]::IsPathFullyQualified($Directory) -or
+              ![IO.Directory]::Exists($Directory)) { return 'unavailable' }
+          # A directory can cross a junction or volume mount below its drive.
+          $physical = node -p "require('node:fs').realpathSync.native(process.argv[1])" $Directory
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve Windows rewrite scratch.' }
+          return (Get-Volume -FilePath $physical -ErrorAction Stop).FileSystemType.ToString()
+        }
+        $original = Get-ScratchFormat $env:TEMP
+        if ($original -ne 'NTFS') {
+          $fallback = Join-Path $env:LOCALAPPDATA 'Temp'
+          if ($fallback -match '[\r\n]' -or (Get-ScratchFormat $fallback) -ne 'NTFS') {
+            throw 'Windows rewrite qualification requires an existing NTFS temp directory.'
+          }
+          [IO.File]::AppendAllLines($env:GITHUB_ENV, [string[]]@("TEMP=$fallback", "TMP=$fallback", "TMPDIR=$fallback"))
+        }
+        Write-Output "Windows rewrite scratch: NTFS (original: $original)"

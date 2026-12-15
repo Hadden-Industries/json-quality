@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Freeze the existing packer's core and platform archives as one release family. */
+/** Freeze one npm archive and reconcile both embedded native inventories. */
 import assert from "node:assert/strict";
-import { appendFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  acquireNativeProduction,
+  nativeInventory,
   nativeSourceInputs,
+  requireLiveNativeOrigins,
   reconcileNativeDistribution,
 } from "./release-distribution.js";
-import { provider, download } from "./release-provider.js";
+import { acquireNativeProduction } from "./native-origins.js";
 import { fileURLToPath } from "node:url";
 import {
   archiveInventory,
+  assertNativeExecutableModes,
   readJson,
   regularBytes,
   releaseArtifactBytes,
@@ -24,14 +25,37 @@ import {
   validVersion,
   manualControl,
 } from "./release-contract.js";
-import { nativePackages } from "../src/native-packages.js";
+import { nativePlatforms, distribution } from "../src/native-packages.js";
+import { verifyPackageSize } from "./package-size.js";
+import { currentManifest } from "./release-identity.js";
 import {
   native,
   npmCommand,
   producerToolchain,
 } from "./qualification-process.js";
 
-export async function freezeRelease(directory, matrix, version) {
+function readProducerVersions() {
+  return {
+    node: native(producerToolchain().executable, [
+      "-p",
+      "process.versions.node",
+    ]).trim(),
+    npm: npmCommand(["--version"]).trim(),
+  };
+}
+
+/** Freeze the actual archive against observed producer inputs and the policy-owned toolchain. */
+export async function freezeRelease(
+  directory,
+  matrix,
+  version,
+  {
+    read,
+    now = () => Math.floor(performance.timeOrigin + performance.now()),
+    origins = readJson("native/production-origins.json"),
+    readToolchain = readProducerVersions,
+  } = {},
+) {
   validVersion(version);
   const proofs = readdirSync(directory).filter((name) =>
     name.endsWith(".tgz.provenance.json"),
@@ -41,7 +65,14 @@ export async function freezeRelease(directory, matrix, version) {
   assert.equal(provenance.version, version);
   const archive = join(directory, provenance.archive),
     bytes = releaseArtifactBytes(archive);
-  const { files, contents } = await archiveInventory(archive);
+  const { files, contents, embeddedExecutableMode } =
+    await archiveInventory(archive);
+  assertNativeExecutableModes([
+    {
+      path: nativePlatforms["linux-x64"].executable,
+      mode: embeddedExecutableMode,
+    },
+  ]);
   assert.deepEqual(
     files.map(({ path, size }) => ({ path, size })),
     provenance.files
@@ -52,80 +83,58 @@ export async function freezeRelease(directory, matrix, version) {
   const manifest = JSON.parse(contents.get("package.json"));
   assert.equal(manifest.name, provenance.name);
   assert.equal(manifest.version, version);
-  const platformArchives = [];
+  assert.equal(provenance.schemaVersion, 2);
+  assert.deepEqual(manifest.jsonQuality, distribution);
+  assert.equal(manifest.optionalDependencies, undefined);
+  assert.deepEqual(verifyPackageSize(bytes.length, files), provenance.sizes);
+  verifyArchive(bytes, {
+    size: bytes.length,
+    sha256: provenance.sha256,
+    integrity: provenance.integrity,
+  });
+  assert.deepEqual(
+    provenance.components.map((entry) => entry.platform).sort(),
+    Object.keys(nativePlatforms).sort(),
+  );
+  const verified = await acquireNativeProduction({
+    mode: "freeze",
+    origins,
+    read,
+    now,
+  });
   const nativeDistribution = [];
   const inputs = nativeSourceInputs(process.cwd());
   const dependencies = readJson("native/dependencies.json");
-  const origins = readJson("native/production-origins.json");
-  for (const entry of provenance.platformPackages) {
-    const path = join(directory, entry.archive),
-      bytes = releaseArtifactBytes(path),
-      inventory = await archiveInventory(path),
-      metadata = JSON.parse(inventory.contents.get("package.json"));
-    assert.equal(metadata.name, entry.name);
-    assert.equal(metadata.version, version);
-    const spec = nativePackages[entry.platform];
-    assert.ok(spec);
-    for (const key of ["os", "cpu", "libc"])
-      assert.deepEqual(metadata[key], spec[key]);
-    verifyArchive(bytes, {
-      size: bytes.length,
-      sha256: entry.sha256,
-      integrity: entry.integrity,
-    });
-    assert.equal(manifest.optionalDependencies[entry.name], version);
-    assert.equal(sha256(bytes), entry.sha256);
-    assert.deepEqual(
-      inventory.files.map(({ path, size }) => ({ path, size })),
-      entry.files
-        .map(({ path, size }) => ({ path, size }))
-        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+  for (const entry of provenance.components) {
+    const { platform } = entry;
+    const spec = nativePlatforms[platform];
+    assert.equal(entry.directory, spec.directory);
+    const inventory = nativeInventory({ files, contents }, platform);
+    assert.equal(
+      entry.manifestSha256,
+      inventory.files.find((file) => file.path === "component.json")?.sha256,
     );
     const subject = {
-      platform: entry.platform,
-      package: entry.name,
+      platform,
+      directory: spec.directory,
+      package: provenance.name,
       version,
-      archive: {
-        filename: entry.archive,
-        size: bytes.length,
-        sha256: entry.sha256,
-        integrity: entry.integrity,
-        files: inventory.files,
-      },
+      archive: { sha256: provenance.sha256 },
     };
-    const scratch = mkdtempSync(join(tmpdir(), "json-native-origin-"));
-    try {
-      const original = acquireNativeProduction(
-        origins.platforms[entry.platform],
-        scratch,
-        { provider, download },
-      );
-      nativeDistribution.push(
-        reconcileNativeDistribution(
-          subject,
-          inventory,
-          inputs,
-          dependencies,
-          original,
-        ),
-      );
-      save(join(directory, `native-production-${entry.platform}.json`), {
-        provider: original.provider,
-        artifact: original.artifact,
-        origin: original.origin,
-        files: original.files,
-      });
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-    platformArchives.push(subject);
+    const origin = verified.platforms[platform];
+    nativeDistribution.push(
+      reconcileNativeDistribution(subject, inventory, inputs, dependencies, {
+        origin,
+        files: origin.files,
+      }),
+    );
   }
   const policyBytes = regularBytes(
       new URL("../assets/node-support.json", import.meta.url),
     ),
     policy = JSON.parse(policyBytes);
   const release = {
-    schemaVersion: 3,
+    schemaVersion: currentManifest.fresh,
     package: provenance.name,
     version,
     source: {
@@ -141,36 +150,28 @@ export async function freezeRelease(directory, matrix, version) {
       integrity: provenance.integrity,
       files,
     },
-    platformArchives,
+    platformArchives: [],
     distribution: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       packing: provenance.production,
       subjects: [
         { package: provenance.name, archiveSha256: provenance.sha256, files },
-        ...platformArchives.map((entry) => ({
-          package: entry.package,
-          archiveSha256: entry.archive.sha256,
-          files: entry.archive.files,
-        })),
       ],
       native: nativeDistribution,
     },
     matrix,
     policy,
     policySha256: sha256(policyBytes),
-    toolchain: {
-      node: native(producerToolchain().executable, [
-        "-p",
-        "process.versions.node",
-      ]).trim(),
-      npm: npmCommand(["--version"]).trim(),
-    },
+    toolchain: readToolchain(),
   };
   verifyManifest(release);
   verifyArchive(bytes, release.archive);
   const producerLock = regularBytes("package-lock.json");
   assert.equal(sha256(producerLock), release.source.lockSha256);
+  // Tool discovery and reconciliation may outlive either original upload.
+  requireLiveNativeOrigins(verified.platforms, now());
   save(join(directory, "build-package-lock.json"), producerLock);
+  requireLiveNativeOrigins(verified.platforms, now());
   save(join(directory, "release-manifest.json"), release);
   return release;
 }

@@ -2,26 +2,30 @@
 
 # Release operations
 
-Release owners use five manually dispatched workflows to qualify and publish the core package and its two native companions.
+Release owners use five main workflows and a separate restoration rehearsal to qualify and publish one npm package with two native components.
 For a first release, complete [publisher and environment setup](#before-first-use).
 If an effect may already have reached npm or GitHub, start with [failure and recovery](#failure-recovery-and-evidence) before dispatching anything else.
 
-[![Release handoffs between automation and the owner, including separate npm approvals for native packages and core.](diagrams/release-handoffs.svg)](diagrams/release-handoffs.svg)
+The release writer stages one npm archive for owner review.
+Each embedded component needs its own authenticated production record.
 
-Reuse qualified archives, then have the owner review identities, sign the tag and choose the npm channel.
-Stage and approve both native packages before public native checks permit core staging and its separate approval.
-Verify the public family, archive the immutable release and confirm availability against the reviewed channel decision.
+[![The owner approves npm publication before public install tests and accepts their results before GitHub archival.](diagrams/release-handoffs.svg)](diagrams/release-handoffs.svg)
+
+Reuse qualified archives and [rehearse restoration](#rehearse-restoration-before-staging) on both hosts when the release requires a rehearsal.
+Have the owner review identities and receipts, sign the tag and choose the npm channel.
+Approve the exact single stage before the public Windows and Ubuntu consumer jobs run.
+After the owner accepts the public install results, archive the immutable release and confirm availability against the reviewed channel decision.
 Direct `latest` publication does not require a later pilot-to-latest promotion.
 Open the diagram for a full-size view.
 
 1. [Qualify the package family](#qualification-and-owner-review) with `release-qualification.yml`.
-   Retain the frozen manifest digest, signed tag and owner review.
-2. [Stage the tarballs](#stage-and-approve) with `stage-release.yml`.
-   First approve the two native stages; then dispatch the core phase after both public native checks pass and approve its stage.
-3. [Verify public packages](#public-recipients-and-immutable-archival) with `release-registry.yml`.
+   Retain the frozen manifest digest, both rehearsal receipts, signed tag and owner review.
+2. [Stage the package](#stage-and-approve) with `stage-release.yml`.
+   Inspect the one pending item and approve its exact byte identity.
+3. [Verify public installations](#public-recipients-and-immutable-archival) with `release-registry.yml`.
    Review the registry evidence and record the pilot decision.
 4. [Archive the verified assets](#publish-the-immutable-github-release) with `github-release.yml`.
-   Verify the published release is immutable.
+   Check the independent completion receipt for immutability, asset identity and defaults.
 5. [Promote or restore availability](#promotion-and-restoration) with `promote-release.yml`.
    Verify the labels against the owner’s decision.
 
@@ -30,41 +34,96 @@ Only an explicit release dispatch starts a release phase.
 
 ## Package family and version selection
 
-The release has three designated tarballs: `@hadden-industries/json-quality`, `@hadden-industries/json-quality-linux-x64`, and `@hadden-industries/json-quality-win32-x64`.
-The small core declares exact-version optional dependencies, following Markdown Quality's existing distribution pattern.
-Native npm selects Windows x64 or Linux x64 glibc; each platform package contains its Node addon, standalone executable and verified notices.
+The designated tarball is `@hadden-industries/json-quality`.
+It contains both Windows x64 and Linux x64 glibc component trees with their respective standalone executables, Node addons, private engines, notices and production evidence.
+Require at most 10,000,000 compressed and 20,000,000 unpacked bytes for the whole archive.
 
-The producer's development file links are rewritten to exact registry versions only in the staged core.
-All packages share the owner-selected version, but retain independent archive integrity and authenticated registry provenance.
+The production install including JavaScript dependencies has a 25,000,000-byte optimization target.
+Record the installed footprint separately from release admission.
 
-The existing `--archive` and `--provenance` inputs identify the core and its frozen companion archives; each recipient qualifies the core and only its matching platform payload.
-Linux executable mode is checked in the actual native archive.
-The local `.provenance.json` records all three byte identities; authenticated registry provenance comes from native npm verification.
+The `--archive` and `--provenance` inputs identify one frozen archive and two embedded component records.
+Pack on the Ubuntu producer and check the nested Linux executable mode in the actual tar and scripts-disabled install.
+Manifest schemas 7 and 8 bind fresh and promoted releases to the same archive and both authenticated native origins.
+Keep historical schemas 2–4 and their original three-package checks for recovery.
+Schemas 5 and 6 describe earlier embedded archives and remain available for historical inspection only.
+The release-capable CI receipt has its own schema version 5.
 
 ### Select the candidate
 
-The release version is **1.0.2**, selected by [`package.json.version`](../package.json).
-See the [1.0.2 release notes](../CHANGELOG.md#102) for its changes.
-The public CLI, library API, contract cohort and Node.js minimum remain unchanged from 1.0.1.
-Use [support and release](support-and-release.md) for the change summary and [migration guidance](migration-guide.md#from-101-to-102) for consumer upgrades.
+The release version is **2.0.0**, selected by [`package.json.version`](../package.json).
+See the [2.0.0 release notes](../CHANGELOG.md#200) for its changes.
+The Node.js consumer minimum is 22.13.0.
+The package exposes `json-quality` and `json-quality-qualify-git`.
+Command selection, event contracts, the package layout and the installation verification result change from 1.0.2.
+Use [support and release](support-and-release.md) for the change summary and [migration guidance](migration-guide.md#from-102-to-200) for consumer upgrades.
 
-To prepare the package family, edit that manifest, run `npm run sync:version`, then run `npm run check:version`.
-The projector updates the lockfile and both native package declarations without installing dependencies or rebuilding payloads.
+To prepare the archive, edit that manifest, run `npm run sync:version`, then run `npm run check:version`.
+The projector updates the lockfile without installing dependencies or rebuilding payloads.
 This source preparation does not establish release qualification or publication.
 
-Qualify and publish that final coordinate through the existing `pilot` route, then promote the same qualified artifacts after acceptance.
+By default, qualify and publish that final coordinate through the existing `pilot` route, then promote the same qualified artifacts after acceptance.
 Do not qualify an RC and relabel its metadata to produce different final-version bytes.
 Once publication consumes a version, a pilot defect requires a new version and fresh qualification; published archives cannot be replaced.
 
-Its contracts use cohort 6, events 5, configuration/source-contract 4, native protocol 5, component schema 4 and Node-API 9.
+Its contracts use cohort 10, events 7, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
 The historical `1.0.0-rc.1` release uses configuration/event/native cohort 2.
 Zero-configuration policy resolution remains supported; preparing source does not publish it or select it in consumers.
 Matching new native artifacts and candidate qualification remain required before claiming installed or release acceptance.
+Bind the CLI and SDK results to the same frozen archive, source, component and default policy.
+For each supported lane and both installation layouts, retain evidence for command forwarding in a managed Git fixture and direct and npm invocations against a separate standalone data root with Git unavailable to the installed child.
+Require the layout reports to reach CI and release admission.
+Preserve historical reports with their original command lists and matching readers.
 
 ### Prepare the native payloads
 
-Produce both platform components from the reviewed source with the [native workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/native.yml), then verify and stage their immutable payloads through the maintained native staging owner.
-Commit those platform asset changes before freezing the release archives: packing requires clean committed source and uses the checked-in `native/prebuilt` family.
+For development testing in GitHub Codespaces, select the [Ubuntu 26.04 configuration](https://github.com/Hadden-Industries/json-quality/tree/main/.devcontainer/linux-qualification).
+Use one two-core machine when capacity permits, with `--idle-timeout 10m --retention-period 24h`.
+Check the source tree, toolchain, storage, Linux access ACLs and kernel SHA-256 support in the direct dev container before building.
+Run the installed baseline and candidate under the same runtime without concurrent compilation.
+Keep only reusable inputs between batches, export verified results and confirm `Shutdown` after testing.
+Protected release jobs independently authenticate the native originals.
+
+Linux production requires GNU binutils.
+The producer uses `objcopy --only-keep-debug` before `strip --strip-unneeded` on the engine and both release clients.
+It hashes the finished engine before compiling the addon and executable.
+Any subsequent change to engine bytes requires a new build of both clients.
+It records the tool digests and each symbol file's size and digest under `linuxSymbols` in `build-evidence.json`.
+Keep the separate `symbols-linux-x64-` workflow artifact with the corresponding build records.
+Verify all three symbol digests before using the files and retain them beyond the 30-day workflow window if needed for diagnosis.
+Only the runtime files and their evidence belong in the staged native tree.
+Sanitizer builds keep their symbols for local diagnostics.
+
+Choose the reviewed source in the [native workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/native.yml).
+Select `production: true`, `verification_profile: full` and ordinarily `run_checks: true`.
+The two designated payloads request 90 days of retention.
+Ordinary PR payloads and separate Linux symbols request 30 days.
+The provider can shorten either window.
+
+After both jobs complete, compare the selected run, attempt and full producer commit with the approved source.
+In a clean checkout with read access to GitHub Actions, checks and contents, provide `GH_TOKEN` to the process only.
+Substitute those three values in the following commands.
+
+```sh
+node scripts/native-origins.js adopt RUN ATTEMPT CONTROLLER full --replace
+node scripts/native-origins.js check
+```
+
+The first command replaces the two known component trees under `native/prebuilt` and publishes `native/production-origins.json` last.
+For explicitly approved production without tests, use `build-only` instead of `full` in the adoption command.
+That scope supplies no test or sanitizer credit.
+Check the reported original attempts, digests and actual expiry before committing the origin file.
+Independently review changed build records before updating the two pinned producer digests in `tests/native-origin-fixture.js`.
+Commit those fixture updates with the origin file and keep the generated component trees out of Git.
+Fresh checkouts run `npm run restore:native` to reconstruct both ignored trees from the pinned Actions artifacts before publication.
+The immutable GitHub Release retains both trees inside the published npm archive, including their notices and build evidence.
+Published checkouts can restore from that archive after Actions retention expires.
+Restoring files grants no new release qualification or extension of the original upload lifetime.
+The package freezer reopens the original payloads and requires an exact match to the archive.
+
+If interrupted with `native/production-origins.incomplete.json` present, preserve the marker and repeat adoption with the same verified inputs.
+Stop on conflicting state or unrecognized files.
+Never hand-edit the origin file to refer to another successful run.
+If originals are unavailable for a new freeze, repeat designated production and review the new pair.
 
 A standalone native workflow run does not supply components to the release qualification workflow automatically.
 The resulting candidate and its exact frozen archive family require their own installed-consumer and release qualification; passing focused native checks alone does not establish that acceptance.
@@ -78,15 +137,17 @@ No artificial prerelease is required to warm npm or GitHub.
 Use the exact separately accepted version initially under the existing `pilot` availability tag, qualify real registry recipients, and promote only after acceptance.
 
 An owner may instead explicitly select `"npmTag":"latest"` in the digest-bound release review, including for a release candidate.
-This makes unpinned npm installations select that version; omission preserves `pilot`.
-The choice applies to all three packages.
+This makes unpinned npm installations select that version.
+Specify `npmTag` explicitly in every new review, including the normal `pilot` choice.
+Older reviews retain their original channel rules.
+The version applies to the single registry package.
 RCs retain GitHub prerelease status on either channel.
 
 Create the GitHub release as a draft, attach and verify every asset, then publish immutably through the existing archival workflow.
 Npm availability initially follows the reviewed tag, normally `pilot`; promotion changes availability labels without replacing locked assets or tags.
 
 A stable pilot archives as a GitHub prerelease until promotion.
-A direct stable `latest` publication first establishes immutable custody, confirms all three npm defaults, then clears prerelease and sets GitHub latest on that same release ID.
+A direct stable `latest` publication first establishes immutable custody, confirms the npm default, then clears prerelease and sets GitHub latest on that same release ID.
 
 For a new npm package identity, native staging may create the public `0.0.0-stage` placeholder; owner bootstrap and 2FA still precede trusted-publisher setup.
 That bootstrap is a separate explicit effect, not a dummy package or test release silently performed by this change.
@@ -95,11 +156,12 @@ See [npm staged publishing](https://docs.npmjs.com/staged-publishing/) and [GitH
 ## Before first use
 
 Select the exact version and compatibility intent with the owner.
-Edit only `package.json.version`, then run `npm run sync:version` to project companion manifests, owned lockfile version fields and current documentation references.
+Edit only `package.json.version`, then run `npm run sync:version` to project owned lockfile version fields and current documentation references.
 Edit current release prose in `docs/release-templates/*.in`; the generated README, consumer guide and this runbook are checked before packing.
 The documentation index, release overview and migration guide use the same projection.
 `docs/release-versions.json.previousVersion` owns their comparison baseline; update it when selecting a new baseline, rather than repeating that version in templates.
-Historical changelog entries, closeout records and the contract cohort retain their original values.
+The projection reads tagged source links, the minimum Node version and contract versions from `package.json`, `assets/node-support.json` and `schemas/contract-cohort.json`.
+Historical changelog entries and closeout records keep their original values.
 
 Policy provenance independently fingerprints current input bytes and selected dependency declarations; version-only changes leave its readable input inventory and fingerprint unchanged.
 `npm run check:version` detects drift without writing; repository qualification and hosted native production run it before expensive work.
@@ -139,7 +201,7 @@ For a nonexistent package, npm staging creates a public `0.0.0-stage` placeholde
 Owner-session bootstrap, native rejection and OIDC re-staging need exact-version, exact-byte authorization and observed native support.
 Do not create a dummy release, approve a local bootstrap and call it OIDC provenance, or infer package ownership from a 404.
 
-The hosted staging command checks all three package identities before any effect and refuses incomplete bootstrap.
+The hosted staging command checks the exact package identity before any effect and refuses incomplete bootstrap.
 Each identity needs its own owner access and trusted-publisher connections.
 See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
 
@@ -168,19 +230,56 @@ See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
 5. Retain the exact `release-review.json` for dispatch.
    It is an external decision about the frozen manifest, never a commit that changes its own subject.
 
+### Rehearse restoration before staging
+
+The pinned 1.0.2 rehearsal applies only to the stable 2.0.0 cutover.
+For that transition, dispatch `restore-rehearsal.yml` on main after the exact candidate has qualified.
+Prereleases and later patches keep their own qualification and approval requirements.
+Supply the selected `qualification_run`, `qualification_attempt` and `manifest_sha`.
+Use the reviewed controller.
+The rehearsal verifies the signed 1.0.2 target and checks the previous and current installations on Windows and Linux.
+It simulates restoration and re-promotion without changing live labels.
+The rehearsal verifies the interrupted journal through the recovery reader, including both excluded GitHub release classifications, before simulating a return to the candidate.
+
+Download both original receipts within their 30-day window.
+At least one host must have executed on the selected attempt.
+For a partial rerun, retain the earlier successful host's own receipt and original job identity.
+Record `restoreRehearsal` in the owner review with decimal-string `run` and `attempt` for the successful rehearsal.
+Include `receipts` mapping `linux-x64` and `win32-x64` to the SHA-256 digests of the respective JSON files.
+Keep `restore-linux-x64.json`, `restore-win32-x64.json` and `release-review.json` together.
+For an offline check, supply the original target record from signed history, the candidate manifest and the digest of the review.
+
+```sh
+npm run verify:restore-rehearsal -- MANIFEST ORIGINAL_1_0_2_TARGET DIRECTORY REVIEW_SHA
+```
+
+Staging independently authenticates the original host jobs and compares current defaults.
+Immediately before submission, the writer checks the core and both historical companions against the reviewed defaults again.
+A missing receipt, a different controller or changed labels require a new observation before approval.
+Neither rehearsal nor offline verification authorizes restoration.
+
 ### Prepare the owner review
 
-Decision records use schema version 1, `owner: "maksymshostak"`, exact `version`, `source`, `manifestSha256`, an ISO `acceptedAt`, and `phase`.
+Current review decisions use schema version 2.
+Pilot acceptance and restoration decisions use schema version 1.
+Every decision includes `owner: "maksymshostak"`, exact `version`, `source`, `manifestSha256`, an ISO `acceptedAt`, and `phase`.
+For current reviews and pilot acceptance, include seconds and an explicit time zone, for example `2026-12-15T12:05:00+02:00` or `2026-12-15T10:05:00Z`.
+Fractional seconds are optional.
 Review decisions are `semver`, `security`, `rights`, `retention`.
 
 Each has `outcome: "accepted"`, a specific rationale of at least 20 characters, reviewer identity and nonempty HTTPS evidence entries with `url` and `sha256`.
 Security requires `independent: true`.
 Dispatch passes the SHA-256 of the exact decision bytes.
 
-A newer controller requires explicit `controllerSource` and `controlDeltaSha256` in the review decision.
-The native Git diff of `scripts`, `.github`, `assets`, `schemas`, `package.json` and `package-lock.json`, between the authorized landed release commit and controller, must match.
+Set `qualification` to an object containing `run` and `attempt` as decimal strings for the successful release qualification you reviewed.
+Keep `source` equal to the original package build commit.
+After the selected run completes, record its approval time and the controller fields printed by `node scripts/release-controller.js LANDED_COMMIT CONTROLLER_COMMIT`.
+Use full commit IDs for both arguments.
+Copy `landedCommit`, `controllerSource` and `controlDeltaSha256` exactly.
+This covers the entire binary Git diff, including changes outside workflow and script directories.
+Equal commits require the digest of the empty byte sequence.
 Original tarball/source qualification and publisher provenance retain their original identities.
-Promoted manifest schema 4 retains the original build commit and binds the landed commit, original CI run/attempt/PR, complete tree/parents and original manifest/proof digests separately.
+The current promoted manifest uses schema 8 and retains the original build commit and binds the landed commit, original CI run/attempt/PR, complete tree/parents and original manifest/proof digests separately.
 The signed version tag and corresponding-source archive use the landed commit; tarball names, native production subjects and original provenance stay unchanged.
 
 ### Preflight the complete dispatch
@@ -189,7 +288,16 @@ Prepare the exact REST-shaped request as `{"ref":"main","inputs":{...}}` in an e
 Before reserving or dispatching a writer, run `npm run preflight:release-dispatch -- WORKFLOW.yml REQUEST.json MANIFEST.json` from the checkout.
 Use the real workflow filename, request and qualified manifest paths.
 The command validates declared inputs, types, required values, JSON/digest bindings and the complete escaped inputs object against the conservative 65,535-byte policy.
-It performs no reservation, dispatch or retry, and does not replace normal decision admission.
+It performs no reservation, dispatch or publication.
+For staging, supply process-local read access to repository contents, Actions and checks and the existing access for pending npm stages.
+Preflight downloads the acknowledged producer upload for the selected attempt into temporary storage.
+It compares the original manifest bytes, checks for a concurrent rerun and removes its temporary copy.
+Preserve the downloaded manifest exactly, including whitespace.
+Supply the exact review and inventory strings in `review_json` and `stage_inventory_json`.
+To derive missing run, attempt and digest fields, use `npm run preflight:release-dispatch -- stage-release.yml REQUEST.json MANIFEST.json PREPARED_REQUEST.json`.
+Use a new private output path.
+The preflight rejects conflicting values and stale decisions.
+Rerun normal admission before any protected write.
 
 ## Stage and approve
 
@@ -218,12 +326,12 @@ Use a new output path outside the checkout.
 npm exec -- node scripts/release-stage-inventory.js capture-stage-inventory PHASE MANIFEST_SHA256 DECISION_SHA256 OUTPUT.json
 ```
 
-The capture checks the core and both native packages through the native npm CLI.
+Capture the pending stages for `@hadden-industries/json-quality` through the selected npm CLI.
 The dispatch receives normalized pending identities and response digests.
 The owner's npm credentials, private native output, and raw stage identifiers remain in the owner environment.
 An unrelated pending stage blocks all three write paths, including immutable archival, direct GitHub latest classification, restoration and pilot retirement.
 Resolve it through the existing npm approval or rejection procedure.
-A core continuation can account for an attributable earlier native only through its exact authenticated origin.
+A historical native approval cannot authorize a new unified package.
 The snapshot must be at most one hour old and must follow any other stage-capable writer.
 If a workflow approval outlasts the observation, repeat the capture against the same approved decision and submit it with a fresh authorized dispatch.
 Use the original journals to reconcile any request already made.
@@ -240,19 +348,49 @@ The final staging job consumes the native admission artifact ID, digest and rece
 
 Each exact tarball is passed to `npm stage publish` with lifecycle scripts disabled, public access, the owner-reviewed npm tag (`pilot` by default), and provenance.
 A durable request intent precedes each one-shot native request.
-The default `stage_phase: natives` requests only the two companions.
-After owner approval, a new `stage_phase: core` dispatch supplies `native_stage_run` and `native_stage_attempt` from that original native run.
-Its read-only Windows/Linux jobs verify anonymous exact bytes, npm signatures/provenance and an actual native operation.
-Only both successful, attempt-bound proofs admit the core request.
-The resulting context retains one original producing run/attempt/controller/integrity/stage ID per package.
-Success is `staged-awaiting-owner`; it is not public availability.
+Dispatch the protected stage workflow once with the approved manifest, qualification and review.
+The `package` phase checks the one archive and records a single intent before submission.
+Its resulting context binds the registry package name, version and integrity to the original run, attempt, controller and stage ID.
+A historical `natives` or `core` continuation cannot authorize this request.
+After owner approval, public Windows and Linux recipients verify signatures, archive contents, NFC normalization, numeric spelling and the direct protocol.
+The `staged-awaiting-owner` state requires owner inspection.
 The effect artifact retains the manifest, source, evidence, native response, original journal and stage identity.
+On a failed submission, keep the bounded private diagnostic with its original intent and compare it with the provider's recorded state.
+The diagnostic alone cannot establish whether the provider accepted the request.
 
-If both native requests completed and only the later evidence-upload step failed, continue from the original run after verifying its retained artifact and complete journals.
-The original run remains failed; the core phase still requires owner approval and both public-native proofs.
-Do not repeat the native staging requests.
+If evidence upload fails after submission, reconcile the original request, stage ID and verified registry state.
+Preserve the original failure and retain its provider evidence and journal.
+An unresolved result blocks any further submission.
 
-The owner uses interactive npm authentication and 2FA to inspect the exact stage, download and compare bytes/integrity, and approve that specific item.
+Before approval, keep the authenticated stage evidence and downloaded file in private, separate directories.
+Use a private terminal without command history or transcript recording.
+From a new private download directory, substitute the original acknowledged ID for `STAGE_ID` and an empty, dedicated directory for `PRIVATE_LOG_DIR`.
+Keep the stage response and downloaded filename private.
+
+```sh
+npm --silent --no-timing --logs-max=0 --logs-dir="PRIVATE_LOG_DIR" stage view "STAGE_ID" --json > stage-view.json
+npm --silent --no-timing --logs-max=0 --logs-dir="PRIVATE_LOG_DIR" stage download "STAGE_ID" > stage-file.txt
+```
+
+Check each exit status before continuing and confirm the listed version, package and channel.
+From the reviewed checkout, use the producer Node runtime with read-only GitHub access.
+On Windows and Linux, replace `NPM_CLI` with the absolute path to the pinned producer's `npm/bin/npm-cli.js` file.
+The verifier sets `npm_execpath` only in its own process.
+Running Node directly keeps the private arguments out of npm's command banner and debug logs.
+
+```sh
+node scripts/verify-staged-tarball.js --npm-cli "NPM_CLI" "STAGE_DIRECTORY" "MANIFEST_SHA" "REVIEW_SHA" "RUN" "ATTEMPT" "STAGE_ID" "TAG" "TARBALL" "RECEIPT"
+```
+
+Use the original staging run and producing attempt, the extracted stage evidence directory and a new private receipt path.
+The comparison checks the review, acknowledged journal, exact archive digests, membership, Linux mode and guarded defaults.
+It checks the public version inventory even if a channel label moved or disappeared.
+A nonzero exit or refusal stops approval.
+The private refusal record identifies the failed check and retains bounded comparisons where available.
+If the receipt cannot be saved, preserve any existing file and repeat the comparison with a new private path before approval.
+Preserve the observation and reconcile the same stage before continuing.
+Only after a successful comparison should the owner approve that exact item interactively with npm and 2FA.
+Keep the successful inspection receipt for acceptance.
 Stage list, view, approval and rejection cannot be impersonated by CI's OIDC token.
 Never poll indefinitely for a person or automatically reject a staged item.
 
@@ -263,7 +401,9 @@ JSON Quality keeps these boundaries explicit:
 
 - Read-only admission and qualification jobs install the frozen producer dependencies.
   Privileged writers use `setup-writer` with pinned Node/npm/Python and no project dependency installation; their raw artifact ZIP upload uses native Actions transport and exact readback reconciliation.
-  The workflow checker rejects missing or conditional setup, later runtime replacement, incorrect draft permissions and lost failure uploads.
+  The workflow checker follows local composite references and rejects missing, disabled, softened or late setup, later runtime replacement, mistyped literal reusable-workflow inputs, incorrect draft permissions and lost failure uploads.
+  Read-only registry and recovery commands need the same pinned producer tools as publishers; hosted npm defaults are not a qualified toolchain.
+  Bounded transfers remain explicit workflow steps so their owning jobs can enforce transfer deadlines.
   Producer npm commands, archive packing and signature verification retain the paired producer Node executable even inside consumer lanes.
   The frozen manifest records that producer's actual Node and npm versions; a partial retained identity refuses execution.
 - Stage, archive and promotion workflows enter through `scripts/release-command.js`.
@@ -292,13 +432,21 @@ This pipeline uses its native package and audit records rather than introducing 
 
 After approval, dispatch `release-registry.yml` with the original staging `previous_run` and `previous_attempt`, `manifest_sha`, and `review_sha`.
 It performs fresh anonymous exact-version downloads and registry installations.
-Both layouts on every frozen lane reuse the installed public API/CLI/plugin/schema probes, payload checks and offline reinstall. Modern native npm verifies signatures and provenance against the original staging workflow/controller/run/attempt while consumer behavior executes on the selected consumer runtime.
+Both reference hosts confirm the selected tag and guarded default against the original stage.
+The report transport excludes the transient public tarball.
+Both layouts on every frozen lane reuse the installed public API/CLI/plugin/schema probes, payload checks and offline reinstall.
+Modern native npm verifies signatures and provenance against the original staging workflow/controller/run/attempt while consumer behavior executes on the selected consumer runtime.
 
 The original stage request journal remains byte-for-byte unchanged.
 A distinct public reconciliation and index record closes the continuation.
 Only a later reader may admit this run as completed; a terminal job never certifies its own still-running native provider graph.
 
 Attach `release-acceptance.json` to the draft with phase `pilot`, decision names `consumer`, `pilot`, `restoration`, the original `reviewSha256`, and exact `registryRun` and `registryAttempt` strings.
+Include the successful inspection receipt object in `stagedInspection`.
+The inspected stage must match the original acknowledgement and the inspection must predate every public job and acceptance.
+For a partial rerun, compare the selected job with its original runner and execution interval.
+The observation must fall within that original interval.
+The first executed job of each earlier registry attempt must also follow inspection, even if a later attempt reruns every job.
 Each decision retains the evidence and rationale described above.
 Consumer acceptance concerns this package's exact public pilot; there are no copied downstream repository-specific keys.
 
@@ -317,7 +465,27 @@ Actual immutability is verified after publication.
 It archives the tarball, manifest, public and candidate evidence, original staging journal, complete corresponding source archive, license and notices.
 Every native asset and release attestation is verified after publication.
 
-For prereleases, verify the owner-selected npm tag on all three packages and retain the GitHub prerelease marker; do not invoke stable promotion.
+The mandatory read-only `complete` job checks the successful archive writer, original receipts, signed tag, immutable assets, release ID and selected defaults.
+It saves a separate `archive-observation-ATTEMPT` receipt.
+If the observer cannot acquire the writer evidence, signed history preserves that failure and its upload identity separately.
+It cannot establish publication.
+When the writer succeeded and a rerun of the failed observer succeeds, prepare history using the successful attempt.
+Keep the original publication attempt and the successful observer attempt together.
+The checkpoint verifier checks both against the same writer execution, receipt and journal.
+An observer cancelled before runner assignment can be retried without losing the successful writer's identity.
+If the observer followed a read-only recovery, keep the recovery writer and its no-request record separate from the original publication.
+The successful observation can confirm only the matching settlement for that publication.
+An unresolved recovery may be recorded for later investigation.
+It cannot qualify the release for promotion until its own completion succeeds.
+When renewing history, retain the successful recovery and its evidence alongside the original publication.
+A contradiction stops observation.
+If provider views still lag after the five-minute observation window, preserve the unconfirmed result.
+To recheck a successful archival writer without repeating a write, dispatch `verify-archive-completion.yml` on main with the original `archive_run` and `archive_attempt`.
+Supply `history_json` only for an authenticated signed history reference when required.
+A failed writer still needs explicit reconciliation of the original journal.
+Never infer permission to publish from a missing observation.
+
+For prereleases, verify the owner-selected npm tag on the single package and retain the GitHub prerelease marker; do not invoke stable promotion.
 An explicitly reviewed npm `latest` release candidate remains a GitHub prerelease and does not become GitHub's latest stable release.
 
 ## Promotion and restoration
@@ -332,7 +500,9 @@ Removal requires `removalApproved: true`; an already-current selected target req
 GitHub supplies selected, prior/target release markers (ID/tag/prerelease), the selected target's `targetPrior` classification, and excluded release `guards` where applicable.
 The operation ID is the SHA-256 of the exact decision bytes, never a caller-generated family field.
 
-Ordinary stable promotion/restoration moves Windows, Linux, core, then GitHub to one qualified stable family. Alignment requires core and GitHub already at the selected stable release and changes only the companions. For the historical 1.0.0 split, select release ID 437217191, core/GitHub 1.0.0 and companion preimages 1.0.0-rc.2.
+Ordinary stable promotion changes the core npm label and then GitHub.
+Restore a legacy client using its original locked family.
+The old companion labels stay unchanged during the unified transition.
 This implementation does not execute that public alignment.
 
 Read-only admission verifies original public qualification, immutable assets, owner-signed tags and exact public tarballs, then refreshes exact-source CodeQL and retained-lock audits.
@@ -356,7 +526,7 @@ The operation grants no GitHub writer; archival credentials cannot remove npm ta
 
 In the existing schema-2 decision, set `family.operation` to `retire-pilot`, `stableVersion` to the current accepted stable version and `retiredVersion` to the pilot version being retired.
 The retired version must be stable SemVer no newer than `stableVersion`; a later candidate requires its own decision.
-Select all three fixed packages with each observed pilot `prior`, `target: null` and `removalApproved: true`.
+Select the single package with its observed pilot `prior`, `target: null` and `removalApproved: true`.
 For an already absent pilot, use `prior: null` and `noOpApproved: true` as well.
 Omit target integrity for an absent target.
 Set `family.github.selected: false` and identical `prior`/`target` markers for the immutable current stable GitHub release.
@@ -396,7 +566,8 @@ The original journal remains unchanged; the separate owner-bound rejection diagn
 Only the fresh operation authorizes new one-shot requests.
 
 The following schema-1 restoration fields describe the retained historical core-only reader.
-New operations express the emergency core-only scope through the schema-2 family and guard both companions and affected/target GitHub releases.
+Use the schema-2 family record to select only the core and guard affected and target releases.
+When restoring a legacy family, guard its original companion labels.
 
 ### Restore an earlier version
 
@@ -418,7 +589,7 @@ For an explicitly approved npm-only restoration, the restoration decision adds t
 }
 ```
 
-This mode changes the core package's npm default; its exact optional dependencies select the target's matching native family.
+Only a restored 1.x core uses exact optional dependencies for the matching native package.
 The recorded GitHub latest value, affected and target release identities, and both prerelease markers stay unchanged and are checked before and after the native npm effect.
 The mode admits a separately qualified immutable release candidate as the target.
 
@@ -441,6 +612,9 @@ Once the owner settles and reconciles the original operation, an explicit contin
 Open the diagram for a full-size view.
 
 All mutating workflows share `json-quality-release-mutation` with cancellation disabled.
+Writer job conditions explicitly require successful admission and honor cancellation, including when another prerequisite is deliberately skipped.
+Availability completion checks the owner-selected npm/GitHub writer results before checkout, dependency installation or evidence acquisition.
+A skipped required writer fails completion; an npm-only decision deliberately skips the unselected GitHub writer.
 Native run history still inspects every attempt of every writer; concurrency alone is not an effect ledger.
 Request journals are append-only and flush intent before each effect.
 `outcome-unknown`, an absent journal or truncated history blocks another effect when the original request may concern the candidate version or shared labels.
@@ -455,18 +629,30 @@ Promotion uncertainty remains global because npm and GitHub `latest` labels are 
 Do not rerun a failed stage or assume a missing receipt means no request reached the service.
 
 Read existing logs and native state first.
-Retain the exact original journal, request/response, candidate digest and provider attempt. The owner resolves an uncertain effect against the native stage/public version, draft/immutable asset or label state before explicitly authorizing its continuation.
+Retain the exact original journal, request/response, candidate digest and provider attempt.
+The owner resolves an uncertain effect against the native stage/public version, draft/immutable asset or label state before explicitly authorizing its continuation.
 Preserve the original records and any already completed effect; never edit evidence to turn failure into success or automatically overwrite a newer legitimate promotion.
 
 ### Reconcile a stage or label request
 
 The optional `recovery_json` dispatch input contains `schemaVersion: 1`, owner, exact manifest/version, originating `phase`, `run`, `attempt`, original `journalSha256`, `acceptedAt` and a specific `rationale`.
 Stage continuation names exactly the attempted stages in `stages`, each with `package` and `stageId`.
-Core-only recovery preserves the original native outcome and journal while settling the original core request.
+For an old core-only recovery, preserve the original native outcome and journal while settling the original core request.
 Family label recovery additionally selects `service` and the original `operationId`; it retains original operation bytes, receipt, qualified targets and journals.
 
+For a current archive with a completed publication and failed readback, select `complete-read-only` only after reconciling the original writer.
+Bind `artifactSha256`, `assetsIntentSha256` and `journalSha256` to that attempt.
+If the original upload is unavailable, the archive recovery decision may include `historyCheckpoint` with `tag`, `tagSha` and `sha256`.
+Use an authenticated checkpoint that captured the original writer receipt, journal, asset intent and build verification.
+Keep that checkpoint reference in the recovery decision so the next history preparation can still authenticate the original writer.
+The checkpoint also preserves any attempt-specific archive verification written before an interruption.
+Compare its recorded immutable release ID with fresh readback even after the writer upload expires.
+Missing or contradictory evidence stops recovery.
+Never replace the build verification with a new attestation from the recovery controller.
+
 Every stage effect records its actual package identity, integrity and independent response before the next package is attempted.
-Platforms stage before core; all three owner approvals precede registry qualification.
+For new releases, one stage approval precedes registry qualification.
+Reject missing or additional package outcomes.
 An incomplete family cannot be reported as a successful release or automatically completed by replaying requests.
 
 #### Abandon a partially staged family
@@ -518,6 +704,16 @@ The GitHub job uses `github-release` and repository write permission with no npm
 
 The obsolete combined promotion dispatcher is no longer executable.
 Both service jobs retain failure/unknown journals for 90 days under `effect-promote-npm-ATTEMPT` and `effect-promote-github-ATTEMPT`.
+A successful service can transfer only its new evidence when the exact original admission and earlier service bytes cover its recovery window.
+Keep all dependencies by ID until the last consumer finishes.
+Use the acknowledged admission ID even if an earlier upload with the same digest later appears.
+Full transfers also record that ID.
+If an older transfer has no such record and more than one upload could match, stop and reconcile the original admission.
+The optional expiry checks share a short deadline so the writer can still preserve a full transfer when provider metadata is slow.
+The normal reader verifies the complete reconstructed inventory in an empty directory.
+Failed or uncertain effects and insufficient retention require full evidence.
+The independent observer records a compact result without replacing the writer's originals.
+It captures the original references before readback so an outage cannot erase the last confirmed state or the provider's retry time.
 
 Their journals are `promote-SERVICE-RUN-ATTEMPT.jsonl`, with schema-2 service-specific intents and the original prior-label guards.
 No-request markers and recovery/checkpoint uniqueness include the service.
@@ -543,7 +739,8 @@ Before activating this source, read current rulesets/action policy, default Code
 The concrete new environment is `github-release`, restricted to exactly `main`, with protection/reviewer policy chosen consistently with the existing release environments.
 
 Read back that environment and confirm `promote-release.yml`/`npm-promotion` still permits only the intended npm dist-tag path; keep direct publication forbidden.
-The approved dist-tag family is `@hadden-industries/json-quality`, `@hadden-industries/json-quality-linux-x64` and `@hadden-industries/json-quality-win32-x64`; verify each binding for the guarded pilot retirement and existing family availability operations.
+For the unified layout, bind the trusted publisher to the core alone.
+Retain the old companion identities for historical verification and separately approved recovery.
 Direct publication remains forbidden on these promotion bindings.
 
 Hosted extraction, process observation on both runner platforms, publisher/settings readback and live mutation behavior remain separate activation/release checks after source publication is authorized.
@@ -555,7 +752,7 @@ The receipt names the final immutable artifact ID and digest, including a reconc
 Native artifact mirrors and later namesakes supply no custody.
 The signed history exporter retains the original receipt for later consumption if the job log expires.
 
-For selected interrupted releases, capture an original native or core predecessor while its authenticated upload and complete provider evidence remain available.
+For an interrupted release, capture the original stage while its authenticated upload and complete provider evidence remain available.
 Supply an approved cumulative Git storage budget in bytes and use private local scratch and a new local output directory before disclosure review.
 The optional final argument selects a previous signed checkpoint with additional retained history.
 
@@ -566,8 +763,8 @@ npm exec -- node scripts/prepare-release-history.js stage RUN ATTEMPT OUTPUT SCR
 The output includes an unsigned schema-3 `release-history.json` and content-addressed `release-stage-parts`.
 Confirm every member is cleared for permanent public retention and the complete unique retained size fits the approved budget before signing or publishing anything.
 Sign the index and all referenced sidecars together under the existing owner-controlled checkpoint procedure.
-Supply the compact signed reference as `stage_checkpoint_json` to core staging, registry qualification, or archival when recovering an unavailable original stage.
-Select a checkpoint that accounts for both origins when both are unavailable.
+Supply the compact signed reference as `stage_checkpoint_json` to registry qualification or archival when recovering an unavailable original stage.
+For historical releases with two unavailable stages, select a checkpoint that accounts for both origins.
 The same release decision, package bytes, original requests, exact provider attempts and existing qualification gates remain required.
 Private or oversized payloads still require an approved custody location before they can use durable recovery.
 
@@ -618,7 +815,9 @@ Failed or incomplete continuations cannot settle historical unknown effects.
 
 ### Independent completion and durable recovery
 
-`verify-release-completion.yml` accepts the original operation run/attempt with read-only credentials. It re-acquires the original admission and writer artifacts, authenticates them before label observation, verifies every selected target's signed tag/immutable release ID/assets, and polls approved prior-to-target transitions under one five-minute deadline. Provider rate-limit/reset hints and native subprocess timeouts share that budget.
+`verify-release-completion.yml` accepts the original operation run/attempt with read-only credentials.
+It re-acquires the original admission and writer artifacts, authenticates them before label observation, verifies every selected target's signed tag/immutable release ID/assets, and polls approved prior-to-target transitions under one five-minute deadline.
+Provider rate-limit/reset hints and native subprocess timeouts share that budget.
 Third values, unexpected release IDs, malformed evidence and permission failures stop immediately.
 
 An original request with a lost acknowledgement reports `writer-outcome-unresolved`.
@@ -633,6 +832,9 @@ Each descriptor binds the target identity, size and SHA-256; recovery fetches on
 Legacy inline `qualifiedTargets` remain readable.
 Sign the exact output under a fresh `release-history-*` tag before the reported expiry deadline.
 Prepared bytes are not recovery-eligible until owner signed.
+Checkpoint readiness reports `prepared` only when the original operation and selected writer succeeded; availability also requires its independent `complete` job to have succeeded.
+Failed, cancelled or skipped completion remains `prepared-with-unresolved-effects`, even if a writer succeeded and the qualified target bytes were retained.
+The readiness record preserves the original operation and completion conclusions; preparing or signing recovery custody does not rewrite those outcomes.
 Renewed checkpoints retain richer archive continuations.
 A writer-only schema-1 checkpoint cannot qualify an expired public target.
 
@@ -664,13 +866,22 @@ Do not repeatedly launch a full matrix until a failure disappears.
 
 ### Artifact retention
 
-Hosted retention follows the artifact's purpose:
+Before cleanup, run the `report` operation of `candidate-retention.yml` for current artifact counts, observed bytes and time to expiry.
+The `apply` operation is separate and checks the current qualified successor again.
+A queued request can outlive the one-hour pending-stage observation.
+Preserve the original reservation and check the outcome before requesting a fresh attempt.
+Never assume dispatch order or queue position permits an effect.
+
+Hosted retention follows the artifact's purpose.
 
 - Same-run lane receipts and producer transport without PR reuse: 1 day.
-- Read-only release writer admission bundles: 90 days, matching the original effect journals.
+- Stage, registry and archive admission bundles use a one-day transfer.
+  Promotion admission retains 90 days for the independent observer.
 - Release-capable compact PR proof, producer transport, recipient graphs and release qualification inputs: up to 90 days.
-- Native component production payloads and their original rights/build identity: 30 days under their separate consumer policy.
-- Final effect journals and public-registry evidence bundles: 90 days.
+- Designated native production payloads and their rights and build evidence request 90 days.
+  Other native payloads and Linux symbols request 30 days.
+- Restoration rehearsal receipts remain available for up to 30 days.
+- Final effect journals, public-registry evidence bundles and archive observation receipts request 90 days.
 
 Ordinary test/npm output and failure diagnostics remain native Actions logs, with no uploaded log copies.
 The shared JSON workflow streams NDJSON into the job log and creates no report artifact.
@@ -688,7 +899,9 @@ Release archives retain the evidence that must survive hosted expiration.
 
 ### Verify the archived assets
 
-GitHub archival publishes exactly ten uploaded assets for the three-package family: the three npm tarballs, corresponding source archive, release manifest, owner review, owner acceptance, third-party notices, `release-assets.json` and `release-evidence.zip`.
+GitHub archival publishes eight assets for a unified release.
+They comprise the npm archive, corresponding source archive, release manifest, owner review, owner acceptance, third-party notices, `release-assets.json` and `release-evidence.zip`.
+Historical three-package releases retain their original ten assets.
 
 The ZIP preserves the original proof paths and a manifest-bound `evidence-index.json` containing every retained member's size and SHA-256.
 `release-assets.json` binds the ZIP digest and repeats its member index so downloaded proof can be independently checked without one asset per evidence file.
@@ -718,7 +931,8 @@ Anonymous registry availability observation retries exact approved coordinates o
 Metadata, integrity and provenance admission failures remain immediate failures.
 Small offline dependency-graph contracts run under the actual consumer npm in ordinary runtime lanes as well as the producer, including development/optional overlap and conservation of required shared dependencies.
 
-The archival workflow creates GitHub build attestations for all three tarballs and the release manifest, then uses native `gh attestation verify` against the exact repository, signer workflow, controller digest and subject bytes.
+The archival workflow attests the npm tarball and release manifest.
+It runs `gh attestation verify` against the exact repository, signer workflow, controller digest and subject bytes.
 The bundle and native verification results accompany the immutable release assets.
 Read-only recovery of an already archived release does not create another attestation.
 
@@ -756,7 +970,7 @@ Only selected labels that the authenticated original effect changed can be resto
 A pre-core stage may be restored without inventing an archive; excluded package labels and release identities remain guarded.
 Unknown GitHub classification requires either observed application or an explicit owner conditional-repair decision binding the current latest and target classification; observation alone cannot create repair authority.
 
-A new checkpoint index also carries compact settled-stage summaries derived only from the qualified target’s actual native and core publication origins.
+A new checkpoint index also carries compact settled-stage summaries derived only from the qualified target’s actual npm publication origins.
 Ordinary admission verifies the exact original journal digest and subject identities from that signed index, without downloading every historical target shard.
 Old inline checkpoints remain readable through their complete proof.
 Signed writer entries retain exact original availability-operation bytes, journals, acknowledgements and original native inventories; a scoped restore can recover that custody independently of the source’s immutable archive origin after Actions expiry.

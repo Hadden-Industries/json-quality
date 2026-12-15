@@ -1,6 +1,6 @@
 {
   "linux-x64": {
-    "package": "@hadden-industries/json-quality-linux-x64",
+    "directory": "native/prebuilt/linux-x64",
     "os": [
       "linux"
     ],
@@ -10,16 +10,18 @@
     "libc": [
       "glibc"
     ],
-    "executable": "json-quality-native"
+    "executable": "json-quality-native",
+    "engine": "json-quality-engine.so"
   },
   "win32-x64": {
-    "package": "@hadden-industries/json-quality-win32-x64",
+    "directory": "native/prebuilt/win32-x64",
     "os": [
       "win32"
     ],
     "cpu": [
       "x64"
     ],
-    "executable": "json-quality-native.exe"
+    "executable": "json-quality-native.exe",
+    "engine": "json-quality-engine.dll"
   }
 }

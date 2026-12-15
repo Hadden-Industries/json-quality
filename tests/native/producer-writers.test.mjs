@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { serializeProducerJson } from "../../src/producer-json.js";
+import {
+  prepareProducerSource,
+  serializeProducerJson,
+} from "../../src/producer-json.js";
 import { formatSource } from "../../src/native-formatting.js";
 import { formatJsonSource, formatJsonValue } from "../../src/writers.js";
 import { verifiedComponent, nativeTemporaryRoot } from "./client.mjs";
@@ -24,6 +27,66 @@ test("producer serialization preserves platform JSON data before shared presenta
   // eslint-disable-next-line json-quality/no-json-stringify-identity -- This producer contract deliberately preserves the platform serializer's exact ordered bytes.
   assert.equal(encoded, JSON.stringify(value));
   assert.deepEqual(JSON.parse(formatted), value);
+});
+
+test("small producer values need only one checked source and preserve the original snapshot", async () => {
+  const shared = { text: '👋\n"\\', empty: [] };
+  const value = { ["__proto__"]: {}, z: shared, a: [shared, true, null, 1e-7] };
+  // json-identity-contract: bytes; owner: Producer writer; reason: The platform serializer defines ordered producer bytes.
+  const expected = JSON.stringify(value, null, 2) + "\n";
+  const size = Buffer.byteLength(expected);
+  const pending = formatJsonValue(value, {
+    capacityLimits: { maxTotalSourceBytes: size },
+  });
+  shared.text = "changed";
+  assert.equal(await pending, expected);
+  await assert.rejects(
+    formatJsonValue({ n: 9007199254740992 }),
+    /invalid or unsafe/u,
+  );
+  await assert.rejects(formatJsonValue({ "": 0 }), /invalid or unsafe/u);
+  await assert.rejects(
+    formatJsonValue([0], {
+      runtimeControls: { maxManagedMemoryBytes: 16777216 },
+    }),
+    /control-state-budget/u,
+  );
+});
+
+test("direct producer formatting respects compact and output quotas independently", async () => {
+  const value = { nested: ["é", {}, false] },
+    compact = serializeProducerJson(value),
+    expected = await formatJsonSource(compact),
+    maximumSourceBytes = Buffer.byteLength(compact),
+    maximumOutputBytes = Buffer.byteLength(expected);
+  assert.equal(
+    await formatJsonValue(value, {
+      transformControls: { maximumSourceBytes, maximumOutputBytes },
+    }),
+    expected,
+  );
+  await assert.rejects(
+    formatJsonValue(value, {
+      transformControls: { maximumSourceBytes: maximumSourceBytes - 1 },
+    }),
+    /control-envelope-size/u,
+  );
+  await assert.rejects(
+    formatJsonValue(value, {
+      transformControls: { maximumOutputBytes: maximumOutputBytes - 1 },
+    }),
+    /transform-output-capacity/u,
+  );
+  for (const size of [65536, 65537]) {
+    const body = ["x".repeat(size - 9)],
+      source = prepareProducerSource(body),
+      compact = serializeProducerJson(body),
+      expected = await formatJsonSource(compact);
+    assert.equal(Buffer.byteLength(expected), size);
+    assert.equal(source.compactBytes, Buffer.byteLength(compact));
+    assert.equal(source.text, size === 65536 ? expected : compact);
+    assert.equal(await formatJsonValue(body), expected);
+  }
 });
 
 test("producer quotas are caller-owned and preserve plain JSON validation", () => {

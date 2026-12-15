@@ -17,6 +17,8 @@ permissions:
 jobs:
   component:
     name: Native / ${{ matrix.platform }}
+    env:
+      DESIGNATED_PRODUCTION: ${{ github.repository == 'Hadden-Industries/json-quality' && github.event_name == 'workflow_dispatch' && github.workflow_ref == format('{0}/.github/workflows/native.yml@{1}', github.repository, github.ref) && github.event.inputs.production == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -43,6 +45,10 @@ jobs:
           [[ "$PRODUCER_REPOSITORY" == "Hadden-Industries/json-quality" && "$CALLER_REPOSITORY" == "$PRODUCER_REPOSITORY" ]]
           [[ "$PRODUCER_SHA" =~ ^[a-f0-9]{40}$ && "$CALLER_SHA" == "$PRODUCER_SHA" ]]
           case "$VERIFICATION_PROFILE" in full|cli-community|resource-controls) ;; *) echo 'Unknown verification profile' >&2; exit 2;; esac
+          if [[ "$DESIGNATED_PRODUCTION" == "true" && "$VERIFICATION_PROFILE" != "full" ]]; then
+            echo 'Designated native production requires the full profile' >&2
+            exit 2
+          fi
           [[ "$RUN_CHECKS" == "true" || "$RUN_CHECKS" == "false" ]]
           [[ "$RUN_CHECKS" == "true" || "$VERIFICATION_PROFILE" == "full" ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,6 +86,18 @@ jobs:
           assert re.fullmatch(r'[a-f0-9]{64}', result['sourceInputsSha256'])
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               print('artifacts=' + artifacts.as_posix(), file=output)
+              if result['platform'] == 'linux-x64':
+                  import hashlib
+                  symbols = artifacts.parent / 'symbols'
+                  evidence = json.loads((artifacts / 'build-evidence.json').read_text(encoding='utf-8'))
+                  files = evidence['linuxSymbols']['files']
+                  assert set(files) == {'json-quality.node.debug', 'json-quality-native.debug', 'json-quality-engine.so.debug'}
+                  assert set(files) == {path.name for path in symbols.iterdir()}
+                  for name, identity in files.items():
+                      data = (symbols / name).read_bytes()
+                      assert len(data) == identity['bytes'] > 0
+                      assert hashlib.sha256(data).hexdigest() == identity['sha256']
+                  print('symbols=' + symbols.as_posix(), file=output)
               print('source-inputs-sha256=' + result['sourceInputsSha256'], file=output)
           PY
       - name: Stage the verified component through its owner
@@ -96,11 +114,12 @@ jobs:
         if: inputs.run_checks && inputs.verification_profile == 'cli-community'
         env:
           JSON_QUALITY_NATIVE_TEST_ARTIFACTS: ${{ steps.build.outputs.artifacts }}
-          CLI_COMMUNITY_TEST_NAMES: "^(CLI discovery parses contextual help before operation admission|human messages explain concrete native findings and safe repair choices|quiet and diagnostic filtering cannot suppress findings or operational failures|quiet hides routine success while warning filtering remains presentation only|bounded terminal escaping does not inspect event arguments or source values|scope and result messages keep repository acceptance distinct from selected checks and writes|previews show candidate observations and remaining quality without claiming replacement|format preview preserves source observations and matches a fresh writer's exact candidates|format preview without a selection reports every eligible unchanged candidate|format preview retains complete native refusal for an invalid unselected peer|format preview cannot transform a protected ignored source|format preview rechecks freshness after provisional candidate delivery|format preview rechecks ignore protection after provisional candidate delivery|qualification partial and obsolete environment do not become no-operation help|scoped event admission refuses repository claims, stale versions and incomplete selected work|virtual selection completion requires input closure and cannot claim disk observations|format preview completion requires exact candidate counts or an explicit complete refusal|stdin filename admission preserves raw contracts and refuses contradictory framing before acquisition|CLI mode admission refuses legacy writes and mixed stdin reporting without opening a repository|raw stdin transforms preserve numeric lexemes and keep formatting separate from NFC|stdin transforms refuse malformed values, NFC collisions and expected-byte substitutions without source output|policy-aware stdin checks virtual bytes without reading or rewriting a bad target or peer|stdin output cannot acquire protected producer paths or bypass writer quotas|stdin transform rechecks policy absence before exposing a derived source|raw source filename context keeps terminal scope distinct from repository acceptance|stdin transform cancellation settles native storage before refusing output|broken stdin transform output exits incomplete after genuine native cleanup|selected option admission rejects implicit roots and authority-bearing fields before component acquisition|selected option admission rejects executable data and invalid literal identities|selected native checks pass beside invalid unselected peers without Git or provider execution|selected native checks retain explicit excluded reads and producer ownership|selected native admission rejects duplicate physical aliases and directories before source delivery|selected native terminals retain completed quality refusals and policy freshness|selected native iteration cleanup withholds completion and empties owned temporary storage|selected native cleanup failure withholds the aggregate terminal|selected native checks refuse linked obligations before delivering a selected source|selected native checks withhold terminals after selected mutation or newly appearing policy|selected native admission charges the complete selection before source delivery|selected virtual contracts preserve producer protection without invented disk identities|read-only repository checks retain complete scope and cannot select literal subsets|normalization preview binds decoded changes and no-change results to Unicode identity|normalization preview reports complete collision refusal without a write terminal|normalization preview keeps preserved policy and invalid selections as errors|selected formatting retains invalid-peer preflight and changes only selected sources|CLI argument admission and help run before trusted context loading|trusted CLI adapters retain fixed roots and required-output obligations|raw source checks cannot replace a trusted repository adapter's obligations|CLI consumes raw source bytes and delivers correlated complete NDJSON|CLI formats through the installed fixed component with a final write terminal|failed CLI output delivery closes its source session and exits incomplete)$"
+          CLI_COMMUNITY_TEST_NAMES: "^(standalone selected preview preserves spelling without a Git start, stage or unrelated read|selected Git preview admits literal tracked and untracked paths while full preflight sees a failed peer|a suspended preview rechecks the policy, selected bytes, directory boundary and index|a lost acknowledgement identifies the uncertain destination and retains the confirmed prefix|a policy appearing during staging blocks the rename and leaves no private stage|a collision in the last eligible document blocks normalization and leaves the protected inventory unchanged|an explicitly empty eligible set is a counted no-op for both repository transforms|CLI discovery parses contextual help before operation admission|human messages explain concrete native findings and safe repair choices|quiet and diagnostic filtering cannot suppress findings or operational failures|quiet hides routine success while warning filtering remains presentation only|bounded terminal escaping does not inspect event arguments or source values|scope and result messages keep repository acceptance distinct from selected checks and writes|previews show candidate observations and remaining quality without claiming replacement|format preview preserves source observations and matches a fresh writer's exact candidates|format preview with all targets reports every eligible unchanged candidate|repository rewrites reject missing empty and conflicting selectors before effects|format preview retains complete native refusal for an invalid unselected peer|format preview cannot transform a protected ignored source|format preview rechecks freshness after provisional candidate delivery|format preview rechecks ignore protection after provisional candidate delivery|qualification partial and obsolete environment do not become no-operation help|scoped event admission refuses repository claims, stale versions and incomplete selected work|virtual selection completion requires input closure and cannot claim disk observations|format preview completion requires exact candidate counts or an explicit complete refusal|stdin filename admission preserves raw contracts and refuses contradictory framing before acquisition|CLI mode admission refuses legacy writes and mixed stdin reporting without opening a repository|raw stdin transforms preserve numeric lexemes and keep formatting separate from NFC|stdin transforms refuse malformed values, NFC collisions and expected-byte substitutions without source output|policy-aware stdin checks virtual bytes without reading or rewriting a bad target or peer|stdin output cannot acquire protected producer paths or bypass writer quotas|stdin transform rechecks policy absence before exposing a derived source|raw source filename context keeps terminal scope distinct from repository acceptance|stdin transform cancellation settles native storage before refusing output|broken stdin transform output exits incomplete after genuine native cleanup|selected option admission rejects implicit roots and authority-bearing fields before component acquisition|selected option admission rejects executable data and invalid literal identities|selected native checks pass beside invalid unselected peers without Git or provider execution|selected native checks retain explicit excluded reads and producer ownership|selected native admission rejects duplicate physical aliases and directories before source delivery|selected native terminals retain completed quality refusals and policy freshness|selected native iteration cleanup withholds completion and empties owned temporary storage|selected native cleanup failure withholds the aggregate terminal|selected native checks refuse linked obligations before delivering a selected source|selected native checks withhold terminals after selected mutation or newly appearing policy|selected native admission charges the complete selection before source delivery|selected virtual contracts preserve producer protection without invented disk identities|the public check separates one literal file from the complete repository|unnamed stdin checking uses the raw default contract|checks ignore transform-only ambient settings while explicit requests are validated|trusted obligations refuse every route that would bypass repository preflight|normalization preview binds decoded changes and no-change results to Unicode identity|normalization preview reports complete collision refusal without a write terminal|normalization preview keeps preserved policy and invalid selections as errors|selected formatting retains invalid-peer preflight and changes only selected sources|CLI argument admission and help run before trusted context loading|trusted CLI adapters retain fixed roots and required-output obligations|raw source checks cannot replace a trusted repository adapter's obligations|CLI consumes raw source bytes and delivers correlated complete NDJSON|CLI formats through the installed fixed component with a final write terminal|failed CLI output delivery closes its source session and exits incomplete)$"
         run: >-
           node --test --test-concurrency=1 --test-name-pattern "$CLI_COMMUNITY_TEST_NAMES"
           tests/cli-entry.test.js tests/cli-messages.test.js
           tests/cli-contracts.test.js tests/cli-stdin.test.js tests/selected-check.test.js tests/cli-flexibility.test.js
+          tests/selected-rewrite.test.js tests/selected-effects.test.js
           tests/native/repository-rewrite.test.mjs tests/native/cli-events.test.mjs
       - name: Identify focused verification limits
         if: inputs.run_checks && inputs.verification_profile == 'cli-community'
@@ -120,6 +139,15 @@ jobs:
       - name: Identify production-only evidence
         if: ${{ !inputs.run_checks }}
         run: echo 'Production only. Native tests, installed qualification, rights acceptance and final review remain pending.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain Linux symbols outside the npm payload
+        id: symbols
+        if: success() && matrix.platform == 'linux-x64'
+        uses: ./.github/actions/upload-evidence
+        timeout-minutes: 5
+        with:
+          name: "symbols-linux-x64-${{ job.workflow_sha }}-${{ inputs.run_checks && inputs.verification_profile || 'build-only' }}-${{ github.run_attempt }}"
+          path: "${{ steps.build.outputs.symbols }}"
+          retention-days: 30
       - name: Retain exact native payload, rights and source identities
         id: payload
         if: success()
@@ -128,7 +156,16 @@ jobs:
         with:
           name: "native-${{ matrix.platform }}-${{ job.workflow_sha }}-${{ inputs.run_checks && inputs.verification_profile || 'build-only' }}-${{ github.run_attempt }}"
           path: "${{ steps.build.outputs.artifacts }}"
-          retention-days: 30
+          retention-days: "${{ env.DESIGNATED_PRODUCTION == 'true' && 90 || 30 }}"
+      - name: Acknowledge designated production under the original check
+        if: env.DESIGNATED_PRODUCTION == 'true'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/native-producer.yml
+          PRODUCER_ARTIFACT_ROLE: native-${{ matrix.platform }}-${{ inputs.run_checks && 'full' || 'build-only' }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.payload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.payload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
       - name: Record the immutable payload identity and verification scope
         env:
           SOURCE_SHA: ${{ job.workflow_sha }}
@@ -207,9 +244,11 @@ jobs:
           assert artifacts.name == 'artifacts' and artifacts.parent.parent == root / 'json-quality-sanitizers'
           assert re.fullmatch(r'producer-[a-f0-9]{32}', artifacts.parent.name)
           executable = artifacts / 'json-quality-native'
-          dynamic = subprocess.run(['readelf', '--dynamic', str(executable)], check=True, capture_output=True, text=True, timeout=10).stdout
-          assert 'libasan.so' in dynamic and 'libubsan.so' in dynamic
-          (root / 'native-sanitizer-dynamic.txt').write_text(dynamic, encoding='utf-8')
+          engine = artifacts / 'json-quality-engine.so'
+          for binary in (executable, engine):
+              dynamic = subprocess.run(['readelf', '--dynamic', str(binary)], check=True, capture_output=True, text=True, timeout=10).stdout
+              assert 'libasan.so' in dynamic and 'libubsan.so' in dynamic
+              (root / f'native-sanitizer-{binary.name}-dynamic.txt').write_text(dynamic, encoding='utf-8')
           sys.path.insert(0, str(Path('tests/native').resolve()))
           from stdio_probe import Host
           manifest = json.loads((artifacts / 'component.json').read_text(encoding='utf-8'))

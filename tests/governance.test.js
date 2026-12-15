@@ -25,10 +25,16 @@ test("tag policy overlap admits proven disjoint namespaces and retains uncertain
 import { readFileSync } from "node:fs";
 import { parse, stringify } from "yaml";
 import { checkWorkflows } from "../scripts/check-workflows.js";
+import {
+  checkActionProjections,
+  projectActionVersions,
+  readActionCatalog,
+} from "../scripts/project-action-versions.mjs";
 import { checkNativeWorkflowContract } from "../scripts/native-workflow-contract.js";
 import { budgets } from "../scripts/qualification-budgets.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 test("complete workflow contracts cover every local action and transfer caller", () => {
   const summary = checkWorkflows();
@@ -58,7 +64,7 @@ test("source and product admission reject explicit YAML false rather than treati
     [
       ".github/workflows/qualification.yml",
       "producer",
-      "npm run check:product",
+      "npm run test:producer",
     ],
   ]) {
     const workflow = parse(
@@ -70,6 +76,122 @@ test("source and product admission reject explicit YAML false rather than treati
       /source gate|remaining qualification/u,
     );
   }
+});
+
+test("native admission blocks proof fan-out without making reuse or manual production depend on it", () => {
+  const command = "node scripts/native-origins.js check";
+  for (const [file, job, condition] of [
+    ["ci", "policy", "github.event_name == 'pull_request'"],
+    ["release-qualification", "resolve", "inputs.force-fresh"],
+  ]) {
+    const path = ".github/workflows/" + file + ".yml";
+    const workflow = parse(
+      readFileSync(new URL("../" + path, import.meta.url), "utf8"),
+    );
+    const gate = workflow.jobs[job];
+    const step = gate.steps.find((entry) => entry.run === command);
+    assert.equal(step?.if, condition);
+    assert.equal(gate.permissions.checks, "read");
+    step["continue-on-error"] = true;
+    assert.throws(
+      () => checkWorkflows({ overrides: { [path]: stringify(workflow) } }),
+      /native admission/u,
+    );
+  }
+});
+
+test("native restoration is a blocking prerequisite in every source and packing checkout", () => {
+  for (const [file, job] of [
+    ["ci", "policy"],
+    ["release-qualification", "resolve"],
+    ["qualification", "producer"],
+    ["qualification", "qualification"],
+    ["installed-qualification", "producer"],
+  ]) {
+    const path = ".github/workflows/" + file + ".yml";
+    const workflow = parse(
+      readFileSync(new URL("../" + path, import.meta.url), "utf8"),
+    );
+    const steps = workflow.jobs[job].steps;
+    const restore = steps.find(
+      (step) => step.run === "node scripts/restore-native.js",
+    );
+    const check = () =>
+      checkWorkflows({ overrides: { [path]: stringify(workflow) } });
+    restore.if = false;
+    assert.throws(check, /native restoration/u);
+    delete restore.if;
+    steps.push(...steps.splice(steps.indexOf(restore), 1));
+    assert.throws(check, /native restoration/u);
+  }
+});
+
+test("manual native production rejects a focused profile before checkout or build", () => {
+  const load = (name) =>
+    parse(
+      readFileSync(
+        new URL("../.github/workflows/" + name + ".yml", import.meta.url),
+        "utf8",
+      ),
+    );
+  const producer = load("native-producer");
+  checkNativeWorkflowContract({ producer, wrapper: load("native") });
+  const { steps } = producer.jobs.component;
+  const [gate] = steps;
+  assert.ok(steps.findIndex((step) => step.id === "build") > 0);
+  let bash = "bash";
+  if (process.platform === "win32") {
+    const git = spawnSync("git", ["--exec-path"], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 10000,
+    });
+    assert.equal(git.status, 0);
+    bash = resolve(git.stdout.trim(), "../../../bin/bash.exe");
+  }
+  for (const [production, profile, checks, status] of [
+    ["true", "full", "true", 0],
+    ["true", "full", "false", 0],
+    ["true", "cli-community", "true", 2],
+    ["true", "resource-controls", "true", 2],
+    ["true", "cli-community", "false", 2],
+    ["true", "resource-controls", "false", 2],
+    ["false", "cli-community", "true", 0],
+    ["false", "resource-controls", "true", 0],
+  ]) {
+    const result = spawnSync(
+      bash,
+      ["--noprofile", "--norc", "-eo", "pipefail", "-c", gate.run],
+      {
+        env: {
+          ...process.env,
+          BASH_ENV: "",
+          PRODUCER_REPOSITORY: governance.repository,
+          CALLER_REPOSITORY: governance.repository,
+          PRODUCER_SHA: "a".repeat(40),
+          CALLER_SHA: "a".repeat(40),
+          DESIGNATED_PRODUCTION: production,
+          VERIFICATION_PROFILE: profile,
+          RUN_CHECKS: checks,
+        },
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 10000,
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(
+      result.status,
+      status,
+      production + " / " + profile + " / " + checks,
+    );
+    if (status !== 0)
+      assert.match(result.stderr, /production requires the full profile/u);
+  }
+  assert.doesNotMatch(
+    producer.jobs.component.env.DESIGNATED_PRODUCTION,
+    /verification_profile/u,
+  );
 });
 
 test("native workflow keeps source-bound production and focused checks distinct from full qualification", () => {
@@ -85,7 +207,52 @@ test("native workflow keeps source-bound production and focused checks distinct 
     wrapper: load("native"),
   };
   checkNativeWorkflowContract(candidate);
+  const { wrapper, producer } = candidate;
+  assert.equal(wrapper.on.workflow_dispatch.inputs.production.default, false);
+  assert.equal(wrapper.on.workflow_call.inputs.production, undefined);
+  assert.equal(producer.on.workflow_call.inputs.production, undefined);
+  const upload = (workflow, id) =>
+    workflow.jobs.component.steps.find((step) => step.id === id);
+  assert.equal(upload(producer, "symbols").with["retention-days"], 30);
+  const retention = upload(producer, "payload").with["retention-days"];
+  assert.match(retention, /&& 90 \|\| 30/u);
   for (const mutate of [
+    ({ producer }) => {
+      producer.jobs.component.env.DESIGNATED_PRODUCTION =
+        producer.jobs.component.env.DESIGNATED_PRODUCTION.replace(
+          " }}",
+          " && inputs.verification_profile == 'full' }}",
+        );
+    },
+    ({ producer }) => {
+      producer.jobs.component.steps.find(
+        (step) => step.run === "npm run test:native",
+      ).name = "Different provider step";
+    },
+    ({ producer }) => {
+      producer.jobs.component.steps.find(
+        (step) => step.run === "node scripts/artifact-upload-binding.js",
+      ).if = "success()";
+    },
+    ({ producer }) => {
+      upload(producer, "symbols")["continue-on-error"] = true;
+    },
+    ({ producer }) => {
+      upload(producer, "payload").with["retention-days"] = 90;
+    },
+    ({ producer }) => {
+      upload(producer, "symbols").with["retention-days"] = retention;
+    },
+    ({ producer }) => {
+      producer.jobs.component.permissions = { contents: "write" };
+    },
+    ({ wrapper }) => {
+      wrapper.on.workflow_call.inputs.production = { type: "boolean" };
+    },
+    ({ producer }) => {
+      producer.jobs.component.env.DESIGNATED_PRODUCTION =
+        "${{ github.event.inputs.production == 'true' }}";
+    },
     ({ producer }) => {
       producer.jobs.component.steps.find(
         (step) => step.run === "npm run check:policy-inputs",
@@ -205,6 +372,18 @@ test("shared qualification rejects caller execution and changes to its immutable
       },
     ],
     [
+      "caller-controlled native restore",
+      (data) => {
+        data.jobs.qualify.steps[7]["working-directory"] = "candidate";
+      },
+    ],
+    [
+      "caller credentials in the public native restore",
+      (data) => {
+        data.jobs.qualify.steps[7].env = { GH_TOKEN: "${{ github.token }}" };
+      },
+    ],
+    [
       "additional caller command",
       (data) => {
         data.jobs.qualify.steps.push({ run: "npm --prefix candidate ci" });
@@ -307,7 +486,7 @@ test("shared qualification rejects caller execution and changes to its immutable
     ],
   ];
   for (const kind of ["trusted", "candidate"]) {
-    const checkoutIndex = kind === "trusted" ? 6 : 7;
+    const checkoutIndex = kind === "trusted" ? 8 : 9;
     for (const [key, value] of [
       ["repository", "${{ job.workflow_repository }}"],
       ["ref", "main"],
@@ -723,7 +902,35 @@ test("check bootstrap refuses foreign producers, changed workflows and incomplet
     });
 });
 
-test("deliberate triggers and skip-resistant acceptance remain explicit", () => {
+test("workflow admission rejects a disabled main verdict and missing ready updates", () => {
+  for (const [file, mutate] of [
+    ["ci.yml", (w) => w.on.pull_request.types.splice(2, 1)],
+    ["ci.yml", (w) => (w.jobs.acceptance.if = "success()")],
+    ["main-qualification.yml", (w) => (w.jobs.qualified.steps[0].if = false)],
+    [
+      "main-qualification.yml",
+      (w) => (w.jobs.qualified.steps[0].name = "Qualify main"),
+    ],
+    [
+      "main-qualification.yml",
+      (w) => (w.jobs.qualified["continue-on-error"] = true),
+    ],
+    ["main-qualification.yml", (w) => (w.jobs.observe.outputs.mode = "REUSED")],
+    ["candidate-retention.yml", (w) => (w.jobs.retain.if = "always()")],
+  ]) {
+    const path = ".github/workflows/" + file;
+    const doc = parse(
+      readFileSync(new URL("../" + path, import.meta.url), "utf8"),
+    );
+    mutate(doc);
+    assert.throws(
+      () => checkWorkflows({ overrides: { [path]: stringify(doc) } }),
+      /qualification contract/u,
+    );
+  }
+});
+
+test("review-ready updates and skip-resistant acceptance remain explicit", () => {
   const read = (name) =>
     parse(
       readFileSync(
@@ -737,13 +944,28 @@ test("deliberate triggers and skip-resistant acceptance remain explicit", () => 
   );
   assert.deepEqual(ci.on.pull_request, {
     branches: ["main"],
-    types: ["ready_for_review"],
+    types: ["opened", "reopened", "synchronize", "ready_for_review"],
   });
   assert.deepEqual(Object.keys(ci.on).sort(), [
     "pull_request",
     "workflow_call",
   ]);
   assert.equal(ci.jobs.acceptance.if, "always()");
+  assert.equal(
+    ci.jobs.policy.if,
+    "github.event_name != 'pull_request' || github.event.pull_request.draft == false",
+  );
+  assert.deepEqual(ci.concurrency, {
+    group:
+      "deliberate-ci-${{ github.event.pull_request.number || github.run_id }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+  });
+  const guard = ci.jobs.acceptance.steps[0];
+  assert.equal(
+    guard.if,
+    "github.event_name == 'pull_request' && github.event.pull_request.draft",
+  );
+  assert.match(guard.run, /exit 1/u);
   assert.deepEqual(ci.jobs.acceptance.needs, [
     "policy",
     "product",
@@ -760,6 +982,65 @@ test("deliberate triggers and skip-resistant acceptance remain explicit", () => 
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.verification_profile || 'full') == 'full'",
   );
   assert.equal(main.jobs.full.uses, "./.github/workflows/ci.yml");
+  assert.equal(
+    main.jobs.observe.outputs.mode,
+    "${{ steps.decision.outputs.mode }}",
+  );
+  assert.equal(
+    main.jobs.observe.steps.find((s) => s.id === "decision").run,
+    "node scripts/ci-command.js observe",
+  );
+  const gate = main.jobs.qualified;
+  assert.equal(
+    gate.if,
+    "always() && (github.event_name == 'push' || inputs.verification_profile != 'installed-only')",
+  );
+  assert.deepEqual(gate.needs, ["host", "observe", "full"]);
+  const [step] = gate.steps;
+  assert.equal(
+    step.name,
+    "Qualify main (${{ needs.observe.outputs.mode || 'dispatch' }})",
+  );
+  assert.deepEqual(step.env, {
+    EVENT: "${{ github.event_name }}",
+    NEEDS_JSON: "${{ toJSON(needs) }}",
+  });
+  const program = step.run
+    .trim()
+    .match(/^node --input-type=module -e '(.+)'$/u)[1];
+  const invoke = (event, needs) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, EVENT: event, NEEDS_JSON: JSON.stringify(needs) },
+      windowsHide: true,
+    });
+  const push = {
+    host: { result: "success" },
+    observe: { result: "success", outputs: { mode: "REUSED" } },
+    full: { result: "skipped" },
+  };
+  assert.equal(invoke("push", push).status, 0);
+  for (const mode of [undefined, "FULL_REQUIRED", "FULL", "UNKNOWN"]) {
+    const changed = structuredClone(push);
+    changed.observe.outputs.mode = mode;
+    assert.equal(invoke("push", changed).status, 1);
+  }
+  for (const name of ["host", "observe"]) {
+    const changed = structuredClone(push);
+    changed[name].result = "failure";
+    assert.equal(invoke("push", changed).status, 1);
+  }
+  const manual = {
+    host: { result: "skipped" },
+    observe: { result: "skipped" },
+    full: { result: "success" },
+  };
+  assert.equal(invoke("workflow_dispatch", manual).status, 0);
+  manual.full.result = "skipped";
+  assert.equal(invoke("workflow_dispatch", manual).status, 1);
+  assert.match(
+    read("candidate-retention.yml").jobs.retain.if,
+    /github\.event\.workflow_run\.event == 'push'/u,
+  );
   const checks = governance.ruleset.rules.find(
     (rule) => rule.type === "required_status_checks",
   ).parameters;
@@ -768,4 +1049,40 @@ test("deliberate triggers and skip-resistant acceptance remain explicit", () => 
     { context: "CI / acceptance", integration_id: 15368 },
   ]);
   assert.deepEqual(governance.ruleset.bypass_actors, []);
+});
+
+test("workflow contracts reject a well-formed Action SHA outside the catalog", () => {
+  const path = ".github/workflows/ci.yml";
+  const sha = readActionCatalog().actions["actions/checkout"].revision;
+  const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const changed = source.replace(
+    `actions/checkout@${sha}`,
+    `actions/checkout@${"0".repeat(40)}`,
+  );
+  assert.notEqual(changed, source);
+  assert.throws(
+    () => checkWorkflows({ overrides: { [path]: changed } }),
+    /actions\/checkout drifts from docs\/release\/action-versions\.json/u,
+  );
+});
+
+test("Action projections keep subpaths and release comments on CRLF files", () => {
+  const { actions } = readActionCatalog();
+  const { revision, tag } = actions["github/codeql-action"];
+  const stale = `steps:\r\n  - uses: github/codeql-action/init@${"0".repeat(40)} # v1\r\n  - uses: ./.github/actions/setup-producer\r\n`;
+  const file = "fixture.yml";
+  const projected = projectActionVersions(stale, {
+    file,
+    actions,
+    write: true,
+  });
+  assert.equal(
+    projected.source,
+    stale.replace(`${"0".repeat(40)} # v1`, `${revision} # ${tag}`),
+  );
+  assert.deepEqual(
+    projectActionVersions(projected.source, { file, actions }).violations,
+    [],
+  );
+  assert.deepEqual(checkActionProjections(), []);
 });

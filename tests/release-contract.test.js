@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
-import contractCohort from "../schemas/contract-cohort.json" with { type: "json" };
+import { nativeQualityCachePath } from "../src/installation-controls.js";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
@@ -112,10 +112,11 @@ test("owner tag admission refuses alternate and ambiguous signature formats befo
 import { ubuntuRunner } from "../scripts/runner-policy.js";
 import runtimePolicy from "../assets/node-support.json" with { type: "json" };
 import { workflows, expectedJobs } from "../scripts/release-contract.js";
+import { MINIMAL_CLI_COMMANDS } from "../scripts/consumer-cli-probe.js";
 import {
-  MINIMAL_CLI_CASES,
-  MINIMAL_CLI_COMMANDS,
-} from "../scripts/consumer-cli-probe.js";
+  historical102Cases,
+  historical102Commands,
+} from "../scripts/historical-cli-1-0-2.js";
 import {
   archiveInventory,
   isPrerelease,
@@ -200,7 +201,7 @@ import {
   controllerReviewFor,
 } from "../scripts/release-evidence.js";
 import { DEFAULT_PACKAGE_VERIFICATION_LIMITS } from "../src/package-payload.js";
-import { nativePackages } from "../src/native-packages.js";
+import { legacyNativePackages as nativePackages } from "../scripts/release-identity.js";
 import { nodeMatrixFixture } from "./node-matrix-fixture.js";
 import { verifyOperationDecision } from "../scripts/release-availability-contract.js";
 
@@ -602,6 +603,105 @@ function providerFixture() {
     },
   };
 }
+for (const phase of ["review", "pilot"])
+  test(`current ${phase} acceptance requires a zoned calendar instant`, () => {
+    const release = { ...fixture(), schemaVersion: 7, platformArchives: [] };
+    const review = phase === "review";
+    const graph = review ? "qualification" : "registry";
+    const observed = providerFixture();
+    const completed = "2024-02-29T23:30:00Z";
+    observed.run.path = ".github/workflows/" + workflows[graph];
+    observed.run.updated_at = completed;
+    const jobs = expectedJobs(graph, release.matrix).map((name, id) => ({
+      ...observed.jobs.jobs[0],
+      name,
+      id: id + 1,
+      completed_at: completed,
+    }));
+    observed.jobs = { jobs, total_count: jobs.length };
+    const origin = { run: "19", attempt: "2" };
+    const subject = review
+      ? { qualification: origin, controller: source, observed }
+      : { registry: { ...origin, controller: source }, observed };
+    const decisions = review
+      ? ["semver", "security", "rights", "retention"]
+      : ["consumer", "pilot", "restoration"];
+    const verify = (acceptedAt, schemaVersion = 7, kind = phase) => {
+      const decision = {
+        schemaVersion: review && schemaVersion >= 7 ? 2 : 1,
+        phase: kind,
+        owner: "maksymshostak",
+        source,
+        version: release.version,
+        manifestSha256: sha,
+        acceptedAt,
+        ...(review
+          ? {
+              qualification: origin,
+              landedCommit: source,
+              controllerSource: source,
+              controlDeltaSha256: sha256(Buffer.alloc(0)),
+              npmTag: "pilot",
+              priorAvailability: {
+                npmLatest: { [packageName]: null },
+                githubLatest: null,
+              },
+            }
+          : {
+              registryRun: origin.run,
+              registryAttempt: origin.attempt,
+              reviewSha256: sha,
+            }),
+        decisions: Object.fromEntries(
+          decisions.map((name) => [
+            name,
+            {
+              outcome: "accepted",
+              reviewer: "owner",
+              independent: true,
+              rationale: "Reviewed the complete release evidence.",
+              evidence: [{ url: "https://example.test/approval", sha256: sha }],
+            },
+          ]),
+        ),
+      };
+      const raw = jsonBytes(decision);
+      return verifyDecision(
+        raw,
+        sha256(raw),
+        { ...release, schemaVersion },
+        sha,
+        kind,
+        subject,
+      );
+    };
+    for (const instant of [
+      completed,
+      "2024-03-01T01:30:00.000+02:00",
+      "2024-02-29T20:00:00-03:30",
+    ])
+      assert.equal(verify(instant).acceptedAt, instant);
+    assert.throws(() => verify("2024-03-01T01:29:59.999+02:00"), /precedes/u);
+    for (const invalid of [
+      "2024-03-02T12:00:00",
+      "2024-03-02",
+      "2024-03-02T12:00Z",
+      "2024-02-30T12:00:00Z",
+      "2025-02-29T23:59:59-03:30",
+      "2024-04-31T12:00:00+02:00",
+      "2024-03-02T24:00:00Z",
+      "2024-03-02T12:00:00+24:00",
+      "2024-03-02T12:00:00+02:60",
+      "2024-03-02T12:00:00+0200",
+      ["2024-03-02T12:00:00Z"],
+    ])
+      assert.throws(() => verify(invalid), /acceptedAt/u, String(invalid));
+    const historical = "2024-03-02T12:00:00";
+    assert.equal(verify(historical, 6).acceptedAt, historical);
+    if (!review)
+      assert.equal(verify(historical, 7, "restoration").acceptedAt, historical);
+  });
+
 test("provider admission denies missing, duplicate, skipped, stale-attempt and wrong-source jobs", () => {
   verifyRun(providerFixture(), "stage", source, fixture().matrix);
   for (const mutate of [
@@ -618,6 +718,45 @@ test("provider admission denies missing, duplicate, skipped, stale-attempt and w
     mutate(p);
     assert.throws(() => verifyRun(p, "stage", source, fixture().matrix));
   }
+});
+test("archive credit requires the exact roster of its producing workflow revision", () => {
+  const provider = providerFixture();
+  provider.run.path = ".github/workflows/github-release.yml";
+  provider.jobs.jobs[1].name = "archive";
+  assert.throws(
+    () => verifyRun(provider, "archive", source, fixture().matrix),
+    /Incomplete provider jobs/u,
+  );
+  const old = structuredClone(provider);
+  old.run.id = 40084806703;
+  for (const job of old.jobs.jobs) job.run_id = old.run.id;
+  verifyRun(old, "archive", source, fixture().matrix, { historical: true });
+
+  const gate = { ...provider.jobs.jobs[0], id: 99, name: "writer-result" };
+  provider.jobs.jobs.push(gate);
+  provider.jobs.total_count++;
+  assert.throws(() =>
+    verifyRun(provider, "archive", source, fixture().matrix, {
+      historical: true,
+    }),
+  );
+  const resultOnly = structuredClone(provider);
+  resultOnly.run.head_sha = "b79ea3fa6cc7353ee522777ddd5264faf6074165";
+  for (const job of resultOnly.jobs.jobs)
+    job.head_sha = resultOnly.run.head_sha;
+  verifyRun(resultOnly, "archive", resultOnly.run.head_sha, fixture().matrix, {
+    historical: true,
+  });
+  gate.name = "complete";
+  verifyRun(provider, "archive", source, fixture().matrix);
+
+  gate.conclusion = "failure";
+  assert.throws(() => verifyRun(provider, "archive", source, fixture().matrix));
+  provider.run.conclusion = "failure";
+  provider.jobs.jobs[1].conclusion = "failure";
+  verifyRun(provider, "archive", source, fixture().matrix, {
+    reconciled: true,
+  });
 });
 test("native staging admits GitHub's exact skipped matrix display name while core still requires both successful lanes", () => {
   const release = fixture(),
@@ -1122,6 +1261,38 @@ function bundleFixture(directory, version = "0.1.0-dev.0") {
   sealBundle(directory, digest);
   return { release, digest };
 }
+
+test("bundle admission binds the manifest and archives to the evidence index", (t) => {
+  const directory = join(temp(t), "admitted");
+  const { release, digest } = bundleFixture(directory);
+  assert.deepEqual(verifyBundle(directory, digest), release);
+  const path = join(directory, "evidence-index.json");
+  const index = JSON.parse(readFileSync(path, "utf8"));
+  for (const name of [
+    "release-manifest.json",
+    ...releasePackages(release).map(({ archive }) => archive.filename),
+  ]) {
+    const changed = structuredClone(index);
+    changed.files.find((entry) => entry.name === name).sha256 = "0".repeat(64);
+    writeFileSync(path, jsonBytes(changed));
+    assert.throws(
+      () => verifyBundle(directory, digest),
+      (error) =>
+        error.code === "ERR_ASSERTION" &&
+        error.message.startsWith(`Indexed SHA256 differs: ${name}`),
+    );
+  }
+
+  writeFileSync(
+    join(directory, release.archive.filename),
+    Buffer.alloc(bytes.length),
+  );
+  sealBundle(directory, digest);
+  assert.throws(
+    () => verifyBundle(directory, digest),
+    /Tarball SHA256 differs/u,
+  );
+});
 
 test("interrupted archival imports only owner-bound intent and journal without resealing original evidence", (t) => {
   const root = temp(t),
@@ -2921,6 +3092,13 @@ test("native audit and anonymous config deny findings and inherited token/config
       vulnerabilities: { low: {} },
     }),
   );
+  assert.throws(() =>
+    verifyAudit({
+      auditReportVersion: 2,
+      metadata: { vulnerabilities: { total: 0, low: 1 } },
+      vulnerabilities: {},
+    }),
+  );
   const env = isolatedNpmEnvironment(temp(t), {
     npm_config_userconfig: "secret",
     NPM_TOKEN: "secret",
@@ -3343,7 +3521,7 @@ test("release regression: source installation retains override context before pr
   mkdirSync(install);
   const metadata = JSON.parse(readFileSync(join(source, "package.json"))),
     original = readFileSync(join(source, "package-lock.json")),
-    cache = native(process.execPath, [npm, "config", "get", "cache"]).trim(),
+    cache = nativeQualityCachePath(source, npm),
     env = {
       ...isolatedNpmEnvironment(directory),
       NPM_CONFIG_CACHE: cache,
@@ -3365,19 +3543,11 @@ test("release regression: source installation retains override context before pr
       ),
     );
   verifySbom(bom, JSON.parse(lock), install, inventory);
-  for (const name of Object.keys(metadata.dependencies))
-    assert.ok(
-      inventory.some((node) => node.name === name),
-      `Missing production dependency ${name}`,
-    );
-  const frozen = JSON.parse(lock);
-  assert.ok(
-    inventory.some(
-      (node) =>
-        node.ref ===
-        `fast-uri@${frozen.packages["node_modules/fast-uri"].version}`,
-    ),
+  assert.deepEqual(
+    inventory.map((node) => [node.name, node.location, node.dependsOn]),
+    [[metadata.name, "", []]],
   );
+  assert.deepEqual(bom.components, []);
 });
 
 test("native source inventory conserves the selected optional platform while the lock records both platforms", async (t) => {
@@ -3487,12 +3657,12 @@ test("consumer reports cannot substitute a source, lane, registry boundary or sc
       minimalCli: {
         status: "passed",
         packageVersion: release.version,
-        cohortVersion: contractCohort.cohortVersion,
+        cohortVersion: 6, // Historical two-package consumer.
         policy: "package-defaults",
         defaultPolicySha256: sha,
         command: "npm exec -- json-quality",
-        cases: [...MINIMAL_CLI_CASES],
-        commands: structuredClone(MINIMAL_CLI_COMMANDS),
+        cases: [...historical102Cases],
+        commands: structuredClone(historical102Commands),
         generatedLockSha256: "b".repeat(64),
         packageName: "@hadden-industries/json-quality",
         specifier: release.version,
@@ -3517,6 +3687,7 @@ test("consumer reports cannot substitute a source, lane, registry boundary or sc
     };
   verifyReport(report, release, lane, "public registry", "isolated");
   for (const mutate of [
+    (value) => (value.commands = structuredClone(MINIMAL_CLI_COMMANDS)),
     (value) => delete value.corePackage,
     (value) => delete value.nativePackage,
     (value) => (value.corePackage.integrity = "sha512-ZGlmZmVyZW50"),

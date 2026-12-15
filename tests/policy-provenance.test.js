@@ -82,7 +82,7 @@ test("four origin vectors hash the exact literal UTF-8 tuple without a trailing 
   ]) {
     // Independent literal tuple preimage, without the production control serializer.
     const preimage =
-        '["json-quality-policy-inputs-v1","6","' +
+        '["json-quality-policy-inputs-v1","10","' +
         defaultDigest +
         '","' +
         resolverDigest +
@@ -204,9 +204,15 @@ test("closed origin shapes reject missing identities, noncanonical lengths and G
 
 test("execution event admission binds Git policy origin to qualification identities", () => {
   const event = {
-    schemaVersion: 5,
+    schemaVersion: 7,
     requestId: "provenance-test",
     type: "execution",
+    operation: "qualify-git",
+    operationScope: {
+      kind: "immutable-git-json",
+      policy: "trusted-git",
+      completeRepositoryCheck: false,
+    },
     resources: resolveExecutionResources({}).wire,
     coreSourceInputsSha256: "d".repeat(64),
     ...policyProvenance(
@@ -265,6 +271,13 @@ test("execution event admission binds Git policy origin to qualification identit
   };
   assert.equal(validateJsonQualityEvent(repository), false);
   delete repository.qualification;
+  assert.equal(validateJsonQualityEvent(repository), false);
+  repository.operation = "check";
+  repository.operationScope = {
+    kind: "repository",
+    policy: "repository",
+    completeRepositoryCheck: true,
+  };
   assert.equal(validateJsonQualityEvent(repository), true);
 });
 
@@ -336,7 +349,9 @@ test("resolver inventory is canonical sorted local paths and selected dependenci
     inventory.dependencies,
     [...new Set(inventory.dependencies)].sort(),
   );
-  assert.ok(inventory.dependencies.includes("ajv"));
+  assert.deepEqual(inventory.dependencies, []);
+  assert.ok(inventory.files.includes("src/generated/configuration.cjs"));
+  assert.ok(inventory.files.includes("src/repository-selection.js"));
   assert.ok(!paths.includes("package.json"));
   for (const required of [
     "src/configuration.js",
@@ -360,7 +375,7 @@ test("resolver inventory is canonical sorted local paths and selected dependenci
 });
 
 for (const layout of ["hoisted", "nested"]) {
-  test(`resolver inventory admits ${layout} installed dependencies without importing their bytes`, (t) => {
+  test(`resolver inventory ignores ${layout} development tools without importing their bytes`, (t) => {
     const fixture = temporaryDirectory(t, "json-policy-installed-layout-"),
       modules = join(fixture, "node_modules"),
       directory = join(modules, "@hadden-industries", "json-quality");
@@ -489,11 +504,21 @@ test("unrelated package metadata is fingerprint invariant while selected depende
   };
   writeFileSync(path, JSON.stringify(changed));
   assert.equal(policyResolverFingerprint(directory), initial);
-  const dependency = inventory.dependencies[0];
-  assert.ok(dependency);
-  changed.dependencies = { ...metadata.dependencies, [dependency]: "0.0.1" };
+  changed.devDependencies = { ...metadata.devDependencies, ajv: "0.0.1" };
   writeFileSync(path, JSON.stringify(changed));
-  assert.notEqual(policyResolverFingerprint(directory), initial);
+  assert.equal(policyResolverFingerprint(directory), initial);
+  // A deliberately selected fixture distinguishes runtime metadata from tooling.
+  const dependency = "fixture";
+  writeFileSync(
+    join(directory, policyInputInventoryPath),
+    JSON.stringify({ ...inventory, dependencies: [dependency] }),
+  );
+  changed.dependencies = { [dependency]: "0.0.0" };
+  writeFileSync(path, JSON.stringify(changed));
+  const selected = policyResolverFingerprint(directory);
+  changed.dependencies[dependency] = "0.0.1";
+  writeFileSync(path, JSON.stringify(changed));
+  assert.notEqual(policyResolverFingerprint(directory), selected);
   assert.equal(
     policyResolverFingerprint(directory),
     independentResolverDigest(directory),
@@ -557,7 +582,7 @@ test("policy inventory rejects malformed stale missing and nonregular inputs", (
     },
     {
       ...inventory,
-      dependencies: [...inventory.dependencies, inventory.dependencies[0]],
+      dependencies: ["fixture", "fixture"],
     },
   ]) {
     writeFileSync(path, JSON.stringify(value));

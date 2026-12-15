@@ -1,9 +1,14 @@
 # Configuration and schemas
 
 Start with the built-in policy.
-Add `.json-quality.json` at the repository root when you need an exception, such as preserving the decoded Unicode in a protocol payload.
-The file can contain `{}`, a sparse override or a complete current-cohort declaration.
-See the [exception-only policy example](../examples/policy.json).
+It checks two-space indentation and Unicode NFC without a configuration file.
+
+To change a rule, add `.json-quality.json` at the root you pass to the CLI.
+Specify only the settings you want to change.
+
+- [Exclude files or directories](#exclude-files-and-directories) from repository checks.
+- [Override a rule for a path](#sparse-overrides) to preserve exact Unicode sequences.
+- [Register schemas with Ajv](#public-schema-registration) or [open an example policy](../examples/policy.json).
 
 ## Default policy
 
@@ -11,12 +16,65 @@ The package uses defaults when it verifies that the chosen root has no policy fi
 A malformed, inaccessible, linked or changed policy file is an error.
 Policy lookup stops at the chosen root.
 
-Defaults select fixed Prettier JSON presentation, NFC checking and ordinary physical rewrite eligibility.
-Git metadata and installed dependencies have built-in boundaries; tracked JSON under an excluded ancestor remains checked and protected from generic writes.
+Defaults select fixed two-space JSON presentation, NFC checking and ordinary physical rewrite eligibility.
+The `prettier-json` identifier names this layout.
+No external formatter runs.
+Git metadata and installed dependencies have built-in boundaries.
+By default, tracked JSON under those boundaries remains checked and protected from generic writes.
 
-Root and nested npm lockfiles remain structurally checked and producer-owned, with generic rewrites prohibited.
+Root and nested npm lockfiles receive structural checks by default.
+Their producers own all rewrites.
 Their admitted empty `/packages/` key does not exempt other quality rules.
 Names such as `vendor`, `dist`, `generated` and `coverage` alone do not establish external ownership.
+
+## Exclude files and directories
+
+Put `exclude` at the top level of `.json-quality.json`.
+For example, to skip a root directory, every visible generated directory and a particular file, use this policy.
+
+```json
+{
+  "exclude": ["vendor/**", "**/generated/**", "tests/broken.json"]
+}
+```
+
+The same list applies to tracked and untracked paths, including npm locks, JSON Lines and recognized unsupported dialects such as JSONC and JSON5.
+A regular excluded file is skipped before decoding, source-size admission or quality checks.
+An absent list or `[]` leaves ordinary discovery unchanged.
+Git ignore files continue to protect writes independently.
+They do not determine check coverage.
+
+| Pattern                 | Effect                                                                           |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| `vendor` or `vendor/**` | Skip the root subtree, including hidden descendants.                             |
+| `**/vendor/**`          | Skip a directory named `vendor` at any visible depth.                            |
+| `.tools/vendor/**`      | Reach the hidden `.tools` directory explicitly.                                  |
+| `*.json`                | Match root names ending in `.json`, including a directory with that ending.      |
+| `tests/*/trace-*.jsonl` | Match one intervening directory and a filename with the given prefix and suffix. |
+
+Patterns are case-sensitive and use forward slashes relative to the selected root.
+A single `*` stays within one name.
+A whole `**` segment spans zero or more visible segments.
+A partial wildcard is allowed only once in the last name.
+Each leading dot must appear explicitly in its pattern segment.
+After a directory matches, its entire subtree is outside automatic selection.
+The first matching pattern explains a decision.
+A direct match takes priority over an ancestor within that pattern.
+There is no negation or re-inclusion.
+
+Use distinct nonblank strings.
+Do not use absolute paths, backslashes, drive prefixes, trailing slashes, empty segments, `.`, `..`, question marks, braces, character classes or extended globs.
+The root policy is always checked when present.
+Naming it directly as an exclusion is invalid.
+An exclusion cannot discharge a required output, provider input, protected expectation or logical linkage.
+If a known omission leaves only the root policy after provider delivery, the complete check fails with exit 2.
+Narrow the patterns to restore coverage.
+Pruning alone gives no information about files inside a directory.
+
+Use `check -- tests/broken.json` for a deliberate read.
+Automatic formatting skips excluded paths.
+A named repair, preview or policy-aware stdin transform refuses them.
+See [CLI scope](cli.md#root-and-path-selection) and [trusted Git policy](ci-trust.md#policy-and-source-boundaries).
 
 ## Sparse overrides
 
@@ -54,7 +112,8 @@ Exact decoded duplicates, invalid Unicode, unsafe numbers and enforced NFC colli
 
 Use `allowSourceRewrites: false` for producer ownership.
 Use `nfcExemptStringValues` only for exact decoded value identities with their existing owner, reason, pointer/record, SHA-256 and byte-length pins; keys cannot receive this exemption.
-Use `excludeUntrackedSources` only for supported untracked exclusions; tracked sources cannot be hidden.
+Use `exceptions[].excludeUntrackedSources` for an untracked-only boundary.
+It retains tracked checks and write protection unless the new root list also excludes the path.
 Conflicting explicit exceptions fail; list order never supplies last-wins precedence.
 Built-in protected npm ownership cannot be overridden into generic write permission.
 
@@ -80,13 +139,15 @@ There is no interpolation, remote schema retrieval, executable configuration, `e
 ## Public schema registration
 
 All four public document schemas use JSON Schema 2020-12 and compile offline with strict Ajv 2020 validation.
+Install Ajv in your own project to run the example below.
+JSON Quality ships its own precompiled validators.
 
 | Package export            | Logical identifier                                                             |
 | ------------------------- | ------------------------------------------------------------------------------ |
 | `configuration-schema`    | `https://github.com/Hadden-Industries/json-quality/schema/configuration/v4`    |
 | `effective-policy-schema` | `https://github.com/Hadden-Industries/json-quality/schema/effective-policy/v4` |
 | `source-contract-schema`  | `https://github.com/Hadden-Industries/json-quality/schema/source-contract/v4`  |
-| `event-schema`            | `https://github.com/Hadden-Industries/json-quality/schema/event/v5`            |
+| `event-schema`            | `https://github.com/Hadden-Industries/json-quality/schema/event/v7`            |
 
 These are logical identities, not HTTP download endpoints.
 Retrieve the actual files through package exports and register them locally:
@@ -102,7 +163,7 @@ const validateEffectivePolicy = ajv.compile(effectivePolicy);
 ```
 
 `contract-cohort` inventories the coupled configuration, source-contract, event and native-protocol versions.
-Upgrade the core and rebuilt platform companions together.
+Upgrade the single package and verify the component selected for this platform.
 `npm run check:public-schemas` checks strict admission for the four exported schemas; `build:types` regenerates source/schema declarations.
 Types do not replace runtime validation.
 
@@ -163,11 +224,14 @@ Freshness still verifies actual filesystem observations or immutable Git authori
 
 ### Migrate policy fields and diagnostics
 
-Migrate earlier policy `allowFormatWrites` to `allowSourceRewrites`, `preserveNfcValues` to `nfcExemptStringValues`, and `exclude` to `excludeUntrackedSources`.
+Migrate earlier policy `allowFormatWrites` to `allowSourceRewrites`, `preserveNfcValues` to `nfcExemptStringValues`, and the old nested `exceptions[].exclude` to `excludeUntrackedSources`.
+The top-level `exclude` list has a broader scope and is never inferred from an old exception.
 Their restrictions, pin bytes and tracked-source protections remain.
 
 Public policy admission is now `resolveJsonQualityPolicy`, selected path contracts use `resolveJsonSourceContract`, and input/effective schemas and types have distinct roles.
-CLI output uses `--ndjson`; raw stdin uses `check-source`; repository sessions use `check()`.
+CLI machine output uses `--ndjson`.
+Use `check --stdin` for unnamed raw input, or add `--raw` for a named stream that needs raw framing and contract selection.
+Repository sessions use `check()`.
 See [resource migration examples](resource-limits.md#migrating-earlier-controls) for quota renames and split overrides.
 
 Diagnostic identities change without broadening their detection predicates:

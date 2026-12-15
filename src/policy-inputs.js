@@ -13,6 +13,33 @@ import { encodeNativeControl } from "./native-control.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
 export const policyInputInventoryPath =
   "assets/json-quality-policy-inputs.json";
+
+/** Reconstruct the public policy identity using only its supplied evidence.
+ * The caller determines the applicable cohort and authority. */
+export function policyInputsDigest(
+  /** @type {number} */ cohortVersion,
+  /** @type {*} */ {
+    defaultPolicySha256,
+    policyResolverInputsSha256,
+    configurationOrigin,
+    configurationByteLength,
+    configurationBytesSha256,
+  },
+) {
+  const tuple = [
+    "json-quality-policy-inputs-v1",
+    String(cohortVersion),
+    defaultPolicySha256,
+    policyResolverInputsSha256,
+    configurationOrigin.kind,
+    configurationOrigin.path,
+    configurationOrigin.commitId ?? null,
+    configurationOrigin.blobId ?? null,
+    configurationByteLength ?? null,
+    configurationBytesSha256 ?? null,
+  ];
+  return createHash("sha256").update(encodeNativeControl(tuple)).digest("hex");
+}
 export const policyResolverEntryPoints = Object.freeze([
   "src/configuration.js",
   "src/policy-provenance.js",
@@ -25,17 +52,12 @@ export const policyResolverResources = Object.freeze([
 
 /** @typedef {{schemaVersion: 1, files: string[], dependencies: string[]}} PolicyInputInventory */
 
-/** Validate the shipped inventory without executing a module or a build tool.
+/** Validate in-memory inventory bytes without executing package code.
+ * @param {string | Buffer} contents
  * @returns {PolicyInputInventory}
  */
-export function readPolicyInputInventory(directory = root) {
-  assertRegularDirectory(directory, "");
-  const inventory = JSON.parse(
-    readFileSync(
-      assertRegularSource(directory, policyInputInventoryPath),
-      "utf8",
-    ),
-  );
+export function parsePolicyInputInventory(contents) {
+  const inventory = JSON.parse(contents.toString());
   if (
     !inventory ||
     typeof inventory !== "object" ||
@@ -69,6 +91,14 @@ export function readPolicyInputInventory(directory = root) {
     )
       throw new TypeError("Invalid or unordered policy dependency.");
   return inventory;
+}
+
+/** Read the shipped inventory from an admitted package path. */
+export function readPolicyInputInventory(directory = root) {
+  assertRegularDirectory(directory, "");
+  return parsePolicyInputInventory(
+    readFileSync(assertRegularSource(directory, policyInputInventoryPath)),
+  );
 }
 
 function inputDigest(

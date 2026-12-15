@@ -1,18 +1,180 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import childProcess, { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  discoverRepositorySources,
+  discoverRepositorySources as discover,
+  gitRecords,
   recheckRepositoryDiscovery,
+  requireWorktreeRoot,
 } from "../../src/repository-discovery.js";
 import {
   captureRepositorySource,
   recheckRepositorySource,
 } from "../../src/repository-source.js";
 import { NativeSession, nativeTemporaryRoot } from "./client.mjs";
+import { temporaryRepository } from "../temporary-repository.js";
+
+const probeLimits = { maxGitTimeMs: null, maxGitOutputBytes: null };
+
+function replaceWorktreeProbe(t, start) {
+  const spawn = childProcess.spawn;
+  const fixture = t.mock.method(
+    childProcess,
+    "spawn",
+    (tool, args, options) => {
+      if (tool !== "git" || args[2] !== "rev-parse")
+        return spawn(tool, args, options);
+      return start((script) =>
+        spawn(process.execPath, ["-e", script], options),
+      );
+    },
+  );
+  syncBuiltinESMExports();
+  t.after(() => {
+    fixture.mock.restore();
+    syncBuiltinESMExports();
+  });
+}
+
+test("the worktree probe admits its exact reply with bounded combined diagnostics", async (t) => {
+  const root = temporaryRepository(t, "worktree-reply-");
+  await requireWorktreeRoot(root, { ...probeLimits, maxGitOutputBytes: 6 });
+  let program =
+    "process.stdout.write('\\ntrue\\n'); process.stderr.write('x'.repeat(8192));";
+  replaceWorktreeProbe(t, (start) => start(program));
+  await requireWorktreeRoot(root, probeLimits);
+  await requireWorktreeRoot(root, { ...probeLimits, maxGitOutputBytes: 8198 });
+  await assert.rejects(
+    requireWorktreeRoot(root, { ...probeLimits, maxGitOutputBytes: 8197 }),
+    { code: "git-output-byte-capacity" },
+  );
+  program = "process.stdout.write('\\ntrue\\ntrailing');";
+  await assert.rejects(requireWorktreeRoot(root, probeLimits), {
+    code: "worktree-root-required",
+  });
+});
+
+test("a worktree probe timeout settles an owned process after the configured grace", async (t) => {
+  const root = temporaryRepository(t, "worktree-timeout-");
+  const signals = [];
+  replaceWorktreeProbe(t, (start) => {
+    const child = start("setTimeout(() => {}, 800);");
+    const kill = child.kill.bind(child);
+    child.kill = (signal) => {
+      signals.push({ signal: signal ?? "SIGTERM", at: performance.now() });
+      return signal === "SIGKILL" ? kill(signal) : true;
+    };
+    return child;
+  });
+  const grace = 40;
+  await assert.rejects(
+    requireWorktreeRoot(
+      root,
+      { ...probeLimits, maxGitTimeMs: 200 },
+      undefined,
+      undefined,
+      grace,
+    ),
+    { code: "git-time-capacity" },
+  );
+  assert.deepEqual(
+    signals.map(({ signal }) => signal),
+    ["SIGTERM", "SIGKILL"],
+  );
+  assert.ok(signals[1].at - signals[0].at >= grace - 1);
+});
+
+test(
+  "cancelling a worktree probe kills a POSIX child that ignores SIGTERM",
+  {
+    skip: process.platform === "win32",
+  },
+  async (t) => {
+    const root = temporaryRepository(t, "worktree-cancel-");
+    const controller = new AbortController();
+    const reason = new Error("fixture cancelled the worktree probe");
+    let child;
+    replaceWorktreeProbe(t, (start) => {
+      child = start(
+        "process.on('SIGTERM', () => {}); process.stdout.write('\\n'); setTimeout(() => {}, 800);",
+      );
+      child.stdout.once("data", () => controller.abort(reason));
+      return child;
+    });
+    await assert.rejects(
+      requireWorktreeRoot(root, probeLimits, undefined, controller.signal, 40),
+      (error) => error === reason,
+    );
+    assert.equal(child.signalCode, "SIGKILL");
+  },
+);
+
+// These fixtures exercise census admission with no configured exclusions.
+async function discoverRepositorySources(options) {
+  for await (const event of discover(options)) assert.fail(event.type);
+}
+
+test("Git record decoding preserves raw observations, split Unicode and independent streams", async (t) => {
+  const root = temporaryRepository(t, "repository-git-records-");
+  async function read(input) {
+    // Git's raw blob output gives the real pipe arbitrary record boundaries.
+    const oid = execFileSync(
+      "git",
+      ["-C", root, "hash-object", "-w", "--stdin"],
+      {
+        input,
+        windowsHide: true,
+        encoding: "utf8",
+      },
+    ).trim();
+    const observation = createHash("sha256");
+    const entries = [];
+    for await (const entry of gitRecords(
+      "git",
+      root,
+      ["cat-file", "blob", oid],
+      { maxGitTimeMs: null, maxGitOutputBytes: input.length },
+      undefined,
+      { observation },
+    ))
+      entries.push(entry);
+    assert.equal(
+      observation.digest("hex"),
+      createHash("sha256").update(input).digest("hex"),
+    );
+    return entries;
+  }
+  const entries = [
+    "\uFEFFfirst",
+    "a".repeat(65526) + "🐈",
+    "é東京".repeat(25000),
+    "\uFEFFlast",
+  ];
+  const payload = (records) => Buffer.from(records.join("\0") + "\0");
+  const reverse = [...entries].reverse();
+  assert.deepEqual(
+    await Promise.all([read(payload(entries)), read(payload(reverse))]),
+    [entries, reverse],
+  );
+  await assert.rejects(
+    read(Buffer.from("first\0\0")),
+    /Empty Git path record/u,
+  );
+  await assert.rejects(
+    read(Buffer.from("first\0last")),
+    /Truncated Git path record/u,
+  );
+  await assert.rejects(
+    read(Buffer.from([0x61, 0, 0xf0, 0x9f])),
+    /encoded data/u,
+  );
+  await assert.rejects(read(Buffer.from([0xff, 0])), /encoded data/u);
+});
 
 test("real repository discovery rescues tracked boundaries and includes ignored owned JSON", async () => {
   const root = await mkdtemp(join(nativeTemporaryRoot, "repository-census-"));
@@ -106,7 +268,7 @@ test("real repository discovery rescues tracked boundaries and includes ignored 
   }
 });
 
-for (const change of ["directory", "Git"]) {
+for (const change of ["directory", "Git", "non-JSON Git"]) {
   test(`the ${change} census is rechecked after discovery`, async () => {
     const root = await mkdtemp(
       join(nativeTemporaryRoot, "repository-freshness-"),
@@ -117,6 +279,8 @@ for (const change of ["directory", "Git"]) {
         windowsHide: true,
       });
       await writeFile(join(root, "one.json"), "0");
+      if (change === "non-JSON Git")
+        await writeFile(join(root, "資料.txt"), "unchanged bytes");
       const configured = await session.configure();
       const options = {
         root,
@@ -131,9 +295,13 @@ for (const change of ["directory", "Git"]) {
       if (change === "directory")
         await writeFile(join(root, "extra.json"), "0");
       else
-        execFileSync("git", ["-C", root, "add", "one.json"], {
-          windowsHide: true,
-        });
+        execFileSync(
+          "git",
+          ["-C", root, "add", change === "Git" ? "one.json" : "資料.txt"],
+          {
+            windowsHide: true,
+          },
+        );
       await assert.rejects(
         recheckRepositoryDiscovery(options),
         /changed after discovery/,

@@ -14,6 +14,70 @@ const finding = {
   messageId: "unnormalized",
 };
 
+test("bulk outcomes summarize rewrite skips independently of discovery exclusions", () => {
+  const skippedPathCounts = {
+    protected: "2",
+    preserved: "3",
+    stream: "4",
+    ignored: "5",
+    nonphysical: "6",
+  };
+  for (const type of [
+    "format-preview-terminal",
+    "normalization-preview-terminal",
+    "write-terminal",
+  ]) {
+    const outcome = {
+      type,
+      complete: true,
+      preflightComplete: true,
+      changedPathCount: "0",
+      selectedPathCount: "0",
+      writtenPathCount: "0",
+      findingCount: "0",
+      skippedPathCounts,
+    };
+    const message = renderHumanEvent(outcome);
+    for (const [reason, count] of Object.entries(skippedPathCounts))
+      assert.ok(message.includes(reason + " " + count));
+    assert.doesNotMatch(message, /excluded|pruned/u);
+    assert.equal(renderHumanEvent(outcome, { quiet: true }), "");
+  }
+});
+
+test("refused bulk preview and write retain observed skips even in quiet mode", () => {
+  const skippedPathCounts = {
+    protected: "1",
+    preserved: "1",
+    stream: "0",
+    nonphysical: "0",
+    ignored: "0",
+  };
+  for (const event of [
+    { type: "normalization-preview-terminal", complete: true },
+    {
+      type: "write-failure",
+      complete: false,
+      writtenPathCount: "0",
+      uncertainPath: null,
+    },
+  ]) {
+    const message = renderHumanEvent(
+      {
+        ...event,
+        preflightComplete: false,
+        code: "rewrite-unsafe-source",
+        message: "rewrite-unsafe-source",
+        skippedPathCounts,
+      },
+      { quiet: true, level: "error" },
+    );
+    assert.match(message, /protected 1/u);
+    assert.match(message, /preserved 1/u);
+    assert.doesNotMatch(message, /excluded|pruned/u);
+  }
+});
+
 test("human messages explain concrete native findings and safe repair choices", () => {
   assert.equal(
     renderHumanEvent(finding),

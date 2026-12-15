@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -40,13 +40,25 @@ jobs:
         shell: bash
         run: node scripts/ci-host.js "$HOST_PATH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: probe
         with:
           path: ${{ runner.temp }}/ci-host-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}.json
           archive: false
           if-no-files-found: error
           retention-days: 1
+      - name: Acknowledge the original ci upload
+        if: steps.probe.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/main-qualification.yml
+          PRODUCER_ARTIFACT_ROLE: ci-host-${{ matrix.os }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.probe.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.probe.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   observe:
     name: Main / reuse decision
+    outputs:
+      mode: ${{ steps.decision.outputs.mode }}
     if: always() && github.event_name == 'push'
     needs: host
     runs-on: ubuntu-26.04
@@ -54,6 +66,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,9 +74,24 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
       - name: Reuse only complete equal-input PR qualification
+        id: decision
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-command.js observe
+  qualified:
+    name: Main / qualification
+    if: always() && (github.event_name == 'push' || inputs.verification_profile != 'installed-only')
+    needs: [host, observe, full]
+    permissions: {}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Qualify main (${{ needs.observe.outputs.mode || 'dispatch' }})
+        env:
+          EVENT: ${{ github.event_name }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: >-
+          node --input-type=module -e 'import assert from "node:assert/strict"; const {host,observe,full}=JSON.parse(process.env.NEEDS_JSON); if(process.env.EVENT==="push"){assert.equal(host.result,"success"); assert.equal(observe.result,"success"); assert.equal(full.result,"skipped"); assert.equal(observe.outputs.mode,"REUSED","Full qualification required. See the reuse decision and dispatch Main qualification with the full profile."); console.log("REUSED");}else{assert.equal(process.env.EVENT,"workflow_dispatch"); assert.equal(full.result,"success"); console.log("FULL");}'
   full:
     name: Explicit FULL
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.verification_profile || 'full') == 'full'
@@ -71,6 +99,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
       security-events: write
   installed-only:

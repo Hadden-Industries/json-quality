@@ -1,3 +1,11 @@
+/** Linkage is an execution obligation. The core checks the source byte and
+ * diagnostic expectations; this owner discharges the separate indexed linkage.
+ */
+export declare function repositorySourceContract(
+  /** @type {*} */ path: any,
+  /** @type {*} */ contract: any,
+  /** @type {*} */ context?: any,
+): any;
 /** Iterate the adaptive index without retaining the inventory in JavaScript. */
 export declare function repositoryMembers(
   /** @type {*} */ session: any,
@@ -15,8 +23,11 @@ export declare function checkRepository(
     root,
     session,
     capacities,
+    terminationGraceMs,
     contractFor,
+    hasLinkedDocuments,
     requiredOutputs,
+    decide,
     gitExecutable,
     nativeProviders,
     logicalProviders,

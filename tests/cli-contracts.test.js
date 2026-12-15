@@ -2,11 +2,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { validateJsonQualityEvent } from "../src/events.js";
+import validators from "../src/generated/events.cjs";
+
+test("the exported selection validator rejects truncated adverse terminals", () => {
+  const adverse = {
+    ...selectedTerminal(),
+    qualityPassed: false,
+    contractSatisfied: false,
+  };
+  assert.ok(validators.validateEvent(adverse));
+  assert.equal(
+    validators.validateEvent({ ...adverse, diagnosticsComplete: false }),
+    false,
+  );
+});
 
 const selectedTerminal = () => ({
-  schemaVersion: 5,
+  schemaVersion: 7,
   requestId: "selected-contract",
   type: "selection-terminal",
+  operation: "check",
   operationScope: {
     kind: "selected-files",
     policy: "repository",
@@ -27,6 +42,10 @@ test("scoped event admission refuses repository claims, stale versions and incom
   assert.equal(validateJsonQualityEvent(selectedTerminal()), true);
   for (const change of [
     { schemaVersion: 4 },
+    { schemaVersion: 5 },
+    { schemaVersion: 6 },
+    { operation: "format" },
+    { requestId: "" },
     { completedSourceCount: "0" },
     { complete: false },
     { diagnosticsComplete: false },
@@ -90,9 +109,15 @@ test("virtual selection completion requires input closure and cannot claim disk 
 
 test("format preview completion requires exact candidate counts or an explicit complete refusal", () => {
   const preview = {
-    schemaVersion: 5,
+    schemaVersion: 7,
     requestId: "preview-contract",
     type: "format-preview-terminal",
+    selectionBasis: "named",
+    operationScope: {
+      kind: "selected-files",
+      policy: "repository",
+      completeRepositoryCheck: false,
+    },
     operation: "format",
     complete: true,
     preflightComplete: true,
@@ -113,13 +138,76 @@ test("format preview completion requires exact candidate counts or an explicit c
     validateJsonQualityEvent({ ...preview, operation: "normalize" }),
     false,
   );
+  for (const change of [
+    { selectionBasis: "all" },
+    { changedPathCount: "2" },
+    { selectedPathCount: "0" },
+    {
+      operationScope: {
+        kind: "repository",
+        policy: "repository",
+        completeRepositoryCheck: true,
+      },
+    },
+    { operationScope: undefined },
+  ]) {
+    assert.equal(validateJsonQualityEvent({ ...preview, ...change }), false);
+  }
   const refusal = {
     ...preview,
     preflightComplete: false,
-    message: "native-refusal",
+    code: "rewrite-unsafe-source",
+    message: "Unsafe document.",
   };
+  for (const key of [
+    "selectedPathCount",
+    "changedPathCount",
+    "qualityPassed",
+    "findingCount",
+  ])
+    delete refusal[key];
+  assert.equal(
+    validateJsonQualityEvent({ ...refusal, code: undefined }),
+    false,
+  );
+  assert.equal(
+    validateJsonQualityEvent({ ...refusal, code: "invalid" }),
+    false,
+  );
   assert.equal(validateJsonQualityEvent(refusal), true);
   const { message: removedMessage, ...ambiguous } = refusal;
   void removedMessage;
   assert.equal(validateJsonQualityEvent(ambiguous), false);
+});
+
+test("only complete repository events can report exclusion totals", () => {
+  for (const name of ["prunedDirectoryCount", "excludedSourceCount"])
+    assert.equal(
+      validateJsonQualityEvent({ ...selectedTerminal(), [name]: "0" }),
+      false,
+    );
+  const event = {
+    schemaVersion: 7,
+    requestId: "omit",
+    type: "directory-excluded",
+    path: "vendor",
+    matchedPath: "vendor/",
+    pattern: "vendor/**",
+  };
+  assert.equal(validateJsonQualityEvent(event), true);
+  for (const fields of [
+    { tracked: false },
+    { source: "1" },
+    { matchedPath: "elsewhere/" },
+    { scope: "candidate" },
+    { path: "../vendor" },
+    {
+      operationScope: {
+        kind: "selected-files",
+        completeRepositoryCheck: false,
+        policy: "repository",
+      },
+    },
+  ])
+    assert.equal(validateJsonQualityEvent({ ...event, ...fields }), false);
 });

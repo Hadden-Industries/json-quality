@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { jsonTokenMeaning } from "./json-token-meaning.js";
 import * as prettier from "prettier";
 import { checkFixture } from "./source-fixture.js";
-import { normalizeJsonSource, jsonFormatOptions } from "../src/index.js";
+import { formatJsonSource, normalizeJsonSource } from "../src/index.js";
 
 // Independently retained UO acceptance vectors; ordinary whitespace is isolated
 // from semantic findings so formatter decisions cannot become the lint oracle.
@@ -89,7 +89,11 @@ test("NFC repair changes string tokens while retaining number lexemes and order"
 });
 test("native presentation preserves independent decoded and number tokens", async () => {
   const before = '{"z":1.00e+2,"x":"\\u0061","a":[2,1]}';
-  const after = await prettier.format(before, await jsonFormatOptions());
+  const after = await formatJsonSource(before);
+  assert.equal(
+    after,
+    await prettier.format(before, { parser: "json-stringify" }),
+  );
   assert.deepEqual(jsonTokenMeaning(after), jsonTokenMeaning(before));
   assert.equal(await normalizeJsonSource(before), before);
 });

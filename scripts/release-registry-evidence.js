@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Freeze public continuation separately, retaining the original staging journal bytes. */
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync } from "node:fs";
+import {
+  projectRegistryAttempt,
+  retainRegistryProof,
+  verifyRegistryObservation,
+} from "./registry-proof.js";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -16,12 +21,8 @@ import {
   verifyLane,
   verifySecurity,
 } from "./release-evidence.js";
-import {
-  download,
-  sealBundle,
-  provider,
-  producingAttempt,
-} from "./release-provider.js";
+import { sealBundle } from "./release-provider.js";
+import { producedArtifacts } from "./release-job-artifacts.js";
 import { originalStageJournals } from "./release-public-state.js";
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -38,62 +39,51 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     regularBytes(join(directory, effectJournal("stage", context.stage))),
   );
   const originalStages = originalStageJournals(directory, context);
-  const observed = provider(
-      process.env.GITHUB_RUN_ID,
-      process.env.GITHUB_RUN_ATTEMPT,
-    ),
-    producerCache = new Map();
+  const { acquire, recheck, observed, earlierJobs } = await producedArtifacts(
+    process.env.GITHUB_RUN_ID,
+    process.env.GITHUB_RUN_ATTEMPT,
+    "release-registry.yml",
+    { active: true },
+  );
+  const observedGitObjects = new Set();
   for (const lane of lanes(release.matrix)) {
-    const original = producingAttempt(
-      observed,
+    const {
+      directory: from,
+      identity,
+      originalJob,
+    } = await acquire(
       `registry (${lane.os}, ${lane.node})`,
-      provider,
-      producerCache,
-    );
-    const { directory: from, identity } = download(
-      process.env.GITHUB_RUN_ID,
-      original,
-      `registry-${lane.os}-${lane.node}-${original}`,
+      `registry-${lane.os}-${lane.node}`,
       scratch,
     );
-    verifyLane(from, release, lane, "public registry");
+    verifyLane(from, release, lane, "public registry", { observedGitObjects });
+    if (release.schemaVersion >= 7) {
+      const publication = JSON.parse(
+        regularBytes(join(from, "publication.json")),
+      );
+      assert.deepEqual(
+        publication,
+        { release, origins: context.packageOrigins },
+        "Registry publication differs from the original stage",
+      );
+    }
     const to = join(directory, `public-${lane.os}-${lane.node}`);
-    mkdirSync(to);
-    const names = [
-      "root-result.json",
-      "isolated-result.json",
-      "registry-metadata.json",
-      ...release.platformArchives.map(
-        (entry) => `registry-metadata-${entry.platform}.json`,
-      ),
-      "publication.json",
-      ...["root", "isolated"].flatMap((layout) => [
-        `${layout}-recipient-package.json`,
-        `${layout}-lock.json`,
-        `${layout}-dependencies.json`,
-        `${layout}-audit.json`,
-        `${layout}-native.cdx.json`,
-        `${layout}.cdx.json`,
-        `${layout}-inventory.json`,
-        `${layout}-locations.json`,
-        `${layout}-signatures.json`,
-      ]),
-    ];
-    for (const name of names) copyFileSync(join(from, name), join(to, name), 1);
+    if (release.schemaVersion >= 7 && lane.node === release.policy.reference) {
+      verifyRegistryObservation(
+        JSON.parse(regularBytes(join(from, "registry-channel.json"))),
+        release,
+        lane,
+        JSON.parse(regularBytes(join(directory, "release-review.json"))),
+        context.packageOrigins[release.package],
+        identity,
+        originalJob,
+      );
+    }
+    retainRegistryProof(from, to, release, lane);
     context.artifacts.push(identity);
   }
-  const originalSecurity = producingAttempt(
-    observed,
-    "security",
-    provider,
-    producerCache,
-  );
-  const security = download(
-    process.env.GITHUB_RUN_ID,
-    originalSecurity,
-    `public-security-${originalSecurity}`,
-    scratch,
-  );
+  const security = await acquire("security", "public-security", scratch);
+  const originalSecurity = security.identity.attempt;
   const bytes = regularBytes(join(security.directory, "security.json"));
   verifySecurity(
     JSON.parse(bytes),
@@ -104,6 +94,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   save(join(directory, "public-security.json"), bytes);
   context.artifacts.push(security.identity);
+  if (release.schemaVersion >= 7 && observed.run.run_attempt > 1)
+    context.registryHistory = (await earlierJobs()).map((jobs, i) =>
+      projectRegistryAttempt(observed.run, i + 1, jobs, context.artifacts),
+    );
+  await recheck();
   context.registry = {
     run: process.env.GITHUB_RUN_ID,
     attempt: process.env.GITHUB_RUN_ATTEMPT,

@@ -1,25 +1,26 @@
 {
   "schemaVersion": 1,
   "nodeApiVersion": 9,
-  "nodeHeadersVersion": "24.22.1",
+  "nodeHeadersVersion": "26.15.0",
   "icuVersion": "79.1",
   "unicodeVersion": "18.0",
-  "sqliteVersion": "3.54.1",
-  "boostVersion": "1.92.0",
+  "sqliteVersion": "3.55.0",
+  "boostVersion": "1.93.0",
   "doubleConversionVersion": "3.4.0",
   "sources": {
     "boost": {
-      "url": "https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.gz",
-      "sha256": "c4a3b310ddd2472416e091067166b0713be97c63f38c212c484ada022fd296ce",
+      "url": "https://archives.boost.io/release/1.93.0/source/boost_1_93_0.tar.gz",
+      "sha256": "63439228b95bae035ca1c61c3e30fce9d85ffd1adb3ccb759ef99f017b9aa9c2",
       "format": "tar.gz",
-      "prefix": "boost_1_92_0/",
+      "prefix": "boost_1_93_0/",
       "include": [
         "boost/",
+        "libs/charconv/src/",
         "LICENSE_1_0.txt"
       ],
-      "maximumArchiveBytes": 268435456,
+      "maximumArchiveBytes": 276824064,
       "maximumExtractedBytes": 536870912,
-      "role": "compiled headers"
+      "role": "compiled headers and static Charconv implementation"
     },
     "icu": {
       "url": "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-sources.zip",
@@ -33,7 +34,7 @@
       "maximumArchiveBytes": 33554432,
       "maximumExtractedBytes": 536870912,
       "platform": "win32-x64",
-      "role": "compiled common code and embedded Unicode data"
+      "role": "compiled common code, built-in Unicode tables and stub data"
     },
     "icuLinux": {
       "url": "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-sources.tgz",
@@ -47,27 +48,13 @@
       "maximumArchiveBytes": 33554432,
       "maximumExtractedBytes": 536870912,
       "platform": "linux-x64",
-      "role": "compiled common code and embedded Unicode data from the official POSIX source archive"
-    },
-    "icuWindowsTools": {
-      "url": "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-Win64-MSVC2026.zip",
-      "sha256": "c4ae1cbadb4187007f76f8b1bcf3a10deb699395ab3c74df01362bfdfa0f1ac2",
-      "format": "zip",
-      "prefix": "",
-      "include": [
-        "bin64/",
-        "LICENSE"
-      ],
-      "maximumArchiveBytes": 33554432,
-      "maximumExtractedBytes": 268435456,
-      "platform": "win32-x64",
-      "role": "producer-only data-object generator"
+      "role": "compiled common code, built-in Unicode tables and stub data from the POSIX source archive"
     },
     "sqlite": {
-      "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip",
-      "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
+      "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
+      "sha256": "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782",
       "format": "zip",
-      "prefix": "sqlite-amalgamation-3540100/",
+      "prefix": "sqlite-amalgamation-3550000/",
       "include": [
         "sqlite3.c",
         "sqlite3.h"
@@ -92,10 +79,10 @@
       "role": "compiled bounded producer-number conversion"
     },
     "nodeHeaders": {
-      "url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1-headers.tar.gz",
-      "sha256": "322e0a27db9088093ab8347bdc8c7e0aaa21dc9ed548390bf06b394494c09267",
+      "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-headers.tar.gz",
+      "sha256": "2c0357e2b36e35b7c4cab98da6c09e21765c83165da7842faedc7bb09133b176",
       "format": "tar.gz",
-      "prefix": "node-v24.22.1/",
+      "prefix": "node-v26.15.0/",
       "include": [
         "include/node/node_api.h",
         "include/node/node_api_types.h",
@@ -109,8 +96,8 @@
       "role": "build-only Node-API declarations"
     },
     "nodeImportLibrary": {
-      "url": "https://nodejs.org/dist/v24.22.1/win-x64/node.lib",
-      "sha256": "a0a84aa03917b578d286010b7521837e9ff1136ffb2e4a406c14316c33fd06f7",
+      "url": "https://nodejs.org/dist/v26.15.0/win-x64/node.lib",
+      "sha256": "caad0090dc3add94c06abd01e395e8ec0f1586c10071bda1f99480445d695f6f",
       "format": "file",
       "filename": "node.lib",
       "maximumArchiveBytes": 4194304,
@@ -118,8 +105,8 @@
       "role": "build-only Node-API import library"
     },
     "nodeLicense": {
-      "url": "https://raw.githubusercontent.com/nodejs/node/v24.22.1/LICENSE",
-      "sha256": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace",
+      "url": "https://raw.githubusercontent.com/nodejs/node/v26.15.0/LICENSE",
+      "sha256": "8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c",
       "format": "file",
       "filename": "LICENSE",
       "maximumArchiveBytes": 262144,

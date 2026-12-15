@@ -16,3 +16,8 @@ export declare function resolveResourceProfile(
   /** @type {*} */ policy: any,
   /** @type {*} */ invocation: any,
 ): any;
+/** Classify an actual owner code without searching exception text. */
+export declare function isCapacityCode(
+  /** @type {string} */ code: string,
+): boolean;
+export { capacityError } from "./control-snapshot.js";

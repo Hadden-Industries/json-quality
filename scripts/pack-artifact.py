@@ -6,7 +6,8 @@ import sys
 import zipfile
 
 
-def pack(source, destination, maximum):
+def pack(source, destination, maximum, *, actions=False):
+    """Keep immutable release ZIPs unchanged. Compress only new Actions transports."""
     root = pathlib.Path(source).resolve(strict=True)
     if not root.is_dir():
         raise ValueError("Artifact source must be a directory")
@@ -34,6 +35,13 @@ def pack(source, destination, maximum):
     with zipfile.ZipFile(destination, "x", compression=zipfile.ZIP_STORED) as output:
         for path, name, before in entries:
             entry = zipfile.ZipInfo(name, date_time=(2000, 1, 1, 0, 0, 0))
+            if actions and path.suffix.lower() not in {".tgz", ".gz", ".zip", ".xz", ".zst"}:
+                # The uploader transfers these bytes as-is. Set each explicit
+                # ZipInfo's method rather than the ZipFile constructor default.
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.compress_level = 9 if path.suffix.lower() in {
+                    ".json", ".jsonl", ".md", ".txt", ".ndjson", ".sarif",
+                } else 6
             permissions = 0o755 if before.st_mode & 0o111 else 0o644
             entry.external_attr = (stat.S_IFREG | permissions) << 16
             written = 0
@@ -50,4 +58,6 @@ def pack(source, destination, maximum):
 
 
 if __name__ == "__main__":
-    pack(sys.argv[1], sys.argv[2], int(sys.argv[3]))
+    if sys.argv[4:] not in ([], ["--actions"]):
+        raise ValueError("Expected SOURCE DESTINATION MAXIMUM [--actions]")
+    pack(sys.argv[1], sys.argv[2], int(sys.argv[3]), actions=bool(sys.argv[4:]))

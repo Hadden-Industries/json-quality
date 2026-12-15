@@ -21,6 +21,14 @@ export function isJsonLinesPath(/** @type {*} */ path) {
   return path.endsWith(".jsonl") || path.endsWith(".ndjson");
 }
 
+/** npm owns these basenames at any depth, independently of local exceptions. */
+export function isNpmLockfile(/** @type {string} */ path) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return ["package-lock.json", "npm-shrinkwrap.json"].includes(
+    process.platform === "win32" ? name.toLowerCase() : name,
+  );
+}
+
 /** A checked source's literal identity selects its grammar/framing contract. */
 export function jsonSourceFormat(/** @type {*} */ path) {
   if (isStrictJsonPath(path)) return "json";

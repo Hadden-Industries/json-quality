@@ -42,6 +42,7 @@ permissions:
   contents: read
 concurrency:
   group: json-quality-release-mutation
+  queue: max
   cancel-in-progress: false
 defaults:
   run:
@@ -64,6 +65,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       artifact-id: ${{ steps.admitted.outputs.artifact-id }}
       artifact-digest: ${{ steps.admitted.outputs.artifact-digest }}
@@ -89,9 +91,13 @@ jobs:
           retention-days: 1
   archive:
     needs: admit
+    if: ${{ !cancelled() && needs.admit.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     environment: github-archival
+    outputs:
+      artifact-id: ${{ steps.effect.outputs.artifact-id }}
+      artifact-digest: ${{ steps.effect.outputs.artifact-digest }}
     permissions:
       contents: write
       actions: read
@@ -125,9 +131,46 @@ jobs:
           JSON_QUALITY_BUILD_ATTESTATION: ${{ steps.attest.outputs.bundle-path }}
         run: node scripts/release-command.js archive "${{ runner.temp }}/admitted" "${{ runner.temp }}/effect-scratch"
       - uses: ./.github/actions/upload-writer-evidence
+        id: effect
         timeout-minutes: 5
         if: always()
         with:
           name: "effect-archive-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/admitted"
+          retention-days: 90
+  complete:
+    needs: [admit, archive]
+    if: ${{ !cancelled() && needs.admit.result == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    steps:
+      - name: Require a successful archival writer
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: >-
+          node --input-type=module -e 'import assert from "node:assert/strict"; const needs=JSON.parse(process.env.NEEDS_JSON); assert.equal(needs.archive?.result,"success","Archival writer did not succeed");'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-producer
+      - name: Observe immutable publication and protected defaults
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADMISSION_ARTIFACT_ID: ${{ needs.admit.outputs.artifact-id }}
+          ADMISSION_ARTIFACT_DIGEST: ${{ needs.admit.outputs.artifact-digest }}
+          EFFECT_ARTIFACT_ID: ${{ needs.archive.outputs.artifact-id }}
+          EFFECT_ARTIFACT_DIGEST: ${{ needs.archive.outputs.artifact-digest }}
+          ADMISSION_RECEIPT_SHA: ${{ needs.admit.outputs.receipt-sha256 }}
+        run: node scripts/complete-archive.js "${{ runner.temp }}/archive-observation" "${{ runner.temp }}/archive-observation-scratch"
+      - uses: ./.github/actions/upload-writer-evidence
+        if: always()
+        timeout-minutes: 5
+        with:
+          name: archive-observation-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/archive-observation
           retention-days: 90

@@ -11,7 +11,6 @@ import {
   synchronizePackageVersion,
   VERSION_PROJECTION_PATHS,
 } from "../scripts/project-package-version.js";
-import { projectNativePackages } from "../scripts/project-native-packages.js";
 import {
   releaseDocumentationInputs,
   releaseDocuments,
@@ -33,12 +32,7 @@ const sources = () =>
 const withoutCurrentVersions = (source) => {
   const lock = JSON.parse(source);
   delete lock.version;
-  for (const path of [
-    "",
-    "native/prebuilt/linux-x64",
-    "native/prebuilt/win32-x64",
-  ])
-    delete lock.packages[path].version;
+  delete lock.packages[""].version;
   return lock;
 };
 
@@ -57,19 +51,8 @@ test("future candidate projection changes owned identities without changing depe
   assert.deepEqual(files, before);
   const lock = JSON.parse(output["package-lock.json"]);
   assert.equal(lock.version, future.version);
-  for (const path of [
-    "",
-    "native/prebuilt/linux-x64",
-    "native/prebuilt/win32-x64",
-  ])
-    assert.equal(lock.packages[path].version, future.version);
-  for (const path of VERSION_PROJECTION_PATHS.filter(
-    (path) => path !== "package-lock.json",
-  )) {
-    const expected = JSON.parse(before[path]);
-    expected.version = future.version;
-    assert.deepEqual(JSON.parse(output[path]), expected);
-  }
+  assert.equal(lock.packages[""].version, future.version);
+  assert.deepEqual(VERSION_PROJECTION_PATHS, ["package-lock.json"]);
   assert.deepEqual(
     withoutCurrentVersions(output["package-lock.json"]),
     withoutCurrentVersions(before["package-lock.json"]),
@@ -98,8 +81,6 @@ function fixture(t) {
       "package.json",
       "assets/json-quality-policy-inputs.json",
       "LICENSE",
-      "native/prebuilt/linux-x64/LICENSE",
-      "native/prebuilt/win32-x64/LICENSE",
     ]),
   ];
   for (const path of paths) {
@@ -111,6 +92,7 @@ function fixture(t) {
     "native/prebuilt/linux-x64/component.json",
     "native/prebuilt/linux-x64/json-quality.node",
   ]) {
+    mkdirSync(dirname(join(directory, path)), { recursive: true });
     writeFileSync(
       join(directory, path),
       `Unchanged independently owned bytes: ${path}\n`,
@@ -153,7 +135,54 @@ test("version synchronization ignores JSON member order and whitespace without r
   assert.deepEqual(snapshot(), before, "Equal projections must preserve bytes");
 });
 
-test("one package version edit synchronizes companions and lock identities while preserving policy inventory and fingerprint", (t) => {
+test("current documentation follows the repository, Node policy and contract cohort", (t) => {
+  const { directory, snapshot } = fixture(t);
+  const update = (path, changes) => {
+    const target = join(directory, path);
+    const value = JSON.parse(readFileSync(target));
+    writeFileSync(target, JSON.stringify({ ...value, ...changes }));
+  };
+  update("package.json", {
+    repository: {
+      ...metadata.repository,
+      url: "git+https://github.com/example/json-sample.git",
+    },
+  });
+  update("assets/node-support.json", { minimum: "24.0.0" });
+  const nextCohort = metadata.jsonQuality.cohortVersion + 1;
+  update("schemas/contract-cohort.json", {
+    cohortVersion: nextCohort,
+    configurationSchemaVersion: 5,
+    eventSchemaVersion: 6,
+    nativeProtocolVersion: 6,
+    componentSchemaVersion: 6,
+    nodeApiVersion: 10,
+  });
+  const expected = [...releaseDocuments];
+  const before = snapshot();
+  assert.deepEqual(synchronizePackageVersion(directory), expected);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(
+    synchronizePackageVersion(directory, { write: true }),
+    expected,
+  );
+  const after = snapshot();
+  assert.ok(
+    after["README.md"].includes(
+      `https://github.com/example/json-sample/blob/v${metadata.version}/docs/consumer-guide.md`,
+    ),
+  );
+  assert.ok(after["docs/migration-guide.md"].includes("Node.js 24.0.0"));
+  assert.ok(
+    after["docs/consumer-guide.md"].includes(
+      `cohort ${nextCohort}, events 6, configuration/source-contract 5, native protocol 6, component schema 6 and Node-API 10`,
+    ),
+  );
+  assert.equal(after["package-lock.json"], before["package-lock.json"]);
+  assert.deepEqual(synchronizePackageVersion(directory), []);
+});
+
+test("one package version edit synchronizes the lock identity while preserving policy inventory and fingerprint", (t) => {
   const { directory, snapshot } = fixture(t);
   const fingerprint = policyResolverFingerprint(directory);
   writeFileSync(
@@ -185,7 +214,6 @@ test("one package version edit synchronizes companions and lock identities while
     before["assets/json-quality-policy-inputs.json"],
   );
   assert.equal(policyResolverFingerprint(directory), fingerprint);
-  projectNativePackages(directory);
   assert.deepEqual(synchronizePackageVersion(directory), []);
   assert.deepEqual(synchronizePackageVersion(directory, { write: true }), []);
   assert.deepEqual(snapshot(), after);
@@ -215,9 +243,9 @@ test("version synchronization refuses malformed identity or substituted lock tar
     JSON.stringify({ ...metadata, version: "7.8.9" }),
   );
   const lock = JSON.parse(files["package-lock.json"]);
-  lock.packages[
-    "node_modules/@hadden-industries/json-quality-win32-x64"
-  ].resolved = "unowned/location";
+  lock.packages[""].optionalDependencies = {
+    "old-companion": "file:unowned/location",
+  };
   writeFileSync(join(directory, "package-lock.json"), JSON.stringify(lock));
   const before = snapshot();
   assert.throws(() => synchronizePackageVersion(directory, { write: true }));
@@ -234,10 +262,7 @@ test("version synchronization refuses malformed later projections before any wri
     join(directory, "package.json"),
     JSON.stringify({ ...metadata, version: "7.8.9" }),
   );
-  writeFileSync(
-    join(directory, "native/prebuilt/win32-x64/package.json"),
-    '{"version":',
-  );
+  writeFileSync(join(directory, "docs/release-versions.json"), '{"version":');
   const before = snapshot();
   assert.throws(
     () => synchronizePackageVersion(directory, { write: true }),
@@ -260,7 +285,7 @@ test("version CLI and native metadata imports remain read-only outside the check
     [
       "--input-type=module",
       "-e",
-      `import ${JSON.stringify(new URL("../scripts/project-native-packages.js", import.meta.url).href)};`,
+      `import ${JSON.stringify(new URL("../src/native-packages.js", import.meta.url).href)};`,
     ],
     { cwd, encoding: "utf8", windowsHide: true },
   );
