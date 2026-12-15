@@ -228,8 +228,9 @@ The provider queue has a limit, and arrival order cannot establish authority.
 A pending stage run or an observation older than an hour can invalidate a previously approved dispatch.
 Check the recorded outcome before requesting any new attempt.
 
-Workflow dependency lockfile migration remains a separate compatibility change.
-Current external action references retain reviewed full SHA pins.
+The workflow dependency lock trial verified the pilot graph and SHA rollback independently.
+See `docs/release/action-lock-trial.md` in the source checkout.
+Current external action references retain reviewed full SHA pins pending hosted eligibility and enforcement.
 
 ### Rehearse the next release runs locally
 

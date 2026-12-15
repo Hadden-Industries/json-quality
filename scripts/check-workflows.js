@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
 import {
   ACTION_CATALOG_PATH,
+  actionLockHold,
   checkActionProjections,
   readActionCatalog,
 } from "./project-action-versions.mjs";
@@ -398,8 +399,77 @@ function checkQualificationUploads(workflows) {
   }
 }
 
+/** A ./ action runs out of the populated workspace. Reusable workflow calls
+ * have their own defining workflow and are checked separately by the caller
+ * graph. Never substitute the workflow commit for a candidate checkout. */
+function checkWorkspaceSources(workflows, actions) {
+  const sources = [];
+  for (const [path, workflow] of workflows) {
+    for (const [jobName, job] of Object.entries(workflow.jobs)) {
+      const steps = job.steps ?? [];
+      const local = steps.filter((step) => step.uses?.startsWith("./"));
+      if (!local.length) continue;
+      const message =
+        path +
+        "/" +
+        jobName +
+        ": local actions require one reviewed workspace checkout";
+      const checkouts = steps.filter((step) =>
+        step.uses?.startsWith("actions/checkout@"),
+      );
+      const [checkout] = checkouts;
+      assert.ok(
+        checkouts.length === 1 &&
+          steps.indexOf(checkout) < steps.indexOf(local[0]) &&
+          !Object.hasOwn(checkout, "if") &&
+          !checkout["continue-on-error"] &&
+          checkout.with?.["persist-credentials"] === false &&
+          !Object.hasOwn(checkout.with, "path"),
+        message,
+      );
+      const repository = checkout.with.repository ?? "${{ github.repository }}";
+      const ref = checkout.with.ref ?? "${{ github.sha }}";
+      const producer = path === "./.github/workflows/native-producer.yml";
+      assert.equal(
+        repository,
+        producer
+          ? "${{ job.workflow_repository }}"
+          : "${{ github.repository }}",
+        message,
+      );
+      assert.equal(
+        ref,
+        producer ? "${{ job.workflow_sha }}" : "${{ github.sha }}",
+        message,
+      );
+      sources.push({
+        workflow: path,
+        job: jobName,
+        repository,
+        ref,
+        actions: local.map((step) => step.uses),
+      });
+    }
+  }
+  for (const [path, action] of actions) {
+    assert.ok(
+      !action.runs.steps?.some((step) =>
+        step.uses?.startsWith("actions/checkout@"),
+      ),
+      path + ": nested actions cannot replace the workspace checkout",
+    );
+  }
+  return sources;
+}
+
 /** Check every local caller before expensive hosted fan-out, including dormant release paths. */
-export function checkWorkflows({ root = repository, overrides = {} } = {}) {
+export function checkWorkflows({
+  root = repository,
+  overrides = {},
+  includeSources = false,
+} = {}) {
+  const hold = actionLockHold(root);
+  assert.ok(!hold, hold);
   const actionVersions = readActionCatalog(root).actions;
   checkMinimalCliCommands();
   const read = (path) => {
@@ -1393,7 +1463,9 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   // Resolve the underlying action and its setup before checking its receipt.
   checkQualificationUploads(workflows);
   assert.ok(callers > 0);
+  const sources = checkWorkspaceSources(workflows, actions);
   return {
+    ...(includeSources ? { sources } : {}),
     workflows: workflows.size,
     localActions: actions.size,
     transferCallers: callers,

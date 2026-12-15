@@ -9,6 +9,7 @@ import { native, budgets } from "./qualification-process.js";
 // Only reference-toolchain, policy and release-controller tests run once.
 // Never infer that a new release-* file is independent of the consumer runtime.
 const producerOnly = new Set([
+  "tests/action-lock.test.js",
   "tests/affected-tests.test.js",
   "tests/architecture.test.js",
   "tests/node-support.test.js",

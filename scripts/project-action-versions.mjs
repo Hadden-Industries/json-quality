@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Port OwlAPI's checked projection of external Action pins.
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isScalar, parseDocument, visit } from "yaml";
@@ -135,11 +141,24 @@ function actionConsumers(root) {
   return [...workflows, ...actions];
 }
 
+/** Hosted enforcement has not been demonstrated for this SHA-only repository.
+ * A generated lock belongs in a separate trial. Never let a catalogue write
+ * undo a proposed enrollment, even during interrupted setup. */
+export function actionLockHold(root = repository) {
+  const path = ".github/workflows/actions.lock";
+  return lstatSync(resolve(root, path), { throwIfNoEntry: false })
+    ? path +
+        ": hosted enrollment unavailable under the current SHA policy. Keep the native trial isolated."
+    : null;
+}
+
 function planActionProjections(root, write) {
   const { actions } = readActionCatalog(root);
   const used = new Set();
   const changes = [];
   const violations = [];
+  const hold = actionLockHold(root);
+  if (hold) violations.push(hold);
   for (const file of actionConsumers(root)) {
     const target = resolve(root, file);
     const source = readFileSync(target, "utf8");
@@ -170,6 +189,8 @@ export function writeActionProjections(root = repository) {
   for (const { target, source } of changes)
     if (readFileSync(target, "utf8") !== source)
       throw new Error(`${target}: changed during action projection`);
+  const hold = actionLockHold(root);
+  if (hold) return [hold];
   for (const { target, projected } of changes) writeFileSync(target, projected);
   return [];
 }

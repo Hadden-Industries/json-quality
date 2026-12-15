@@ -1,0 +1,102 @@
+name: Trusted Git JSON source qualification
+on:
+  workflow_call:
+    inputs:
+      trusted-repository:
+        type: string
+        required: true
+      trusted-commit-id:
+        type: string
+        required: true
+      candidate-repository:
+        type: string
+        required: true
+      candidate-commit-id:
+        type: string
+        required: true
+      capacity-limits:
+        description: JSON true, false or capacity overrides; trusted caller capacity policy
+        type: string
+        default: "true"
+      timeout-minutes:
+        description: Job deadline within GitHub runner limits
+        type: number
+        default: 120
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      JSON_QUALITY_CAPACITY_LIMITS: ${{ inputs.capacity-limits }}
+    steps:
+      - name: Validate immutable producer and consumer identities
+        env:
+          PRODUCER_REPOSITORY: ${{ job.workflow_repository }}
+          PRODUCER_SHA: ${{ job.workflow_sha }}
+          TRUSTED_COMMIT_ID: ${{ inputs.trusted-commit-id }}
+          CANDIDATE_COMMIT_ID: ${{ inputs.candidate-commit-id }}
+        run: |
+          node --input-type=module -e 'if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(process.env.PRODUCER_REPOSITORY ?? "")) throw new Error("Producer repository is required"); for (const key of ["PRODUCER_SHA", "TRUSTED_COMMIT_ID", "CANDIDATE_COMMIT_ID"]) if (!/^[a-f0-9]{40}$/u.test(process.env[key] ?? "")) throw new Error("Full immutable commits are required")'
+          git config --global core.autocrlf false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: producer
+          persist-credentials: false
+      - name: Verify checked-out producer before executing its code
+        env:
+          PRODUCER_SHA: ${{ job.workflow_sha }}
+        run: |
+          node --input-type=module -e 'import { execFileSync } from "node:child_process"; import { readFileSync } from "node:fs"; if (execFileSync("git", ["-C", "producer", "rev-parse", "HEAD"], { encoding: "utf8" }).trim() !== process.env.PRODUCER_SHA || JSON.parse(readFileSync("producer/package.json", "utf8")).name !== "@hadden-industries/json-quality") throw new Error("Producer identity mismatch")'
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: producer/.node-version
+          package-manager-cache: false
+      - name: Select the producer npm
+        working-directory: producer
+        run: |
+          npm exec --global --call 'node scripts/qualification-process.js producer-npm'
+          npm_prefix="$(npm prefix --global)"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            echo "$npm_prefix" >> "$GITHUB_PATH"
+          else
+            echo "$npm_prefix/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Acquire the immutable producer graph
+        working-directory: producer
+        run: npm run install:producer-dependencies
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.trusted-repository }}
+          ref: ${{ inputs.trusted-commit-id }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: ${{ inputs.candidate-repository }}
+          ref: ${{ inputs.candidate-commit-id }}
+          path: candidate
+          persist-credentials: false
+      - name: Qualify candidate JSON as data under trusted policy
+        env:
+          JSON_QUALITY_TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          JSON_QUALITY_CANDIDATE_ROOT: ${{ github.workspace }}/candidate
+          JSON_QUALITY_TRUSTED_COMMIT_ID: ${{ inputs.trusted-commit-id }}
+          JSON_QUALITY_CANDIDATE_COMMIT_ID: ${{ inputs.candidate-commit-id }}
+          JSON_QUALITY_RUNTIME_CONTROLS: '{"maxCheckTimeMs":600000}'
+          NODE_OPTIONS: ""
+          NODE_PATH: ""
+          GH_TOKEN: ""
+          GITHUB_TOKEN: ""
+        timeout-minutes: 15
+        run: node producer/src/qualification-cli.js
