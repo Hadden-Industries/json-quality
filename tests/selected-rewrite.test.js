@@ -155,7 +155,14 @@ function invoke(root, args, exit, withoutGit = false) {
   );
   assert.ifError(result.error);
   assert.equal(result.status, exit, result.stdout + result.stderr);
-  assert.equal(result.stderr, "");
+  // The minimum runtime warns on first use of path.posix.matchesGlob.
+  if (process.versions.node === "22.13.0" && result.stderr !== "") {
+    assert.equal(
+      result.stderr,
+      `(node:${result.pid}) ExperimentalWarning: glob is an experimental feature and might change at any time\n` +
+        "(Use `node --trace-warnings ...` to show where the warning was created)\n",
+    );
+  } else assert.equal(result.stderr, "");
   const events = result.stdout.trim().split("\n").map(JSON.parse);
   for (const event of events) {
     assert.equal(validateJsonQualityEvent(event), true, JSON.stringify(event));
