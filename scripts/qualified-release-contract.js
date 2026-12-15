@@ -7,12 +7,8 @@ import {
   verifyBuildEvidence,
 } from "./release-promotion-evidence.js";
 import { isDeepStrictEqual } from "node:util";
-import { sameJobExecution } from "./github-job-execution.js";
-import { verifyArchiveObservation } from "./archive-observation-contract.js";
-import {
-  currentWriterRun,
-  verifyWriterArtifactReceipt,
-} from "./writer-artifact-receipt.js";
+import { verifyArchiveObserver } from "./archive-observation-contract.js";
+export { verifyArchiveObserver };
 import { verifyStableAssets } from "./release-asset-identity.js";
 import { requestedIntents } from "./release-records.js";
 import {
@@ -100,65 +96,6 @@ export function verifyArchivedDecisions(
   return accepted;
 }
 
-/** A later successful observation can settle only the observer failure. The
- * original effect, its upload and the failed attempt remain independently bound. */
-export function verifyArchiveObserver(original, observer, origin, matrix) {
-  const { provider, archiveObservation, writerReceipt } = observer;
-  assert.equal(observer.phase, "archive-observer");
-  assert.equal(original.run.id, Number(origin.run));
-  assert.equal(original.run.run_attempt, Number(origin.attempt));
-  assert.equal(provider.run.id, original.run.id);
-  assert.ok(provider.run.run_attempt > original.run.run_attempt);
-  verifyRun(original, "archive", origin.controller, matrix, {
-    reconciled: true,
-  });
-  verifyRun(provider, "archive", origin.controller, matrix);
-  for (const { run, jobs } of [original, provider]) {
-    assert.ok(currentWriterRun("archive", run));
-    assert.equal(run.repository.id, original.run.repository.id);
-    assert.equal(run.head_repository.id, run.repository.id);
-    assert.equal(run.head_repository.full_name, releaseRepository);
-    assert.equal(
-      new Set(jobs.jobs.map((job) => job.id)).size,
-      jobs.jobs.length,
-    );
-    assert.ok(jobs.jobs.some((job) => job.name === "complete"));
-  }
-  const writer = original.jobs.jobs.find((job) => job.name === "archive");
-  const retained = provider.jobs.jobs.find((job) => job.name === "archive");
-  assert.equal(
-    writer.conclusion,
-    "success",
-    "A failed archive writer requires native settlement",
-  );
-  assert.ok(
-    sameJobExecution(writer, retained),
-    "Observer rerun changed the archive writer",
-  );
-  const effect = (job) =>
-    job.steps.filter((step) => step.name === "Apply admitted release effect");
-  const steps = effect(writer);
-  assert.equal(steps.length, 1);
-  assert.equal(steps[0].status, "completed");
-  assert.equal(steps[0].conclusion, "success");
-  assert.deepEqual(effect(retained), steps);
-  verifyArchiveObservation(
-    { ...provider, phase: "archive" },
-    archiveObservation,
-  );
-  const { receipt } = archiveObservation;
-  assert.deepEqual(receipt.writer, { ...origin, jobId: writer.id });
-  assert.deepEqual(receipt.writerReceipt, writerReceipt);
-  verifyWriterArtifactReceipt(
-    writerReceipt.receipt,
-    original.run,
-    writer,
-    `effect-archive-${origin.attempt}`,
-  );
-  assert.deepEqual(receipt.subject.publication, origin);
-  return receipt.subject;
-}
-
 /** Only a natively owner-signed checkpoint may supply these records after provider expiry. */
 export function verifyQualifiedTarget(record, expected) {
   assert.equal(record.schemaVersion, 1);
@@ -225,6 +162,14 @@ export function verifyQualifiedTarget(record, expected) {
   const observers = proof.providers.filter(
     (item) => item.phase === "archive-observer",
   );
+  const recoveryWriter = observers[0]?.recoveryWriter;
+  assert.equal(
+    [...files.keys()].filter((name) => name.startsWith("no-effect-archive-"))
+      .length,
+    recoveryWriter ? 1 : 0,
+    "Archive recovery marker requires its observer and writer",
+  );
+  let archiveSettlement;
   if (observers.length) {
     assert.equal(observers.length, 1);
     assert.ok(context.archive);
@@ -276,11 +221,40 @@ export function verifyQualifiedTarget(record, expected) {
           },
         );
       if (phase === "archive" && observers.length) {
+        // A recovery performs no publication. Its verification belongs to the
+        // recovery job, while the journal and its settlement belong to origin.
+        const writer = recoveryWriter
+          ? {
+              run: String(recoveryWriter.run.id),
+              attempt: String(recoveryWriter.run.run_attempt),
+              controller: recoveryWriter.run.head_sha,
+            }
+          : origin;
+        if (recoveryWriter) {
+          assert.notEqual(writer.run, origin.run);
+          const marker = `no-effect-archive-${writer.run}-${writer.attempt}.json`;
+          assert.ok(
+            files.has(marker),
+            "Missing archive recovery no-request marker",
+          );
+          assert.deepEqual(JSON.parse(files.get(marker)), {
+            schemaVersion: 1,
+            phase: "archive",
+            state: "no-request",
+            ...writer,
+            manifestSha256: expected.manifestSha256,
+          });
+          assert.ok(
+            !files.get(effectJournal("archive", writer))?.length,
+            "Archive recovery writer issued a request",
+          );
+        }
         const subject = verifyArchiveObserver(
-          item.provider,
+          recoveryWriter ?? item.provider,
           observers[0],
-          origin,
+          writer,
           release.matrix,
+          origin,
         );
         assert.equal(subject.version, release.version);
         assert.equal(subject.tagSubject.source.commit, release.source.commit);
@@ -293,7 +267,7 @@ export function verifyQualifiedTarget(record, expected) {
           ["release-acceptance.json", subject.acceptanceSha256],
           [effectJournal("archive", origin), subject.journalSha256],
           [
-            `archive-verification-${origin.run}-${origin.attempt}.json`,
+            `archive-verification-${writer.run}-${writer.attempt}.json`,
             subject.verificationSha256,
           ],
         ]) {
@@ -303,11 +277,12 @@ export function verifyQualifiedTarget(record, expected) {
           );
           assert.equal(sha256(files.get(name)), digest);
         }
-        continue;
+        if (!recoveryWriter) continue;
       }
       if (
         ["stage", "archive"].includes(phase) &&
-        item.provider.run.conclusion !== "success" &&
+        (item.provider.run.conclusion !== "success" ||
+          (phase === "archive" && recoveryWriter)) &&
         !completedNativeStage
       ) {
         assert.ok(
@@ -328,11 +303,22 @@ export function verifyQualifiedTarget(record, expected) {
         assert.equal(decision.owner, "maksymshostak");
         assert.equal(decision.version, release.version);
         assert.equal(decision.manifestSha256, expected.manifestSha256);
-        assert.ok(
-          JSON.parse(files.get("recovery-records.json")).some((entry) =>
-            isDeepStrictEqual(entry, decision),
-          ),
-        );
+        const decisions = JSON.parse(files.get("recovery-records.json"));
+        if (phase === "archive")
+          assert.deepEqual(
+            decisions.filter(
+              (entry) =>
+                entry.phase === phase &&
+                String(entry.run) === origin.run &&
+                String(entry.attempt) === origin.attempt,
+            ),
+            [decision],
+            "Archive recovery must match one original owner decision",
+          );
+        else
+          assert.ok(
+            decisions.some((entry) => isDeepStrictEqual(entry, decision)),
+          );
         const journal = files.get(effectJournal(phase, origin));
         assert.ok(journal);
         assert.equal(sha256(journal), decision.journalSha256);
@@ -419,6 +405,7 @@ export function verifyQualifiedTarget(record, expected) {
               );
           }
         }
+        if (phase === "archive") archiveSettlement = settled[0];
         reconciled = true;
       }
       verifyRun(
@@ -639,7 +626,13 @@ export function verifyQualifiedTarget(record, expected) {
       1,
     );
   }
-  return { release, context, files, providers: proof.providers };
+  return {
+    release,
+    context,
+    files,
+    providers: proof.providers,
+    ...(archiveSettlement ? { archiveSettlement } : {}),
+  };
 }
 
 /** Compact closure is emitted only alongside a fully verified target by the checkpoint writer. */

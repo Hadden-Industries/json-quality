@@ -173,8 +173,10 @@ import {
 import { journalEffect, sealBundle } from "../scripts/release-records.js";
 import { completeArchive } from "../scripts/complete-archive.js";
 import {
+  authenticatedHistoricalSettlements,
   exportHistoryRecord,
   readEffectHistory,
+  verifyEffectHistory,
 } from "../scripts/release-provider.js";
 import { prepareWriterAdmission } from "../scripts/release-writer-admission.js";
 
@@ -750,6 +752,175 @@ test("a failed observer acquisition survives expiry as a refusal, never as a pub
     );
   }
   assert.equal(f.native(), 0);
+});
+
+function rerunAfterCancellation(t) {
+  const f = archiveWorld(t);
+  const receipt = f.execute("first");
+  const later = structuredClone(f.observed);
+  Object.assign(f.observed.run, {
+    status: "completed",
+    conclusion: "cancelled",
+  });
+  Object.assign(f.jobs[2], {
+    status: "completed",
+    conclusion: "cancelled",
+    runner_id: 0,
+    steps: [],
+  });
+  Object.assign(later.run, {
+    status: "completed",
+    conclusion: "success",
+    run_attempt: 2,
+  });
+  for (const job of later.jobs.jobs) {
+    job.id += 100;
+    job.run_attempt = 2;
+    job.status = "completed";
+    job.conclusion = "success";
+  }
+  receipt.observer.attempt = "2";
+  const upload = {
+    jobId: 122,
+    receipt: {
+      ...f.writerReceipt.receipt,
+      id: 201,
+      attempt: 2,
+      name: "archive-observation-2",
+      job: "complete",
+    },
+  };
+  const collect = (name) => {
+    const directory = join(f.root, name + "-receipt");
+    mkdirSync(directory);
+    writeFileSync(
+      join(directory, "archive-observation.json"),
+      jsonBytes(receipt),
+    );
+    return readEffectHistory({}, join(f.root, name), undefined, {
+      pages: (path) =>
+        path.includes("/github-release.yml/") ? [later.run] : [],
+      provider: (_id, attempt) =>
+        structuredClone(attempt === 1 ? f.observed : later),
+      download: (_id, _attempt, role) => {
+        if (role === "effect-archive-1")
+          return { directory: f.directory, writerReceipt: f.writerReceipt };
+        assert.equal(role, "archive-observation-2");
+        return { directory, writerReceipt: upload };
+      },
+    });
+  };
+  return { f, receipt, later, upload, collect };
+}
+
+test("a conclusively unassigned observer cannot hide a successful rerun or excuse a missing writer execution", (t) => {
+  const { f, collect } = rerunAfterCancellation(t);
+  const [original, later] = collect("observed");
+  assert.equal(original.archiveObservation, undefined);
+  assert.equal(later.originalAttempt, 1);
+  assert.equal(later.archiveObservation.receipt.observer.attempt, "2");
+  f.jobs[2].runner_name = "ambiguous";
+  assert.throws(() => collect("ambiguous"), /execution identity/u);
+  delete f.jobs[2].runner_name;
+  f.jobs[1].runner_id = 0;
+  assert.throws(() => collect("writer"), /execution identity/u);
+});
+
+test("a successful observer rerun preserves exactly the verified recovery settlement", (t) => {
+  const { f, receipt, later, upload } = rerunAfterCancellation(t);
+  const origin = { ...receipt.subject.publication, run: "16" };
+  const publication = structuredClone(f.observed);
+  publication.phase = "archive";
+  publication.run.id = 16;
+  for (const job of publication.jobs.jobs) job.run_id = 16;
+  const first = JSON.parse(
+    readFileSync(join(f.directory, "archive-17-1.jsonl"), "utf8").split(
+      "\n",
+    )[0],
+  );
+  const intent = { ...first, ...origin, operation: "github-classification" };
+  publication.journal = Buffer.from(JSON.stringify(intent) + "\n");
+  const decision = {
+    schemaVersion: 1,
+    phase: "archive",
+    disposition: "complete-read-only",
+    owner: "maksymshostak",
+    run: "16",
+    attempt: "1",
+    manifestSha256: intent.manifestSha256,
+    version: intent.version,
+    journalSha256: sha256(publication.journal),
+  };
+  receipt.subject.publication = origin;
+  receipt.subject.journalSha256 = decision.journalSha256;
+  const recovery = {
+    ...f.observed,
+    phase: "archive",
+    writerReceipt: f.writerReceipt,
+    noEffect: {
+      schemaVersion: 1,
+      state: "no-request",
+      phase: "archive",
+      run: "17",
+      attempt: "1",
+      controller: f.env.GITHUB_SHA,
+      manifestSha256: intent.manifestSha256,
+    },
+    settlements: [decision, { ...decision, run: "999" }],
+  };
+  const confirmed = {
+    ...later,
+    phase: "archive",
+    originalAttempt: 1,
+    archiveObservation: { receipt, upload },
+  };
+  const history = [publication, recovery, confirmed];
+  const check = () =>
+    verifyEffectHistory(
+      history,
+      { run: "100", attempt: "1" },
+      { package: intent.package, version: intent.version },
+    );
+  assert.deepEqual(
+    authenticatedHistoricalSettlements(history).map((s) => s.record),
+    [decision],
+  );
+  assert.equal(check()[0].intent.operation, "github-classification");
+  assert.equal(recovery.run.conclusion, "cancelled");
+  assert.equal(confirmed.settlements, undefined);
+  const checkpoint = exportHistoryRecord(history);
+  const replay = readEffectHistory(
+    {},
+    join(f.root, "signed"),
+    {},
+    {
+      checkpoint: () => checkpoint.entries,
+      pages: () => [],
+    },
+  );
+  assert.deepEqual(
+    authenticatedHistoricalSettlements(replay).map((s) => s.record),
+    [decision],
+  );
+  for (const mutate of [
+    (h) => h[2].jobs.jobs[1].runner_id++,
+    (h) => h[2].archiveObservation.receipt.writer.jobId++,
+    (h) => (h[2].archiveObservation.receipt.subject.publication.run = "999"),
+    (h) => (h[1].noEffect.manifestSha256 = "a".repeat(64)),
+    (h) => h[1].writerReceipt.receipt.id++,
+    (h) => (h[0].journal = Buffer.from("other")),
+  ]) {
+    const bad = structuredClone(history);
+    bad[0].journal = Buffer.from(bad[0].journal);
+    mutate(bad);
+    assert.throws(() =>
+      verifyEffectHistory(
+        bad,
+        { run: "100", attempt: "1" },
+        { package: intent.package, version: intent.version },
+      ),
+    );
+  }
 });
 
 test("cancelled or substituted original writers never initiate a completion read", (t) => {

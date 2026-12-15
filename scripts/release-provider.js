@@ -14,6 +14,7 @@ import { native, budgets } from "./qualification-process.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
 import { recoveryArtifactNames } from "./release-records.js";
 import {
+  verifyArchiveObserver,
   verifyArchiveObservation,
   verifyArchiveAcquisitionFailure,
 } from "./archive-observation-contract.js";
@@ -242,7 +243,13 @@ function originalJobAttempt(
     if (!found || found.conclusion === "skipped") continue;
     // A successful checkpoint can follow cancellation before scheduling.
     // Effect recovery must still account for every failed writer attempt.
-    if (requireSuccess && cancelledBeforeAssignment(found)) continue;
+    if (
+      (requireSuccess ||
+        (name === "complete" &&
+          run.path === ".github/workflows/github-release.yml")) &&
+      cancelledBeforeAssignment(found)
+    )
+      continue;
     if (sameJobExecution(found, current)) {
       assert.equal(found.status, "completed");
       assert.equal(found.conclusion, current.conclusion);
@@ -1018,6 +1025,91 @@ function otherVersionHistory(entry, subject) {
   return admitted.version !== subject.version && !admitted.sharedAvailability;
 }
 
+/** A successful rerun of an observer may confirm a read-only recovery.
+ * The earlier attempt remains failed and unrelated settlements stay out. */
+function observedArchiveSettlements(history) {
+  const confirmed = new Map();
+  for (const later of history) {
+    if (
+      later.phase !== "archive" ||
+      !later.originalAttempt ||
+      later.run.conclusion !== "success" ||
+      !later.archiveObservation
+    )
+      continue;
+    const writers = history.filter(
+      (entry) =>
+        entry.phase === "archive" &&
+        entry.run.id === later.run.id &&
+        entry.run.run_attempt === later.originalAttempt,
+    );
+    assert.equal(writers.length, 1, "Missing original archive writer");
+    const [writer] = writers;
+    if (
+      writer.run.conclusion === "success" ||
+      !writer.noEffect ||
+      !writer.settlements?.length
+    )
+      continue;
+    assert.ok(!writer.journal?.length && !writer.originalAttempt);
+    const origin = {
+      run: String(writer.run.id),
+      attempt: String(later.originalAttempt),
+      controller: writer.run.head_sha,
+    };
+    const publication = later.archiveObservation.receipt.subject.publication;
+    const subject = verifyArchiveObserver(
+      writer,
+      {
+        phase: "archive-observer",
+        provider: later,
+        writerReceipt: writer.writerReceipt,
+        archiveObservation: later.archiveObservation,
+      },
+      origin,
+      { os: [] },
+      publication,
+    );
+    assert.deepEqual(writer.noEffect, {
+      schemaVersion: 1,
+      state: "no-request",
+      phase: "archive",
+      ...origin,
+      manifestSha256: subject.manifestSha256,
+    });
+    const originals = history.filter(
+      (entry) =>
+        entry.phase === "archive" &&
+        String(entry.run.id) === publication.run &&
+        String(entry.run.run_attempt) === publication.attempt,
+    );
+    assert.equal(originals.length, 1, "Missing original archive publication");
+    const [original] = originals;
+    assert.equal(original.run.head_sha, publication.controller);
+    assert.equal(sha256(original.journal), subject.journalSha256);
+    const matching = writer.settlements.filter(
+      (record) =>
+        record.phase === "archive" &&
+        record.disposition === "complete-read-only" &&
+        String(record.run) === publication.run &&
+        String(record.attempt) === publication.attempt,
+    );
+    assert.equal(matching.length, 1, "Missing original archive settlement");
+    const [record] = matching;
+    assert.equal(record.owner, "maksymshostak");
+    assert.equal(record.version, subject.version);
+    assert.equal(record.manifestSha256, subject.manifestSha256);
+    assert.equal(record.journalSha256, subject.journalSha256);
+    const key = effectJournal("archive", publication);
+    if (confirmed.has(key)) assert.deepEqual(confirmed.get(key), record);
+    confirmed.set(key, record);
+  }
+  return [...confirmed.values()].map((record) => ({
+    record,
+    observed: undefined,
+  }));
+}
+
 /** Successful authenticated controllers retain settlements across later dispatches. */
 export function authenticatedHistoricalSettlements(history) {
   const settled = history.filter(
@@ -1050,7 +1142,7 @@ export function authenticatedHistoricalSettlements(history) {
       },
     );
   }
-  return settled.flatMap((entry) =>
+  const direct = settled.flatMap((entry) =>
     entry.settlements.map((record) => {
       if (record.disposition === "supersede") {
         assert.equal(record.schemaVersion, 1);
@@ -1075,6 +1167,7 @@ export function authenticatedHistoricalSettlements(history) {
       };
     }),
   );
+  return [...direct, ...observedArchiveSettlements(history)];
 }
 
 export function verifyEffectHistory(

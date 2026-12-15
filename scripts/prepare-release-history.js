@@ -15,8 +15,8 @@ import {
   readHistoryRecord,
   exportHistoryRecord,
   carryHistoryStages,
-  mergeStageWriterHistory,
 } from "./release-provider.js";
+import { preparationHistorySources } from "./release-evidence.js";
 import { collectQualifiedTarget } from "./qualified-release-checkpoint.js";
 import { writeQualifiedTargetBundle } from "./release-history-targets.js";
 import { selectedStageCheckpoint } from "./stage-predecessor.js";
@@ -116,25 +116,13 @@ export function prepareReleaseHistory(
       {},
       scratch,
       checkpoint,
-      previous
-        ? {
-            checkpoint: () =>
-              stageHistory
-                ? mergeStageWriterHistory(previous, stageHistory)
-                : previous.entries,
-            writerRunClosures: [
-              ...new Map(
-                [
-                  ...(stageHistory?.writerRunClosures ?? []),
-                  ...(previous.writerRunClosures ?? []),
-                ].map((closure) => [
-                  `${closure.phase}/${closure.run.id}`,
-                  closure,
-                ]),
-              ).values(),
-            ],
-          }
-        : {},
+      preparationHistorySources(
+        directory,
+        previous,
+        stageHistory,
+        observed.run.repository.id,
+        readHistoryRecord,
+      ),
     );
     const base = {
       ...exportHistoryRecord(history),
@@ -161,8 +149,7 @@ export function prepareReleaseHistory(
           phase === "archive" &&
           completedOperation &&
           completions.length &&
-          original < Number(attempt) &&
-          readJson(join(directory, "context.json")).archive.run === run
+          original < Number(attempt)
         ) {
           // A partial rerun relabels the successful writer. Its uploaded bytes
           // belong to the original attempt, the completion to the selected one.
@@ -190,6 +177,20 @@ export function prepareReleaseHistory(
             archiveObservation: selected[0].archiveObservation,
             writerReceipt: acquired.writerReceipt,
           };
+          if (readJson(join(directory, "context.json")).archive.run !== run) {
+            const writer = writers[0];
+            assert.deepEqual(
+              writer.noEffect,
+              readJson(
+                join(directory, `no-effect-archive-${run}-${original}.json`),
+              ),
+            );
+            assert.ok(!writer.journal?.length);
+            archiveObserver.recoveryWriter = {
+              run: writer.run,
+              jobs: writer.jobs,
+            };
+          }
           readiness.originalWriterAttempt = String(original);
         }
         const current = collectQualifiedTarget(directory, scratch, {

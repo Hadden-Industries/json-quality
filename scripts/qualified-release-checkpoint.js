@@ -4,7 +4,7 @@ import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { verifyStableAssets } from "./release-asset-identity.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
-import { mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   readJson,
@@ -304,6 +304,12 @@ function collectOriginalQualifiedTarget(
     checkpoint &&
     archive &&
     archive.run.conclusion !== "success" &&
+    !hasArchiveSettlement(
+      directory,
+      context.archive,
+      manifestSha256,
+      liveRelease.id,
+    ) &&
     archive.jobs.jobs.some(
       (job) => job.name === "archive" && job.conclusion === "success",
     ) &&
@@ -335,6 +341,25 @@ function collectOriginalQualifiedTarget(
   return { record, signatureDueBy: expires[0] ?? null };
 }
 
+// A first read-only settlement can predate any signed target. The qualified
+// target verifier still checks its original journal, decision and native assets.
+function hasArchiveSettlement(directory, origin, manifestSha256, releaseId) {
+  const path = join(directory, "recovery-observations.json");
+  return (
+    existsSync(path) &&
+    existsSync(join(directory, "recovery-records.json")) &&
+    readJson(path).some(
+      ({ record, observed }) =>
+        record.phase === "archive" &&
+        record.run === origin.run &&
+        record.attempt === origin.attempt &&
+        record.disposition === "complete-read-only" &&
+        record.manifestSha256 === manifestSha256 &&
+        observed?.immutableRelease === releaseId,
+    )
+  );
+}
+
 /** Capture exact evidence bytes only after original native providers and immutable custody pass. */
 export function captureQualifiedTarget(
   directory,
@@ -350,11 +375,15 @@ export function captureQualifiedTarget(
   assert.equal(liveRelease.draft, false);
   assert.equal(liveRelease.tag_name, `v${release.version}`);
   assert.equal(tag.annotation.object.sha, releaseCommit(release));
-  const verification = providers.some(
+  const observer = providers.find(
     (entry) => entry.phase === "archive-observer",
-  )
-    ? `archive-verification-${context.archive.run}-${context.archive.attempt}.json`
-    : null;
+  );
+  const writer = observer?.archiveObservation.receipt.writer;
+  const verification =
+    writer && `archive-verification-${writer.run}-${writer.attempt}.json`;
+  const marker =
+    observer?.recoveryWriter &&
+    `no-effect-archive-${writer.run}-${writer.attempt}.json`;
   const files = readdirSync(directory, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => ({
@@ -366,6 +395,7 @@ export function captureQualifiedTarget(
     .filter(
       ({ name }) =>
         name === verification ||
+        name === marker ||
         (name.startsWith("public-") && name.endsWith(".json")) ||
         /^(?:context|release-manifest|build-manifest|build-qualification|build-package-lock|release-review|release-acceptance|signed-tag|recovery-records|recovery-observations|stage-outcome|native-stage-outcome|registry-reconciliation|archive-outcome|archive-assets-intent|public-security|qualification-provider)\.json$/u.test(
           name,

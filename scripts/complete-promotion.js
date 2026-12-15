@@ -11,8 +11,11 @@ import { consumeWriterAdmission } from "./release-writer-admission.js";
 import { admitAcknowledgedService } from "./promotion-pending.js";
 import { fileURLToPath } from "node:url";
 import { readJson, regularBytes, save, sha256 } from "./release-contract.js";
+import { recoveryArtifactNames } from "./release-records.js";
+import { retainedPromotionAdmission } from "./promotion-transfer.js";
 import {
   api,
+  pages,
   provider,
   producingAttempt,
   effectAttempt,
@@ -61,23 +64,67 @@ function acquireOriginalOperation(directory, scratch, env) {
       { promotionSources },
     );
   }
-  // A late first upload may duplicate the acknowledged recovery. Use the
-  // exact admission acquired while reconstructing either compact service.
-  const ref =
-    npm.promotionTransfer?.admission ?? github?.promotionTransfer?.admission;
-  if (npm.promotionTransfer && github?.promotionTransfer)
-    assert.deepEqual(
-      npm.promotionTransfer.admission,
-      github.promotionTransfer.admission,
-    );
-  const admission = ref
-    ? promotionSources.get(ref.id)
-    : download(run, admitAttempt, `admitted-promote-${admitAttempt}`, scratch);
+  // A late first upload can have identical bytes to the acknowledged recovery.
+  // Every retained selection must agree, including mixed full/delta writers.
+  let ref;
+  for (const service of [npm, github]) {
+    if (!service) continue;
+    for (const candidate of [
+      service.promotionTransfer?.admission,
+      retainedPromotionAdmission(service.directory, run, admitAttempt),
+    ]) {
+      if (!candidate) continue;
+      assert.equal(candidate.attempt, admitAttempt);
+      if (ref)
+        assert.deepEqual(
+          candidate,
+          ref,
+          "Conflicting promotion admission references",
+        );
+      ref = candidate;
+    }
+  }
+  const name = `admitted-promote-${admitAttempt}`;
+  if (ref) {
+    assert.notEqual(ref.id, npm.identity.id, "Cyclic promotion reference");
+    assert.notEqual(ref.id, github?.identity.id, "Cyclic promotion reference");
+  }
+  let admission = ref && promotionSources.get(ref.id);
+  if (!admission) {
+    let listedArtifacts;
+    if (!ref) {
+      // Older full evidence recorded no immutable ID. A digest cannot choose
+      // between multiple original or recovery uploads, even after expiry.
+      const names = recoveryArtifactNames(name);
+      listedArtifacts = pages(
+        `actions/runs/${run}/artifacts?per_page=100`,
+        "artifacts",
+      ).filter((item) => names.includes(item.name));
+      assert.equal(
+        listedArtifacts.length,
+        1,
+        "Missing or ambiguous legacy promotion admission",
+      );
+    }
+    admission = download(run, admitAttempt, name, scratch, {
+      observed:
+        observed.run.run_attempt === admitAttempt
+          ? observed
+          : provider(run, admitAttempt),
+      promotionReference: ref,
+      listedArtifacts,
+    });
+  }
   assert.equal(admission.identity.attempt, admitAttempt);
   const receiptBytes = regularBytes(
       join(admission.directory, "writer-admission.json"),
     ),
     receipt = JSON.parse(receiptBytes);
+  if (ref) {
+    assert.equal(admission.identity.id, ref.id);
+    assert.equal(admission.identity.digest, ref.digest);
+    assert.equal(sha256(receiptBytes), ref.receiptSha256);
+  }
   assert.equal(receipt.phase, "promote");
   assert.equal(receipt.origin.run, run);
   assert.equal(receipt.origin.attempt, String(admitAttempt));

@@ -27,6 +27,8 @@ import {
   releaseArtifactBytes,
   releaseTransportMaximumBytes,
   verifyProvenance,
+  releaseNpmTag,
+  isPrerelease,
 } from "./release-contract.js";
 import {
   api,
@@ -49,6 +51,7 @@ import { npmFamilyLabel, npmLabelOperation } from "./npm-availability.js";
 import { requestedIntents } from "./release-records.js";
 import { verifyStageCancellation } from "./reject-release-stages.js";
 import { hasPairedOrigins } from "./release-identity.js";
+import { verifyStableAssets } from "./release-asset-identity.js";
 
 /** Reopen the original writer's verification result. The authenticated effect
  * or signed history supplies these bytes, never the recovery controller. */
@@ -109,6 +112,157 @@ export function verifyArchiveIntent(directory, record, manifestSha) {
     names.add(asset.name);
   }
   return intent;
+}
+
+/** Validate files the writer can flush between its publication request and
+ * the final seal. These observations never substitute for fresh readback. */
+export function verifyInterruptedPublication(
+  directory,
+  release,
+  records,
+  intent,
+  verification,
+) {
+  const read = (name) => readJson(join(directory, name));
+  const requests = requestedIntents(records).filter(
+    (item) => item.operation === "archive",
+  );
+  assert.equal(requests.length, 1, "Missing or duplicate publication request");
+  const [request] = requests;
+  const outcome = records[records.indexOf(request) + 1];
+  const bytes = regularBytes(join(directory, "writer-admission.json"));
+  const admitted = JSON.parse(bytes);
+  assert.equal(admitted.schemaVersion, 1);
+  assert.equal(admitted.state, "admitted-read-only");
+  assert.equal(admitted.phase, "archive");
+  assert.equal(admitted.controller, request.controller);
+  assert.equal(admitted.origin.run, request.run);
+  assert.match(admitted.origin.attempt, /^[1-9]\d{0,15}$/u);
+  assert.ok(Number(admitted.origin.attempt) <= Number(request.attempt));
+  assert.deepEqual(admitted.release, release);
+  assert.equal(admitted.scope.manifestSha256, intent.manifestSha256);
+  assert.equal(admitted.context.archive, undefined);
+  const proof = read(verification);
+  assert.equal(proof.schemaVersion, 1);
+  assert.equal(
+    proof.admission.receiptSha256,
+    sha256(bytes),
+    "Interrupted archive admission changed",
+  );
+  assert.ok(
+    Number.isSafeInteger(proof.admission.artifactId) &&
+      proof.admission.artifactId > 0,
+  );
+  assert.match(proof.admission.digest, /^sha256:[a-f0-9]{64}$/u);
+  assert.ok(Number.isSafeInteger(proof.releaseId) && proof.releaseId > 0);
+  assert.deepEqual(
+    proof.assets.map((item) => item.name).sort(),
+    intent.assets.map((item) => item.name).sort(),
+  );
+  for (const asset of proof.assets)
+    assert.match(asset.nativeOutputSha256, /^[a-f0-9]{64}$/u);
+  for (const [name, digest] of [
+    ["release-manifest.json", intent.manifestSha256],
+    ["release-review.json", admitted.scope.reviewSha256],
+    ["release-acceptance.json", admitted.scope.acceptanceSha256],
+    [release.archive.filename, release.archive.sha256],
+  ]) {
+    assert.equal(
+      intent.assets.find((asset) => asset.name === name)?.sha256,
+      digest,
+      "Archive intent subject changed",
+    );
+    assert.equal(sha256(releaseArtifactBytes(join(directory, name))), digest);
+  }
+  const context = read("context.json");
+  const committed = outcome?.state === "completed";
+  if (committed)
+    assert.deepEqual(outcome.result, {
+      id: proof.releaseId,
+      immutable: true,
+      assets: intent.assets,
+    });
+  if (context.archive) {
+    assert.ok(committed, "Archive context advanced before publication");
+    const { run, attempt, controller } = request;
+    assert.deepEqual(context, {
+      ...admitted.context,
+      archive: { run, attempt, controller },
+    });
+  } else assert.deepEqual(context, admitted.context);
+  const completion = existsSync(join(directory, "completion.json"));
+  if (!existsSync(join(directory, "archive-outcome.json"))) {
+    assert.ok(!completion, "Completion without an archive outcome");
+    return;
+  }
+  assert.ok(context.archive);
+  const archived = read("archive-outcome.json");
+  assert.equal(archived.schemaVersion, 1);
+  assert.equal(archived.manifestSha256, intent.manifestSha256);
+  assert.deepEqual(archived.assets, intent.assets);
+  const checkRelease = (live) => {
+    assert.equal(live.id, proof.releaseId);
+    assert.equal(live.tag_name, "v" + release.version);
+    assert.equal(live.draft, false);
+    assert.equal(live.immutable, true);
+  };
+  checkRelease(archived.release);
+  verifyStableAssets(
+    intent.assets.map(({ name, size, sha256 }) => ({
+      name,
+      size,
+      digest: "sha256:" + sha256,
+    })),
+    archived.release.assets,
+  );
+  if (!completion) return;
+  const completed = read("completion.json");
+  const review = read("release-review.json");
+  const tag = releaseNpmTag(review);
+  const prerelease = isPrerelease(release.version);
+  const stable = tag === "latest" && !prerelease;
+  assert.equal(completed.schemaVersion, 2);
+  assert.equal(completed.manifestSha256, intent.manifestSha256);
+  assert.equal(completed.source, release.source.commit);
+  assert.equal(completed.version, release.version);
+  assert.equal(completed.npmTag, tag);
+  const classifications = requestedIntents(records).filter(
+    (item) => item.operation === "github-classification",
+  );
+  assert.equal(
+    classifications.length,
+    stable ? 1 : 0,
+    "Unexpected classification in interrupted completion",
+  );
+  if (stable) {
+    const outcome = records[records.indexOf(classifications[0]) + 1];
+    assert.equal(outcome?.state, "completed");
+    assert.deepEqual(outcome.result, {
+      releaseId: proof.releaseId,
+      prerelease: false,
+      latest: true,
+    });
+  }
+  assert.equal(
+    completed.state,
+    stable
+      ? "completed-stable-default"
+      : prerelease
+        ? "completed-prerelease"
+        : "completed-pilot-publication",
+  );
+  assert.deepEqual(
+    completed.priorGithubLatest,
+    review.priorAvailability.githubLatest,
+  );
+  assert.equal(completed.packages.length, 1);
+  const [pkg] = completed.packages;
+  assert.equal(pkg.package, release.package);
+  assert.equal(pkg.integrity, release.archive.integrity);
+  assert.equal(pkg.tags[tag], release.version);
+  checkRelease(completed.github);
+  assert.equal(completed.github.prerelease, !stable);
+  verifyStableAssets(archived.release.assets, completed.github.assets);
 }
 
 /** Match the writer's exact verification bytes to the immutable index.
@@ -819,6 +973,16 @@ function reconcileOne(
     const live = readApi(`releases/tags/v${release.version}`);
     assert.equal(live.immutable, true);
     assert.equal(live.draft, false);
+    const originalVerification = join(
+      directory,
+      `archive-verification-${record.run}-${record.attempt}.json`,
+    );
+    if (hasPairedOrigins(release) && existsSync(originalVerification))
+      assert.equal(
+        readJson(originalVerification).releaseId,
+        live.id,
+        "Interrupted archive verification names another release",
+      );
     const intent = verifyArchiveIntent(directory, record, manifestSha);
     assert.deepEqual(
       live.assets.map((a) => a.name).sort(),

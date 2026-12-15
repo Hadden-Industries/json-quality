@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { acquireArchivePredecessor } from "../scripts/admit-release-evidence.js";
 import {
   acquireRecoveryJournal,
+  preparationHistorySources,
   verifyBundle,
 } from "../scripts/release-evidence.js";
 import {
@@ -21,10 +22,17 @@ import {
   sha256,
   sha512,
 } from "../scripts/release-records.js";
-import { reconcileObserved } from "../scripts/release-recovery.js";
+import {
+  reconcileObserved,
+  retainRecovery,
+} from "../scripts/release-recovery.js";
 import { temporaryDirectory } from "./temporary-directory.js";
 import { writerWorld } from "./release-entry-fixture.mjs";
-import { readHistoryRecord } from "../scripts/release-provider.js";
+import {
+  readHistoryRecord,
+  readEffectHistory,
+  exportHistoryRecord,
+} from "../scripts/release-provider.js";
 import writerBaseline from "../assets/release-writer-baseline.json" with { type: "json" };
 
 const controller = "e1a4a4671e6db94ce64bf76c249a1a2851b2e5e7";
@@ -203,6 +211,180 @@ function currentArchive(t) {
   };
 }
 
+// Reproduce hard stops before the writer's final seal. The original index
+// covers admission, while later evidence is authenticated by the selected ZIP.
+function interruptedWriter(t) {
+  const f = currentArchive(t);
+  const { run, attempt, controller } = f.entry;
+  const { manifestSha256 } = f.record;
+  const put = (name, data) =>
+    writeFileSync(join(f.original, name), jsonBytes(data));
+  const review = { npmTag: "pilot", priorAvailability: { githubLatest: null } };
+  const acceptance = { phase: "pilot" };
+  const admission = {
+    schemaVersion: 1,
+    phase: "archive",
+    state: "admitted-read-only",
+    origin: { run, attempt },
+    controller,
+    release: f.release,
+    context: { registry },
+    scope: {
+      manifestSha256,
+      reviewSha256: sha256(jsonBytes(review)),
+      acceptanceSha256: sha256(jsonBytes(acceptance)),
+    },
+  };
+  const index = JSON.parse(
+    readFileSync(join(f.original, "evidence-index.json")),
+  );
+  for (const [name, data] of [
+    ["writer-admission.json", admission],
+    ["release-review.json", review],
+  ]) {
+    put(name, data);
+    index.files.push({
+      name,
+      sha256: sha256(jsonBytes(data)),
+      size: jsonBytes(data).length,
+    });
+  }
+  put("evidence-index.json", index);
+  put("release-acceptance.json", acceptance);
+  const { assets } = JSON.parse(f.intent);
+  for (const name of [
+    "release-acceptance.json",
+    "release-review.json",
+    f.release.archive.filename,
+  ]) {
+    const bytes = readFileSync(join(f.original, name));
+    assets.push({ name, size: bytes.length, sha256: sha256(bytes) });
+  }
+  const intent = { schemaVersion: 1, manifestSha256, assets };
+  put(intentName, intent);
+  f.record.assetsIntentSha256 = sha256(jsonBytes(intent));
+  const verification = "archive-verification-" + run + "-" + attempt + ".json";
+  const receipt = {
+    schemaVersion: 1,
+    releaseId: 123,
+    admission: {
+      artifactId: 102,
+      digest: "sha256:" + "2".repeat(64),
+      receiptSha256: sha256(jsonBytes(admission)),
+    },
+    assets: assets.map((item) => ({
+      name: item.name,
+      nativeOutputSha256: "f".repeat(64),
+    })),
+  };
+  put(verification, receipt);
+  const verify = () => verifyBundle(f.original, manifestSha256, f.record);
+  return { ...f, verify, receipt, put, verification, assets };
+}
+
+test("a stop inside the archive callback accepts only the original attempt's bound verification", (t) => {
+  const f = interruptedWriter(t);
+  assert.deepEqual(f.verify(), f.release);
+  for (const change of [
+    (proof) => (proof.admission.receiptSha256 = "a".repeat(64)),
+    (proof) => (proof.admission.artifactId = 0),
+    (proof) => (proof.admission.digest = "invalid"),
+    (proof) => proof.assets.pop(),
+    (proof) => (proof.assets[0].nativeOutputSha256 = "invalid"),
+    (proof) => (proof.releaseId = null),
+  ]) {
+    const copy = structuredClone(f.receipt);
+    change(copy);
+    f.put(f.verification, copy);
+    assert.throws(f.verify);
+  }
+  f.put(f.verification, f.receipt);
+  f.env.RECOVERY_JSON = JSON.stringify(f.record);
+  acquireRecoveryJournal(f.output, f.root, f.env, f.download);
+  assert.deepEqual(readFileSync(join(f.output, f.journalName)), f.journal);
+  assert.deepEqual(
+    readFileSync(join(f.output, f.verification)),
+    jsonBytes(f.receipt),
+  );
+  assert.throws(
+    () =>
+      reconcileObserved(f.output, join(f.root, "drift"), f.env, {
+        provider: () => f.entry.provider,
+        api: () => ({ id: 124, immutable: true, draft: false }),
+        gh: () =>
+          assert.fail("Do not download assets for a substituted release"),
+      }),
+    /verification names another release/u,
+  );
+  f.put("archive-verification-66-2.json", f.receipt);
+  assert.throws(f.verify, /Unexpected interrupted/u);
+});
+
+test("only the exact post-publication context and completion can follow the old admission index", (t) => {
+  const f = interruptedWriter(t);
+  const { run, attempt, controller } = f.entry;
+  const { manifestSha256 } = f.record;
+  const completed = {
+    state: "completed",
+    intentSha256: sha256(f.journal),
+    result: { id: f.receipt.releaseId, immutable: true, assets: f.assets },
+  };
+  const journal = Buffer.concat([
+    f.journal,
+    Buffer.from(JSON.stringify(completed) + "\n"),
+  ]);
+  writeFileSync(join(f.original, f.journalName), journal);
+  f.record.journalSha256 = sha256(journal);
+  const context = { registry, archive: { run, attempt, controller } };
+  f.put("context.json", context);
+  assert.deepEqual(f.verify(), f.release);
+  const github = {
+    id: f.receipt.releaseId,
+    tag_name: "v" + f.release.version,
+    draft: false,
+    immutable: true,
+    prerelease: true,
+    assets: f.assets.map((asset, i) => ({
+      name: asset.name,
+      id: i + 100,
+      size: asset.size,
+      digest: "sha256:" + asset.sha256,
+    })),
+  };
+  f.put("archive-outcome.json", {
+    schemaVersion: 1,
+    manifestSha256,
+    release: github,
+    assets: f.assets,
+  });
+  assert.deepEqual(f.verify(), f.release);
+  const completion = {
+    schemaVersion: 2,
+    source: f.release.source.commit,
+    manifestSha256,
+    version: f.release.version,
+    npmTag: "pilot",
+    state: "completed-pilot-publication",
+    github,
+    priorGithubLatest: null,
+    observedAt: "2026-12-15T00:00:00Z",
+    packages: [
+      {
+        package: f.release.package,
+        integrity: f.release.archive.integrity,
+        tags: { pilot: f.release.version },
+      },
+    ],
+  };
+  f.put("completion.json", completion);
+  assert.deepEqual(f.verify(), f.release);
+  f.put("completion.json", { ...completion, github: { ...github, id: 124 } });
+  assert.throws(f.verify);
+  f.put("completion.json", completion);
+  f.put("context.json", { ...context, registry: { ...registry, run: "909" } });
+  assert.throws(f.verify);
+});
+
 test("read-only recovery carries the exact original build verification through a new seal", (t) => {
   const f = currentArchive(t);
   const index = readFileSync(join(f.original, "evidence-index.json"));
@@ -358,7 +540,7 @@ function historyReader(f, entry) {
   const bytes = jsonBytes({
     schemaVersion: 2,
     repository: "Hadden-Industries/json-quality",
-    entries: [entry],
+    entries: entry ? [entry] : [],
   });
   const checkpoint = {
     tag: "release-history-fixture",
@@ -401,6 +583,58 @@ const unavailable = () => {
     httpStatus: 410,
   });
 };
+
+test("history preparation carries a listed archive writer from the signed recovery after upload expiry", (t) => {
+  const f = currentArchive(t);
+  const readBaseline = historyReader(f);
+  const checkpoint = JSON.parse(f.env.RECOVERY_JSON).historyCheckpoint;
+  const previous = readBaseline(checkpoint);
+  assert.deepEqual(previous.entries, []);
+  const readRecovery = historyReader(f, f.entry);
+  const record = JSON.parse(f.env.RECOVERY_JSON);
+  acquireRecoveryJournal(f.output, f.root, f.env, unavailable, readRecovery);
+  retainRecovery(f.output, record);
+  writeFileSync(
+    join(f.output, "context.json"),
+    jsonBytes({
+      registry,
+      archive: {
+        run: record.run,
+        attempt: record.attempt,
+        controller: f.entry.controller,
+      },
+    }),
+  );
+  const sources = preparationHistorySources(
+    f.output,
+    previous,
+    null,
+    11,
+    readRecovery,
+  );
+  let downloads = 0;
+  const history = readEffectHistory({}, f.root, checkpoint, {
+    ...sources,
+    pages: (path) =>
+      path.includes("/github-release.yml/") ? [f.entry.provider.run] : [],
+    provider: () => f.entry.provider,
+    download: (run, attempt, name) => {
+      assert.deepEqual([run, attempt, name], [66, 1, "effect-archive-1"]);
+      downloads++;
+      return unavailable();
+    },
+  });
+  assert.equal(downloads, 1);
+  const [restored] = exportHistoryRecord(history).entries;
+  assert.deepEqual(restored.writerReceipt, f.entry.writerReceipt);
+  assert.deepEqual(restored.operationEvidence, f.entry.operationEvidence);
+  assert.equal(restored.journal, f.entry.journal);
+  writeFileSync(join(f.output, verificationName), jsonBytes(f.build));
+  assert.throws(
+    () => preparationHistorySources(f.output, previous, null, 11, readRecovery),
+    /Signed archive recovery bytes differ/u,
+  );
+});
 
 test("only the signed original writer can restore archive verification after transport expiry", (t) => {
   const f = currentArchive(t);

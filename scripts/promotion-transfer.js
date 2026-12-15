@@ -43,9 +43,58 @@ function inventory(directory, manifestSha256) {
   return original;
 }
 
-/** Preserve the admitted index before the native service can append its first intent. */
+const admissionFile = (run, attempt) =>
+  `promotion-admission-${run}-${attempt}.json`;
+
+/** Reopen the original writer's admission selection, independent of whether
+ * the optional transfer optimization or its fallback supplied the tree. */
+export function retainedPromotionAdmission(directory, run, attempt) {
+  assert.ok(validId(Number(run)) && validId(Number(attempt)));
+  const file = join(directory, admissionFile(run, attempt));
+  if (!existsSync(file)) return null;
+  const { schemaVersion, ...ref } = readJson(file);
+  assert.equal(schemaVersion, 1);
+  checkReference(ref, "admit", { attempt: Number(attempt) });
+  assert.equal(ref.attempt, Number(attempt));
+  assert.equal(
+    ref.receiptSha256,
+    sha256(regularBytes(join(directory, "writer-admission.json"))),
+  );
+  return ref;
+}
+
+function admissionReference(env, attempt) {
+  return {
+    ...identity(
+      env.ADMISSION_ARTIFACT_ID,
+      env.ADMISSION_ARTIFACT_DIGEST,
+      attempt,
+    ),
+    receiptSha256: env.ADMISSION_RECEIPT_SHA,
+  };
+}
+
+/** Preserve the admitted index before the native service can append its first
+ * intent. Record the authenticated upload ID even when no delta will be used. */
 export function capturePromotionInput(directory, env) {
-  save(env.PROMOTION_INPUT_INDEX, inventory(directory, env.MANIFEST_SHA));
+  if (env.PROMOTION_INPUT_INDEX)
+    save(env.PROMOTION_INPUT_INDEX, inventory(directory, env.MANIFEST_SHA));
+  const bytes = regularBytes(join(directory, "writer-admission.json"));
+  const receipt = JSON.parse(bytes);
+  assert.equal(receipt.phase, "promote");
+  assert.equal(sha256(bytes), env.ADMISSION_RECEIPT_SHA);
+  const { run, attempt } = receipt.origin;
+  assert.equal(run, env.GITHUB_RUN_ID);
+  const ref = admissionReference(env, attempt);
+  checkReference(ref, "admit", { attempt: Number(env.GITHUB_RUN_ATTEMPT) });
+  const prior = retainedPromotionAdmission(directory, run, attempt);
+  if (prior)
+    assert.deepEqual(prior, ref, "Promotion admission selection changed");
+  else
+    save(join(directory, admissionFile(run, attempt)), {
+      schemaVersion: 1,
+      ...ref,
+    });
 }
 
 function serviceFiles(before, after, record, directory) {
@@ -79,6 +128,20 @@ function serviceFiles(before, after, record, directory) {
     }
   }
   const previous = new Map(before.map((entry) => [entry.name, entry]));
+  // The first service adds the selection. A subsequent service must retain it
+  // byte for byte, and legacy compact transfers can still lack this member.
+  const selection = admissionFile(record.run, record.admission.attempt);
+  if (
+    !previous.has(selection) &&
+    after.some((item) => item.name === selection)
+  ) {
+    assert.deepEqual(
+      readJson(join(directory, selection)),
+      { schemaVersion: 1, ...record.admission },
+      "Promotion admission selection changed",
+    );
+    allowed.add(selection);
+  }
   const additions = [];
   for (const item of after) {
     if (previous.has(item.name)) {
@@ -155,14 +218,7 @@ export function preparePromotionTransfer(
     controller: env.GITHUB_SHA,
     operationId: env.OPERATION_SHA,
     manifestSha256: env.MANIFEST_SHA,
-    admission: {
-      ...identity(
-        env.ADMISSION_ARTIFACT_ID,
-        env.ADMISSION_ARTIFACT_DIGEST,
-        receipt.origin.attempt,
-      ),
-      receiptSha256: env.ADMISSION_RECEIPT_SHA,
-    },
+    admission: admissionReference(env, receipt.origin.attempt),
     predecessorIndexSha256: sha256(before),
     journalSha256: sha256(
       regularBytes(
@@ -368,6 +424,7 @@ export function restorePromotionTransfer(
       {
         ...record,
         service: "npm",
+        admission: record.admission,
         attempt: record.npm.attempt,
       },
       npm.directory,

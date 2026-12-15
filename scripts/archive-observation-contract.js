@@ -2,7 +2,77 @@
 /** Provider-independent checks shared by live history and signed checkpoints. */
 import assert from "node:assert/strict";
 import { repository } from "./release-identity.js";
-import { verifyWriterArtifactReceipt } from "./writer-artifact-receipt.js";
+import {
+  currentWriterRun,
+  verifyWriterArtifactReceipt,
+} from "./writer-artifact-receipt.js";
+import { sameJobExecution } from "./github-job-execution.js";
+import { verifyRun } from "./release-contract.js";
+
+/** A later successful observation can settle only the observer failure. The
+ * original effect, its upload and the failed attempt remain independently bound. */
+export function verifyArchiveObserver(
+  original,
+  observer,
+  origin,
+  matrix,
+  publication = origin,
+) {
+  const { provider, archiveObservation, writerReceipt } = observer;
+  assert.equal(observer.phase, "archive-observer");
+  assert.equal(original.run.id, Number(origin.run));
+  assert.equal(original.run.run_attempt, Number(origin.attempt));
+  assert.equal(provider.run.id, original.run.id);
+  assert.ok(provider.run.run_attempt > original.run.run_attempt);
+  verifyRun(original, "archive", origin.controller, matrix, {
+    reconciled: true,
+  });
+  verifyRun(provider, "archive", origin.controller, matrix);
+  for (const { run, jobs } of [original, provider]) {
+    assert.ok(currentWriterRun("archive", run));
+    assert.equal(run.repository.id, original.run.repository.id);
+    assert.equal(run.head_repository.id, run.repository.id);
+    assert.equal(run.head_repository.full_name, repository);
+    assert.equal(
+      new Set(jobs.jobs.map((job) => job.id)).size,
+      jobs.jobs.length,
+    );
+    assert.ok(jobs.jobs.some((job) => job.name === "complete"));
+  }
+  const writer = original.jobs.jobs.find((job) => job.name === "archive");
+  const retained = provider.jobs.jobs.find((job) => job.name === "archive");
+  assert.equal(
+    writer.conclusion,
+    "success",
+    "A failed archive writer requires native settlement",
+  );
+  assert.ok(
+    sameJobExecution(writer, retained),
+    "Observer rerun changed the archive writer",
+  );
+  const effect = (job) =>
+    job.steps.filter((step) => step.name === "Apply admitted release effect");
+  const steps = effect(writer);
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].status, "completed");
+  assert.equal(steps[0].conclusion, "success");
+  assert.deepEqual(effect(retained), steps);
+  verifyArchiveObservation(
+    { ...provider, phase: "archive" },
+    archiveObservation,
+  );
+  const { receipt } = archiveObservation;
+  assert.deepEqual(receipt.writer, { ...origin, jobId: writer.id });
+  assert.deepEqual(receipt.writerReceipt, writerReceipt);
+  verifyWriterArtifactReceipt(
+    writerReceipt.receipt,
+    original.run,
+    writer,
+    `effect-archive-${origin.attempt}`,
+  );
+  assert.deepEqual(receipt.subject.publication, publication);
+  return receipt.subject;
+}
 
 function verifyObserverUpload(entry, record) {
   const { run, jobs } = entry;

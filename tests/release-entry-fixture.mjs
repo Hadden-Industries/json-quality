@@ -602,8 +602,11 @@ export function writerWorld(
       inventory.total_count++;
       current.binary ??= {};
       current.binary[`actions/artifacts/${id}/zip`] = bytes.toString("base64");
-      const writer = /^effect-promote-(npm|github)-1$/u.exec(name);
+      const writer =
+        /^effect-promote-(npm|github)-1(?:-recovery-([23]))?$/u.exec(name);
       if (writer) {
+        const step = Number(writer[2] ?? 1);
+        const action = ["first", "second", "third"][step - 1];
         const provider = current.routes[
           `actions/runs/${env.GITHUB_RUN_ID}/attempts/1/jobs?per_page=100`
         ].jobs.find((job) => job.name === writer[1]);
@@ -624,7 +627,7 @@ export function writerWorld(
           run: Number(env.GITHUB_RUN_ID),
           attempt: 1,
           job: writer[1],
-          step: 1,
+          step,
           id,
           name,
           digest: identity.digest,
@@ -632,9 +635,9 @@ export function writerWorld(
         };
         current.binary[`actions/jobs/${provider.id}/logs`] = Buffer.from(
           [
-            "##[start-action display=Reconcile writer evidence upload 1;id=__self_3.first]",
+            `##[start-action display=Reconcile writer evidence upload ${step};id=__self_3.${action}]`,
             JSON.stringify(receipt),
-            "##[end-action id=__self_3.first;outcome=success;conclusion=success;duration_ms=100]",
+            `##[end-action id=__self_3.${action};outcome=success;conclusion=success;duration_ms=100]`,
           ]
             .map((line) => `2026-11-13T00:01:01.1Z ${line}\n`)
             .join(""),

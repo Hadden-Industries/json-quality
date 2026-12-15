@@ -127,7 +127,7 @@ for (const [phase, conclusion, completion, expected] of [
     );
   });
 
-function observerRerun(directory) {
+function observerRerun(directory, recovery) {
   const target = JSON.parse(
     readFileSync(
       new URL("./fixtures/release/qualified-1.0.0.json", import.meta.url),
@@ -141,7 +141,10 @@ function observerRerun(directory) {
     writeFileSync(path, Buffer.from(file.bytes, "base64"));
   }
   const context = JSON.parse(readFileSync(join(directory, "context.json")));
-  const publication = { run: "17", attempt: "1", controller: source };
+  const writer = { run: "17", attempt: "1", controller: source };
+  const publication = recovery
+    ? { run: "16", attempt: "1", controller: "b".repeat(40) }
+    : writer;
   writeFileSync(
     join(directory, "context.json"),
     JSON.stringify({ ...context, archive: publication }),
@@ -155,12 +158,33 @@ function observerRerun(directory) {
     writeFileSync(join(directory, name), bytes);
     return sha256(bytes);
   };
-  const reviewSha256 = put("release-review.json", {}),
+  const reviewSha256 = put(
+      "release-review.json",
+      recovery
+        ? { historyCheckpoint: { tag: "release-history-before-publication" } }
+        : {},
+    ),
     acceptanceSha256 = put("release-acceptance.json", { version });
-  const journalSha256 = put("archive-17-1.jsonl", {
+  const intent = {
+    state: "intent",
+    operation: recovery === "rerun" ? "github-classification" : "archive",
     ...publication,
     manifestSha256,
-  });
+    version,
+    source,
+  };
+  const bytes = Buffer.from(JSON.stringify(intent) + "\n");
+  const journal = Buffer.concat([
+    bytes,
+    Buffer.from(
+      JSON.stringify({
+        state: recovery === "rerun" ? "outcome-unknown" : "completed",
+        intentSha256: sha256(bytes),
+      }) + "\n",
+    ),
+  ]);
+  writeFileSync(join(directory, `archive-${publication.run}-1.jsonl`), journal);
+  const journalSha256 = sha256(journal);
   const verificationSha256 = put("archive-verification-17-1.json", {
     releaseId: release.id,
   });
@@ -281,10 +305,76 @@ function observerRerun(directory) {
         latest: version,
       },
     ],
-    writer: { ...publication, jobId: 11 },
+    writer: { ...writer, jobId: 11 },
     writerReceipt,
     observer: { run: "17", attempt: "2", controller: source, workflow },
   };
+  if (recovery) {
+    const publisher = structuredClone(original);
+    Object.assign(publisher.run, { id: 16, head_sha: publication.controller });
+    for (const job of publisher.jobs.jobs)
+      Object.assign(job, { run_id: 16, head_sha: publication.controller });
+    qualification.providers.push({
+      phase: "archive",
+      provider: publisher,
+      origin: publication,
+    });
+    const assets = release.assets.map(({ name, digest, size }) => ({
+      name,
+      size,
+      sha256: digest.slice(7),
+    }));
+    const assetsIntentSha256 = put("archive-assets-intent.json", {
+      schemaVersion: 1,
+      manifestSha256,
+      assets,
+    });
+    const decision = {
+      schemaVersion: 1,
+      owner: "maksymshostak",
+      phase: "archive",
+      disposition: "complete-read-only",
+      run: publication.run,
+      attempt: publication.attempt,
+      version,
+      manifestSha256,
+      journalSha256,
+      assetsIntentSha256,
+      acceptedAt: "2026-11-18T00:00:00Z",
+      rationale: "Read back the immutable archive and confirm labels.",
+    };
+    const settled = { immutableRelease: release.id, assets };
+    if (recovery === "rerun") {
+      publisher.jobs.jobs[1].conclusion = "failure";
+      settled.classification = {
+        state: "applied-observed",
+        releaseId: release.id,
+        latest: selected,
+      };
+    } else {
+      // The recovery and its observer both succeeded on their first attempt.
+      original.run.conclusion = "success";
+      original.jobs.jobs[2].conclusion = "success";
+      Object.assign(observed, original);
+      receipt.observer.attempt = "1";
+      upload.jobId = 12;
+      Object.assign(upload.receipt, {
+        attempt: 1,
+        name: "archive-observation-1",
+      });
+    }
+    put("recovery-records.json", [decision]);
+    put("recovery-observations.json", [
+      { record: decision, observed: settled },
+    ]);
+    put("no-effect-archive-17-1.json", {
+      schemaVersion: 1,
+      state: "no-request",
+      phase: "archive",
+      ...writer,
+      manifestSha256,
+    });
+  }
   put("archive-observation.json", receipt);
   return {
     directory,
@@ -301,10 +391,10 @@ function observerRerun(directory) {
   };
 }
 
-test("archive history qualifies the retained writer only through its successful observer rerun", (t) => {
+function prepareArchive(t, recovery) {
   const work = temporaryDirectory(t, "json-archive-rerun-"),
     output = join(work, "prepared");
-  const f = observerRerun(join(work, "original"));
+  const f = observerRerun(join(work, "original"), recovery);
   const fixture = join(work, "provider.json");
   writeFileSync(fixture, JSON.stringify(f));
   const result = spawnSync(
@@ -314,7 +404,7 @@ test("archive history qualifies the retained writer only through its successful 
       new URL("./release-history-preparation-hook.mjs", import.meta.url).href,
       "scripts/prepare-release-history.js",
       "17",
-      "2",
+      String(f.observed.run.run_attempt),
       output,
       join(work, "scratch"),
     ],
@@ -331,14 +421,9 @@ test("archive history qualifies the retained writer only through its successful 
   );
   assert.equal(result.status, 0, JSON.stringify(readiness) + result.stderr);
   assert.equal(readiness.state, "prepared");
-  assert.equal(readiness.originalWriterAttempt, "1");
   const { entries } = JSON.parse(
     readFileSync(join(output, "release-history.json")),
   );
-  assert.equal(entries.length, 2);
-  assert.equal(entries[0].provider.jobs.jobs[2].conclusion, "timed_out");
-  assert.equal(entries[1].originalAttempt, 1);
-  assert.deepEqual(entries[1].archiveObservation, f.archiveObservation);
   const target = JSON.parse(
     readFileSync(join(output, "release-targets", f.manifestSha256 + ".json")),
   );
@@ -348,6 +433,17 @@ test("archive history qualifies the retained writer only through its successful 
     releaseId: f.release.id,
   };
   const verified = verifyQualifiedTarget(target, expected);
+  return { f, entries, readiness, target, expected, verified };
+}
+
+test("archive history qualifies the retained writer only through its successful observer rerun", (t) => {
+  const { f, entries, readiness, target, expected, verified } =
+    prepareArchive(t);
+  assert.equal(readiness.originalWriterAttempt, "1");
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].provider.jobs.jobs[2].conclusion, "timed_out");
+  assert.equal(entries[1].originalAttempt, 1);
+  assert.deepEqual(entries[1].archiveObservation, f.archiveObservation);
   assert.equal(verified.context.archive.attempt, "1");
   const original = verified.providers.find((p) => p.phase === "archive");
   const observer = verified.providers.find(
@@ -431,4 +527,134 @@ test("archive history qualifies the retained writer only through its successful 
     () => verifyQualifiedTarget(target, expected),
     /retained native settlement/u,
   );
+});
+
+function promoteRecovered(f, verified, rerun) {
+  const reads = [];
+  const publisher = f.providers.find(
+    (entry) => entry.phase === "archive",
+  ).provider;
+  const promote = (target = verified, writer = f.original) =>
+    verifyPromotionArchive({
+      origin: verified.context.archive,
+      matrix: verified.release.matrix,
+      directory: f.directory,
+      readTarget: () => target,
+      readProvider: (phase, origin) => {
+        reads.push([phase, origin.run, origin.attempt]);
+        return phase === "archive"
+          ? publisher
+          : phase === "archive-observer"
+            ? f.observed
+            : writer;
+      },
+    });
+  assert.equal(promote(), publisher);
+  assert.deepEqual(reads, [
+    ["archive", "16", "1"],
+    ...(rerun
+      ? [
+          ["archive-recovery-writer", "17", "1"],
+          ["archive-observer", "17", "2"],
+        ]
+      : []),
+  ]);
+  assert.throws(() => promote({ ...verified, archiveSettlement: undefined }));
+  if (rerun) {
+    const changed = structuredClone(f.original);
+    changed.jobs.jobs[1].runner_id++;
+    assert.throws(
+      () => promote(verified, changed),
+      /changed the archive writer/u,
+    );
+  }
+  writeFileSync(join(f.directory, "archive-16-1.jsonl"), "changed");
+  assert.throws(() => promote(), /journal/u);
+}
+
+test("current read-only recovery of an observer failure qualifies without a prior signed target", (t) => {
+  const { f, verified, target, expected } = prepareArchive(t, "first");
+  assert.equal(verified.context.archive.run, "16");
+  promoteRecovered(f, verified, false);
+  target.qualification.files = target.qualification.files.filter(
+    (file) => file.name !== "recovery-observations.json",
+  );
+  assert.throws(
+    () => verifyQualifiedTarget(target, expected),
+    /retained native settlement/u,
+  );
+});
+
+test("recovery observer rerun binds its no-request writer without replacing the original classification settlement", (t) => {
+  const { f, verified, target, expected, entries } = prepareArchive(t, "rerun");
+  assert.equal(verified.context.archive.run, "16");
+  assert.equal(entries[0].noEffect.run, "17");
+  assert.equal(entries[1].originalAttempt, 1);
+  const observer = verified.providers.find(
+    (entry) => entry.phase === "archive-observer",
+  );
+  assert.equal(observer.recoveryWriter.run.id, 17);
+  assert.equal(observer.recoveryWriter.run.run_attempt, 1);
+  assert.equal(observer.provider.run.run_attempt, 2);
+  promoteRecovered(f, verified, true);
+  for (const change of [
+    (o) => o.recoveryWriter.jobs.jobs[1].runner_id++,
+    (o) => (o.archiveObservation.receipt.subject.publication.run = "17"),
+    (o) => (o.archiveObservation.receipt.writer.run = "16"),
+    (o) => (o.provider.jobs.jobs[2].conclusion = "failure"),
+  ]) {
+    const changed = structuredClone(target);
+    change(
+      changed.qualification.providers.find(
+        (entry) => entry.phase === "archive-observer",
+      ),
+    );
+    assert.throws(() => verifyQualifiedTarget(changed, expected));
+  }
+  for (const name of [
+    "recovery-observations.json",
+    "recovery-records.json",
+    "no-effect-archive-17-1.json",
+    "archive-verification-17-1.json",
+  ]) {
+    const changed = structuredClone(target);
+    changed.qualification.files = changed.qualification.files.filter(
+      (file) => file.name !== name,
+    );
+    assert.throws(() => verifyQualifiedTarget(changed, expected));
+  }
+  for (const [name, replace] of [
+    [
+      "recovery-observations.json",
+      (rows) => {
+        delete rows[0].observed.classification;
+      },
+    ],
+    [
+      "recovery-records.json",
+      (rows) => rows.push({ ...rows[0], journalSha256: "0".repeat(64) }),
+    ],
+    [
+      "no-effect-archive-17-1.json",
+      (marker) => {
+        marker.run = "16";
+      },
+    ],
+  ]) {
+    const changed = structuredClone(target);
+    const file = changed.qualification.files.find((file) => file.name === name);
+    const value = JSON.parse(Buffer.from(file.bytes, "base64"));
+    replace(value);
+    const bytes = Buffer.from(JSON.stringify(value) + "\n");
+    Object.assign(file, {
+      bytes: bytes.toString("base64"),
+      size: bytes.length,
+      sha256: sha256(bytes),
+    });
+    assert.throws(() => verifyQualifiedTarget(changed, expected), name);
+  }
+  target.qualification.providers = target.qualification.providers.filter(
+    (entry) => entry.phase !== "archive-observer",
+  );
+  assert.throws(() => verifyQualifiedTarget(target, expected));
 });

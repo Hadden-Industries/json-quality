@@ -55,7 +55,7 @@ export function runPromotionService(
       );
     }
     const prepared = preparePromotionWriter(directory, scratch, service, env);
-    if (env.PROMOTION_INPUT_INDEX) capturePromotionInput(directory, env);
+    capturePromotionInput(directory, env);
     writeFileSync(journal, "", { flag: "wx", flush: true });
     const operations = {
       assertCurrent: () => currentMain(env),

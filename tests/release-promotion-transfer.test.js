@@ -2,7 +2,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join, dirname } from "node:path";
-import { readFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
+import {
+  cpSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  readdirSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import { writerWorld } from "./release-entry-fixture.mjs";
 import {
@@ -108,6 +114,71 @@ function unpack(root, record, name) {
   ]);
   return out;
 }
+
+// Simulate the original becoming visible after admission selected a recovery.
+// Both transports contain identical bytes. Only the acknowledged ID is valid.
+function showLateAdmission(world) {
+  world.update((state) => {
+    const admissionMeta = state.routes["actions/artifacts/50"];
+    const late = { ...admissionMeta, id: 49 };
+    admissionMeta.name += "-recovery-2";
+    const listed = state.routes["actions/runs/17/artifacts?per_page=100"];
+    listed.artifacts.find(({ id }) => id === 50).name = admissionMeta.name;
+    listed.artifacts.unshift(late);
+    listed.total_count++;
+    state.routes["actions/artifacts/49"] = late;
+    state.binary["actions/artifacts/49/zip"] =
+      state.binary["actions/artifacts/50/zip"];
+  });
+}
+
+test("legacy full transfers require an unambiguous original admission", (t) => {
+  const world = operation(t, true);
+  world.writer("npm");
+  const legacy = join(world.root, "legacy");
+  cpSync(world.directory, legacy, {
+    recursive: true,
+    filter: (path) => !path.endsWith("promotion-admission-17-1.json"),
+  });
+  sealBundle(legacy, world.env.MANIFEST_SHA);
+  world.retain(60, "effect-promote-npm-1", legacy);
+  world.settle("npm");
+  world.settle("github", "skipped");
+  const summary = join(world.root, "legacy-observation");
+  const result = world.independent({
+    PROMOTION_OBSERVATION_DIRECTORY: summary,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    read(join(summary, "promotion-observation.json")).admission.id,
+    50,
+  );
+  showLateAdmission(world);
+  const ambiguous = world.independent();
+  assert.notEqual(ambiguous.status, 0);
+  assert.match(ambiguous.stderr, /ambiguous legacy promotion admission/u);
+  assert.equal(world.state().mutations.length, 3);
+});
+
+test("full promotion services must agree on one admission ID even for byte-identical uploads", (t) => {
+  const world = operation(t);
+  world.writer("npm");
+  world.retain(60, "effect-promote-npm-1", world.directory);
+  world.settle("npm");
+  world.writer("github");
+  const path = join(world.directory, "promotion-admission-17-1.json");
+  const ref = read(path);
+  assert.equal(ref.id, 50);
+  writeFileSync(path, JSON.stringify({ ...ref, id: 49 }));
+  sealBundle(world.directory, world.env.MANIFEST_SHA);
+  world.retain(61, "effect-promote-github-1", world.directory);
+  world.settle("github");
+  showLateAdmission(world);
+  const result = world.independent();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Conflicting promotion admission references/u);
+  assert.equal(world.state().mutations.length, 4);
+});
 
 test("a successful npm-only promotion reassembles from one immutable admission and a smaller effect ZIP", (t) => {
   const world = operation(t, true);
@@ -221,20 +292,7 @@ test("two compact writers reconstruct one verified cold operation and refuse alt
     ),
     /custody/u,
   );
-  // The original upload became visible only after a recovery was acknowledged.
-  // Both ZIPs have the same digest, but only 50 is the predecessor in the transfer.
-  world.update((state) => {
-    const admissionMeta = state.routes["actions/artifacts/50"];
-    const late = { ...admissionMeta, id: 49 };
-    admissionMeta.name += "-recovery-2";
-    const listed = state.routes["actions/runs/17/artifacts?per_page=100"];
-    listed.artifacts.find(({ id }) => id === 50).name = admissionMeta.name;
-    listed.artifacts.unshift(late);
-    listed.total_count++;
-    state.routes["actions/artifacts/49"] = late;
-    state.binary["actions/artifacts/49/zip"] =
-      state.binary["actions/artifacts/50/zip"];
-  });
+  showLateAdmission(world);
   const summary = join(root, "observation");
   const observed = world.independent({
     PROMOTION_OBSERVATION_DIRECTORY: summary,
@@ -474,14 +532,33 @@ test("short or unknown custody preserves full evidence, including one-shot fallb
   assert.equal(response, null);
   const full = read(transport);
   assert.ok(!full.custody);
-  assert.ok(
-    readdirSync(unpack(world.root, full, "fallback")).includes("proof.json"),
+  const fallback = unpack(world.root, full, "fallback");
+  assert.ok(readdirSync(fallback).includes("proof.json"));
+  world.retain(61, "effect-promote-npm-1-recovery-2", fallback);
+  world.settle("npm");
+  world.settle("github", "skipped");
+  showLateAdmission(world);
+  const summary = join(world.root, "fallback-observation");
+  const result = world.independent({
+    PROMOTION_OBSERVATION_DIRECTORY: summary,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    read(join(summary, "promotion-observation.json")).admission.id,
+    50,
   );
   assert.equal(world.state().mutations.length, 3);
   world.update(
     (state) => delete state.routes["actions/artifacts/50"].expires_at,
   );
   assert.equal(prepare().custody, undefined);
+  world.update((state) => {
+    state.routes["actions/artifacts/50"].expired = true;
+  });
+  const expired = world.independent();
+  assert.notEqual(expired.status, 0);
+  assert.match(expired.stderr, /Expired native artifact/u);
+  assert.equal(world.state().mutations.length, 3);
 });
 
 test("an interrupted promotion keeps the full unknown outcome and permits only observation", (t) => {
@@ -523,6 +600,7 @@ test("an interrupted promotion keeps the full unknown outcome and permits only o
   world.update((state) => {
     delete state.failAfterNpmWrites;
   });
+  showLateAdmission(world);
   const receipt = join(world.root, "failed-observation");
   const result = world.independent({
     PROMOTION_OBSERVATION_DIRECTORY: receipt,
@@ -531,6 +609,10 @@ test("an interrupted promotion keeps the full unknown outcome and permits only o
   assert.equal(
     read(join(receipt, "promotion-observation.json")).state,
     "writer-operation-incomplete",
+  );
+  assert.equal(
+    read(join(receipt, "promotion-observation.json")).admission.id,
+    50,
   );
   assert.equal(world.state().mutations.length, 1);
 });

@@ -23,7 +23,7 @@ const collectedProvider = `
   export function effectAttempt(observed,name){return original.effectAttempt(observed,name,provider);}
   export function download(id,n,name){
     if(Number(id)===fixture.observed.run.id) {
-      if(name==="archive-observation-2" && Number(n)===2) return {directory:fixture.directory,writerReceipt:fixture.archiveObservation.upload};
+      if(name==="archive-observation-"+fixture.observed.run.run_attempt && Number(n)===fixture.observed.run.run_attempt) return {directory:fixture.directory,writerReceipt:fixture.archiveObservation.upload};
       if(name==="effect-archive-1" && fixture.original) return {directory:fixture.directory,writerReceipt:fixture.writerReceipt};
       if(fixture.original) throw new Error("Expected retained writer");
       return {directory:fixture.directory};
@@ -36,6 +36,8 @@ const collectedProvider = `
     original.readEffectHistory(env,scratch,null,{
       provider,download,pages:path=>path.includes("/github-release.yml/")?[fixture.observed.run]:[]
     }):[];}
+  export function readHistoryRecord(){return {schemaVersion:2, entries:[]};}
+  export function readHistoryTarget(){throw new Error("No earlier qualified target for this publication");}
   export function api(path){
     if(path.startsWith("releases/tags/")) return fixture.release;
     if(path.startsWith("actions/artifacts/")) return {expires_at:"2027-01-01T00:00:00Z"};
