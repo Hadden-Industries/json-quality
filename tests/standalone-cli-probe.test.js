@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { qualifyStandaloneCli } from "../scripts/standalone-cli-probe.js";
+import { budgets } from "../scripts/qualification-budgets.js";
 import {
   standaloneRoutes,
   validateStandaloneCli,
@@ -50,7 +51,9 @@ async function fixture(t) {
       // Keep warnings, errors and both unmodified product channels visible.
       NPM_CONFIG_LOGLEVEL: "warn",
     },
-    timeout: 10000,
+    // Exercise the same offline npm command and watchdog as qualify-package.
+    // This fixture checks the observed route and file effects.
+    timeout: budgets.read,
     versions: manifest.cohort,
     identity: {
       layout: "root",

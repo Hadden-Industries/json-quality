@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One isolated synthetic workload; native diagnostic events observe real children.
 import assert from "node:assert/strict";
-import { ChildProcess } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
+import { observePerformanceChildren } from "./performance-children.js";
 
 // Keep cold product module loading inside the measured worker interval.
 const began = performance.now();
+const [sourceRoot, directory, operation] = process.argv.slice(2);
+const root = realpathSync.native(directory);
+const children = [];
+const restore = observePerformanceChildren(root, began, children);
+const { performanceSdkFixture } = await import("./performance-sdk.js");
 const { commandEvidence } = await import("../src/command-result.js");
 const { assertJsonQualityEvent } = await import("../src/events.js");
 const { physicalIdentity } = await import("../src/source-observation.js");
 
-const [sourceRoot, root, operation] = process.argv.slice(2),
-  requestId = randomUUID(),
+const requestId = randomUUID(),
   check = operation === "check",
   preview = operation === "format-preview",
   requested = preview ? "format" : operation,
@@ -34,59 +39,16 @@ const [sourceRoot, root, operation] = process.argv.slice(2),
   }),
   originals = createHash("sha256"),
   candidates = createHash("sha256"),
-  children = [],
   phases = {},
-  peak = { rss: 0, heapUsed: 0, external: 0, arrayBuffers: 0 },
-  noDiagnostics = createHash("sha256").digest("hex");
+  peak = { rss: 0, heapUsed: 0, external: 0, arrayBuffers: 0 };
 function sample() {
   const memory = process.memoryUsage();
   for (const key of Object.keys(peak))
     peak[key] = Math.max(peak[key], memory[key]);
 }
-// Capture the cwd and argument vector at launch. Normalize only the ephemeral
-// root, after checking both Git's -C target and the actual working directory.
-const launch = ChildProcess.prototype.spawn;
-const roles = new Map([
-  ["rev-parse", "git-root"],
-  ["ls-files", "git-census"],
-  ["check-ignore", "git-ignore"],
-]);
-ChildProcess.prototype.spawn = function (options) {
-  const started = performance.now();
-  const result = launch.call(this, options);
-  const [program, flag, directory, ...args] = this.spawnargs;
-  const paths = options.envPairs?.filter((entry) =>
-    process.platform === "win32"
-      ? /^path=/iu.test(entry)
-      : entry.startsWith("PATH="),
-  );
-  const git =
-    this.spawnfile === "git" &&
-    program === "git" &&
-    flag === "-C" &&
-    directory === root &&
-    options.cwd === root &&
-    paths?.length === 1 &&
-    paths[0].slice(5) === process.env.PATH;
-  const role = git ? roles.get(args[0]) : undefined;
-  const entry = {
-    role: role ?? "other",
-    command: git ? ["git", "-C", "<fixture>", ...args] : null,
-    startMs: started - began,
-    durationMs: null,
-    code: null,
-    signal: null,
-  };
-  children.push(entry);
-  this.once("close", (code, signal) => {
-    entry.durationMs = performance.now() - started;
-    entry.code = code;
-    entry.signal = signal;
-  });
-  return result;
-};
 const sampler = setInterval(sample, 10);
 let session,
+  fixture,
   identity,
   preflight,
   terminal,
@@ -100,6 +62,7 @@ function recordEvent(event, stage) {
     });
   phase.count++;
   phase.lastMs = performance.now() - began;
+  fixture(event, stage);
   // The SDK exposes a complete repository check before rewrite. Verify its
   // own scope before treating it as the subordinate census of this command.
   if (event.type === "execution" || event.type === "execution-terminal") {
@@ -113,11 +76,6 @@ function recordEvent(event, stage) {
       completeRepositoryCheck: true,
     });
     if (event.root !== undefined) assert.equal(event.root, root);
-    if (event.type === "execution")
-      assert.equal(
-        event.coreSourceInputsSha256,
-        identity.coreSourceInputsSha256,
-      );
     reader.accept({
       ...event,
       root,
@@ -137,12 +95,6 @@ function recordEvent(event, stage) {
     );
   }
   if (event.type === "write-preflight") preflight = event;
-  if (event.type === "terminal" && event.findingCount === "0")
-    assert.equal(
-      event.diagnosticSha256,
-      noDiagnostics,
-      "Unexpected diagnostics on a clean benchmark member",
-    );
   if (event.managedPeakBytes)
     managedPeakBytes =
       BigInt(event.managedPeakBytes) > managedPeakBytes
@@ -162,6 +114,7 @@ try {
   );
   session = await openJsonRepositorySession({ root, requestId });
   identity = session.implementationIdentity;
+  fixture = performanceSdkFixture(root, identity, requested);
   for await (const event of session.check()) recordEvent(event, "census");
   if (
     terminal?.type !== "execution-terminal" ||
@@ -220,5 +173,5 @@ try {
 } finally {
   await session?.close();
   clearInterval(sampler);
-  ChildProcess.prototype.spawn = launch;
+  restore();
 }

@@ -65,8 +65,18 @@ function performanceFixture(
   const children = roles.map((role, index) => ({
     role,
     command: ["git", "-C", "<fixture>", ...commands[role]],
+    input:
+      role === "git-census"
+        ? null
+        : role === "git-root"
+          ? { bytes: 0, sha256: createHash("sha256").digest("hex") }
+          : {
+              bytes: 619,
+              sha256:
+                "f0a9a2c6da41acc765b948949b344c9f3d9c65490d52183fde406d62a41e94bb",
+            },
     signal: null,
-    startMs: [2, 3, 26, 27, 31, 32, 33, 40, 41, 47.5, 48.5, 49.5][index],
+    startMs: [0, 3, 29, 29.5, 31, 32, 33, 48, 49, 51, 52, 53][index],
     durationMs: 0.5,
     code: role === "git-ignore" ? 1 : 0,
   }));
@@ -87,7 +97,8 @@ function performanceFixture(
     method: windows ? "windows-job" : "linux-process-group",
     metric: windows ? "peak-committed-bytes" : "sampled-sum-rss-bytes",
     peakBytes: 1024,
-    samples: 2,
+    samples: 12,
+    domainLeader: 100,
     sampleIntervalMs: 10,
     processCountMeaning: windows
       ? "total processes including gated worker"

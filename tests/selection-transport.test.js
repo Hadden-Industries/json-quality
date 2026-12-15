@@ -34,7 +34,9 @@ async function observe(t, fault) {
       '  tree.failures=[{phase:"scratch",type:"RuntimeError",message:"stage cleanup failed"}];',
       "  break;",
       'case "domain-elapsed": delete tree.elapsedMs; break;',
-      'case "domain-zero": tree.elapsedMs=0; break;',
+      'case "domain-zero": tree.elapsedMs=0; tree.samples=2; break;',
+      'case "domain-missing-closure-sample": tree.samples=1; break;',
+      'case "domain-impossible-cadence": tree.samples=Math.ceil(tree.elapsedMs/10)+3; break;',
       'case "domain-exceeds-wall": tree.elapsedMs=1e9; break;',
       'case "command-exceeds-domain":',
       'case "commands-exceed-domain": {',
@@ -51,6 +53,8 @@ async function observe(t, fault) {
       "}",
       'case "surplus-lf": tree.stdout+="\\n"; break;',
       'case "surplus-record": tree.stdout+="{}\\n"; break;',
+      'case "blank-prefix": tree.stdout="\\n"+tree.stdout; break;',
+      'case "surplus-prefix": tree.stdout=JSON.stringify({type:"notice"})+"\\n"+tree.stdout; break;',
       'case "missing-final-lf": tree.stdout=tree.stdout.slice(0,-1); break;',
       'case "wrong-sample-interval": tree.sampleIntervalMs=-10; break;',
       'case "wrong-count-meaning": tree.processCountMeaning="unknown process accounting"; break;',
@@ -59,6 +63,23 @@ async function observe(t, fault) {
       "  break;",
       'case "joined-inherited-pair":',
       '  if(tree.stdout.includes("selected-protected")) tree.stdout=tree.stdout.replace("\\n", "");',
+      "  break;",
+      'case "joined-both":',
+      'case "joined-both-with-blank-records":',
+      'case "joined-both-before-extra-tag":',
+      'case "joined-both-after-malformed-tag":',
+      'case "joined-both-after-unrelated-tag":',
+      'case "joined-after-unrelated-object":',
+      '  if (tree.stdout.includes("selected-protected")) {',
+      '    tree.stdout=tree.stdout.replace("\\n", "").replace("\\n", "");',
+      "    switch (" + JSON.stringify(fault) + ") {",
+      '      case "joined-both-with-blank-records": tree.stdout="\\n"+tree.stdout+"\\n"; break;',
+      '      case "joined-both-before-extra-tag": tree.stdout+=marker+"[]\\n"; break;',
+      '      case "joined-both-after-malformed-tag": tree.stdout=marker+"[bad]\\n"+tree.stdout; break;',
+      '      case "joined-both-after-unrelated-tag": tree.stdout=marker+JSON.stringify([{id:"unrelated"}])+"\\n"+tree.stdout; break;',
+      '      case "joined-after-unrelated-object": tree.stdout="{}"+tree.stdout; break;',
+      "    }",
+      "  }",
       "  break;",
       'case "marker-in-json":',
       '  tree.stdout=JSON.stringify({type:"failure",message:marker+"[]"})+"\\n";',
@@ -166,6 +187,10 @@ test("a quiescent genuine supervisor and the authored data root earn timing cred
     ["cancelled", true],
     ["peakBytes", 0],
     ["samples", undefined],
+    ["samples", 1],
+    ["samples", Math.ceil(tree.elapsedMs / 10) + 3],
+    ["domainLeader", undefined],
+    ["domainLeader", 0],
     ["processCount", 0],
     ["elapsedMs", undefined],
     ["elapsedMs", null],
@@ -223,6 +248,8 @@ for (const [fault, issue] of [
   ["domain-elapsed", /Process-domain elapsed time/u],
   ["wrong-sample-interval", /Process-domain.*sampl/iu],
   ["wrong-count-meaning", /Process-domain.*count/iu],
+  ["domain-missing-closure-sample", /Process-domain.*sampl/iu],
+  ["domain-impossible-cadence", /Process-domain.*sampl/iu],
   [
     "domain-zero",
     /Selection timing exceeds the enclosing process observation/u,
@@ -241,6 +268,8 @@ for (const [fault, issue] of [
   ],
   ["surplus-lf", /Unexpected output after the worker report/u],
   ["surplus-record", /Unexpected output after the worker report/u],
+  ["blank-prefix", /JSON/u],
+  ["surplus-prefix", /failure/u],
   ["missing-final-lf", /Incomplete worker report line/u],
 ]) {
   test(
@@ -269,6 +298,11 @@ for (const [fault, issue] of [
 for (const [fault, issue] of [
   ["joined", /Missing LF after inherited failure/u],
   ["joined-inherited-pair", /JSON/u],
+  ["joined-both", /Missing LF after inherited failure/u],
+  ["joined-both-with-blank-records", /Missing LF after inherited failure/u],
+  ["joined-both-before-extra-tag", /Missing LF after inherited failure/u],
+  ["joined-both-after-malformed-tag", /Missing LF after inherited failure/u],
+  ["joined-both-after-unrelated-tag", /Missing LF after inherited failure/u],
 ]) {
   test(
     fault +
@@ -282,6 +316,17 @@ for (const [fault, issue] of [
     },
   );
 }
+
+test("an unrelated object joined to the failure chain does not introduce observations", async (t) => {
+  const { child, report, last } = await observe(
+    t,
+    "joined-after-unrelated-object",
+  );
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(last.case, "selected-protected");
+  assert.match(last.issues.join(" "), /Missing worker report/u);
+  assertAdverseSamples(report, last, 0);
+});
 
 test("a worker marker inside inherited JSON does not introduce observations", async (t) => {
   const { child, report, last } = await observe(t, "marker-in-json");

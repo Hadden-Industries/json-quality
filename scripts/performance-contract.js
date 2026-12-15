@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
 /** Two ignore passes over documents plus the synthetic policy, 256 paths per process. */
 export function expectedIgnoreStarts(files) {
@@ -86,6 +87,8 @@ export const performancePaths = Object.freeze([
   "native/prebuilt/linux-x64/component.json",
   "native/prebuilt/win32-x64/component.json",
   "scripts/bench-orchestration.js",
+  "scripts/performance-children.js",
+  "scripts/performance-sdk.js",
   "scripts/performance-probe.js",
   "scripts/observe-process-tree.py",
   "scripts/performance-contract.js",
@@ -149,15 +152,31 @@ export function validateProcessDomain(
     count(tree.peakBytes) && tree.peakBytes > 0,
     "Process-domain peak bytes",
   );
+  // The observer takes one initial sample and one after exit. Only continuing
+  // iterations have a sleep. Missed intervals need not produce a sample.
   assert.ok(
-    Number.isSafeInteger(tree.samples) && tree.samples > 0,
+    count(tree.samples) &&
+      tree.samples >= 2 &&
+      (tree.samples - 2) * tree.sampleIntervalMs <= tree.elapsedMs,
     "Process-domain sample count",
+  );
+  assert.ok(
+    count(tree.domainLeader) && tree.domainLeader > 0,
+    "Process-domain leader",
   );
   assert.ok(
     count(tree.processCount) &&
       tree.processCount >= (platform === "win32" ? 2 + observedChildStarts : 1),
     "Process-domain process count",
   );
+}
+
+function serialMembers({ source, terminal }) {
+  return source.count === 1
+    ? source.lastMs <= terminal.firstMs
+    : source.firstMs <= terminal.firstMs &&
+        terminal.firstMs <= source.lastMs &&
+        source.lastMs <= terminal.lastMs;
 }
 
 function validateSample(sample, workload) {
@@ -253,9 +272,7 @@ function validateSample(sample, workload) {
           phase.firstMs >= census.execution.lastMs) &&
         (phase === census["execution-terminal"] ||
           phase.lastMs <= census["execution-terminal"].firstMs),
-    ) &&
-      census.source.firstMs <= census.terminal.firstMs &&
-      census.source.lastMs <= census.terminal.lastMs,
+    ) && serialMembers(census),
     "Performance census phase order",
   );
   const excluded = workload.excludedFiles ?? 0,
@@ -335,8 +352,7 @@ function validateSample(sample, workload) {
         (phase === phases.rewrite["write-terminal"] ||
           phase.lastMs <= phases.rewrite["write-terminal"].firstMs),
     ) &&
-      phases.rewrite.source.firstMs <= phases.rewrite.terminal.firstMs &&
-      phases.rewrite.source.lastMs <= phases.rewrite.terminal.lastMs &&
+      serialMembers(phases.rewrite) &&
       phases.rewrite.terminal.lastMs <=
         phases.rewrite["write-preflight"].firstMs &&
       (!phases.rewrite.written ||
@@ -491,6 +507,61 @@ const qualificationFixtures = {
   },
 };
 
+// The fixed qualification inputs fit one permission batch. Both passes must
+// query the whole ordered set, including the policy itself.
+function qualificationBatch(files) {
+  const paths = [
+    ".json-quality.json",
+    ...Array.from(
+      { length: files },
+      (_, index) => String(index).padStart(6, "0") + ".json",
+    ),
+  ];
+  const bytes = Buffer.from(paths.join("\0") + "\0");
+  return {
+    bytes: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+}
+
+// Each SDK scan is serial in these two fixed no-op workflows. Place the
+// launches and phase boundaries on their common worker clock. Source and
+// terminal summaries overlap for a multi-member pass and form one interval.
+function qualificationOrder({ children, phases }) {
+  const { census, rewrite } = phases;
+  const git = children.map((child) => ({
+    firstMs: child.startMs,
+    lastMs: child.startMs + child.durationMs,
+  }));
+  const members = (stage) => ({
+    firstMs: stage.source.firstMs,
+    lastMs: stage.terminal.lastMs,
+  });
+  const order = [
+    git[0],
+    census.execution,
+    git[1],
+    members(census),
+    git[2],
+    git[3],
+    census["execution-terminal"],
+  ];
+  if (rewrite)
+    order.push(
+      ...git.slice(4, 7),
+      members(rewrite),
+      ...git.slice(7, 9),
+      rewrite["write-preflight"],
+      ...git.slice(9),
+      rewrite["write-terminal"],
+    );
+  for (let i = 1; i < order.length; i++)
+    assert.ok(
+      order[i - 1].lastMs <= order[i].firstMs,
+      "Qualification Git and SDK observation order",
+    );
+}
+
 /** Reconcile the raw measurements with the actual CI job before awarding credit. */
 export function validateQualificationPerformance(report, context) {
   validatePerformance(report, context);
@@ -521,10 +592,13 @@ export function validateQualificationPerformance(report, context) {
   // Each inventory reads the Git root and index. No-op formatting checks
   // permissions in two batches, once on either side of the final rescan.
   const scan = [
-    ["git-root", 0],
-    ["git-census", 0],
+    ["git-root", 0, { bytes: 0, sha256: emptySha256 }],
+    ["git-census", 0, null],
   ];
-  const guard = [...scan, ["git-ignore", 1]];
+  const guard = [
+    ...scan,
+    ["git-ignore", 1, qualificationBatch(expected.files)],
+  ];
   const children = [...scan, ...scan];
   if (operation === "format") children.push(...guard, ...scan, ...guard);
   // The fixed warmup runs the identical command. Its raw supervisor record
@@ -550,10 +624,11 @@ export function validateQualificationPerformance(report, context) {
       "Qualification physical inputs differ from the fixture",
     );
     assert.deepEqual(
-      sample.children.map(({ role, code }) => [role, code]),
+      sample.children.map(({ role, code, input }) => [role, code, input]),
       children,
       "Qualification Git observations differ from the requested operation",
     );
+    qualificationOrder(sample);
     assert.deepEqual(
       Object.keys(sample.phases.census).sort(),
       ["execution", "execution-terminal", "source", "terminal"],

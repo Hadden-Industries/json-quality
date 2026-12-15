@@ -1254,6 +1254,28 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
     (record) => {
       record.performance.check.observations[0].sampleIntervalMs = -10;
     },
+    ...[1, 100000].map((samples) => (record) => {
+      record.performance.check.observations[0].samples = samples;
+    }),
+    ...[6, 11].map((index) => (record) => {
+      const input = Buffer.from("000000.json\0");
+      record.performance.format.samples[0].children[index].input = {
+        bytes: input.length,
+        sha256: createHash("sha256").update(input).digest("hex"),
+      };
+    }),
+    (record) => {
+      record.performance.check.samples[0].children[0].startMs = 78;
+    },
+    (record) => {
+      record.performance.format.samples[0].children[8].durationMs = 2;
+    },
+    (record) => {
+      record.performance.check.samples[0].phases.census.terminal.firstMs = 25;
+    },
+    (record) => {
+      record.performance.format.samples[0].phases.rewrite.terminal.firstMs = 44;
+    },
   ];
   for (const mutate of mutations) {
     const f = fixture();

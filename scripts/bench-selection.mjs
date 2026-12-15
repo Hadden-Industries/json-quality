@@ -1581,11 +1581,12 @@ async function moveCorpus(source, destination) {
   await rename(source, destination);
 }
 
-// A joined marker can be recovered only after a complete inherited failure
-// object. Quotes and escapes inside that object cannot introduce a report.
+// Recover a joined report only after complete inherited failure objects.
+// Quotes and escapes inside those objects cannot introduce a report.
 function joinedWorkerMarker(line) {
   if (!line.startsWith("{")) return -1;
-  let depth = 0,
+  let start = 0,
+    depth = 0,
     quoted = false;
   for (let index = 0; index < line.length; index++) {
     const character = line[index];
@@ -1593,18 +1594,48 @@ function joinedWorkerMarker(line) {
     else if (character === '"') quoted = !quoted;
     else if (!quoted && character === "{") depth++;
     else if (!quoted && character === "}" && --depth === 0) {
-      const offset = index + 1;
-      if (!line.startsWith(marker, offset)) return -1;
+      let offset = index + 1;
       try {
-        return JSON.parse(line.slice(0, offset)).type === "failure"
-          ? offset
-          : -1;
+        if (JSON.parse(line.slice(start, offset)).type !== "failure") return -1;
       } catch {
         return -1;
       }
+      // Permit JSON whitespace during recovery. Admission still requires
+      // the original LF framing.
+      while (/[ \t\r]/u.test(line[offset] ?? "")) offset++;
+      if (line.startsWith(marker, offset)) return offset;
+      if (line[offset] !== "{") return -1;
+      start = offset;
+      index = offset - 1;
     }
   }
   return -1;
+}
+
+function recoverWorkerReport(lines, calls) {
+  let fallback, malformed;
+  for (const [boundary, line] of lines.entries()) {
+    const offset = line.startsWith(marker) ? 0 : joinedWorkerMarker(line);
+    if (offset < 0) continue;
+    try {
+      const measured = JSON.parse(line.slice(offset + marker.length));
+      assert.ok(Array.isArray(measured), "Expected worker observations");
+      const report = { boundary, offset, measured };
+      if (
+        measured.some(
+          (sample, index) => calls[index] && sample?.id === calls[index].id,
+        )
+      )
+        return report;
+      // An unrelated tagged prefix should not hide the planned samples.
+      // Keep the first array if no report can be tied to a planned call.
+      fallback ??= report;
+    } catch (error) {
+      malformed ??= error;
+    }
+  }
+  if (fallback) return fallback;
+  throw malformed ?? new Error("Missing worker report");
 }
 
 async function verifyDataRoot(root, fixture) {
@@ -1766,19 +1797,10 @@ async function runCase(variant, source, spec, repetition) {
       }
     }
     const lines = outputText.split("\n");
-    let boundary = lines.findIndex((line) => line.startsWith(marker)),
-      offset = 0;
-    if (boundary < 0)
-      boundary = lines.findIndex(
-        (line) => (offset = joinedWorkerMarker(line)) >= 0,
-      );
-    const tagged = lines[boundary]?.slice(offset);
-    assert.ok(tagged, "Missing worker report");
+    const { boundary, offset, measured } = recoverWorkerReport(lines, calls);
     // Keep every available observation in the denominator even if the
     // inherited failure channel or a later independent check is invalid.
     // Until admission completes these samples cannot contribute timings.
-    const measured = JSON.parse(tagged.slice(marker.length));
-    assert.ok(Array.isArray(measured), "Expected worker observations");
     run.samples = measured.map((sample, index) => ({
       ...(record(sample) ? sample : { observation: sample }),
       temperature: index ? "warm-process" : "new-process",
