@@ -6,6 +6,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson, save, sha256, regularBytes } from "./release-records.js";
+import { archiveJobNames } from "./release-contract.js";
 import {
   provider,
   effectAttempt,
@@ -31,6 +32,8 @@ export function prepareReleaseHistory(
   mkdirSync(output, { recursive: true });
   mkdirSync(scratch, { recursive: true });
   const observed = provider(run, attempt);
+  assert.equal(observed.run.id, Number(run));
+  assert.equal(observed.run.run_attempt, Number(attempt));
   assert.equal(observed.run.repository.full_name, releaseRepository);
   assert.equal(observed.run.head_branch, "main");
   assert.equal(observed.run.status, "completed");
@@ -56,10 +59,12 @@ export function prepareReleaseHistory(
     (value) => value.name === "complete",
   );
   // A successful writer does not certify a failed or skipped independent observer.
-  // Archive jobs perform their own verification; availability has a separate gate.
+  // Historical archive workflows predate the separate completion job.
+  const needsCompletion =
+    phase === "promote" || archiveJobNames(observed.run).includes("complete");
   const completedOperation =
     observed.run.conclusion === "success" &&
-    (phase === "archive" ||
+    ((!needsCompletion && !completions.length) ||
       (completions.length === 1 &&
         completions[0].status === "completed" &&
         completions[0].conclusion === "success"));
@@ -70,7 +75,7 @@ export function prepareReleaseHistory(
     originalConclusion: observed.jobs.jobs.find((value) => value.name === job)
       ?.conclusion,
     originalOperationConclusion: observed.run.conclusion,
-    ...(phase === "promote"
+    ...(needsCompletion
       ? {
           originalCompletionConclusion:
             completions[0]?.conclusion ?? "unavailable",
@@ -151,8 +156,45 @@ export function prepareReleaseHistory(
         readiness.publicationVerification =
           "source-stage-only-selected-restoration-targets-verified";
       } else {
+        let archiveObserver;
+        if (
+          phase === "archive" &&
+          completedOperation &&
+          completions.length &&
+          original < Number(attempt) &&
+          readJson(join(directory, "context.json")).archive.run === run
+        ) {
+          // A partial rerun relabels the successful writer. Its uploaded bytes
+          // belong to the original attempt, the completion to the selected one.
+          const entries = history.filter(
+            (entry) =>
+              entry.phase === "archive" && entry.run.id === observed.run.id,
+          );
+          const selected = entries.filter(
+            (entry) => entry.run.run_attempt === Number(attempt),
+          );
+          const writers = entries.filter(
+            (entry) => entry.run.run_attempt === original,
+          );
+          assert.equal(selected.length, 1);
+          assert.equal(writers.length, 1);
+          assert.equal(selected[0].originalAttempt, original);
+          assert.deepEqual(writers[0].writerReceipt, acquired.writerReceipt);
+          assert.ok(
+            selected[0].archiveObservation,
+            "Missing successful archive observer receipt",
+          );
+          archiveObserver = {
+            phase: "archive-observer",
+            provider: observed,
+            archiveObservation: selected[0].archiveObservation,
+            writerReceipt: acquired.writerReceipt,
+          };
+          readiness.originalWriterAttempt = String(original);
+        }
         const current = collectQualifiedTarget(directory, scratch, {
           checkpoint,
+          archiveObserver,
         });
         additions.push(current.record);
         readiness.signatureDueBy = current.signatureDueBy;

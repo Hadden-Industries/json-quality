@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { constants, copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { budgets } from "./qualification-budgets.js";
 import { verifyWriterArtifactReceipt } from "./writer-artifact-receipt.js";
 import {
   effectJournal,
@@ -123,8 +124,15 @@ function checkArtifact(artifact, ref, name, record) {
   assert.equal(artifact.workflow_run.head_sha, record.controller);
 }
 
-/** Co-expiry is a provider fact. Never infer it from equal requested retention. */
-export function preparePromotionTransfer(directory, output, env, read) {
+/** Co-expiry is a provider fact. All optional reads share the writer step's
+ * monotonic cutoff. Never accept a late response as custody proof. */
+export function preparePromotionTransfer(
+  directory,
+  output,
+  env,
+  read,
+  { now = () => performance.now(), started = now() } = {},
+) {
   const service = env.GITHUB_JOB;
   if (
     env.WRITER_RESULT !== "success" ||
@@ -132,6 +140,10 @@ export function preparePromotionTransfer(directory, output, env, read) {
     !["npm", "github"].includes(service)
   )
     return null;
+  // Spend at most one quarter of the step's 60-second margin on optional
+  // metadata. Preserve the full upload budget plus the remaining margin
+  // for full packing, native action startup and reconciliation.
+  const deadline = started + (budgets.uploadStep - budgets.upload) / 4;
   const before = regularBytes(env.PROMOTION_INPUT_INDEX);
   const receipt = readJson(join(directory, "writer-admission.json"));
   const record = {
@@ -179,7 +191,13 @@ export function preparePromotionTransfer(directory, output, env, read) {
       continuationSha256: sha256(npm),
     };
   }
-  const run = read("actions/runs/" + record.run);
+  const lookup = (path) => {
+    if (now() >= deadline) return null;
+    const result = read(path, [], { deadline });
+    return now() < deadline ? result : null;
+  };
+  const run = lookup("actions/runs/" + record.run);
+  if (!run) return null;
   assert.equal(run.id, record.run);
   assert.equal(run.head_sha, record.controller);
   const requiredUntil = Date.parse(run.created_at) + 90 * 86400000;
@@ -190,7 +208,8 @@ export function preparePromotionTransfer(directory, output, env, read) {
   ]) {
     if (!ref) continue;
     checkReference(ref, role, record);
-    const meta = read("actions/artifacts/" + ref.id);
+    const meta = lookup("actions/artifacts/" + ref.id);
+    if (!meta) return null;
     checkArtifact(
       meta,
       ref,

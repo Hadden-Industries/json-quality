@@ -221,11 +221,29 @@ test("two compact writers reconstruct one verified cold operation and refuse alt
     ),
     /custody/u,
   );
+  // The original upload became visible only after a recovery was acknowledged.
+  // Both ZIPs have the same digest, but only 50 is the predecessor in the transfer.
+  world.update((state) => {
+    const admissionMeta = state.routes["actions/artifacts/50"];
+    const late = { ...admissionMeta, id: 49 };
+    admissionMeta.name += "-recovery-2";
+    const listed = state.routes["actions/runs/17/artifacts?per_page=100"];
+    listed.artifacts.find(({ id }) => id === 50).name = admissionMeta.name;
+    listed.artifacts.unshift(late);
+    listed.total_count++;
+    state.routes["actions/artifacts/49"] = late;
+    state.binary["actions/artifacts/49/zip"] =
+      state.binary["actions/artifacts/50/zip"];
+  });
   const summary = join(root, "observation");
   const observed = world.independent({
     PROMOTION_OBSERVATION_DIRECTORY: summary,
   });
   assert.equal(observed.status, 0, observed.stderr);
+  assert.equal(
+    read(join(summary, "promotion-observation.json")).admission.id,
+    50,
+  );
   assert.equal(
     read(join(summary, "promotion-observation.json")).writers.github.id,
     61,
@@ -239,15 +257,23 @@ test("two compact writers reconstruct one verified cold operation and refuse alt
   };
   const history = join(root, "history");
   mkdirSync(history);
+  const requested = [];
   const acquired = download(17, 1, "effect-promote-github-1", history, {
     api: (path) => state.routes[path],
     provider: () => provider,
     pages: (path) => state.routes[path].artifacts,
     jobLog: (id) =>
       Buffer.from(state.binary["actions/jobs/" + id + "/logs"], "base64"),
-    bytes: (id) =>
-      Buffer.from(state.binary["actions/artifacts/" + id + "/zip"], "base64"),
+    bytes: (id) => {
+      requested.push(id);
+      assert.notEqual(id, 49, "Ignored the acknowledged recovery ID");
+      return Buffer.from(
+        state.binary["actions/artifacts/" + id + "/zip"],
+        "base64",
+      );
+    },
   });
+  assert.deepEqual(requested.sort(), [50, 60, 61]);
   assert.deepEqual(
     readFileSync(join(acquired.directory, "evidence-index.json")),
     readFileSync(join(live, "evidence-index.json")),
@@ -318,6 +344,106 @@ test("two compact writers reconstruct one verified cold operation and refuse alt
   writeFileSync(descriptor, JSON.stringify(original));
   writeFileSync(join(second, "unknown.json"), "{}");
   assert.throws(() => restore("unknown"), /Unexpected delta/u);
+});
+
+for (const independent of [false, true])
+  test(`${independent ? "independent" : "active"} outage during completion preserves the last observations and retry hint offline`, (t) => {
+    const world = operation(t, true);
+    world.writer("npm");
+    const npm = world.retain(60, "effect-promote-npm-1", world.directory);
+    world.settle("npm");
+    world.settle("github", "skipped");
+    const summary = join(world.root, "unconfirmed");
+    const retryAt = new Date(Date.now() + 600000).toISOString();
+    world.update((state) => {
+      state.observationOutage = { retryAt };
+    });
+    const result = independent
+      ? world.independent({ PROMOTION_OBSERVATION_DIRECTORY: summary })
+      : world.run("complete", {
+          PROMOTION_OBSERVATION_DIRECTORY: summary,
+          NPM_RESULT: "success",
+          GITHUB_RESULT: "skipped",
+          NPM_CONTINUATION_ID: "60",
+          NPM_CONTINUATION_DIGEST: npm.digest,
+          GITHUB_CONTINUATION_ID: "",
+          ACTIONS_ID_TOKEN_REQUEST_URL: "",
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: "",
+        });
+    assert.ifError(result.error);
+    assert.notEqual(result.status, 0);
+    const state = world.state();
+    assert.ok(
+      state.observationOutage.offlineAt,
+      "The live label check must actually reach the outage",
+    );
+    const receipt = read(join(summary, "promotion-observation.json"));
+    assert.equal(receipt.state, "completion-unconfirmed");
+    assert.deepEqual(receipt.lastConfirmed, {
+      packages: state.npm,
+      github: null,
+    });
+    assert.ok(Date.parse(receipt.earliestUsefulRetryAt) >= Date.parse(retryAt));
+    assert.equal(receipt.error.httpStatus, 429);
+    assert.deepEqual(receipt.writers.npm, {
+      id: 60,
+      digest: npm.digest,
+      attempt: 1,
+    });
+    assert.equal(receipt.writers.github, null);
+    assert.equal(receipt.admission.id, 50);
+    assert.equal(state.calls.length, state.observationOutage.offlineAt);
+    assert.equal(state.mutations.length, 3);
+    const saved = read(
+      join(
+        independent ? result.output : world.directory,
+        `promotion-completion-${independent ? 18 : 17}-1.json`,
+      ),
+    );
+    assert.deepEqual(saved.lastConfirmed, receipt.lastConfirmed);
+    assert.equal(saved.earliestUsefulRetryAt, receipt.earliestUsefulRetryAt);
+  });
+
+test("optional promotion custody reads share one short allowance and fall back before upload", (t) => {
+  const world = operation(t);
+  world.writer("npm");
+  world.retain(60, "effect-promote-npm-1", world.directory);
+  world.settle("npm");
+  const { origin } = world.writer("github");
+  const state = world.state();
+  const started = 1000;
+  for (const stop of [2, 3]) {
+    let time = started;
+    const calls = [];
+    const packed = prepareWriterEvidence(
+      world.directory,
+      "effect-promote-github-1",
+      { ...origin, WRITER_RESULT: "success" },
+      {
+        now: () => time,
+        read: (path, args, options) => {
+          calls.push({ path, deadline: options?.deadline });
+          time =
+            calls.length === stop
+              ? (options?.deadline ?? started + 60000)
+              : time + 10;
+          return state.routes[path];
+        },
+      },
+    );
+    assert.equal(
+      packed.custody,
+      undefined,
+      "A late custody response must not authorize a delta",
+    );
+    assert.equal(calls.length, stop);
+    const deadline = calls[0].deadline;
+    assert.ok(deadline > started && deadline <= started + 15000);
+    assert.ok(calls.every((call) => call.deadline === deadline));
+    const restored = unpack(world.root, packed, "deadline-" + stop);
+    assert.deepEqual(evidenceIndex(restored), evidenceIndex(world.directory));
+  }
+  assert.equal(world.state().mutations.length, 4);
 });
 
 test("short or unknown custody preserves full evidence, including one-shot fallback after upload", async (t) => {

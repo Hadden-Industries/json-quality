@@ -15,6 +15,7 @@ import {
 import { manualControl } from "./release-contract.js";
 import { producedArtifacts } from "./release-job-artifacts.js";
 import { artifactUnavailable, download } from "./release-provider.js";
+import { verifyArchiveBuild } from "./release-recovery.js";
 import {
   acquireStagePredecessor,
   selectedStageCheckpoint,
@@ -218,10 +219,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       copyTree(artifact.directory, output);
     }
   }
-  acquireRecoveryJournal(output, scratch, process.env);
+  const archiveRecovery = acquireRecoveryJournal(output, scratch, process.env);
   const admitted = refreshAdmission(output, phase, process.env, {
     historyRoot: scratch,
+    archiveRecovery,
   });
+  // A read-only recovery skips new attestation generation. Verify the retained
+  // result before preparing any writer, including a historical forward fix.
+  if (phase === "archive" && admitted.recovery?.archive)
+    verifyArchiveBuild(
+      readJson(join(output, "build-attestation-verification.json")),
+      admitted.release,
+      admitted.context.archive.controller,
+    );
   if (historicalArchive) {
     const recovery = admitted.recovery?.archive;
     assert.deepEqual(recovery?.record, historicalArchive);

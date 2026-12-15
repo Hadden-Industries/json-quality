@@ -47,8 +47,9 @@ export function prepareWriterEvidence(
   directory,
   name,
   env = process.env,
-  { read = api } = {},
+  { read = api, now = () => performance.now() } = {},
 ) {
+  const started = now();
   assert.match(name, /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,200}$/u);
   const root = mkdtempSync(join(env.RUNNER_TEMP, "writer-evidence-")),
     path = join(root, name);
@@ -59,7 +60,10 @@ export function prepareWriterEvidence(
     "effect-promote-" + env.GITHUB_JOB + "-" + env.GITHUB_RUN_ATTEMPT
   ) {
     try {
-      custody = preparePromotionTransfer(directory, delta, env, read);
+      custody = preparePromotionTransfer(directory, delta, env, read, {
+        now,
+        started,
+      });
     } catch {
       // Loss of reference proof must never suppress the original writer journal.
       console.log(

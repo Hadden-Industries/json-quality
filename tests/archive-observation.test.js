@@ -673,6 +673,85 @@ test("independent archive observation binds the actual writer and persists a dis
   assert.equal(f.native(), 3);
 });
 
+test("a failed observer acquisition survives expiry as a refusal, never as a publication subject", (t) => {
+  const f = archiveWorld(t);
+  const unavailable = () => {
+    throw Object.assign(new Error("Provider unavailable"), { httpStatus: 410 });
+  };
+  f.readers.acquire = unavailable;
+  assert.throws(() => f.execute("refusal"), /Provider unavailable/u);
+  const directory = join(f.root, "refusal");
+  const receipt = readJson(join(directory, "archive-observation.json"));
+  assert.equal(receipt.state, "completion-unconfirmed");
+  assert.equal(receipt.subject, undefined);
+  Object.assign(f.observed.run, { status: "completed", conclusion: "failure" });
+  Object.assign(f.jobs[2], {
+    status: "completed",
+    conclusion: "failure",
+    steps: [
+      {
+        name: "Run ./.github/actions/upload-writer-evidence",
+        status: "completed",
+        conclusion: "success",
+      },
+    ],
+  });
+  const upload = {
+    jobId: 22,
+    receipt: {
+      ...f.writerReceipt.receipt,
+      id: 201,
+      name: "archive-observation-1",
+      job: "complete",
+    },
+  };
+  const collect = (name, checkpoint, gone = false) =>
+    readEffectHistory({}, join(f.root, name), checkpoint, {
+      pages: (path) =>
+        !gone && path.includes("/github-release.yml/") ? [f.observed.run] : [],
+      provider: () => structuredClone(f.observed),
+      download: checkpoint
+        ? unavailable
+        : (_id, _attempt, role) =>
+            role === "effect-archive-1"
+              ? { directory: f.directory, writerReceipt: f.writerReceipt }
+              : { directory, writerReceipt: upload },
+      checkpoint: (saved) => saved.entries,
+    });
+  const record = exportHistoryRecord(collect("acquire"));
+  const [entry] = record.entries;
+  assert.deepEqual(entry.archiveAcquisitionFailure, { receipt, upload });
+  assert.equal(entry.archiveObservation, undefined);
+  for (const name of [
+    "archive-assets-intent.json",
+    "build-attestation-verification.json",
+  ])
+    assert.deepEqual(
+      Buffer.from(entry.operationEvidence[name], "base64"),
+      readFileSync(join(f.directory, name)),
+    );
+  for (const gone of [false, true]) {
+    const [replay] = collect("expired-" + gone, record, gone);
+    assert.deepEqual(replay.archiveAcquisitionFailure, { receipt, upload });
+    assert.equal(replay.archiveObservation, undefined);
+    assert.deepEqual(replay.operationEvidence, entry.operationEvidence);
+  }
+  for (const [index, alter] of [
+    (value) => (value.receipt.state = "completed"),
+    (value) => (value.receipt.subject = {}),
+    (value) => (value.receipt.observer.attempt = "2"),
+    (value) => value.upload.jobId++,
+  ].entries()) {
+    const changed = structuredClone(record);
+    alter(changed.entries[0].archiveAcquisitionFailure);
+    assert.throws(
+      () => collect("changed-" + index, changed, true),
+      assert.AssertionError,
+    );
+  }
+  assert.equal(f.native(), 0);
+});
+
 test("cancelled or substituted original writers never initiate a completion read", (t) => {
   const f = archiveWorld(t);
   f.jobs[1].conclusion = "cancelled";

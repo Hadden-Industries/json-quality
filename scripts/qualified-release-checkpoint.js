@@ -39,10 +39,15 @@ import {
 export function collectQualifiedTarget(
   directory,
   scratch,
-  { checkpoint } = {},
+  { checkpoint, archiveObserver } = {},
 ) {
   try {
-    return collectOriginalQualifiedTarget(directory, scratch);
+    return collectOriginalQualifiedTarget(
+      directory,
+      scratch,
+      checkpoint,
+      archiveObserver,
+    );
   } catch (error) {
     if (!checkpoint || !artifactUnavailable(error)) throw error;
     const release = verifyManifest(
@@ -77,6 +82,17 @@ export function collectQualifiedTarget(
       releaseId: live.id,
     });
     verifyStableAssets(record.release.assets, live.assets);
+    if (archiveObserver) {
+      const retained = checked.providers.find(
+        (item) => item.phase === "archive-observer",
+      );
+      assert.deepEqual(
+        retained?.archiveObservation,
+        archiveObserver.archiveObservation,
+        "Signed checkpoint lacks the selected archive observation",
+      );
+      assert.deepEqual(retained.writerReceipt, archiveObserver.writerReceipt);
+    }
     for (const [name, bytes] of checked.files)
       if (name.startsWith("public-"))
         assert.deepEqual(regularBytes(join(directory, name)), bytes);
@@ -147,7 +163,12 @@ export function reopenRegistryArtifact(
   return { ...acquired, identity };
 }
 
-function collectOriginalQualifiedTarget(directory, scratch) {
+function collectOriginalQualifiedTarget(
+  directory,
+  scratch,
+  checkpoint,
+  archiveObserver,
+) {
   const release = verifyManifest(
       readJson(join(directory, "release-manifest.json")),
       { historical: true },
@@ -275,6 +296,31 @@ function collectOriginalQualifiedTarget(directory, scratch) {
           : provider(origin.run, origin.attempt),
     });
   }
+  // A later availability operation still carries the original writer's
+  // context. Only an authenticated earlier checkpoint may supply its rerun.
+  const archive = providers.find((item) => item.phase === "archive")?.provider;
+  if (
+    !archiveObserver &&
+    checkpoint &&
+    archive &&
+    archive.run.conclusion !== "success" &&
+    archive.jobs.jobs.some(
+      (job) => job.name === "archive" && job.conclusion === "success",
+    ) &&
+    archive.jobs.jobs.some((job) => job.name === "complete")
+  ) {
+    const expected = {
+      version: release.version,
+      manifestSha256,
+      releaseId: liveRelease.id,
+    };
+    const retained = readHistoryTarget(readHistoryRecord(checkpoint), expected);
+    const prior = verifyQualifiedTarget(retained, expected);
+    archiveObserver = prior.providers.find(
+      (item) => item.phase === "archive-observer",
+    );
+  }
+  if (archiveObserver) providers.push(archiveObserver);
   const record = captureQualifiedTarget(directory, {
     providers,
     release,
@@ -304,6 +350,11 @@ export function captureQualifiedTarget(
   assert.equal(liveRelease.draft, false);
   assert.equal(liveRelease.tag_name, `v${release.version}`);
   assert.equal(tag.annotation.object.sha, releaseCommit(release));
+  const verification = providers.some(
+    (entry) => entry.phase === "archive-observer",
+  )
+    ? `archive-verification-${context.archive.run}-${context.archive.attempt}.json`
+    : null;
   const files = readdirSync(directory, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => ({
@@ -314,6 +365,7 @@ export function captureQualifiedTarget(
     }))
     .filter(
       ({ name }) =>
+        name === verification ||
         (name.startsWith("public-") && name.endsWith(".json")) ||
         /^(?:context|release-manifest|build-manifest|build-qualification|build-package-lock|release-review|release-acceptance|signed-tag|recovery-records|recovery-observations|stage-outcome|native-stage-outcome|registry-reconciliation|archive-outcome|archive-assets-intent|public-security|qualification-provider)\.json$/u.test(
           name,

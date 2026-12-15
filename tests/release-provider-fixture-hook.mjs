@@ -25,6 +25,16 @@ const transport = `
     }
     if(args[0]?.endsWith("github-evidence.js")) {
       const route=args[1].startsWith("/")?args[1].slice(1):args[1];
+      if(state.observationOutage) {
+        if(state.observationOutage.offlineAt){persist();throw new Error("Provider offline after observation");}
+        if(route==="releases/latest"){
+          state.observationOutage.offlineAt=state.calls.length;
+          persist();
+          return {status:1,signal:null,stdout:"",stderr:JSON.stringify({githubEvidenceError:{
+            httpStatus:429,retryable:true,retryAt:state.observationOutage.retryAt,
+          }})};
+        }
+      }
       if (args.includes("--binary") && state.binary?.[route]) { persist(); return {status:0, signal:null, stdout:Buffer.from(state.binary[route],"base64"), stderr:Buffer.alloc(0)}; }
       if(route==="releases/latest") return ok(state.github.latest);
       if(route.startsWith("releases/")) {

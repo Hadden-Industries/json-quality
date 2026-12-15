@@ -48,6 +48,40 @@ import {
 import { npmFamilyLabel, npmLabelOperation } from "./npm-availability.js";
 import { requestedIntents } from "./release-records.js";
 import { verifyStageCancellation } from "./reject-release-stages.js";
+import { hasPairedOrigins } from "./release-identity.js";
+
+/** Reopen the original writer's verification result. The authenticated effect
+ * or signed history supplies these bytes, never the recovery controller. */
+export function verifyArchiveBuild(build, release, controller) {
+  assert.equal(build.schemaVersion, 1);
+  assert.match(controller, /^[a-f0-9]{40}$/u);
+  assert.equal(
+    build.controller,
+    controller,
+    "Original build verification controller differs",
+  );
+  assert.deepEqual(
+    build.subjects.map((item) => item.file).sort(),
+    [
+      ...releasePackages(release).map((pkg) => pkg.archive.filename),
+      "release-manifest.json",
+    ].sort(),
+    "Incomplete native verification",
+  );
+  for (const item of build.subjects)
+    assert.ok(
+      Array.isArray(item.verification) &&
+        item.verification.length > 0 &&
+        item.verification.every(
+          (entry) =>
+            entry &&
+            typeof entry === "object" &&
+            !Array.isArray(entry) &&
+            Object.keys(entry).length > 0,
+        ),
+      "Incomplete native verification",
+    );
+}
 
 export function verifyArchiveIntent(directory, record, manifestSha) {
   assert.equal(record.disposition, "complete-read-only");
@@ -75,6 +109,32 @@ export function verifyArchiveIntent(directory, record, manifestSha) {
     names.add(asset.name);
   }
   return intent;
+}
+
+/** Match the writer's exact verification bytes to the immutable index.
+ * The owner-bound asset intent authenticates the index before this read.
+ */
+function verifyArchivedBuildIdentity(
+  directory,
+  index,
+  release,
+  manifestSha,
+  controller,
+) {
+  assert.equal(index.schemaVersion, 2);
+  assert.equal(index.source, release.source.commit);
+  assert.equal(index.manifestSha256, manifestSha);
+  assert.equal(index.evidence.filename, "release-evidence.zip");
+  const name = "build-attestation-verification.json";
+  const entries = index.evidence.files.filter((file) => file.name === name);
+  const bytes = regularBytes(join(directory, name));
+  assert.ok(
+    entries.length === 1 &&
+      entries[0].size === bytes.length &&
+      entries[0].sha256 === sha256(bytes),
+    "Original bytes differ from immutable archive build verification",
+  );
+  verifyArchiveBuild(JSON.parse(bytes), release, controller);
 }
 
 export function verifyRecoveryRecord(record, release, manifestSha, journal) {
@@ -773,6 +833,7 @@ function reconcileOne(
       "--dir",
       scratch,
     ]);
+    let assetIndex;
     for (const asset of intent.assets) {
       const actual = live.assets.find((a) => a.name === asset.name);
       assert.equal(actual.digest, `sha256:${asset.sha256}`);
@@ -780,6 +841,17 @@ function reconcileOne(
       const bytes = releaseArtifactBytes(join(scratch, asset.name));
       assert.equal(bytes.length, asset.size);
       assert.equal(sha256(bytes), asset.sha256);
+      if (asset.name === "release-assets.json") assetIndex = bytes;
+    }
+    if (hasPairedOrigins(release)) {
+      assert.ok(assetIndex, "Missing immutable archive asset index");
+      verifyArchivedBuildIdentity(
+        directory,
+        JSON.parse(assetIndex),
+        release,
+        manifestSha,
+        first.controller,
+      );
     }
     verifyReleaseAttestation(
       {

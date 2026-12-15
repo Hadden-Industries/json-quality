@@ -14,6 +14,10 @@ import { native, budgets } from "./qualification-process.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
 import { recoveryArtifactNames } from "./release-records.js";
 import {
+  verifyArchiveObservation,
+  verifyArchiveAcquisitionFailure,
+} from "./archive-observation-contract.js";
+import {
   readPromotionTransfer,
   restorePromotionTransfer,
   verifyRetainedTransfer,
@@ -323,13 +327,22 @@ export function download(runId, attempt, name, root, readers = {}) {
           readers.activeArchive,
         )
       : null;
-  const artifacts = bound
-    ? [read(`actions/artifacts/${bound.receipt.id}`, [], { deadline })]
+  const ref = readers.promotionReference;
+  if (ref) {
+    assert.equal(run.id, Number(runId));
+    assert.equal(run.run_attempt, ref.attempt);
+    assert.equal(ref.attempt, Number(attempt));
+    if (bound) assert.equal(bound.receipt.id, ref.id);
+  }
+  const selectedId = bound?.receipt.id ?? ref?.id;
+  const artifacts = selectedId
+    ? [read(`actions/artifacts/${id(selectedId)}`, [], { deadline })]
     : (readers.listedArtifacts ??
       list(`actions/runs/${id(runId)}/artifacts?per_page=100`, "artifacts"));
   const names = recoveryArtifactNames(name);
   const matches = artifacts.filter((item) => names.includes(item.name));
-  if (!matches.length && !bound) unavailableArtifact("Missing native artifact");
+  if (!matches.length && !bound && !ref)
+    unavailableArtifact("Missing native artifact");
   assert.ok(
     matches.length > 0 && matches.length <= 3,
     "Ambiguous or substituted native artifact",
@@ -340,6 +353,16 @@ export function download(runId, attempt, name, root, readers = {}) {
     "Conflicting native artifact candidates",
   );
   const assertReceipt = (artifact) => {
+    if (ref) {
+      assert.equal(artifact.id, ref.id);
+      assert.equal(artifact.digest, ref.digest);
+      assert.ok(
+        names.includes(artifact.name),
+        "Unexpected promotion predecessor name",
+      );
+      assert.equal(artifact.workflow_run.id, run.id);
+      assert.equal(artifact.workflow_run.head_sha, run.head_sha);
+    }
     if (!bound) return;
     const receipt = bound.receipt;
     assert.equal(artifact.id, receipt.id);
@@ -354,7 +377,7 @@ export function download(runId, attempt, name, root, readers = {}) {
     );
     assert.equal(artifact.workflow_run.head_sha, receipt.controller);
   };
-  if (bound) assertReceipt(matches[0]);
+  if (bound || ref) assertReceipt(matches[0]);
   const artifact = matches
     .filter((item) => !item.expired)
     .sort((a, b) => a.id - b.id)[0];
@@ -428,6 +451,7 @@ export function download(runId, attempt, name, root, readers = {}) {
           {
             ...readers,
             observed: observe(runId, ref.attempt),
+            promotionReference: ref,
             writerReceipt:
               role === "npm" ? readers.npmReceipt?.(ref.attempt) : undefined,
             retainZip: undefined,
@@ -813,7 +837,13 @@ function restoreHistory(entry, record) {
   }
   if (record.noEffect) entry.noEffect = record.noEffect;
   if (record.acknowledgements) entry.acknowledgements = record.acknowledgements;
+  if (record.archiveAcquisitionFailure) {
+    assert.ok(!record.archiveObservation && !entry.archiveObservation);
+    verifyArchiveAcquisitionFailure(entry, record.archiveAcquisitionFailure);
+    entry.archiveAcquisitionFailure = record.archiveAcquisitionFailure;
+  }
   if (record.archiveObservation) {
+    assert.ok(!entry.archiveAcquisitionFailure);
     verifyArchiveObservation(entry, record.archiveObservation);
     if (record.writerReceipt)
       assert.deepEqual(
@@ -1365,6 +1395,7 @@ export function mergeStageWriterHistory(previous, stage) {
       "acknowledgements",
       "operationEvidence",
       "archiveObservation",
+      "archiveAcquisitionFailure",
       "settlements",
       "availability",
       "writerReceipt",
@@ -1531,93 +1562,7 @@ export function readHistoryRecord(
 export function readHistoryCheckpoint(...args) {
   return readHistoryRecord(...args).entries;
 }
-/** A post-publication receipt is a separate native upload, never a member
- * retroactively inserted in the release it observes. Signed history carries
- * the observer and writer bindings together while keeping their roles distinct. */
-export function verifyArchiveObservation(entry, record) {
-  const { run, jobs } = entry;
-  assert.equal(entry.phase, "archive");
-  const { receipt, upload } = record;
-  const job = jobs.jobs.find((item) => item.name === "complete");
-  assert.equal(job?.status, "completed");
-  assert.equal(upload.jobId, job.id);
-  verifyWriterArtifactReceipt(
-    upload.receipt,
-    run,
-    job,
-    `archive-observation-${run.run_attempt}`,
-  );
-  assert.equal(receipt.schemaVersion, 1);
-  assert.deepEqual(receipt.observer, {
-    run: String(run.id),
-    attempt: String(run.run_attempt),
-    controller: run.head_sha,
-    workflow: `${repository}/.github/workflows/github-release.yml@refs/heads/main`,
-  });
-  assert.equal(receipt.writer.run, String(run.id));
-  assert.equal(receipt.writer.controller, run.head_sha);
-  assert.ok(Number(receipt.writer.attempt) <= run.run_attempt);
-  assert.equal(receipt.writerReceipt.jobId, receipt.writer.jobId);
-  assert.equal(receipt.writerReceipt.receipt.run, run.id);
-  assert.equal(
-    String(receipt.writerReceipt.receipt.attempt),
-    receipt.writer.attempt,
-  );
-  assert.equal(receipt.writerReceipt.receipt.job, "archive");
-  assert.equal(receipt.subject.schemaVersion, 1);
-  const writer = jobs.jobs.find((row) => row.name === "archive");
-  assert.equal(writer?.conclusion, "success");
-  assert.equal(receipt.writerReceipt.receipt.controller, run.head_sha);
-  if (Number(receipt.writer.attempt) === run.run_attempt) {
-    assert.equal(writer.id, receipt.writer.jobId);
-    verifyWriterArtifactReceipt(
-      receipt.writerReceipt.receipt,
-      run,
-      writer,
-      `effect-archive-${run.run_attempt}`,
-    );
-  }
-  assert.notEqual(receipt.writerReceipt.receipt.id, upload.receipt.id);
-  assert.equal(receipt.subject.tagSubject.version, receipt.subject.version);
-  for (const key of [
-    "manifestSha256",
-    "reviewSha256",
-    "acceptanceSha256",
-    "journalSha256",
-    "verificationSha256",
-  ])
-    assert.match(receipt.subject[key], /^[a-f0-9]{64}$/u);
-  assert.match(receipt.subject.tagSha, /^[a-f0-9]{40}$/u);
-  if (job.conclusion === "success") {
-    assert.equal(receipt.state, "completed");
-    assert.equal(receipt.release.id, receipt.subject.releaseId);
-    assert.equal(receipt.release.tag_name, "v" + receipt.subject.version);
-    assert.equal(receipt.release.prerelease, !receipt.subject.stableDefault);
-    assert.deepEqual(
-      receipt.packages,
-      receipt.subject.packages.map((pkg) => ({
-        package: pkg.package,
-        selected: receipt.subject.version,
-        latest:
-          receipt.subject.npmTag === "latest"
-            ? receipt.subject.version
-            : pkg.priorLatest,
-      })),
-      "Archive completion labels differ from the selected operation",
-    );
-    assert.deepEqual(
-      receipt.latest,
-      receipt.subject.stableDefault
-        ? receipt.release
-        : receipt.subject.priorGithubLatest,
-    );
-  } else
-    assert.ok(
-      ["completion-unconfirmed", "contradiction", "completed"].includes(
-        receipt.state,
-      ),
-    );
-}
+export { verifyArchiveObservation };
 
 export function readEffectHistory(
   env,
@@ -1711,12 +1656,19 @@ export function readEffectHistory(
               const observer = entry.jobs.jobs.find(
                 (job) => job.name === "complete",
               );
-              const saved = retained?.find(
+              const prior = retained?.find(
                 (record) =>
                   record.phase === "archive" &&
                   String(record.run) === String(run.id) &&
                   Number(record.attempt) === attempt,
-              )?.archiveObservation;
+              );
+              assert.ok(
+                !(
+                  prior?.archiveObservation && prior?.archiveAcquisitionFailure
+                ),
+              );
+              const saved =
+                prior?.archiveObservation ?? prior?.archiveAcquisitionFailure;
               const uploaded = observer?.steps?.some(
                 (step) =>
                   step.name ===
@@ -1732,6 +1684,7 @@ export function readEffectHistory(
                   { requireSuccess: false, maximumAttempts: 100 },
                 );
                 if (first === attempt) {
+                  let observation;
                   try {
                     const result = acquire(
                       run.id,
@@ -1748,23 +1701,26 @@ export function readEffectHistory(
                     const receipt = readJson(
                       join(result.directory, "archive-observation.json"),
                     );
-                    if (receipt.subject || observer.conclusion === "success")
-                      entry.archiveObservation = {
-                        receipt,
-                        upload: result.writerReceipt,
-                      };
+                    observation = { receipt, upload: result.writerReceipt };
                   } catch (error) {
                     if (!artifactUnavailable(error) || !saved) throw error;
-                    entry.archiveObservation = saved;
+                    observation = saved;
                   }
                   if (saved)
                     assert.deepEqual(
-                      entry.archiveObservation,
+                      observation,
                       saved,
                       "Archive observation conflicts with signed history",
                     );
-                  if (entry.archiveObservation)
-                    verifyArchiveObservation(entry, entry.archiveObservation);
+                  if (observation.receipt.subject) {
+                    assert.ok(!prior?.archiveAcquisitionFailure);
+                    verifyArchiveObservation(entry, observation);
+                    entry.archiveObservation = observation;
+                  } else {
+                    assert.ok(!prior?.archiveObservation);
+                    verifyArchiveAcquisitionFailure(entry, observation);
+                    entry.archiveAcquisitionFailure = observation;
+                  }
                 }
               }
             }
@@ -1925,6 +1881,25 @@ export function readEffectHistory(
             );
             if (existsSync(marker)) entry.noEffect = readJson(marker);
             entry.settlements = retainedRecoveries(directory);
+            if (phase === "archive" && entry.writerReceipt) {
+              const evidence = {};
+              for (const member of [
+                "archive-assets-intent.json",
+                "build-attestation-verification.json",
+              ]) {
+                const path = join(directory, member);
+                if (existsSync(path))
+                  evidence[member] = regularBytes(path).toString("base64");
+              }
+              if (Object.keys(evidence).length)
+                entry.operationEvidence = evidence;
+              if (retainedRecord?.operationEvidence)
+                assert.deepEqual(
+                  entry.operationEvidence,
+                  retainedRecord.operationEvidence,
+                  "Archive recovery evidence conflicts with signed history",
+                );
+            }
             if (
               service &&
               existsSync(join(directory, "availability-operation.json"))
@@ -2046,6 +2021,9 @@ export function exportHistoryRecord(history, qualifiedTargets = []) {
       ...(entry.settlements?.length ? { settlements: entry.settlements } : {}),
       ...(entry.archiveObservation
         ? { archiveObservation: entry.archiveObservation }
+        : {}),
+      ...(entry.archiveAcquisitionFailure
+        ? { archiveAcquisitionFailure: entry.archiveAcquisitionFailure }
         : {}),
       ...(entry.operationEvidence
         ? { operationEvidence: entry.operationEvidence }

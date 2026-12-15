@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  readdirSync,
+  renameSync,
+} from "node:fs";
 import { join } from "node:path";
 import { acquireArchivePredecessor } from "../scripts/admit-release-evidence.js";
 import {
@@ -17,10 +23,457 @@ import {
 } from "../scripts/release-records.js";
 import { reconcileObserved } from "../scripts/release-recovery.js";
 import { temporaryDirectory } from "./temporary-directory.js";
+import { writerWorld } from "./release-entry-fixture.mjs";
+import { readHistoryRecord } from "../scripts/release-provider.js";
+import writerBaseline from "../assets/release-writer-baseline.json" with { type: "json" };
 
 const controller = "e1a4a4671e6db94ce64bf76c249a1a2851b2e5e7";
 const archive = { run: "44088348567", attempt: "1" };
 const registry = { run: "44086406246", attempt: "1", controller };
+
+const verificationName = "build-attestation-verification.json";
+const intentName = "archive-assets-intent.json";
+
+/** Synthetic current writer interrupted after making its archive request.
+ * The registry predecessor has never seen the build verifier output.
+ */
+function currentArchive(t) {
+  const { root, release } = writerWorld(t, "stage");
+  const original = join(root, "original-writer"),
+    output = join(root, "registry");
+  const payload = Buffer.from("registry fixture");
+  Object.assign(release.archive, {
+    size: payload.length,
+    integrity: sha512(payload),
+    sha256: sha256(payload),
+  });
+  for (const entry of [
+    ...release.distribution.subjects,
+    ...release.distribution.native,
+  ])
+    entry.archiveSha256 = sha256(payload);
+  const manifest = jsonBytes(release),
+    manifestSha256 = sha256(manifest);
+  for (const directory of [original, output]) {
+    mkdirSync(directory);
+    writeFileSync(join(directory, "release-manifest.json"), manifest);
+    writeFileSync(join(directory, release.archive.filename), payload);
+    writeFileSync(join(directory, "context.json"), jsonBytes({ registry }));
+    sealBundle(directory, manifestSha256);
+  }
+  const origin = { run: "66", attempt: "1", controller: "e".repeat(40) };
+  const request = {
+    state: "intent",
+    operation: "archive",
+    ...origin,
+    version: release.version,
+    package: release.package,
+    integrity: release.archive.integrity,
+    source: release.source.commit,
+    manifestSha256,
+  };
+  const journal = Buffer.from(JSON.stringify(request) + "\n");
+  const intent = jsonBytes({
+    schemaVersion: 1,
+    manifestSha256,
+    assets: [
+      {
+        name: "release-manifest.json",
+        size: manifest.length,
+        sha256: manifestSha256,
+      },
+    ],
+  });
+  const build = {
+    schemaVersion: 1,
+    controller: origin.controller,
+    subjects: [release.archive.filename, "release-manifest.json"].map(
+      (file) => ({ file, verification: [{ verified: true }] }),
+    ),
+  };
+  const raw = Buffer.from(JSON.stringify(build) + "\n");
+  const journalName = effectJournal("archive", origin);
+  writeFileSync(join(original, journalName), journal);
+  writeFileSync(join(original, intentName), intent);
+  writeFileSync(join(original, verificationName), raw);
+  const record = {
+    schemaVersion: 1,
+    owner: "maksymshostak",
+    phase: "archive",
+    run: origin.run,
+    attempt: origin.attempt,
+    version: release.version,
+    manifestSha256,
+    disposition: "complete-read-only",
+    journalSha256: sha256(journal),
+    assetsIntentSha256: sha256(intent),
+    artifactSha256: "c".repeat(64),
+    acceptedAt: "2026-12-15T00:00:00Z",
+    rationale: "Read back the immutable release after interrupted publication.",
+  };
+  const repository = { id: 11, full_name: "Hadden-Industries/json-quality" };
+  const run = {
+    id: 66,
+    run_attempt: 1,
+    run_number: 400,
+    workflow_id: writerBaseline.workflows.archive.id,
+    repository,
+    head_repository: repository,
+    head_branch: "main",
+    head_sha: origin.controller,
+    status: "completed",
+    conclusion: "failure",
+    event: "workflow_dispatch",
+    path: ".github/workflows/github-release.yml",
+  };
+  const job = {
+    id: 42,
+    name: "archive",
+    status: "completed",
+    conclusion: "failure",
+    run_id: run.id,
+    run_attempt: 1,
+    head_sha: run.head_sha,
+    runner_id: 72,
+    started_at: "2026-12-14T01:00:00Z",
+    completed_at: "2026-12-14T01:06:00Z",
+    steps: [
+      {
+        name: "Apply admitted release effect",
+        status: "completed",
+        conclusion: "failure",
+        started_at: "2026-12-14T01:00:00Z",
+        completed_at: "2026-12-14T01:05:00Z",
+      },
+    ],
+  };
+  const receipt = {
+    schemaVersion: 1,
+    phase: "release-writer-artifact",
+    repositoryId: 11,
+    headRepositoryId: 11,
+    workflow: repository.full_name + "/" + run.path + "@refs/heads/main",
+    controller: origin.controller,
+    run: 66,
+    attempt: 1,
+    job: "archive",
+    step: 1,
+    id: 89,
+    name: "effect-archive-1",
+    digest: "sha256:" + record.artifactSha256,
+    size: 1000,
+  };
+  const entry = {
+    phase: "archive",
+    ...origin,
+    provider: { run, jobs: { total_count: 1, jobs: [job] } },
+    writerReceipt: { jobId: 42, receipt },
+    journal: journal.toString("base64"),
+    operationEvidence: {
+      [intentName]: intent.toString("base64"),
+      [verificationName]: raw.toString("base64"),
+    },
+  };
+  const env = {
+    GITHUB_SHA: "f".repeat(40),
+    GITHUB_REPOSITORY_ID: "11",
+    GITHUB_WORKFLOW_REF: receipt.workflow,
+    MANIFEST_SHA: manifestSha256,
+    RECOVERY_JSON: JSON.stringify(record),
+  };
+  const download = () => ({
+    directory: original,
+    identity: { id: 89, digest: receipt.digest },
+    writerReceipt: entry.writerReceipt,
+  });
+  return {
+    root,
+    original,
+    output,
+    env,
+    download,
+    release,
+    record,
+    entry,
+    raw,
+    build,
+    journalName,
+    journal,
+    intent,
+  };
+}
+
+test("read-only recovery carries the exact original build verification through a new seal", (t) => {
+  const f = currentArchive(t);
+  const index = readFileSync(join(f.original, "evidence-index.json"));
+  acquireRecoveryJournal(f.output, f.root, f.env, f.download);
+  for (const [name, bytes] of [
+    [verificationName, f.raw],
+    [intentName, f.intent],
+    [f.journalName, f.journal],
+  ])
+    assert.deepEqual(readFileSync(join(f.output, name)), bytes);
+  assert.deepEqual(verifyBundle(f.output, f.env.MANIFEST_SHA), f.release);
+  assert.deepEqual(
+    readFileSync(join(f.original, "evidence-index.json")),
+    index,
+  );
+  acquireRecoveryJournal(f.output, f.root, f.env, () =>
+    assert.fail("No duplicate transfer"),
+  );
+});
+
+test("recovery refuses a foreign controller, incomplete or substituted verification before admission", (t) => {
+  const f = currentArchive(t);
+  for (const mutate of [
+    (build) => (build.controller = f.env.GITHUB_SHA),
+    (build) => build.subjects.pop(),
+    (build) => (build.subjects[0].verification = []),
+    (build) => (build.subjects[1].file = build.subjects[0].file),
+  ]) {
+    const invalid = structuredClone(f.build);
+    mutate(invalid);
+    writeFileSync(join(f.original, verificationName), jsonBytes(invalid));
+    assert.throws(() =>
+      acquireRecoveryJournal(f.output, f.root, f.env, f.download),
+    );
+    assert.ok(!readdirSync(f.output).includes(f.journalName));
+  }
+  writeFileSync(join(f.original, verificationName), f.raw);
+  writeFileSync(join(f.output, verificationName), jsonBytes(f.build));
+  sealBundle(f.output, f.env.MANIFEST_SHA);
+  assert.throws(
+    () => acquireRecoveryJournal(f.output, f.root, f.env, f.download),
+    /original build verification/u,
+  );
+});
+
+test("a missing build result or an unacknowledged effect cannot be recovered from registry evidence", (t) => {
+  const f = currentArchive(t);
+  assert.throws(
+    () =>
+      acquireRecoveryJournal(f.output, f.root, f.env, () => ({
+        ...f.download(),
+        writerReceipt: undefined,
+      })),
+    /writer receipt/u,
+  );
+  renameSync(
+    join(f.original, verificationName),
+    join(f.root, "held-verification.json"),
+  );
+  assert.throws(
+    () => acquireRecoveryJournal(f.output, f.root, f.env, f.download),
+    /Missing original build verification/u,
+  );
+  assert.ok(!readdirSync(f.output).includes(f.journalName));
+});
+
+test("archive readback rejects even a well-shaped build result absent from the immutable evidence index", (t) => {
+  const f = currentArchive(t);
+  const { manifestSha256 } = f.record;
+  const index = jsonBytes({
+    schemaVersion: 2,
+    source: f.release.source.commit,
+    manifestSha256,
+    evidence: {
+      filename: "release-evidence.zip",
+      files: [
+        { name: verificationName, size: f.raw.length, sha256: sha256(f.raw) },
+      ],
+    },
+  });
+  const asset = {
+    name: "release-assets.json",
+    size: index.length,
+    sha256: sha256(index),
+  };
+  const intent = jsonBytes({
+    schemaVersion: 1,
+    manifestSha256,
+    assets: [asset],
+  });
+  writeFileSync(join(f.original, intentName), intent);
+  f.env.RECOVERY_JSON = JSON.stringify({
+    ...f.record,
+    assetsIntentSha256: sha256(intent),
+  });
+  acquireRecoveryJournal(f.output, f.root, f.env, f.download);
+  writeFileSync(
+    join(f.output, "signed-tag.json"),
+    jsonBytes({ reference: { object: { sha: "9".repeat(40) } } }),
+  );
+  const calls = [];
+  const readback = () =>
+    reconcileObserved(
+      f.output,
+      temporaryDirectory(t, "verify-recovery-"),
+      f.env,
+      {
+        provider: () => f.entry.provider,
+        api: () => ({
+          id: 125,
+          draft: false,
+          immutable: true,
+          prerelease: true,
+          assets: [
+            {
+              name: asset.name,
+              size: asset.size,
+              digest: "sha256:" + asset.sha256,
+            },
+          ],
+        }),
+        gh: (args) => {
+          calls.push(args[1]);
+          assert.ok(["download", "verify"].includes(args[1]));
+          if (args[1] === "download")
+            writeFileSync(join(args.at(-1), asset.name), index);
+          return "{}";
+        },
+        observeReleaseAttestation: () => calls.push("attestation"),
+        verifyNativeAssets: () => {
+          calls.push("assets");
+          return [{ name: asset.name, nativeOutputSha256: "a".repeat(64) }];
+        },
+      },
+    );
+  writeFileSync(join(f.output, verificationName), jsonBytes(f.build));
+  assert.throws(readback, /immutable archive build verification/u);
+  assert.deepEqual(calls, ["download"]);
+  writeFileSync(join(f.output, verificationName), f.raw);
+  assert.equal(readback().archive.observed.immutableRelease, 125);
+  assert.deepEqual(calls, [
+    "download",
+    "download",
+    "attestation",
+    "verify",
+    "assets",
+  ]);
+});
+
+// Keep signed-record parsing and digest checks real. Only GitHub's immutable
+// responses and the independent owner signature check are fixture boundaries.
+function historyReader(f, entry) {
+  const bytes = jsonBytes({
+    schemaVersion: 2,
+    repository: "Hadden-Industries/json-quality",
+    entries: [entry],
+  });
+  const checkpoint = {
+    tag: "release-history-fixture",
+    tagSha: "1".repeat(40),
+    sha256: sha256(bytes),
+  };
+  const commit = "2".repeat(40);
+  f.env.RECOVERY_JSON = JSON.stringify({
+    ...f.record,
+    historyCheckpoint: checkpoint,
+  });
+  return (reference) =>
+    readHistoryRecord(
+      reference,
+      (path) =>
+        path.startsWith("git/ref/")
+          ? {
+              ref: "refs/tags/" + checkpoint.tag,
+              object: { type: "tag", sha: checkpoint.tagSha },
+            }
+          : {
+              sha: checkpoint.tagSha,
+              tag: checkpoint.tag,
+              verification: { verified: true, reason: "valid" },
+              object: { type: "commit", sha: commit },
+            },
+      (path) => {
+        assert.equal(path, "contents/release-history.json?ref=" + commit);
+        return bytes;
+      },
+      (tag, oid, target) =>
+        assert.deepEqual(
+          [tag, oid, target],
+          [checkpoint.tag, checkpoint.tagSha, commit],
+        ),
+    );
+}
+const unavailable = () => {
+  throw Object.assign(new Error("Expired original upload"), {
+    httpStatus: 410,
+  });
+};
+
+test("only the signed original writer can restore archive verification after transport expiry", (t) => {
+  const f = currentArchive(t);
+  const restored = acquireRecoveryJournal(
+    f.output,
+    f.root,
+    f.env,
+    unavailable,
+    historyReader(f, f.entry),
+  );
+  assert.deepEqual(restored.entry, f.entry);
+  assert.deepEqual(verifyBundle(f.output, f.env.MANIFEST_SHA), f.release);
+  for (const [name, bytes] of [
+    [verificationName, f.raw],
+    [intentName, f.intent],
+    [f.journalName, f.journal],
+  ])
+    assert.deepEqual(readFileSync(join(f.output, name)), bytes);
+});
+
+test("archive expiry cannot use an unrelated check, missing verification or a conflicting live transport", (t) => {
+  const f = currentArchive(t);
+  assert.throws(
+    () => acquireRecoveryJournal(f.output, f.root, f.env, unavailable),
+    /Expired original/u,
+  );
+  for (const change of [
+    (entry) => delete entry.operationEvidence[verificationName],
+    (entry) => delete entry.operationEvidence[intentName],
+    (entry) => entry.writerReceipt.jobId++,
+    (entry) =>
+      (entry.writerReceipt.receipt.digest = "sha256:" + "d".repeat(64)),
+    (entry) => (entry.provider.run.head_sha = f.env.GITHUB_SHA),
+    (entry) => (entry.journal = Buffer.from("other").toString("base64")),
+    (entry) =>
+      (entry.operationEvidence[verificationName] = jsonBytes({
+        ...f.build,
+        controller: f.env.GITHUB_SHA,
+      }).toString("base64")),
+    (entry) =>
+      (entry.operationEvidence[intentName] = jsonBytes({
+        ...JSON.parse(f.intent),
+        assets: [],
+      }).toString("base64")),
+  ]) {
+    const entry = structuredClone(f.entry);
+    change(entry);
+    const scratch = temporaryDirectory(t, "interrupted-readback-");
+    assert.throws(() =>
+      acquireRecoveryJournal(
+        f.output,
+        scratch,
+        f.env,
+        unavailable,
+        historyReader(f, entry),
+      ),
+    );
+    assert.ok(!readdirSync(f.output).includes(f.journalName));
+  }
+  assert.throws(
+    () =>
+      acquireRecoveryJournal(
+        f.output,
+        f.root,
+        f.env,
+        () => {
+          throw Object.assign(new Error("Forbidden"), { httpStatus: 403 });
+        },
+        () => assert.fail("Unexpected fallback"),
+      ),
+    /Forbidden/u,
+  );
+});
 
 // Real issued coordinates, synthetic data: the provider download boundary
 // supplies the already authenticated writer receipt and original extracted bytes.

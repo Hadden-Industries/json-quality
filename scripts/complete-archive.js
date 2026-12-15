@@ -39,6 +39,7 @@ import { verifyWriterArtifactReceipt } from "./writer-artifact-receipt.js";
 import { verifyDraftAssets } from "./release-assets.js";
 import { verifyStableAssets } from "./release-asset-identity.js";
 import { verifyBundle } from "./release-evidence.js";
+import { verifyArchiveBuild } from "./release-recovery.js";
 import { isolatedNpmEnvironment } from "./release-inventory.js";
 import { npmCommand } from "./qualification-process.js";
 import { observeArchiveCompletion } from "./archive-observation.js";
@@ -170,19 +171,8 @@ export function archiveSubject(directory, writer, admitAttempt, expected = {}) {
     );
   const publication = context.archive;
   const build = read("build-attestation-verification.json");
-  assert.equal(build.schemaVersion, 1);
-  assert.equal(build.controller, publication.controller);
+  verifyArchiveBuild(build, release, publication.controller);
   const files = releasePackages(release).map((pkg) => pkg.archive.filename);
-  assert.deepEqual(
-    build.subjects.map((item) => item.file).sort(),
-    [...files, "release-manifest.json"].sort(),
-    "Incomplete native verification",
-  );
-  for (const item of build.subjects)
-    assert.ok(
-      Array.isArray(item.verification) && item.verification.length,
-      "Incomplete native verification",
-    );
   assert.ok(
     original.assets.every(
       (item) => Number.isSafeInteger(item.id) && item.id > 0,

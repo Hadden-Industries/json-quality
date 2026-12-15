@@ -429,6 +429,11 @@ Every native asset and release attestation is verified after publication.
 
 The mandatory read-only `complete` job checks the successful archive writer, original receipts, signed tag, immutable assets, release ID and selected defaults.
 It saves a separate `archive-observation-ATTEMPT` receipt.
+If the observer cannot acquire the writer evidence, signed history preserves that failure and its upload identity separately.
+It cannot establish publication.
+When the writer succeeded and a rerun of the failed observer succeeds, prepare history using the successful attempt.
+Keep the original publication attempt and the successful observer attempt together.
+The checkpoint verifier checks both against the same writer execution, receipt and journal.
 A contradiction stops observation.
 If provider views still lag after the five-minute observation window, preserve the unconfirmed result.
 To recheck a successful archival writer without repeating a write, dispatch `verify-archive-completion.yml` on main with the original `archive_run` and `archive_attempt`.
@@ -591,6 +596,13 @@ Stage continuation names exactly the attempted stages in `stages`, each with `pa
 For an old core-only recovery, preserve the original native outcome and journal while settling the original core request.
 Family label recovery additionally selects `service` and the original `operationId`; it retains original operation bytes, receipt, qualified targets and journals.
 
+For a current archive with a completed publication and failed readback, select `complete-read-only` only after reconciling the original writer.
+Bind `artifactSha256`, `assetsIntentSha256` and `journalSha256` to that attempt.
+If the original upload is unavailable, the archive recovery decision may include `historyCheckpoint` with `tag`, `tagSha` and `sha256`.
+Use an authenticated checkpoint that captured the original writer receipt, journal, asset intent and build verification.
+Missing or contradictory evidence stops recovery.
+Never replace the build verification with a new attestation from the recovery controller.
+
 Every stage effect records its actual package identity, integrity and independent response before the next package is attempted.
 For new releases, one stage approval precedes registry qualification.
 Reject missing or additional package outcomes.
@@ -647,9 +659,12 @@ The obsolete combined promotion dispatcher is no longer executable.
 Both service jobs retain failure/unknown journals for 90 days under `effect-promote-npm-ATTEMPT` and `effect-promote-github-ATTEMPT`.
 A successful service can transfer only its new evidence when the exact original admission and earlier service bytes cover its recovery window.
 Keep all dependencies by ID until the last consumer finishes.
+Use the acknowledged admission ID even if an earlier upload with the same digest later appears.
+The optional expiry checks share a short deadline so the writer can still preserve a full transfer when provider metadata is slow.
 The normal reader verifies the complete reconstructed inventory in an empty directory.
 Failed or uncertain effects and insufficient retention require full evidence.
 The independent observer records a compact result without replacing the writer's originals.
+It captures the original references before readback so an outage cannot erase the last confirmed state or the provider's retry time.
 
 Their journals are `promote-SERVICE-RUN-ATTEMPT.jsonl`, with schema-2 service-specific intents and the original prior-label guards.
 No-request markers and recovery/checkpoint uniqueness include the service.

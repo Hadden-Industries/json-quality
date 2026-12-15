@@ -38,21 +38,7 @@ function acquireOriginalOperation(directory, scratch, env) {
   assert.equal(observed.run.event, "workflow_dispatch");
   assert.equal(observed.run.head_branch, "main");
   const admitAttempt = producingAttempt(observed, "admit");
-  const admission = download(
-    run,
-    admitAttempt,
-    `admitted-promote-${admitAttempt}`,
-    scratch,
-  );
-  const receiptBytes = regularBytes(
-      join(admission.directory, "writer-admission.json"),
-    ),
-    receipt = JSON.parse(receiptBytes);
-  assert.equal(receipt.phase, "promote");
-  assert.equal(receipt.origin.run, run);
-  assert.equal(receipt.origin.attempt, String(admitAttempt));
-  assert.equal(receipt.controller, observed.run.head_sha);
-  const promotionSources = new Map([[admission.identity.id, admission]]);
+  const promotionSources = new Map();
   const npmAttempt = effectAttempt(observed, "npm");
   const npm = download(
     run,
@@ -62,6 +48,45 @@ function acquireOriginalOperation(directory, scratch, env) {
     { promotionSources },
   );
   promotionSources.set(npm.identity.id, npm);
+  const npmJob = observed.jobs.jobs.find((job) => job.name === "npm");
+  const githubJob = observed.jobs.jobs.find((job) => job.name === "github");
+  let github = null;
+  if (githubJob && githubJob.conclusion !== "skipped") {
+    const githubAttempt = effectAttempt(observed, "github");
+    github = download(
+      run,
+      githubAttempt,
+      `effect-promote-github-${githubAttempt}`,
+      scratch,
+      { promotionSources },
+    );
+  }
+  // A late first upload may duplicate the acknowledged recovery. Use the
+  // exact admission acquired while reconstructing either compact service.
+  const ref =
+    npm.promotionTransfer?.admission ?? github?.promotionTransfer?.admission;
+  if (npm.promotionTransfer && github?.promotionTransfer)
+    assert.deepEqual(
+      npm.promotionTransfer.admission,
+      github.promotionTransfer.admission,
+    );
+  const admission = ref
+    ? promotionSources.get(ref.id)
+    : download(run, admitAttempt, `admitted-promote-${admitAttempt}`, scratch);
+  assert.equal(admission.identity.attempt, admitAttempt);
+  const receiptBytes = regularBytes(
+      join(admission.directory, "writer-admission.json"),
+    ),
+    receipt = JSON.parse(receiptBytes);
+  assert.equal(receipt.phase, "promote");
+  assert.equal(receipt.origin.run, run);
+  assert.equal(receipt.origin.attempt, String(admitAttempt));
+  assert.equal(receipt.controller, observed.run.head_sha);
+  if (github) assert.equal(receipt.family.github.selected, true);
+  assert.deepEqual(
+    regularBytes(join(npm.directory, "writer-admission.json")),
+    receiptBytes,
+  );
   assert.ok(
     !existsSync(directory) || readdirSync(directory).length === 0,
     "Independent completion requires an empty output directory",
@@ -78,34 +103,21 @@ function acquireOriginalOperation(directory, scratch, env) {
       )
       .map((name) => [name, regularBytes(join(npm.directory, name))]),
   );
-  const npmJob = observed.jobs.jobs.find((job) => job.name === "npm");
-  let github = null;
-  if (receipt.family.github.selected) {
-    const githubJob = observed.jobs.jobs.find((job) => job.name === "github");
-    if (githubJob && githubJob.conclusion !== "skipped") {
-      const githubAttempt = effectAttempt(observed, "github");
-      github = download(
-        run,
-        githubAttempt,
-        `effect-promote-github-${githubAttempt}`,
-        scratch,
-        { promotionSources },
+  if (github) {
+    cpSync(github.directory, directory, { recursive: true });
+    for (const [name, bytes] of npmEvidence)
+      assert.deepEqual(
+        regularBytes(join(directory, name)),
+        bytes,
+        "GitHub artifact replaced original npm proof",
       );
-      cpSync(github.directory, directory, { recursive: true });
-      for (const [name, bytes] of npmEvidence)
-        assert.deepEqual(
-          regularBytes(join(directory, name)),
-          bytes,
-          "GitHub artifact replaced original npm proof",
-        );
-    }
   }
   assert.deepEqual(
     regularBytes(join(directory, "writer-admission.json")),
     receiptBytes,
     "Writer replaced original read-only admission",
   );
-  return {
+  const original = {
     ...env,
     GITHUB_RUN_ID: run,
     GITHUB_RUN_ATTEMPT: attempt,
@@ -134,40 +146,73 @@ function acquireOriginalOperation(directory, scratch, env) {
       observed.jobs.jobs.find((job) => job.name === "github")?.conclusion ??
       "skipped",
   };
+  return {
+    env: original,
+    artifacts: { npm: npm.artifact, github: github?.artifact },
+  };
 }
 
-/** Observations are standalone outcomes. They never substitute for a writer's original journal. */
-function publishObservation(result, directory, destination, env, environment) {
+/** Capture immutable references before any propagation wait. Independent
+ * observation already has the authenticated metadata from each download. */
+function observationBindings(directory, env, artifacts) {
+  if (!env.PROMOTION_OBSERVATION_DIRECTORY) return;
+  const source = (id, digest, attempt) => {
+    assert.match(id, /^[1-9]\d*$/u);
+    assert.match(digest, /^(?:sha256:)?[a-f0-9]{64}$/u);
+    assert.match(attempt, /^[1-9]\d*$/u);
+    return {
+      id: Number(id),
+      digest: "sha256:" + digest.replace(/^sha256:/u, ""),
+      attempt: Number(attempt),
+    };
+  };
+  const writer = (service) => {
+    const key = service.toUpperCase() + "_CONTINUATION";
+    const id = env[key + "_ID"];
+    if (!id) return null;
+    assert.match(id, /^[1-9]\d*$/u);
+    const artifact = artifacts
+      ? artifacts[service]
+      : api("actions/artifacts/" + id);
+    const name = new RegExp(
+      "^effect-promote-" + service + "-([1-9]\\d*)(?:-recovery-[23])?$",
+      "u",
+    ).exec(artifact.name);
+    assert.ok(name);
+    const ref = source(id, env[key + "_DIGEST"], name[1]);
+    assert.equal(artifact.id, ref.id);
+    assert.equal(artifact.digest, ref.digest);
+    assert.equal(artifact.workflow_run.id, Number(env.GITHUB_RUN_ID));
+    assert.equal(artifact.workflow_run.head_sha, env.GITHUB_SHA);
+    assert.equal(artifact.expired, false);
+    return ref;
+  };
+  const admission = readJson(join(directory, "writer-admission.json"));
+  return {
+    admission: {
+      ...source(
+        env.ADMISSION_ARTIFACT_ID,
+        env.ADMISSION_ARTIFACT_DIGEST,
+        admission.origin.attempt,
+      ),
+      receiptSha256: env.ADMISSION_RECEIPT_SHA,
+    },
+    writers: { npm: writer("npm"), github: writer("github") },
+    writerResults: { npm: env.NPM_RESULT, github: env.GITHUB_RESULT },
+  };
+}
+
+/** Persist the result even when propagation ends in a complete provider outage.
+ * The observation cannot substitute for either original writer's journal. */
+function publishObservation(
+  result,
+  directory,
+  destination,
+  env,
+  environment,
+  bindings,
+) {
   if (environment.PROMOTION_OBSERVATION_DIRECTORY) {
-    const source = (id, digest, attempt) => {
-      assert.match(id, /^[1-9]\d*$/u);
-      assert.match(digest, /^(?:sha256:)?[a-f0-9]{64}$/u);
-      assert.match(attempt, /^[1-9]\d*$/u);
-      return {
-        id: Number(id),
-        digest: "sha256:" + digest.replace(/^sha256:/u, ""),
-        attempt: Number(attempt),
-      };
-    };
-    const writer = (service) => {
-      const key = service.toUpperCase() + "_CONTINUATION";
-      const id = env[key + "_ID"];
-      if (!id) return null;
-      const artifact = api("actions/artifacts/" + id);
-      const name = new RegExp(
-        "^effect-promote-" + service + "-([1-9]\\d*)(?:-recovery-[23])?$",
-        "u",
-      ).exec(artifact.name);
-      assert.ok(name);
-      const ref = source(id, env[key + "_DIGEST"], name[1]);
-      assert.equal(artifact.id, ref.id);
-      assert.equal(artifact.digest, ref.digest);
-      assert.equal(artifact.workflow_run.id, Number(env.GITHUB_RUN_ID));
-      assert.equal(artifact.workflow_run.head_sha, env.GITHUB_SHA);
-      assert.equal(artifact.expired, false);
-      return ref;
-    };
-    const admission = readJson(join(directory, "writer-admission.json"));
     const observation = {
       ...result,
       schemaVersion: 4,
@@ -179,16 +224,7 @@ function publishObservation(result, directory, destination, env, environment) {
         controller: environment.GITHUB_SHA,
       },
       observedAt: result.observedAt ?? new Date().toISOString(),
-      admission: {
-        ...source(
-          env.ADMISSION_ARTIFACT_ID,
-          env.ADMISSION_ARTIFACT_DIGEST,
-          admission.origin.attempt,
-        ),
-        receiptSha256: env.ADMISSION_RECEIPT_SHA,
-      },
-      writers: { npm: writer("npm"), github: writer("github") },
-      writerResults: { npm: env.NPM_RESULT, github: env.GITHUB_RESULT },
+      ...bindings,
     };
     mkdirSync(environment.PROMOTION_OBSERVATION_DIRECTORY, { mode: 0o700 });
     save(
@@ -211,9 +247,10 @@ export function completePromotion(
   environment = process.env,
 ) {
   mkdirSync(scratch, { recursive: true });
-  const env = environment.COMPLETION_RUN
+  const acquired = environment.COMPLETION_RUN
     ? acquireOriginalOperation(directory, scratch, environment)
-    : environment;
+    : null;
+  const env = acquired?.env ?? environment;
   const destination = join(
     directory,
     `promotion-completion-${environment.GITHUB_RUN_ID}-${environment.GITHUB_RUN_ATTEMPT}.json`,
@@ -244,6 +281,7 @@ export function completePromotion(
         ? "writer-operation-incomplete"
         : null;
     if (state) {
+      const bindings = observationBindings(directory, env, acquired?.artifacts);
       const result = {
         schemaVersion: 3,
         state,
@@ -294,6 +332,7 @@ export function completePromotion(
         destination,
         env,
         environment,
+        bindings,
       );
     }
     prepared = promotionObservation(admitted, scratch);
@@ -304,6 +343,7 @@ export function completePromotion(
     npmOnly = githubPending;
   }
   prepared ??= preparePromotionWriter(directory, scratch, "complete", env);
+  const bindings = observationBindings(directory, env, acquired?.artifacts);
   let completed;
   if (prepared.family) {
     completed = observeFamilyCompletion(
@@ -355,7 +395,14 @@ export function completePromotion(
     ...completed,
     observedAt: new Date().toISOString(),
   };
-  return publishObservation(result, directory, destination, env, environment);
+  return publishObservation(
+    result,
+    directory,
+    destination,
+    env,
+    environment,
+    bindings,
+  );
 }
 
 /** Both full and prefix observers recheck the same admitted immutable identities. */

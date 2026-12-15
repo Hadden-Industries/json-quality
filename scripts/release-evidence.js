@@ -34,6 +34,8 @@ import {
   api,
   currentMain,
   download,
+  effectAttempt,
+  writerEffect,
   evidenceIndex,
   provider,
   readEffectHistory,
@@ -51,16 +53,22 @@ import {
   verifyRecoveryRecord,
   retainRecovery,
   verifyArchiveIntent,
+  verifyArchiveBuild,
 } from "./release-recovery.js";
+import { hasPairedOrigins } from "./release-identity.js";
+import {
+  currentWriterRun,
+  verifyWriterArtifactReceipt,
+} from "./writer-artifact-receipt.js";
 import {
   verifyOperationDecision,
   originalAvailabilityEffect,
 } from "./release-availability-contract.js";
+import { restoreOriginalPromotion } from "./archived-release-evidence.js";
 import {
-  retainedQualifiedTarget,
-  restoreOriginalPromotion,
-} from "./archived-release-evidence.js";
-import { verifyQualifiedTarget } from "./qualified-release-contract.js";
+  verifyQualifiedTarget,
+  verifyArchiveObserver,
+} from "./qualified-release-contract.js";
 import {
   releaseCommit,
   verifyBuildEvidence,
@@ -193,12 +201,60 @@ export function controllerReviewFor(decision, env, phase, recovery, release) {
   assert.equal(review.manifestSha256, env.MANIFEST_SHA);
   return review;
 }
+/** Keep the publication origin on the original writer, even after an
+ * observer-only rerun. A signed target selects the exact later observation. */
+export function verifyPromotionArchive({
+  origin,
+  matrix,
+  readProvider,
+  readTarget,
+  directory,
+  recovery,
+}) {
+  const original = readProvider("archive", origin);
+  const reconciled =
+    !!recovery &&
+    String(recovery.record.run) === origin.run &&
+    String(recovery.record.attempt) === origin.attempt;
+  if (original.run.conclusion === "success" || reconciled || !readTarget)
+    return verifyRun(original, "archive", origin.controller, matrix, {
+      reconciled,
+    });
+  const target = readTarget();
+  assert.deepEqual(target.context.archive, origin);
+  const matches = target.providers.filter(
+    (entry) => entry.phase === "archive-observer",
+  );
+  assert.equal(
+    matches.length,
+    1,
+    "Missing signed observer rerun for failed archive attempt",
+  );
+  const [observer] = matches;
+  const provider = readProvider("archive-observer", {
+    run: origin.run,
+    attempt: String(observer.provider.run.run_attempt),
+  });
+  const subject = verifyArchiveObserver(
+    original,
+    { ...observer, provider },
+    origin,
+    matrix,
+  );
+  assert.equal(
+    sha256(regularBytes(join(directory, effectJournal("archive", origin)))),
+    subject.journalSha256,
+    "Archive journal differs from the signed observation",
+  );
+  return original;
+}
+
 /** Qualification is read again by the final writer, outside the still-running predecessor. */
 export function refreshAdmission(
   directory,
   phase,
   env = process.env,
-  { historyRoot, checkHistory = true, environmentName } = {},
+  { historyRoot, checkHistory = true, environmentName, archiveRecovery } = {},
 ) {
   manualControl(env, phase);
   currentMain(env);
@@ -229,6 +285,31 @@ export function refreshAdmission(
       "Stage checkpoint must retain an original predecessor for the current release",
     );
   let retained, retainedHistory;
+  const readTarget = () => {
+    if (!retained) {
+      const operation = verifyOperationDecision(
+        Buffer.from(env.OPERATION_JSON),
+        env.OPERATION_SHA,
+        release,
+        env,
+      );
+      const live = api(`releases/tags/v${release.version}`);
+      assert.equal(live.id, operation.sourceReleaseId);
+      assert.equal(live.immutable, true);
+      const expected = {
+        version: release.version,
+        manifestSha256: env.MANIFEST_SHA,
+        releaseId: live.id,
+      };
+      retainedHistory = readHistoryRecord(operation.historyCheckpoint);
+      assert.ok(retainedHistory.schemaVersion >= 2);
+      retained = verifyQualifiedTarget(
+        readHistoryTarget(retainedHistory, expected),
+        expected,
+      );
+    }
+    return retained;
+  };
   const readProvider = (providerPhase, origin) => {
     try {
       if (providerPhase === "stage" && stageHistory)
@@ -245,33 +326,21 @@ export function refreshAdmission(
       return provider(origin.run, origin.attempt);
     } catch (error) {
       if (
+        archiveRecovery &&
+        phase === "archive" &&
+        !providerPhase &&
+        artifactUnavailable(error) &&
+        String(origin.run) === archiveRecovery.entry.run &&
+        String(origin.attempt) === archiveRecovery.entry.attempt
+      )
+        return archiveRecovery.entry.provider;
+      if (
         phase !== "promote" ||
         !env.OPERATION_JSON ||
         error.httpStatus !== 404
       )
         throw error;
-      if (!retained) {
-        const operation = verifyOperationDecision(
-          Buffer.from(env.OPERATION_JSON),
-          env.OPERATION_SHA,
-          release,
-          env,
-        );
-        const live = api(`releases/tags/v${release.version}`);
-        assert.equal(live.id, operation.sourceReleaseId);
-        assert.equal(live.immutable, true);
-        const expected = {
-          version: release.version,
-          manifestSha256: env.MANIFEST_SHA,
-          releaseId: live.id,
-        };
-        retainedHistory = readHistoryRecord(operation.historyCheckpoint);
-        retained = verifyQualifiedTarget(
-          retainedQualifiedTarget(operation.historyCheckpoint, expected),
-          expected,
-        );
-      }
-      const matching = retained.providers.filter(
+      const matching = readTarget().providers.filter(
         (value) =>
           (!providerPhase || value.phase === providerPhase) &&
           String(value.provider.run.id) === origin.run &&
@@ -506,18 +575,14 @@ export function refreshAdmission(
     }
   }
   if (phase === "promote" && !stagedRestore)
-    verifyRun(
-      readProvider("archive", context.archive),
-      "archive",
-      context.archive.controller,
-      release.matrix,
-      {
-        reconciled:
-          !!recovery?.archive &&
-          String(recovery.archive.record.run) === context.archive.run &&
-          String(recovery.archive.record.attempt) === context.archive.attempt,
-      },
-    );
+    verifyPromotionArchive({
+      origin: context.archive,
+      matrix: release.matrix,
+      readProvider,
+      readTarget: env.OPERATION_JSON ? readTarget : undefined,
+      directory,
+      recovery: recovery?.archive,
+    });
   const names = {
     stage: "npm-publication",
     archive: "github-archival",
@@ -547,12 +612,15 @@ export function refreshAdmission(
       completeCheckpoint
         ? {
             checkpoint: () =>
-              stageHistory
-                ? mergeStageWriterHistory(completeCheckpoint, stageHistory)
-                : completeCheckpoint.entries,
+              mergedWriterEntries(
+                completeCheckpoint,
+                stageHistory,
+                archiveRecovery?.history,
+              ),
             writerRunClosures: [
               ...new Map(
                 [
+                  ...(archiveRecovery?.history.writerRunClosures ?? []),
                   ...(stageHistory?.writerRunClosures ?? []),
                   ...(completeCheckpoint.writerRunClosures ?? []),
                 ].map((closure) => [
@@ -735,7 +803,124 @@ function retainRecoveryOperation(directory, originalDirectory, record) {
     }
   }
 }
-/** Import only the selected original journal, preserving the archival predecessor. */
+/** Keep the reviewed baseline and any supplemental stage history. A newer
+ * archive checkpoint must agree with each earlier record it also contains. */
+function mergedWriterEntries(review, stage, archive) {
+  const prior = stage ? mergeStageWriterHistory(review, stage) : review.entries;
+  if (!archive) return prior;
+  const merged = mergeStageWriterHistory(review, archive);
+  if (!stage) return merged;
+  const current = mergeStageWriterHistory(stage, archive);
+  return [
+    ...new Map(
+      [...merged, ...current].map((entry) => [
+        effectJournal(entry.phase, entry),
+        entry,
+      ]),
+    ).values(),
+  ];
+}
+
+const buildVerification = "build-attestation-verification.json";
+
+/** Reconstruct only the owner-selected archive inputs. Require the exact
+ * original upload and producing job even when native storage has expired. */
+function restoreArchiveInputs(directory, history, record, env) {
+  const rows = history.entries.filter(
+    (row) => row.phase === "archive" && row.run === String(record.run),
+  );
+  const selected = rows.filter((row) => row.attempt === String(record.attempt));
+  assert.equal(
+    selected.length,
+    1,
+    "Missing or duplicate signed archive writer",
+  );
+  const [entry] = selected;
+  assert.ok(!entry.noEffect && !entry.service);
+  const { run } = entry.provider;
+  assert.equal(String(run.id), entry.run);
+  assert.equal(String(run.run_attempt), entry.attempt);
+  assert.equal(run.head_sha, entry.controller);
+  assert.equal(run.repository.id, Number(env.GITHUB_REPOSITORY_ID));
+  assert.equal(run.head_repository.id, run.repository.id);
+  assert.equal(run.head_repository.full_name, repository);
+  assert.ok(currentWriterRun("archive", run));
+  const writer = writerEffect({ ...entry.provider, phase: "archive" });
+  assert.equal(
+    writer?.job.id,
+    entry.writerReceipt?.jobId,
+    "Signed archive job differs",
+  );
+  const attempts = new Map(
+    rows.map((row) => [Number(row.attempt), row.provider]),
+  );
+  assert.equal(
+    effectAttempt(
+      entry.provider,
+      "archive",
+      () => assert.fail("Missing earlier archive attempt"),
+      attempts,
+    ),
+    run.run_attempt,
+    "Signed archive writer is a retained execution",
+  );
+  const receipt = verifyWriterArtifactReceipt(
+    entry.writerReceipt.receipt,
+    run,
+    writer.job,
+    `effect-archive-${entry.attempt}`,
+  );
+  assert.equal(
+    receipt.digest,
+    "sha256:" + record.artifactSha256,
+    "Signed archive upload differs",
+  );
+  mkdirSync(directory);
+  for (const [name, encoded] of [
+    [effectJournal("archive", record), entry.journal],
+    ...["archive-assets-intent.json", buildVerification].map((file) => [
+      file,
+      entry.operationEvidence?.[file],
+    ]),
+  ]) {
+    assert.ok(
+      typeof encoded === "string" && encoded.length,
+      "Missing signed archive evidence: " + name,
+    );
+    const bytes = Buffer.from(encoded, "base64");
+    assert.equal(
+      bytes.toString("base64"),
+      encoded,
+      "Invalid signed archive evidence encoding",
+    );
+    save(join(directory, name), bytes);
+  }
+  return entry;
+}
+
+/** Keep the exact original bytes, including their serialization. Early flat
+ * archives can be read without inventing evidence they never issued. */
+function retainArchiveBuild(directory, source, release, records) {
+  const original = join(source, buildVerification);
+  if (!hasPairedOrigins(release) && !existsSync(original)) return;
+  assert.ok(existsSync(original), "Missing original build verification");
+  const bytes = regularBytes(original);
+  const controller = records[0].controller;
+  for (const record of records)
+    if (record.state === "intent")
+      assert.equal(record.controller, controller, "Mixed archive controllers");
+  verifyArchiveBuild(JSON.parse(bytes), release, controller);
+  if (directory === source) return;
+  const destination = join(directory, buildVerification);
+  if (existsSync(destination))
+    assert.ok(
+      regularBytes(destination).equals(bytes),
+      "Conflicting original build verification",
+    );
+  else save(destination, bytes);
+}
+
+/** Import the selected original journal and its required recovery inputs. */
 export function acquireRecoveryJournal(
   directory,
   scratch,
@@ -784,7 +969,7 @@ export function acquireRecoveryJournal(
       sha256(regularBytes(operationPath)) === record.operationId);
   if (existsSync(join(directory, name)) && completeCustody) {
     const release = verifyBundle(directory, env.MANIFEST_SHA);
-    verifyRecoveryRecord(
+    const records = verifyRecoveryRecord(
       record,
       release,
       record.manifestSha256,
@@ -794,6 +979,7 @@ export function acquireRecoveryJournal(
     retainRecoveryOperation(directory, directory, record);
     if (record.phase === "archive") {
       verifyArchiveIntent(directory, record, env.MANIFEST_SHA);
+      retainArchiveBuild(directory, directory, release, records);
     }
     sealBundle(directory, env.MANIFEST_SHA);
     return;
@@ -801,6 +987,7 @@ export function acquireRecoveryJournal(
   const acquisition = join(scratch, "recovery-acquisition");
   mkdirSync(acquisition, { recursive: true });
   let original,
+    archiveRecovery,
     fromHistory = false;
   try {
     original = acquire(
@@ -810,16 +997,35 @@ export function acquireRecoveryJournal(
       acquisition,
     );
   } catch (error) {
-    if (!retirement || !artifactUnavailable(error)) throw error;
-    const effect = originalAvailabilityEffect(retirement);
-    const retained = join(acquisition, "retained-promotion");
-    mkdirSync(retained);
-    restoreOriginalPromotion(
-      retained,
-      readHistory(retirement.historyCheckpoint),
-      effect,
-    );
-    original = { directory: retained };
+    if (!artifactUnavailable(error)) throw error;
+    if (retirement) {
+      const effect = originalAvailabilityEffect(retirement);
+      const retained = join(acquisition, "retained-promotion");
+      mkdirSync(retained);
+      restoreOriginalPromotion(
+        retained,
+        readHistory(retirement.historyCheckpoint),
+        effect,
+      );
+      original = { directory: retained };
+    } else if (
+      record.phase === "archive" &&
+      record.disposition === "complete-read-only" &&
+      record.historyCheckpoint &&
+      env.GITHUB_WORKFLOW_REF ===
+        `${repository}/.github/workflows/github-release.yml@refs/heads/main`
+    ) {
+      assert.equal(record.manifestSha256, env.MANIFEST_SHA);
+      const retained = join(acquisition, "retained-archive");
+      const history = readHistory(record.historyCheckpoint);
+      const entry = restoreArchiveInputs(retained, history, record, env);
+      archiveRecovery = { history, entry };
+      original = {
+        directory: retained,
+        identity: entry.writerReceipt.receipt,
+        writerReceipt: entry.writerReceipt,
+      };
+    } else throw error;
     fromHistory = true;
   }
   assert.match(record.manifestSha256, /^[a-f0-9]{64}$/u);
@@ -849,11 +1055,37 @@ export function acquireRecoveryJournal(
     );
   } else assert.deepEqual(release, current);
   const journal = regularBytes(join(original.directory, name));
-  verifyRecoveryRecord(record, release, record.manifestSha256, journal);
+  const records = verifyRecoveryRecord(
+    record,
+    release,
+    record.manifestSha256,
+    journal,
+  );
+  if (archiveRecovery)
+    assert.ok(
+      hasPairedOrigins(release),
+      "Archive history recovery requires a current release",
+    );
   verifyRetirementOriginal(retirement, original.directory, release, env);
   retainRecoveryOperation(directory, original.directory, record);
   if (record.phase === "archive") {
+    if (hasPairedOrigins(release)) {
+      const receipt = original.writerReceipt?.receipt;
+      assert.equal(
+        receipt?.job,
+        "archive",
+        "Missing original archive writer receipt",
+      );
+      assert.equal(receipt.id, original.identity.id);
+      assert.equal(receipt.digest, original.identity.digest);
+      assert.equal(receipt.run, Number(record.run));
+      assert.equal(receipt.attempt, Number(record.attempt));
+      assert.equal(receipt.controller, records[0].controller);
+      assert.equal(receipt.repositoryId, Number(env.GITHUB_REPOSITORY_ID));
+      assert.equal(receipt.headRepositoryId, receipt.repositoryId);
+    }
     verifyArchiveIntent(original.directory, record, env.MANIFEST_SHA);
+    retainArchiveBuild(directory, original.directory, release, records);
     const path = join(directory, "archive-assets-intent.json"),
       bytes = regularBytes(
         join(original.directory, "archive-assets-intent.json"),
@@ -905,6 +1137,7 @@ export function acquireRecoveryJournal(
   if (!existsSync(join(directory, name))) save(join(directory, name), journal);
   for (const item of retained) retainRecovery(directory, item);
   sealBundle(directory, env.MANIFEST_SHA);
+  return archiveRecovery;
 }
 
 /** Both native and retained transports must select an original retirement decision. */
