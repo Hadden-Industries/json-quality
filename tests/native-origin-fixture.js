@@ -157,6 +157,10 @@ export function nativeProvider(caseName, scope = "full") {
       zip,
       scope,
     ));
+    // The real Python adoption subprocess sees the system clock. Use a fixed
+    // future provider epoch here while preserving historical writer fixtures.
+    origin.createdAt = "2099-01-01T00:02:00Z";
+    origin.expiresAt = "2099-01-15T00:02:00Z";
     const { binding: b } = origin;
     jobs.push({
       id: b.jobId,
@@ -169,8 +173,8 @@ export function nativeProvider(caseName, scope = "full") {
       check_run_url: `https://api.github.com/repos/${repository}/check-runs/${70 + i}`,
       runner_id: 100 + i,
       labels: [i === 0 ? "ubuntu-26.04" : "windows-2025"],
-      started_at: "2026-01-01T00:01:00Z",
-      completed_at: "2026-01-01T00:03:00Z",
+      started_at: "2099-01-01T00:01:00Z",
+      completed_at: "2099-01-01T00:03:00Z",
       steps: [
         {
           name: "Retain Linux symbols outside the npm payload",
@@ -261,7 +265,7 @@ export function nativeProvider(caseName, scope = "full") {
     data,
     requests,
     selection: { runId: 40, selectedAttempt: 1, controller, scope },
-    now: () => Date.parse("2026-01-02T00:00:00Z"),
+    now: () => Date.parse("2099-01-02T00:00:00Z"),
     read: async (path) => {
       requests.push(path);
       assert.ok(data.has(path), "Unexpected provider read " + path);

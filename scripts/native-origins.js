@@ -24,6 +24,7 @@ import {
   nativeSourceInputs,
   nativeUploadNames,
   reconcileNativeDistribution,
+  requireLiveNativeOrigins,
   verifyNativeOriginPair,
 } from "./release-distribution.js";
 import { budgets, native } from "./qualification-process.js";
@@ -120,22 +121,13 @@ export async function acquireNativeProduction({
   const deadline = now() + budgets.collection;
   const remaining = (livePair) => {
     const observed = now();
-    const ms = Math.floor(deadline - observed);
+    // Replacement must settle inside both the collection window and the
+    // shorter-lived upload's lifetime, even after preparing the request.
+    const cutoff = livePair
+      ? Math.min(deadline, requireLiveNativeOrigins(livePair, observed))
+      : deadline;
+    const ms = Math.floor(cutoff - observed);
     assert.ok(ms > 0, "Native collection deadline exceeded");
-    // Either provider upload may expire after its own successful metadata
-    // read. Check the complete pair only at live admission boundaries.
-    if (livePair) {
-      for (const platform of platforms) {
-        const origin = livePair[platform];
-        if (!(Date.parse(origin.expiresAt) > observed))
-          throw Object.assign(
-            new Error(
-              `${platform} native artifact ${origin.binding.artifactId} expired at ${origin.expiresAt} (source ${origin.sourceInputsSha256})`,
-            ),
-            { code: "EVIDENCE_ARTIFACT_EXPIRED" },
-          );
-      }
-    }
     return ms;
   };
   const stage = (args, livePair) => {

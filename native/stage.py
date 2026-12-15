@@ -17,7 +17,9 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -184,8 +186,8 @@ def prepare(platform, members, replace):
     return destination
 
 
-def publish(destination, members, manifests):
-    """Write all payloads before publishing the identifying manifests."""
+def publish(destination, members, manifests, *, check_expiry=None):
+    """Write payloads before manifests. Only a provider-backed pair has a deadline."""
     order = sorted(name for name in members if (name == "component.json") == manifests)
     for name in order:
         original, digest = members[name]
@@ -198,6 +200,8 @@ def publish(destination, members, manifests):
         regular(original)
         if build.digest(original) != digest:
             raise ValueError("Producer source changed during staging")
+        if check_expiry is not None:
+            check_expiry()
         shutil.copyfile(original, target)
         target.chmod(stat.S_IMODE(regular(original).st_mode))
         if build.digest(target) != digest:
@@ -277,6 +281,31 @@ def begin_pair(marker, origins):
     regular(marker)
 
 
+def pair_expiry_guard(platforms):
+    """Bind the first selected upload expiry to both wall time and elapsed time."""
+    # Sample elapsed time first so clock sampling cannot extend the window.
+    # A clock rollback must not revive a pair already expired during copying.
+    started = time.monotonic_ns()
+    observed = time.time_ns()
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    deadlines = []
+    for platform, origin in platforms.items():
+        try:
+            expiry = datetime.fromisoformat(origin["expiresAt"])
+            delta = expiry - epoch  # Reject timestamps without a timezone.
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"{platform} native artifact expiry is invalid") from error
+        deadlines.append(((delta // timedelta(microseconds=1)) * 1000, platform))
+    expires, platform = min(deadlines)
+    cutoff = started + (expires - observed)
+
+    def require_live():
+        if time.time_ns() >= expires or time.monotonic_ns() >= cutoff:
+            raise ValueError(f"{platform} native artifact expired before adoption")
+
+    return require_live
+
+
 def stage_pair(request, replace):
     """The reviewed Node adapter authenticates origins. Bind the last copy to its hashes."""
     if not replace:
@@ -291,6 +320,8 @@ def _adopt_locked_pair(request):
     platforms = ("win32-x64", "linux-x64")
     if origins["schemaVersion"] != 2 or set(origins["platforms"]) != set(platforms):
         raise ValueError("Expected exactly two original components")
+    require_live = pair_expiry_guard(origins["platforms"])
+    require_live()
     trees = {}
     for platform in platforms:
         actual, members, _, _ = inspect(Path(request["sources"][platform]))
@@ -302,10 +333,11 @@ def _adopt_locked_pair(request):
     marker = build.ROOT / "production-origins.incomplete.json"
     if target.exists() or target.is_symlink():
         regular(target)
+    require_live()
     begin_pair(marker, origins)
     for manifests in (False, True):
         for destination, members in trees.values():
-            publish(destination, members, manifests)
+            publish(destination, members, manifests, check_expiry=require_live)
     for platform, (destination, _) in trees.items():
         actual, members, _, _ = inspect(destination)
         hashes = {name: digest for name, (_, digest) in members.items()}
@@ -314,6 +346,7 @@ def _adopt_locked_pair(request):
     regular(marker)
     if json.loads(marker.read_text(encoding="utf-8")) != origins:
         raise ValueError("Pending native origins changed")
+    require_live()
     marker.replace(target)
     print(json.dumps({"state": "staged", "platforms": platforms}))
 

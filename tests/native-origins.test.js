@@ -136,7 +136,10 @@ function stageFixture(t) {
         .update(readFileSync(path))
         .digest("hex");
     }
-    origins.platforms[platform] = { files };
+    origins.platforms[platform] = {
+      files,
+      expiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+    };
   }
   const run = (...args) =>
     spawnSync(
@@ -179,6 +182,102 @@ stage.stage_pair(request, True)
   };
   return { directory, sources, origins, run, pair, interrupt };
 }
+
+test("locked pair intake refuses either unavailable expiry before writing any payload", (t) => {
+  const { directory, origins, pair } = stageFixture(t);
+  const marker = join(directory, "native/production-origins.incomplete.json");
+  const target = join(directory, "native/production-origins.json");
+  const original = readFileSync(target);
+  const sentinel = join(directory, "native/prebuilt/win32-x64/component.json");
+  writeFileSync(sentinel, "old component");
+  for (const [platform, expiry] of [
+    ["win32-x64", "2020-01-01T00:00:00Z"],
+    ["linux-x64", "2020-01-01T00:00:00Z"],
+    ["linux-x64", "2099-01-01T00:00:00"],
+    ["win32-x64", undefined],
+  ]) {
+    const item = origins.platforms[platform];
+    const saved = item.expiresAt;
+    item.expiresAt = expiry;
+    const refused = pair("--replace");
+    assert.ifError(refused.error);
+    assert.notEqual(refused.status, 0);
+    assert.match(
+      refused.stderr,
+      new RegExp(platform + " native artifact (?:expired|expiry)", "u"),
+    );
+    assert.equal(existsSync(marker), false);
+    assert.equal(readFileSync(sentinel, "utf8"), "old component");
+    assert.deepEqual(readFileSync(target), original);
+    item.expiresAt = saved;
+  }
+});
+
+test("expiry during copy stops the pair even if the wall clock rolls back and preserves the incomplete marker", (t) => {
+  const { directory, origins, interrupt, pair } = stageFixture(t);
+  const marker = join(directory, "native/production-origins.incomplete.json");
+  const target = join(directory, "native/production-origins.json");
+  const original = readFileSync(target);
+  origins.platforms["linux-x64"].expiresAt = new Date(
+    Date.now() + 86400000,
+  ).toISOString();
+  const refused = interrupt(`
+import time
+copy=stage.shutil.copyfile
+elapsed=time.monotonic_ns
+wall=time.time_ns
+def expire_during_transfer(source,destination):
+    copy(source,destination)
+    print("copied",flush=True)
+    time.monotonic_ns=lambda:elapsed()+2*86400*10**9
+    time.time_ns=lambda:wall()-3600*10**9
+stage.shutil.copyfile=expire_during_transfer
+`);
+  assert.ifError(refused.error);
+  assert.match(refused.stderr, /linux-x64 native artifact expired/u);
+  assert.equal(refused.stdout.trim(), "copied");
+  assert.deepEqual(readFileSync(target), original);
+  const pending = readFileSync(marker);
+  assert.deepEqual(JSON.parse(pending), origins);
+  const retry = interrupt(`
+import time
+wall=time.time_ns
+time.time_ns=lambda:wall()+2*86400*10**9
+`);
+  assert.match(retry.stderr, /linux-x64 native artifact expired/u);
+  origins.platforms["linux-x64"].expiresAt =
+    origins.platforms["win32-x64"].expiresAt;
+  assert.match(pair("--replace").stderr, /different incomplete/u);
+  assert.deepEqual(readFileSync(marker), pending);
+  assert.deepEqual(readFileSync(target), original);
+});
+
+test("the locked commit refuses expiry at the final origin readback", (t) => {
+  const { directory, origins, interrupt } = stageFixture(t);
+  const marker = join(directory, "native/production-origins.incomplete.json");
+  const target = join(directory, "native/production-origins.json");
+  const original = readFileSync(target);
+  origins.platforms["win32-x64"].expiresAt = "2099-01-01T00:00:00Z";
+  origins.platforms["linux-x64"].expiresAt = "2099-01-02T00:00:00Z";
+  const refused = interrupt(`
+import time
+from datetime import datetime
+read=Path.read_text
+def expire_on_readback(self,*args,**kwargs):
+    result=read(self,*args,**kwargs)
+    if self==marker:
+        deadline=datetime.fromisoformat("2099-01-01T00:00:00Z")
+        time.time_ns=lambda:int(deadline.timestamp())*10**9
+        print("read back",flush=True)
+    return result
+Path.read_text=expire_on_readback
+`);
+  assert.ifError(refused.error);
+  assert.match(refused.stdout, /read back/u);
+  assert.match(refused.stderr, /win32-x64 native artifact expired/u);
+  assert.deepEqual(readFileSync(target), original);
+  assert.deepEqual(JSON.parse(readFileSync(marker)), origins);
+});
 
 test("native staging rejects an extra notice even when both producer inventories agree", (t) => {
   const { sources, run } = stageFixture(t);

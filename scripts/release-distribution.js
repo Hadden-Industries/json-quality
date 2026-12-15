@@ -312,6 +312,24 @@ export function verifyNativeOriginPair(platforms) {
     );
 }
 
+/** Live intake and publication require both originals. Archived verification is time-independent. */
+export function requireLiveNativeOrigins(platforms, nowMilliseconds) {
+  let cutoff = Infinity;
+  for (const platform of Object.keys(nativePlatforms)) {
+    const origin = platforms[platform];
+    const expires = Date.parse(origin.expiresAt);
+    if (!(expires > nowMilliseconds))
+      throw Object.assign(
+        new Error(
+          `${platform} native artifact ${origin.binding.artifactId} expired at ${origin.expiresAt} (source ${origin.sourceInputsSha256})`,
+        ),
+        { code: "EVIDENCE_ARTIFACT_EXPIRED" },
+      );
+    cutoff = Math.min(cutoff, expires);
+  }
+  return cutoff;
+}
+
 /** Manifest consumers bind inventory subjects to the exact frozen archive census. */
 export function verifyDistributionInventory(release) {
   const distribution = release.distribution;

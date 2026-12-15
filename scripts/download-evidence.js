@@ -94,7 +94,7 @@ export async function downloadEvidence({
     );
   }
   const admit = (metadata) => {
-    if (expectedArtifact)
+    if (expectedArtifact) {
       for (const key of [
         "id",
         "name",
@@ -107,6 +107,16 @@ export async function downloadEvidence({
           expectedArtifact[key],
           "Selected original artifact identity changed",
         );
+      // Recheck the selected provider window before and after the transfer.
+      // Older records may have retained only the immutable byte identity.
+      for (const key of ["created_at", "expires_at"])
+        if (expectedArtifact[key] !== undefined)
+          assert.equal(
+            metadata[key],
+            expectedArtifact[key],
+            "Selected original artifact lifetime changed: " + key,
+          );
+    }
     assert.equal(metadata.id, id);
     assert.equal(metadata.expired, false);
     assert.match(metadata.digest, /^sha256:[a-f0-9]{64}$/u);

@@ -57,6 +57,44 @@ test("the first upload must still be live when the second platform completes", a
   assert.doesNotThrow(() => verifyNativeOriginPair(f.origins.platforms));
 });
 
+test("native downloads refuse shortened, extended or shifted lifetimes on either metadata reread", async () => {
+  const f = nativeProvider("matched");
+  for (const [field, delta] of [
+    ["expires_at", -1000],
+    ["expires_at", 1000],
+    ["created_at", 1000],
+  ]) {
+    for (const changeAt of [2, 3]) {
+      let reads = 0;
+      const start = f.requests.length;
+      await assert.rejects(
+        acquireNativeProduction({
+          ...f,
+          mode: "freeze",
+          read: async (path) => {
+            const value = await f.read(path);
+            if (path !== "/actions/artifacts/60" || ++reads !== changeAt)
+              return value;
+            const changed = new Date(
+              Date.parse(value[field]) + delta,
+            ).toISOString();
+            assert.ok(Date.parse(changed) !== Date.parse(value[field]));
+            return { ...value, [field]: changed };
+          },
+        }),
+        /Selected original artifact lifetime changed/u,
+      );
+      assert.equal(reads, changeAt);
+      const requests = f.requests.slice(start);
+      assert.equal(
+        requests.includes("/actions/artifacts/60/zip"),
+        changeAt === 3,
+      );
+      assert.ok(!requests.includes("/actions/artifacts/61"));
+    }
+  }
+});
+
 test("native pair verification consumes the original budget and cannot replace after expiry", (t) => {
   const root = temporaryDirectory(t, "native-deadline-");
   for (const path of [
@@ -139,12 +177,15 @@ test("native pair verification consumes the original budget and cannot replace a
     assert.deepEqual(JSON.parse(readFileSync("native/production-origins.json")),f.origins);
     // A different upload may expire after the replacement starts.
     linux.expires_at=expires;
-    f.data.get("/actions/artifacts/61").expires_at=new Date(start+3000).toISOString();
+    // Leave enough real child time for slower workers. The synthetic clock
+    // advances to the exact cutoff when the replacement process returns.
+    f.data.get("/actions/artifacts/61").expires_at=new Date(start+90000).toISOString();
+    stageDuration=30000;
     pause=0;
     elapsed=0;
     calls.length=0;
     await assert.rejects(adopt(),/win32-x64.*expired/u);
-    assert.deepEqual(calls.map(([kind])=>kind),["verify","verify","replace"]);
+    assert.deepEqual(calls,[["verify",600000],["verify",600000],["replace",30000]]);
   `;
   const result = spawnSync(
     process.execPath,

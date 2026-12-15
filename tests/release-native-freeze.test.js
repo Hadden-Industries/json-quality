@@ -189,6 +189,24 @@ test("native staging refuses a two-client payload before replacing a component",
   assert.match(run.stderr, /Expected the engine, addon and standalone host/u);
 });
 
+test("native uploads must still be live when the freezer publishes its manifest", async (t) => {
+  const freeze = candidate(t);
+  const f = observations("expires-at-finalization");
+  let time = f.now();
+  const attempted = freeze({
+    ...f,
+    now: () => time,
+    readToolchain() {
+      const observed = f.readToolchain();
+      time = Date.parse(f.origins.platforms["linux-x64"].expiresAt);
+      return observed;
+    },
+  });
+  await assert.rejects(attempted.result, /linux-x64.*expired/u);
+  for (const name of ["release-manifest.json", "build-package-lock.json"])
+    assert.equal(existsSync(join(attempted.directory, name)), false);
+});
+
 test("package freeze requires both original engines, source inputs and exact build records", async (t) => {
   const freeze = candidate(t);
   for (const [name, reason] of [

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   nativeInventory,
   nativeSourceInputs,
+  requireLiveNativeOrigins,
   reconcileNativeDistribution,
 } from "./release-distribution.js";
 import { acquireNativeProduction } from "./native-origins.js";
@@ -50,7 +51,7 @@ export async function freezeRelease(
   version,
   {
     read,
-    now,
+    now = () => Math.floor(performance.timeOrigin + performance.now()),
     origins = readJson("native/production-origins.json"),
     readToolchain = readProducerVersions,
   } = {},
@@ -167,7 +168,10 @@ export async function freezeRelease(
   verifyArchive(bytes, release.archive);
   const producerLock = regularBytes("package-lock.json");
   assert.equal(sha256(producerLock), release.source.lockSha256);
+  // Tool discovery and reconciliation may outlive either original upload.
+  requireLiveNativeOrigins(verified.platforms, now());
   save(join(directory, "build-package-lock.json"), producerLock);
+  requireLiveNativeOrigins(verified.platforms, now());
   save(join(directory, "release-manifest.json"), release);
   return release;
 }
