@@ -122,6 +122,17 @@ test("main never falls back to green when a newer matching run failed", async ()
     selectProof({ ctx: f.main, read, now: f.now }),
     /failure/u,
   );
+  for (const field of ["path", "event", "head_sha"]) {
+    const ambiguous = async (path, options) => {
+      const response = await read(path, options);
+      if (response.workflow_runs) delete response.workflow_runs[1][field];
+      return response;
+    };
+    await assert.rejects(
+      selectProof({ ctx: f.main, read: ambiguous, now: f.now }),
+      /scoped CI/u,
+    );
+  }
 });
 
 test("installed lanes await missing and pending retained producers before checking the original upload", async () => {

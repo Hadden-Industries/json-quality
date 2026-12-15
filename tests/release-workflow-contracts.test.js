@@ -44,6 +44,8 @@ test("manual retention defaults to a bounded read-only storage report", () => {
       (f.jobs.storage.steps.at(-1).run =
         "node scripts/candidate-retention.js --apply"),
     (f) => (f.jobs.retain.if = f.jobs.retain.if.replace("'apply'", "'report'")),
+    (f) => (f.jobs.retain.if += " || inputs.operation == 'report'"),
+    (f) => (f.jobs.storage.if = "always() || " + f.jobs.storage.if),
   ]) {
     const doc = structuredClone(flow);
     change(doc);

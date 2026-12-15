@@ -675,14 +675,18 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
         },
         storageLabel,
       );
-      assert.match(
+      const main =
+        "github.repository == 'Hadden-Industries/json-quality' && github.ref == 'refs/heads/main' && ";
+      assert.equal(
         storage.if,
-        /github\.event_name == 'workflow_dispatch' && inputs\.operation == 'report'$/u,
+        main +
+          "github.event_name == 'workflow_dispatch' && inputs.operation == 'report'",
         storageLabel,
       );
-      assert.match(
+      assert.equal(
         retain.if,
-        /github\.event_name == 'workflow_dispatch' && inputs\.operation == 'apply' && github\.actor == 'MaksymShostak'/u,
+        main +
+          "((github.event_name == 'workflow_dispatch' && inputs.operation == 'apply' && github.actor == 'MaksymShostak') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == github.sha))",
         storageLabel,
       );
       assert.deepEqual(

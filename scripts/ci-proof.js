@@ -484,6 +484,13 @@ async function newestCandidateRun(ctx, pr, read) {
   );
   assert.equal(runs.total_count, runs.workflow_runs.length);
   assert.ok(runs.total_count > 0 && runs.total_count < 100);
+  for (const run of runs.workflow_runs)
+    assert.ok(
+      run.path === workflow &&
+        run.event === "pull_request" &&
+        run.head_sha === pr.head.sha,
+      "Ambiguous scoped CI response",
+    );
   return newestMatchingCandidate(ctx, pr, runs.workflow_runs);
 }
 

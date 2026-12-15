@@ -145,8 +145,9 @@ async function cleanupRuns(runs, ctx, read) {
   return runs.filter((run) => !resolved.has(run));
 }
 
-/** Only complete candidate-owned originals can replace an established candidate. */
-export function candidateArtifacts(receipt, inventory, proofArtifact) {
+/** Only complete originals belonging to the authenticated CI run may replace
+ * an established candidate. A matching name and digest cannot prove ownership. */
+export function candidateArtifacts(receipt, inventory, proofArtifact, run) {
   assert.equal(
     receipt.schemaVersion,
     5,
@@ -167,10 +168,31 @@ export function candidateArtifacts(receipt, inventory, proofArtifact) {
   for (const artifact of selected) {
     const current = ids.get(artifact.id);
     assert.equal(current?.expired, false);
+    const owner = current.workflow_run;
+    assert.deepEqual(
+      [
+        owner?.id,
+        owner?.head_sha,
+        owner?.repository_id,
+        owner?.head_repository_id,
+      ],
+      [run.id, run.head_sha, run.repository.id, run.head_repository.id],
+      "Replacement artifact ownership changed",
+    );
     for (const key of ["name", "size_in_bytes", "digest"])
       assert.equal(current[key], artifact[key]);
   }
   return new Set(selected.map(({ id }) => id));
+}
+
+/** Call only after candidateArtifacts has established complete membership. */
+function earliestExpiry(inventory, selectedIds) {
+  let cutoff = Infinity;
+  for (const item of inventory)
+    if (selectedIds.has(item.id))
+      cutoff = Math.min(cutoff, Date.parse(item.expires_at));
+  assert.ok(Number.isFinite(cutoff), "Invalid replacement evidence expiry");
+  return cutoff;
 }
 
 /** Unknown ownership/use retains bytes; only unused ordinary CI candidates qualify. */
@@ -273,24 +295,25 @@ export async function retainLatestCandidate({
       "Open PR inventory exceeds collection bound; no cleanup authorized",
     );
   };
-  const protectPulls = (pulls, observedRuns) => {
+  const protectPulls = (pulls, observedRuns, candidates) => {
     const heads = new Set(pulls.map((pull) => pull.head.sha));
     const active = new Set(
       observedRuns
         .filter((run) => heads.has(run.head_sha))
         .map((run) => run.id),
     );
-    return artifacts
+    return candidates
       .filter((artifact) => active.has(artifact.workflow_run?.id))
       .map(({ id }) => id);
   };
   const selectedIds = candidateArtifacts(
     receipt,
-    artifacts.filter((item) => item.workflow_run?.id === selection.run.id),
+    artifacts,
     selection.artifact,
+    selection.run,
   );
   const runs = await collect("/actions/runs", "workflow_runs");
-  const protectedIds = protectPulls(await openPulls(), runs);
+  const protectedIds = protectPulls(await openPulls(), runs, artifacts);
   const selected = selectSupersededArtifacts({
     artifacts,
     repositoryId: ctx.repositoryId,
@@ -301,16 +324,12 @@ export async function retainLatestCandidate({
     referencesComplete: true,
     protectedIds,
   });
-  const expires = artifacts
-    .filter((item) => selectedIds.has(item.id))
-    .map((item) => Date.parse(item.expires_at));
-  assert.ok(
-    expires.every((expiry) => Number.isFinite(expiry) && expiry > now()),
-  );
+  const expires = earliestExpiry(artifacts, selectedIds);
+  assert.ok(expires > now(), "Replacement evidence expired before cleanup");
   const result = {
     selectedRun: selection.run.id,
     retainedArtifactIds: [...selectedIds],
-    effectiveArtifactExpiry: new Date(Math.min(...expires)).toISOString(),
+    effectiveArtifactExpiry: new Date(expires).toISOString(),
     deleteArtifactIds: selected.map(({ id }) => id),
     state: selected.length
       ? "superseded-unused-candidates"
@@ -321,28 +340,23 @@ export async function retainLatestCandidate({
     // Reobserve mutable state immediately before each one-shot effect. Do not
     // retry an unknown deletion or broaden cleanup to writer/native evidence.
     assert.equal((await read("/git/ref/heads/main")).object.sha, ctx.sha);
-    const freshInventory = await collect("/actions/artifacts", "artifacts");
-    const target = freshInventory.find((item) => item.id === artifact.id);
-    assert.ok(target, "Target disappeared during cleanup");
-    for (const key of ["name", "digest", "size_in_bytes", "workflow_run"])
-      assert.deepEqual(
-        target[key],
-        artifact[key],
-        "Candidate changed during cleanup",
-      );
-    const replacement = freshInventory.filter(
-      (item) => item.workflow_run?.id === selection.run.id,
+    const replacement = await collect(
+      `/actions/runs/${selection.run.id}/artifacts`,
+      "artifacts",
     );
     assert.deepEqual(
-      candidateArtifacts(receipt, replacement, selection.artifact),
+      candidateArtifacts(
+        receipt,
+        replacement,
+        selection.artifact,
+        selection.run,
+      ),
       selectedIds,
     );
-    assert.ok(
-      replacement
-        .filter((item) => selectedIds.has(item.id))
-        .every((item) => Date.parse(item.expires_at) > now()),
-      "Replacement evidence expired during cleanup",
-    );
+    const cutoff = earliestExpiry(replacement, selectedIds);
+    assert.ok(cutoff > now(), "Replacement evidence expired during cleanup");
+    // Prior consumers can be rerun and new ones can be queued. Share this
+    // one live run inventory across all safeguards for the current target.
     const freshRuns = await collect("/actions/runs", "workflow_runs");
     const latest = newestMatchingCandidate(ctx, selection.pr, freshRuns);
     assert.equal(latest?.id, selection.run.id, "Replacement CI run changed");
@@ -350,22 +364,24 @@ export async function retainLatestCandidate({
     assert.equal(latest.status, "completed");
     assert.equal(latest.conclusion, "success");
     const stillSafe = selectSupersededArtifacts({
-      artifacts: [target],
+      artifacts: [artifact],
       repositoryId: ctx.repositoryId,
       selectedIds,
       selectedRun: selection.run.id,
       runs: await cleanupRuns(freshRuns, ctx, read),
       currentRun: Number(environment.GITHUB_RUN_ID),
       referencesComplete: true,
-      protectedIds: protectPulls(await openPulls(), freshRuns),
+      protectedIds: protectPulls(await openPulls(), freshRuns, [artifact]),
     });
     assert.equal(stillSafe.length, 1, "Consumer state changed during cleanup");
     const observed = await read(`/actions/artifacts/${artifact.id}`);
+    assert.ok(observed, "Target disappeared during cleanup");
     assert.equal(observed.expired, false);
     for (const key of ["id", "name", "digest", "size_in_bytes", "workflow_run"])
       assert.deepEqual(observed[key], artifact[key]);
     if (remove) {
       assert.equal((await read("/git/ref/heads/main")).object.sha, ctx.sha);
+      assert.ok(cutoff > now(), "Replacement evidence expired during cleanup");
       console.log(
         JSON.stringify({
           state: "attempting-candidate-deletion",
@@ -391,7 +407,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.env.GITHUB_WORKFLOW_REF,
     `${repository}/.github/workflows/candidate-retention.yml@refs/heads/main`,
   );
-  const read = createQualificationReader(process.env.GH_TOKEN);
+  const read = createQualificationReader(process.env.GH_TOKEN, {
+    revalidateInventories: true,
+  });
   if (process.env.GITHUB_EVENT_NAME === "workflow_dispatch") {
     assert.equal(process.env.GITHUB_ACTOR?.toLowerCase(), "maksymshostak");
   } else {

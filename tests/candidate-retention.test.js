@@ -187,6 +187,49 @@ test("storage charges each surviving attempt to its CI update and includes super
   );
 });
 
+test("storage can attribute empty run links through a unique historical commit association", async () => {
+  const f = storageFixture();
+  const first = f.addRun(71),
+    latest = f.addRun(72);
+  for (const { run } of [first, latest]) {
+    run.pull_requests = [];
+    run.created_at = new Date(f.at - 3600000).toISOString();
+    f.routes.set("/commits/" + run.head_sha + "/pulls?per_page=100", [
+      latest.pr,
+    ]);
+  }
+  latest.pr.created_at = new Date(f.at - 7200000).toISOString();
+  latest.pr.closed_at = latest.pr.merged_at;
+  const report = await f.report();
+  assert.equal(report.mergedPullRequests.rows[0]?.updates, 2);
+  assert.equal(report.mergedPullRequests.rows[0]?.bytes, "2000");
+  assert.equal(report.lookups, 5);
+  for (const bad of [
+    [latest.pr, latest.pr],
+    [],
+    [{ ...latest.pr, id: 301 }],
+    [{ ...latest.pr, head: { ...latest.pr.head, ref: "different" } }],
+  ]) {
+    f.routes.set("/commits/" + first.run.head_sha + "/pulls?per_page=100", bad);
+    assert.equal((await f.report()).mergedPullRequests.rows[0]?.updates, 1);
+  }
+  f.routes.set("/commits/" + first.run.head_sha + "/pulls?per_page=100", [
+    latest.pr,
+  ]);
+  first.run.created_at = new Date(f.at - 86400000).toISOString();
+  assert.equal((await f.report()).mergedPullRequests.rows[0]?.updates, 1);
+});
+
+test("release admission and transient registry admission have distinct artifact consumers", async () => {
+  const f = storageFixture();
+  f.addRun(1).artifact.name = "release-security-1";
+  f.addRun(2).artifact.name = "admitted-registry-2-recovery-2";
+  const { roles } = await f.report();
+  assert.equal(roles[0].consumer, "Release admission");
+  assert.equal(roles[1].consumer, "Registry qualification");
+  assert.match(roles[1].protection, /one-day/iu);
+});
+
 test("storage leaves forks, unlinked, ambiguous, conflicting and unavailable identities unknown", async () => {
   const f = storageFixture();
   f.addRun(1).artifact.workflow_run.head_repository_id = 90;
@@ -244,6 +287,28 @@ test("storage keeps cached identities after a reader limit and refuses invalid o
   await assert.rejects(f.report(), /observation window/u);
 });
 
+test("a run inventory can attribute many updates without spending one request per run", async () => {
+  const f = storageFixture();
+  const workflow_runs = Array.from(
+    { length: 64 },
+    (_, i) => f.addRun(i + 1, 17).run,
+  );
+  f.routes.set("/actions/runs?per_page=100&page=1", {
+    total_count: 64,
+    workflow_runs,
+  });
+  const report = await f.report();
+  assert.equal(report.lookups, 2);
+  assert.equal(report.mergedPullRequests.rows[0].updates, 64);
+  assert.equal(report.mergedPullRequests.rows[0].count, 64);
+  assert.equal(report.updates.omitted, 52);
+  assert.deepEqual(f.calls, [
+    "/actions/artifacts?per_page=100&page=1",
+    "/actions/runs?per_page=100&page=1",
+    "/pulls/17",
+  ]);
+});
+
 test("storage caps lookups and output, reconciles omitted rows and keeps byte-hours exact until display", async () => {
   const f = storageFixture();
   for (let i = 1; i <= 100; i++) {
@@ -261,7 +326,10 @@ test("storage caps lookups and output, reconciles omitted rows and keeps byte-ho
   assert.ok(report.attribution.some((row) => /budget/u.test(row.category)));
   for (const view of [report.updates, report.mergedPullRequests]) {
     assert.ok(view.omitted > 0);
-    assert.equal(view.rows.length + view.omitted, (f.calls.length - 1) / 2);
+    assert.equal(
+      view.rows.length + view.omitted,
+      f.calls.filter((path) => path.startsWith("/pulls/")).length,
+    );
     assert.equal(
       view.rows[0].projectedByteHours,
       String(Number.MAX_SAFE_INTEGER),
@@ -337,43 +405,44 @@ async function retentionWorld() {
     queued: false,
   };
   let mainReads = 0,
-    inventoryReads = 0;
+    artifactLists = 0;
+  const reads = [];
   const attempts = new Map();
   const jobReads = [];
   let runInventoryReads = 0;
   const read = async (path, options) => {
-    if (path === "/git/ref/heads/main")
+    reads.push(path);
+    if (path === "/git/ref/heads/main") {
+      mainReads++;
+      state.onRef?.(mainReads);
       return {
         object: {
-          sha: state.mainMoved && ++mainReads > 1 ? "f".repeat(40) : f.main.sha,
+          sha: state.mainMoved && mainReads > 1 ? "f".repeat(40) : f.main.sha,
         },
       };
+    }
     if (path === "/actions/artifacts/501/zip") return bytes;
-    if (
-      path === "/actions/artifacts?per_page=100&page=1" &&
-      ++inventoryReads > 1 &&
-      state.successorMissing
-    )
-      return {
-        total_count: artifacts.length - 1,
-        artifacts: artifacts.slice(1),
-      };
-    if (
-      path === "/actions/artifacts?per_page=100&page=1" &&
-      inventoryReads > 1 &&
-      state.targetMissing
-    )
-      return {
-        total_count: artifacts.length - 1,
-        artifacts: artifacts.filter((a) => a.id !== 900),
-      };
-    if (path === "/actions/artifacts?per_page=100&page=1")
+    if (path === "/actions/runs/71/artifacts?per_page=100&page=1") {
+      const replacement = structuredClone(
+        artifacts.filter((item) => item.workflow_run.id === 71),
+      );
+      if (state.successorMissing) replacement.shift();
+      state.onArtifacts?.(replacement, "refresh");
+      return { total_count: replacement.length, artifacts: replacement };
+    }
+    if (path === "/actions/artifacts?per_page=100&page=1") {
+      const initial = structuredClone(artifacts);
+      state.onArtifacts?.(
+        initial,
+        ++artifactLists === 1 ? "initial" : "refresh",
+      );
       return {
         total_count: artifacts.length + Number(state.incomplete),
         artifacts: state.partial
-          ? [...artifacts.slice(0, -1), artifacts[0]]
-          : artifacts,
+          ? [...initial.slice(0, -1), initial[0]]
+          : initial,
       };
+    }
     if (path === "/actions/runs?per_page=100&page=1") {
       state.onInventory?.(++runInventoryReads);
       const selected =
@@ -396,6 +465,8 @@ async function retentionWorld() {
     }
     if (path === "/pulls?state=open&per_page=100&page=1")
       return state.pulls ?? [{ number: 20, head: { sha: "e".repeat(40) } }];
+    if (path === "/actions/artifacts/900" && state.targetMissing)
+      return undefined;
     const artifact = artifacts.find(
       ({ id }) => path === `/actions/artifacts/${id}`,
     );
@@ -413,12 +484,84 @@ async function retentionWorld() {
         GITHUB_SHA: f.main.sha,
       },
       snapshot: f.main.snapshot,
-      now: () => f.now,
+      now: () => state.now ?? f.now,
       read,
       remove: async (id) => deleted.push(id),
     });
-  return { run, deleted, state, f, runs, artifacts, attempts, jobReads };
+  return { run, deleted, state, f, runs, artifacts, attempts, jobReads, reads };
 }
+
+test("cleanup refuses successor ownership drift in either artifact inventory", async () => {
+  for (const scope of ["initial", "refresh"]) {
+    for (const [id, key, value] of [
+      [501, "head_sha", "b".repeat(40)],
+      [502, "repository_id", 23],
+      [600, "head_repository_id", 23],
+      [601, "id", 70],
+    ]) {
+      const world = await retentionWorld();
+      world.state.onArtifacts = (entries, phase) => {
+        if (phase !== scope) return;
+        const artifact = entries.find((item) => item.id === id);
+        artifact.workflow_run = { ...artifact.workflow_run, [key]: value };
+      };
+      await assert.rejects(
+        world.run(),
+        /Replacement artifact ownership/u,
+        scope + " " + key,
+      );
+      assert.deepEqual(world.deleted, []);
+    }
+  }
+});
+
+test("cleanup reads the repository artifact list once and refreshes the selected run and exact targets", async () => {
+  const world = await retentionWorld();
+  await world.run();
+  assert.deepEqual(world.deleted, [900, 901, 902]);
+  assert.equal(
+    world.reads.filter((path) => path.startsWith("/actions/artifacts?")).length,
+    1,
+  );
+  assert.equal(
+    world.reads.filter((path) => path.startsWith("/actions/runs/71/artifacts?"))
+      .length,
+    3,
+  );
+  for (const path of [
+    "/actions/runs?per_page=100&page=1",
+    "/pulls?state=open&per_page=100&page=1",
+  ])
+    assert.equal(world.reads.filter((route) => route === path).length, 4);
+  assert.deepEqual(
+    world.reads.filter((path) => path.startsWith("/actions/artifacts/90")),
+    [
+      "/actions/artifacts/900",
+      "/actions/artifacts/901",
+      "/actions/artifacts/902",
+    ],
+  );
+});
+
+test("cleanup refuses expiry of a refreshed consumer during the last main reference read", async () => {
+  const world = await retentionWorld();
+  let refreshed = false;
+  world.state.onArtifacts = (entries, phase) => {
+    if (phase === "refresh") {
+      refreshed = true;
+      entries.find((item) => item.id === 600).expires_at = new Date(
+        world.f.now + 100,
+      ).toISOString();
+    }
+  };
+  world.state.onRef = (n) => {
+    if (n === 3) world.state.now = world.f.now + 100;
+  };
+  await assert.rejects(world.run(), /Replacement evidence expired/u);
+  assert.ok(refreshed);
+  assert.equal(world.state.now, world.f.now + 100);
+  assert.deepEqual(world.deleted, []);
+});
 
 // Model two distinct completed attempts on a previous main SHA. The later
 // dispatch does not change the original failure or qualify the new successor.
@@ -637,6 +780,18 @@ test("overlapping pages and queued consumers withhold permission to prune", asyn
 test("cleanup stops on missing targets, duplicate PRs and superseding same-head work", async () => {
   for (const change of [
     (w) => (w.state.targetMissing = true),
+    (w) =>
+      (w.state.onInventory = (n) => {
+        if (n === 2)
+          w.state.pulls = [{ number: 42, head: { sha: w.runs[1].head_sha } }];
+      }),
+    (w) =>
+      (w.state.onInventory = (n) => {
+        if (n === 2)
+          w.artifacts.find(
+            (item) => item.id === 900,
+          ).workflow_run.repository_id = 45;
+      }),
     (w) =>
       (w.state.pulls = [11, 11].map((number) => ({
         number,

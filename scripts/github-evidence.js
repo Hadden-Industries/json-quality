@@ -91,6 +91,7 @@ function repositoryReader({
   accept = "application/vnd.github+json",
   maximumDownloadBytes = artifactLimits.collectionBytes,
   maximumRequests = 64,
+  revalidateInventories = false,
 } = {}) {
   assert.match(repository, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u);
   assert.ok(token, "Read-only GitHub token unavailable");
@@ -104,6 +105,7 @@ function repositoryReader({
     artifactLimits.collectionBytes,
   );
   const end = Math.min(deadline, now() + budgetMs);
+  const pages = new Map();
   let requests = 0,
     bytesRead = 0,
     metadataBytesRead = 0,
@@ -124,6 +126,15 @@ function repositoryReader({
       "Invalid repository evidence path",
     );
     assert.ok(!path.includes("..") && !path.includes("//"));
+    // A retention decision always makes a fresh request. Only an explicit
+    // 304 permits re-parsing the original bytes for this exact list page.
+    const inventory =
+      revalidateInventories &&
+      !raw &&
+      /^\/(?:actions\/runs(?:\/\d+\/artifacts)?\?per_page=100|pulls\?state=open&per_page=100)&page=[1-9]\d*$/u.test(
+        path,
+      );
+    const prior = inventory ? pages.get(path) : undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       const remaining = end - now();
       if (requests >= maximumRequests || remaining <= 0)
@@ -141,9 +152,21 @@ function repositoryReader({
               Accept: accept,
               Authorization: `Bearer ${token}`,
               "X-GitHub-Api-Version": "2026-03-10",
+              ...(prior ? { "If-None-Match": prior.etag } : {}),
             },
           },
         );
+        if (response.status === 304) {
+          const validator = response.headers.get("etag");
+          assert.ok(
+            prior && (validator === null || validator === prior.etag),
+            "Missing or inconsistent inventory validator",
+          );
+          if (prior.bytes.length > maximumBytes || now() >= end) throw limit();
+          return JSON.parse(
+            new TextDecoder("utf-8", { fatal: true }).decode(prior.bytes),
+          );
+        }
         if (raw && response.status === 302) {
           const location = new URL(response.headers.get("location"));
           assert.ok(
@@ -210,9 +233,17 @@ function repositoryReader({
       }
       if (bytes !== undefined) {
         if (now() >= end) throw limit(true);
-        return raw
-          ? bytes
-          : JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        if (raw) return bytes;
+        const value = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        );
+        if (inventory) {
+          const etag = response.headers.get("etag");
+          if (etag && /^(?:W\/)?"[^"\r\n]{1,256}"$/u.test(etag))
+            pages.set(path, { etag, bytes });
+          else pages.delete(path);
+        }
+        return value;
       }
       const wait = retryDelay(response, attempt, now(), random);
       retryAt = new Date(now() + wait).toISOString();

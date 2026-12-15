@@ -206,12 +206,19 @@ These views overlap.
 Do not add them together.
 Each view shows up to 12 of the largest surviving entries and counts the rows omitted.
 At most 56 distinct metadata lookups share the reader budget with inventory pages and retries.
-Unlinked, ambiguous, fork and over-budget items remain in the physical totals with unknown attribution.
+For larger groups the report can reuse a complete inventory of up to four pages of runs.
+If GitHub omits a run's PR links, the report checks the original commit's association and confirms the repository, branch and run time against one matching PR.
+This association is for reporting only.
+Missing, ambiguous, fork and over-budget items remain in the physical totals with unknown attribution.
 The projected lifetime assumes survival until provider expiry.
 No report grants deletion authority.
 It cannot reconstruct older deletions or predict charges.
 Unknown ownership prevents cleanup.
 After waiting for a writer, recheck all protected consumers and successor identities before removing each eligible artifact.
+Cleanup lists all repository artifacts once.
+For each removal it refreshes the successor run's artifacts, current runs, open PRs, exact target and main commit.
+When GitHub supplies an ETag, a [conditional request](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate) can confirm an unchanged inventory page without transferring it again.
+If the successor expires during those reads, cleanup stops before deletion.
 Cleanup shares the release mutation concurrency group and rechecks consumer state before each one-shot deletion.
 Running, failed or otherwise unresolved release consumers stop cleanup conservatively; native production origins, writer evidence and published assets are outside its deletion scope.
 Temporary PR consumers and active releases can require overlap; no candidate is re-uploaded periodically to reset expiry.

@@ -68,8 +68,20 @@ const roles = [
     "Same-run transfer",
   ],
   [
+    "release qualification",
+    /^release-security-/u,
+    "Release admission",
+    "Original release analysis and qualification",
+  ],
+  [
+    "registry admission",
+    /^admitted-registry-/u,
+    "Registry qualification",
+    "One-day read-only transfer",
+  ],
+  [
     "registry evidence",
-    /^(?:public-registry|public-security|registry|release-security)-/u,
+    /^(?:public-registry|public-security|registry)-/u,
     "Registry qualification",
     "Independent installation evidence",
   ],
@@ -171,10 +183,11 @@ function timestamp(value) {
     : NaN;
 }
 
-// One lookup per distinct live run and linked PR. Leave room for paging and
-// retries under the shared 64-request reader limit. Never guess from a branch.
+// Cache provider identities. Leave room for paging and retries under the
+// shared 64-request reader limit. Never guess from a branch.
 function attributionReader(read, repositoryId, at, inventoryPages) {
   const cache = new Map();
+  const runs = new Map();
   const limit = Math.min(56, 64 - inventoryPages);
   const budget = "unknown (lookup budget)";
   let exhausted = false;
@@ -194,6 +207,36 @@ function attributionReader(read, repositoryId, at, inventoryPages) {
 
   const local = (repo) =>
     repo?.id === repositoryId && repo.full_name === repository;
+  async function indexRuns(entries) {
+    const wanted = new Set(
+      entries
+        .filter(
+          (item) =>
+            !item.expired &&
+            item.workflow_run?.head_repository_id === repositoryId &&
+            positive(item.workflow_run?.id),
+        )
+        .map((item) => item.workflow_run.id),
+    );
+    if (!positive(repositoryId) || wanted.size <= limit) return;
+    // For large cohorts a small complete inventory leaves most of the
+    // budget for PR lookups. Discard partial or changing pages as a unit.
+    const page = async (path) => {
+      const { value } = await lookup(path);
+      assert.ok(value && value.total_count <= 400);
+      return value;
+    };
+    try {
+      const all = await collectInventory(
+        page,
+        "/actions/runs",
+        "workflow_runs",
+      );
+      for (const run of all) if (wanted.has(run.id)) runs.set(run.id, run);
+    } catch {
+      // Use individual reads within the remaining budget.
+    }
+  }
   const incomplete = {
     category: "unknown (incomplete or conflicting identity)",
   };
@@ -208,7 +251,9 @@ function attributionReader(read, repositoryId, at, inventoryPages) {
       return incomplete;
     if (ref.head_repository_id !== repositoryId)
       return { category: "unknown (fork)" };
-    const runRead = await lookup("/actions/runs/" + ref.id);
+    const runRead = runs.has(ref.id)
+      ? { value: runs.get(ref.id) }
+      : await lookup("/actions/runs/" + ref.id);
     if (runRead.category) return runRead;
     const run = runRead.value;
     if (
@@ -224,13 +269,27 @@ function attributionReader(read, repositoryId, at, inventoryPages) {
       return incomplete;
     if (run.event !== "pull_request" || run.path !== ".github/workflows/ci.yml")
       return { category: "outside PR CI" };
-    if (!Array.isArray(run.pull_requests) || run.pull_requests.length !== 1)
+    if (!Array.isArray(run.pull_requests) || run.pull_requests.length > 1)
       return { category: "unknown (missing or ambiguous PR link)" };
-    const [link] = run.pull_requests;
+    // Closed PRs can lose their run links. The commit endpoint retains
+    // associations for superseded updates, even if the PR head has moved.
+    // This fallback informs cost reporting only, never reuse or cleanup.
+    const associated = run.pull_requests.length === 0;
+    let [link] = run.pull_requests;
+    if (associated) {
+      const links = await lookup(
+        "/commits/" + run.head_sha + "/pulls?per_page=100",
+      );
+      if (links.category) return links;
+      if (!Array.isArray(links.value) || links.value.length !== 1)
+        return { category: "unknown (missing or ambiguous PR link)" };
+      [link] = links.value;
+    }
     if (
       !positive(link?.number) ||
       !positive(link.id) ||
-      link.head?.sha !== run.head_sha ||
+      !sha(link.head?.sha) ||
+      (!associated && link.head.sha !== run.head_sha) ||
       typeof run.head_branch !== "string" ||
       !run.head_branch ||
       run.head_branch !== link.head.ref ||
@@ -244,8 +303,8 @@ function attributionReader(read, repositoryId, at, inventoryPages) {
     const prRead = await lookup("/pulls/" + link.number);
     if (prRead.category) return prRead;
     const pr = prRead.value;
-    // The PR can have moved since a superseded update. Bind the historical
-    // head through the run link, and use the current PR only for merge state.
+    // Verify the identity alongside current merge state. A reused branch
+    // name alone cannot associate a run with a different pull request.
     if (
       pr?.id !== link.id ||
       pr.number !== link.number ||
@@ -257,6 +316,17 @@ function attributionReader(read, repositoryId, at, inventoryPages) {
       pr.head.ref !== run.head_branch
     )
       return incomplete;
+    if (associated) {
+      const started = timestamp(run.created_at);
+      if (
+        !local(link.head.repo) ||
+        !local(link.base.repo) ||
+        link.head.sha !== pr.head.sha ||
+        !(timestamp(pr.created_at) <= started && started <= at) ||
+        (pr.state === "closed" && !(started <= timestamp(pr.closed_at)))
+      )
+        return incomplete;
+    }
     const merged =
       pr.merged === true &&
       pr.state === "closed" &&
@@ -276,7 +346,7 @@ function attributionReader(read, repositoryId, at, inventoryPages) {
       merged,
     };
   }
-  return { classify, requests: () => cache.size };
+  return { classify, indexRuns, requests: () => cache.size };
 }
 
 const scope =
@@ -301,6 +371,7 @@ export async function storageReport(read, now = Date.now, repositoryId) {
     at,
     Math.ceil(entries.length / 100),
   );
+  await reader.indexRuns(entries);
   let expired = 0;
   for (const entry of entries) {
     assert.equal(typeof entry.expired, "boolean");
