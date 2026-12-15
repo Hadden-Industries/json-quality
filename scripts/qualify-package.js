@@ -20,7 +20,10 @@ import {
   qualificationEslintOverrides,
 } from "./consumer-toolchain.js";
 import { native, budgets } from "./qualification-process.js";
-import { installedFailureCodes } from "./qualify-installed.js";
+import {
+  installedFailureCodes,
+  publicConsumerLocation,
+} from "./qualify-installed.js";
 import { qualifyPublicApi } from "./qualify-api.js";
 import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
 import { validateJsonQualityEvent } from "../src/events.js";
@@ -297,20 +300,25 @@ try {
   writeFileSync(join(fixture, "source.json"), "{}\n");
   // One maintained public corpus is copied into the isolated installation.
   const corpus = readFileSync(new URL("./consumer-probe.mjs", import.meta.url));
-  writeFileSync(join(consumer, "consumer-probe.mjs"), corpus);
+  const probe = join(consumer, "consumer-probe.mjs");
+  writeFileSync(probe, corpus);
   // The trusted wrapper must actually refuse a smaller scope. A child exit
   // alone cannot establish which two requests reached the refusal boundary.
-  const checkPublicConsumer = () => {
-    const output = execFileSync(
-      process.execPath,
-      [join(consumer, "consumer-probe.mjs"), fixture],
-      {
+  const checkPublicConsumer = (phase) => {
+    failureCode = installedFailureCodes[phase];
+    let output;
+    try {
+      output = execFileSync(process.execPath, [probe, fixture], {
         cwd: consumer,
         windowsHide: true,
         timeout: budgets.suite,
         encoding: "utf8",
-      },
-    );
+      });
+    } catch (error) {
+      if (values["layout-failure-codes"])
+        process.stdout.write(publicConsumerLocation(error.stderr, probe));
+      throw error;
+    }
     const refusals = output.trim().split(/\r?\n/u).map(JSON.parse);
     for (const event of refusals) {
       assert.equal(validateJsonQualityEvent(event), true);
@@ -329,7 +337,7 @@ try {
       ],
     );
   };
-  checkPublicConsumer();
+  checkPublicConsumer("public-consumer");
   failureCode = installedFailureCodes["installed-payload"];
   const lock = JSON.parse(readFileSync(join(consumer, "package-lock.json")));
   if (
@@ -424,8 +432,7 @@ try {
       phase: `${values.layout}-offline-reinstall`,
     },
   );
-  failureCode = installedFailureCodes["public-api"];
-  checkPublicConsumer();
+  checkPublicConsumer("offline-public-consumer");
   if (values.evidence) {
     failureCode = installedFailureCodes["recipient-evidence"];
     await recipientEvidence({
@@ -476,7 +483,8 @@ try {
     writeFileSync(values.output, JSON.stringify(report, null, 2) + "\n", {
       flag: "wx",
     });
-  process.stdout.write(JSON.stringify(report) + "\n");
+  if (!values["layout-failure-codes"])
+    process.stdout.write(JSON.stringify(report) + "\n");
   failureCode = installedFailureCodes.cleanup;
   const resolved = realpathSync(directory);
   if (

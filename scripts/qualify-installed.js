@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { requiredLayouts } from "./consumer-layouts.js";
 
@@ -23,10 +23,28 @@ export const installedFailureCodes = Object.freeze({
   "recipient-evidence": 50,
   "report-output": 51,
   cleanup: 52,
+  "public-consumer": 53,
+  "offline-public-consumer": 54,
 });
 const failures = new Map(
   Object.entries(installedFailureCodes).map(([name, code]) => [code, name]),
 );
+
+/** At the package boundary, reduce a V8 frame to a public source line.
+ * The copied probe retains its original line numbers. Missing frames are fine. */
+export function publicConsumerLocation(stderr, probe) {
+  const url = pathToFileURL(probe).href + ":";
+  for (const line of String(stderr ?? "").split(/\r?\n/u)) {
+    if (!line.trimStart().startsWith("at ")) continue;
+    const index = line.indexOf(url);
+    if (index < 0) continue;
+    const frame = /^([1-9]\d{0,3}):\d+\)?$/u.exec(
+      line.slice(index + url.length),
+    );
+    if (frame) return "consumer-probe.mjs:" + frame[1];
+  }
+  return "";
+}
 
 /** Only full qualification retains machine reports. Diagnostics have no release credit. */
 export function qualifyInstalledLayouts({
@@ -75,7 +93,9 @@ export function qualifyInstalledLayouts({
         {
           timeout: budgets.suite,
           phase: "transported-" + layout + "-consumer",
-          stdio: "ignore",
+          // Only the package runner's optional failure location uses stdout.
+          stdio: ["ignore", "pipe", "ignore"],
+          maxBuffer: 65536,
           logFailureOutput: false,
         },
       );
@@ -84,7 +104,13 @@ export function qualifyInstalledLayouts({
       const reason = error.facts?.timeout
         ? "timeout"
         : (failures.get(error.facts?.exit) ?? "qualification-process");
-      status = "failed (" + reason + ")";
+      const location =
+        (reason === "public-consumer" ||
+          reason === "offline-public-consumer") &&
+        /^consumer-probe\.mjs:[1-9]\d{0,3}$/u.test(error.stdout)
+          ? " at " + error.stdout
+          : "";
+      status = "failed (" + reason + location + ")";
       throw error;
     } finally {
       // The full report includes private paths. Publish only controlled status strings.

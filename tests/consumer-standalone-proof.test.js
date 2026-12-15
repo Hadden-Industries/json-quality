@@ -5,6 +5,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { publicConsumerLocation } from "../scripts/qualify-installed.js";
 import { temporaryDirectory } from "./temporary-directory.js";
 import { compactConsumers } from "../scripts/consumer-layouts.js";
 import { createReceipt } from "../scripts/ci-proof.js";
@@ -86,7 +88,30 @@ test("the installed launcher distinguishes an actual npm mismatch without exposi
   );
 });
 
-test("transported layouts expose only a fixed subphase even for noisy and unknown child failures", (t) => {
+test("public consumer failures identify only a frame of the exact copied probe", () => {
+  const file = join(process.cwd(), "private folder", "consumer-probe.mjs");
+  const url = pathToFileURL(file).href;
+  assert.equal(
+    publicConsumerLocation(
+      `::warning::private\n    at other (file:///elsewhere/consumer-probe.mjs:5:4)\n    at repository (${url}:381:16)\n    at async ${url}:402:3`,
+      file,
+    ),
+    "consumer-probe.mjs:381",
+  );
+  assert.equal(
+    publicConsumerLocation(`    at ${url}:12:8`, file),
+    "consumer-probe.mjs:12",
+  );
+  for (const noise of [
+    undefined,
+    "private",
+    `${url}:43:5::warning::private`,
+    `${url}:123456:1`,
+  ])
+    assert.equal(publicConsumerLocation(noise, file), "");
+});
+
+test("transported layouts expose only bounded diagnostics even for noisy and unknown child failures", (t) => {
   const cwd = temporaryDirectory(t, "private-qualification-");
   mkdirSync(join(cwd, "scripts"));
   const source = "a".repeat(40);
@@ -97,7 +122,10 @@ test("transported layouts expose only a fixed subphase even for noisy and unknow
   writeFileSync(
     join(cwd, "scripts/qualify-package.js"),
     `
-    console.log("::warning::private-report");
+    const code=Number(process.env.FAILURE_CODE);
+    if(code===53||code===54)process.stdout.write("consumer-probe.mjs:381");
+    else console.log("::warning::private-report");
+    if(code===54)console.log("::warning::private-report");
     console.error("npm timing private-report Completed in 1ms");
     if(process.argv[process.argv.indexOf("--layout")+1]==="isolated"){
       console.error("::error::secret-fixture "+ "x".repeat(32000));
@@ -111,6 +139,8 @@ test("transported layouts expose only a fixed subphase even for noisy and unknow
   for (const [code, reason] of [
     [43, "recipient-install"],
     [44, "installed-payload"],
+    [53, "public-consumer at consumer-probe.mjs:381"],
+    [54, "offline-public-consumer"],
     [47, "installed-cli"],
     [1, "qualification-process"],
   ]) {
