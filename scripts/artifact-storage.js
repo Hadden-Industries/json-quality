@@ -56,8 +56,14 @@ const roles = [
     "Frozen package and evidence",
   ],
   [
+    "qualification consumers",
+    /^consumer-/u,
+    "CI and release qualification",
+    "Installed results for reuse or staging",
+  ],
+  [
     "CI lane or aggregate",
-    /^(?:ci-proof|consumer|ci-lane|ci-host)-/u,
+    /^(?:ci-proof|ci-lane|ci-host)-/u,
     "CI acceptance and main qualification",
     "Candidate proof and replay",
   ],
@@ -316,20 +322,27 @@ function attributionReader(read, repositoryId, at, inventoryPages) {
       pr.head.ref !== run.head_branch
     )
       return incomplete;
-    if (associated) {
-      const started = timestamp(run.created_at);
-      if (
-        !local(link.head.repo) ||
+    if (
+      associated &&
+      (!local(link.head.repo) ||
         !local(link.base.repo) ||
-        link.head.sha !== pr.head.sha ||
-        !(timestamp(pr.created_at) <= started && started <= at) ||
-        (pr.state === "closed" && !(started <= timestamp(pr.closed_at)))
-      )
-        return incomplete;
-    }
+        link.head.sha !== pr.head.sha)
+    )
+      return incomplete;
+    const started = timestamp(run.created_at);
+    if (
+      !(timestamp(pr.created_at) <= started && started <= at) ||
+      (pr.state === "closed" &&
+        !(
+          started <= timestamp(pr.closed_at) && timestamp(pr.closed_at) <= at
+        )) ||
+      (pr.state === "open" && pr.closed_at !== null)
+    )
+      return incomplete;
     const merged =
       pr.merged === true &&
       pr.state === "closed" &&
+      started <= timestamp(pr.merged_at) &&
       timestamp(pr.merged_at) <= at;
     if (
       !merged &&

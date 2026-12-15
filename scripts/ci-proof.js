@@ -500,15 +500,35 @@ export function newestMatchingCandidate(ctx, pr, runs) {
   // and never discard a newer failed or unfinished run in favour of success.
   const candidates = runs.filter((run) => {
     if (
-      run.path !== workflow ||
-      run.head_sha !== pr.head.sha ||
-      run.event !== "pull_request"
+      (typeof run.path === "string" && run.path && run.path !== workflow) ||
+      (sha(run.head_sha) && run.head_sha !== pr.head.sha) ||
+      (typeof run.event === "string" &&
+        run.event &&
+        run.event !== "pull_request")
     )
       return false;
-    if (run.pull_requests?.length)
-      return run.pull_requests.some(({ number }) => number === pr.number);
-    const headId = run.head_repository?.id;
-    return !positive(headId) || headId === pr.head.repo.id;
+    if (run.pull_requests?.length) {
+      if (
+        run.pull_requests.every(
+          (link) => positive(link?.number) && link.number !== pr.number,
+        )
+      )
+        return false;
+      assert.ok(
+        run.pull_requests.some((link) => link?.number === pr.number),
+        "Ambiguous PR association",
+      );
+    } else {
+      const headId = run.head_repository?.id;
+      if (positive(headId) && headId !== pr.head.repo.id) return false;
+    }
+    assert.ok(
+      run.path === workflow &&
+        run.head_sha === pr.head.sha &&
+        run.event === "pull_request",
+      "Ambiguous candidate in workflow inventory",
+    );
+    return true;
   });
   assert.ok(candidates.length, "No matching candidate run");
   assert.ok(candidates.every((run) => positive(run.id)));

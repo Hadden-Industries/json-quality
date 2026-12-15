@@ -29,9 +29,9 @@ test("the storage report counts physical copies, protects unknown names and refu
   };
   const report = await storageReport(read, () => at);
   assert.deepEqual(report.roles[0], {
-    role: "CI lane or aggregate",
-    consumer: "CI acceptance and main qualification",
-    protection: "Candidate proof and replay",
+    role: "qualification consumers",
+    consumer: "CI and release qualification",
+    protection: "Installed results for reuse or staging",
     count: 100,
     bytes: "100000",
     elapsedByteHours: "100000",
@@ -77,6 +77,7 @@ function storageFixture() {
       repository: repo,
       head_repository: repo,
       pull_requests: [link],
+      created_at: new Date(at - 3600000).toISOString(),
       run_attempt: 1,
       conclusion: "success",
     };
@@ -85,6 +86,8 @@ function storageFixture() {
       state: "closed",
       merged: true,
       merged_at: new Date(at - 1000).toISOString(),
+      created_at: new Date(at - 7200000).toISOString(),
+      closed_at: new Date(at - 1000).toISOString(),
     };
     routes.set("/actions/runs/" + id, run);
     routes.set("/pulls/" + number, pr);
@@ -140,6 +143,7 @@ test("storage charges each surviving attempt to its CI update and includes super
     merged: false,
     merged_at: null,
     state: "open",
+    closed_at: null,
   });
   f.addRun(74).artifact.expired = true;
   f.addRun(75).run.event = "workflow_dispatch";
@@ -185,6 +189,22 @@ test("storage charges each surviving attempt to its CI update and includes super
     JSON.stringify(report) + storageSummary(report),
     /private-/u,
   );
+});
+
+test("direct run links cannot attribute bytes outside the PR lifetime", async () => {
+  for (const change of [
+    ({ run }) => delete run.created_at,
+    ({ run }) => (run.created_at = new Date(0).toISOString()),
+    ({ pr }) => (pr.closed_at = new Date(0).toISOString()),
+    ({ pr }) => (pr.merged_at = new Date(0).toISOString()),
+  ]) {
+    const f = storageFixture();
+    change(f.addRun(73));
+    const report = await f.report();
+    assert.deepEqual(report.updates.rows, []);
+    assert.deepEqual(report.mergedPullRequests.rows, []);
+    assert.equal(report.total.bytes, "1000");
+  }
 });
 
 test("storage can attribute empty run links through a unique historical commit association", async () => {
@@ -496,6 +516,7 @@ test("cleanup refuses successor ownership drift in either artifact inventory", a
     for (const [id, key, value] of [
       [501, "head_sha", "b".repeat(40)],
       [502, "repository_id", 23],
+      [502, "head_branch", "another-branch"],
       [600, "head_repository_id", 23],
       [601, "id", 70],
     ]) {
@@ -541,6 +562,36 @@ test("cleanup reads the repository artifact list once and refreshes the selected
       "/actions/artifacts/902",
     ],
   );
+});
+
+test("ambiguous newer same-head runs retain every candidate", async () => {
+  for (const field of ["path", "event", "head_sha"]) {
+    const world = await retentionWorld();
+    const newer = {
+      ...world.f.run,
+      id: 80,
+      conclusion: "failure",
+      pull_requests: [{ number: 17 }],
+    };
+    delete newer[field];
+    world.runs.push(newer);
+    await assert.rejects(world.run(), /Ambiguous/u);
+    assert.deepEqual(world.deleted, []);
+  }
+});
+
+test("the cleanup receipt and its final log reflect refreshed successor expiry", async (t) => {
+  const world = await retentionWorld();
+  const expires = new Date(world.f.now + 12000).toISOString();
+  world.state.onArtifacts = (entries, phase) => {
+    if (phase === "refresh")
+      entries.find((i) => i.id === 600).expires_at = expires;
+  };
+  const lines = [];
+  t.mock.method(console, "log", (line) => lines.push(JSON.parse(line)));
+  const result = await world.run();
+  assert.equal(result.effectiveArtifactExpiry, expires);
+  assert.equal(lines.at(-1).effectiveArtifactExpiry, expires);
 });
 
 test("cleanup refuses expiry of a refreshed consumer during the last main reference read", async () => {

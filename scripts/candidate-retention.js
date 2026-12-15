@@ -169,6 +169,12 @@ export function candidateArtifacts(receipt, inventory, proofArtifact, run) {
     const current = ids.get(artifact.id);
     assert.equal(current?.expired, false);
     const owner = current.workflow_run;
+    if (artifact === receipt.lanes[0].transport)
+      assert.deepEqual(
+        owner,
+        artifact.workflow_run,
+        "Replacement artifact ownership differs from the frozen producer",
+      );
     assert.deepEqual(
       [
         owner?.id,
@@ -354,6 +360,7 @@ export async function retainLatestCandidate({
       selectedIds,
     );
     const cutoff = earliestExpiry(replacement, selectedIds);
+    result.effectiveArtifactExpiry = new Date(cutoff).toISOString();
     assert.ok(cutoff > now(), "Replacement evidence expired during cleanup");
     // Prior consumers can be rerun and new ones can be queued. Share this
     // one live run inventory across all safeguards for the current target.
@@ -397,6 +404,14 @@ export async function retainLatestCandidate({
       );
     }
   }
+  if (selected.length)
+    console.log(
+      JSON.stringify({
+        state: remove ? "cleanup-complete" : "selection-revalidated",
+        selectedRun: result.selectedRun,
+        effectiveArtifactExpiry: result.effectiveArtifactExpiry,
+      }),
+    );
   return result;
 }
 
