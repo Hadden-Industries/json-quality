@@ -48,8 +48,10 @@ jobs:
           FROZEN_MATRIX: ${{ inputs.matrix }}
           RELEASE_MODE: ${{ inputs.release-mode }}
         run: npm run emit:node-matrix
-      - name: Qualify the reference producer after source admission
-        run: npm run check:product
+      - name: Audit the producer lock once before every runtime lane
+        run: npm run audit:dependencies
+      - name: Run reference producer tests after source admission
+        run: npm run test:producer
       - name: Record reference orchestration performance
         shell: bash
         run: |
@@ -135,12 +137,13 @@ jobs:
       - name: Record orchestration performance on the frozen runtime lane
         shell: bash
         run: |
-          node scripts/bench-orchestration.js --workload check --files 30 --repetitions 5 --output "${{ runner.temp }}/perf-check.json"
-          node scripts/bench-orchestration.js --workload format --files 50 --repetitions 5 --assert-batching --output "${{ runner.temp }}/perf-format.json"
+          node scripts/bench-orchestration.js --workload check --files 30 --repetitions 5 --output "${{ runner.temp }}/release-lane/perf-check.json"
+          node scripts/bench-orchestration.js --workload format --files 50 --repetitions 5 --assert-batching --output "${{ runner.temp }}/release-lane/perf-format.json"
       - name: Record complete packed consumer and performance proof
         id: receipt
-        if: inputs.emit-proof
+        if: inputs.release-mode || inputs.emit-proof
         env:
+          CI_FRESH: ${{ inputs.release-mode }}
           CI_RELEASE_EVIDENCE: ${{ inputs.emit-proof }}
           JSON_QUALITY_ARCHIVE_DIRECTORY: ${{ runner.temp }}/json-quality-archive
           CI_OS: ${{ matrix.os }}
@@ -149,7 +152,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-command.js lane
       - name: Retain only the compact proof needed by acceptance
-        if: inputs.emit-proof
+        if: inputs.emit-proof && !inputs.release-mode
         timeout-minutes: 5
         uses: ./.github/actions/upload-evidence
         id: laneUpload

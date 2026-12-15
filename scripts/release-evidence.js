@@ -963,10 +963,13 @@ export async function assembleQualification(
   verifyRun(origin, "qualification", releaseCommit(release), release.matrix, {
     reusedQualification: reused,
   });
-  if (reused) verifyBuildEvidence(release, downloaded.directory);
+  const ciReceipt = reused
+    ? verifyBuildEvidence(release, downloaded.directory)
+    : undefined;
   copyEvidence(downloaded.directory, output);
   save(join(output, "qualification-provider.json"), origin);
   const artifacts = [downloaded.identity];
+  const freshOrigins = [];
   for (const lane of lanes(release.matrix)) {
     if (reused) {
       verifyLane(
@@ -974,6 +977,7 @@ export async function assembleQualification(
         release,
         lane,
         "transported archive",
+        { ciReceipt },
       );
       continue;
     }
@@ -983,7 +987,14 @@ export async function assembleQualification(
       scratch,
       ".github/workflows/qualification.yml",
     );
-    verifyLane(artifact.directory, release, lane, "transported archive");
+    verifyLane(artifact.directory, release, lane, "transported archive", {
+      fresh: {
+        run: Number(run),
+        attempt: artifact.identity.attempt,
+        manifestSha256: env.MANIFEST_SHA,
+      },
+    });
+    freshOrigins.push({ lane, attempt: artifact.identity.attempt });
     artifacts.push(artifact.identity);
     copyEvidence(
       artifact.directory,
@@ -1018,6 +1029,9 @@ export async function assembleQualification(
     schemaVersion: 1,
     repository,
     qualification: { run: String(run), attempt: String(attempt) },
+    ...(release.schemaVersion >= 7
+      ? { consumerEvidence: { schemaVersion: 1, fresh: freshOrigins } }
+      : {}),
     artifacts,
   });
   save(join(output, "evidence-index.json"), {

@@ -204,7 +204,9 @@ export async function reuseQualification({
       const artifact = verified.consumers[index];
       const target = join(archives, `candidate-${lane.os}-${lane.node}`);
       await transfer(artifact, target);
-      verifyLane(target, release, lane, "transported archive");
+      verifyLane(target, release, lane, "transported archive", {
+        ciReceipt: receipt,
+      });
       artifacts.push(artifact);
     }
     writeFileSync(join(archives, "build-manifest.json"), manifestBytes, {

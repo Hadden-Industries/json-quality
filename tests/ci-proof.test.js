@@ -1047,6 +1047,12 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
       record.consumers.isolated[key] = "foreign";
     }),
     (record) => {
+      delete record.consumerProof;
+    },
+    (record) => {
+      record.performance.format.samples[0].counts = { "git-ignore": 99 };
+    },
+    (record) => {
       record.performance.check.schemaVersion = 1;
     },
     (record) => {

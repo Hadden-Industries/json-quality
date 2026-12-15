@@ -27,6 +27,7 @@ import {
   sha256,
   lanes,
 } from "./release-contract.js";
+import { verifyCandidateReports } from "./release-qualification-contract.js";
 import { verifyBuildEvidence } from "./release-promotion-evidence.js";
 import { producedArtifacts } from "./release-job-artifacts.js";
 
@@ -141,6 +142,9 @@ export async function qualifyReleaseAssurance(
       join(tmpdir(), "json-quality-assurance-inputs-"),
     );
     try {
+      const manifestSha256 = sha256(
+        regularBytes(join(directory, "release-manifest.json")),
+      );
       for (const lane of lanes(release.matrix)) {
         const artifact = await acquire(
           `product / Qualify ${lane.os} / Node ${lane.node}`,
@@ -148,6 +152,14 @@ export async function qualifyReleaseAssurance(
           scratch,
           ".github/workflows/qualification.yml",
         );
+        if (release.schemaVersion >= 7)
+          verifyCandidateReports(artifact.directory, release, lane, {
+            fresh: {
+              run: Number(environment.GITHUB_RUN_ID),
+              attempt: artifact.identity.attempt,
+              manifestSha256,
+            },
+          });
         renameSync(
           artifact.directory,
           join(scratch, `candidate-${lane.os}-${lane.node}`),

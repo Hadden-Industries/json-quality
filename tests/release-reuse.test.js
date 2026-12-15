@@ -27,6 +27,7 @@ import {
   qualifyReleaseAssurance,
 } from "../scripts/release-assurance.js";
 import {
+  consumerProofFixture,
   frozenPolicyFixtureFiles,
   qualifiedCiFixture,
   standaloneReceipt,
@@ -142,6 +143,7 @@ test("complete reuse admits all original attempts and layouts without invoking a
       }
     }
   }
+  for (const lane of f.records) lane.consumerProof = consumerProofFixture(lane);
   const receipt = await createReceipt({
     ctx: f.ctx,
     matrix: f.matrix,
@@ -237,6 +239,11 @@ test("complete reuse admits all original attempts and layouts without invoking a
           writeFileSync(join(path, name), bytes);
       } else {
         const lane = f.records[id - 600];
+        for (const [operation, report] of Object.entries(lane.performance))
+          writeFileSync(
+            join(path, "perf-" + operation + ".json"),
+            jsonBytes(report),
+          );
         for (const layout of ["root", "isolated"]) {
           const files = {
             [`${layout}-result.json`]: {

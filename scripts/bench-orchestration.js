@@ -7,6 +7,7 @@ import { cpus, freemem, totalmem, tmpdir, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
+import { expectedIgnoreStarts } from "./performance-contract.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
 import { DEFAULT_JSON_TRANSFORM_LIMITS } from "../src/transform-capabilities.js";
@@ -358,7 +359,7 @@ try {
         values["assert-batching"] &&
         variant === "candidate" &&
         (preview || (values.workload === "format" && changed === 0)) &&
-        counts["git-ignore"] !== 2 * Math.ceil((files + 1) / 256)
+        counts["git-ignore"] !== expectedIgnoreStarts(files)
       )
         throw new Error(
           `Ignore startup regression: ${counts["git-ignore"]} children for ${files + 1} eligible paths.`,

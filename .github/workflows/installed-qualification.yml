@@ -43,7 +43,7 @@ jobs:
           DIAGNOSTIC_NODE: ""
           RELEASE_MODE: "false"
         run: npm run emit:node-matrix
-      - name: Pack the committed core and both platform packages once
+      - name: Pack the committed package once
         shell: bash
         run: npm run pack:package-family -- "${{ runner.temp }}/installed-only-archive"
       - uses: ./.github/actions/upload-evidence
@@ -52,7 +52,7 @@ jobs:
         with:
           name: "installed-only-family-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/installed-only-archive"
-          retention-days: "30"
+          retention-days: "1"
 
   installed:
     name: Installed-only / ${{ matrix.os }} / Node ${{ matrix.node }}
@@ -76,10 +76,15 @@ jobs:
           npm run export:producer-node-and-npm-paths
           npm run install:consumer-npm -- "${{ runner.temp }}/installed-only-npm"
       - uses: ./.github/actions/download-evidence
+        id: transfer
         timeout-minutes: 15
         with:
           artifact-id: ${{ needs.producer.outputs.archive-id }}
           path: ${{ runner.temp }}/installed-only-archive
+      - name: Explain an unavailable installed-only input
+        if: failure() && steps.transfer.outcome == 'failure'
+        shell: bash
+        run: echo 'The original one-day archive could not be admitted. Check the transfer step. If it expired, rerun the producer and every recipient together.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
@@ -91,48 +96,8 @@ jobs:
           EXPECTED_NPM: ${{ needs.producer.outputs.consumer-npm }}
           CONSUMER_NPM_PATH: ${{ runner.temp }}/installed-only-npm/node_modules/npm/bin/npm-cli.js
           ARCHIVE_DIRECTORY: ${{ runner.temp }}/installed-only-archive
-          RESULT_DIRECTORY: ${{ runner.temp }}/installed-only-results
           EXPECTED_SHA: ${{ github.sha }}
-        run: |
-          node --input-type=module <<'JS'
-          import assert from "node:assert/strict";
-          import { mkdirSync, readdirSync, readFileSync } from "node:fs";
-          import { join } from "node:path";
-          import { native, budgets } from "./scripts/qualification-process.js";
-          import { requiredLayouts } from "./scripts/consumer-layouts.js";
-          const env = process.env;
-          assert.equal(process.versions.node, env.EXPECTED_NODE);
-          const proofs = readdirSync(env.ARCHIVE_DIRECTORY).filter((path) => path.endsWith(".tgz.provenance.json"));
-          assert.equal(proofs.length, 1, "Expected one frozen package family");
-          const provenance = join(env.ARCHIVE_DIRECTORY, proofs[0]);
-          const identity = JSON.parse(readFileSync(provenance, "utf8"));
-          assert.equal(identity.sourceCommit, env.EXPECTED_SHA);
-          mkdirSync(env.RESULT_DIRECTORY);
-          for (const layout of requiredLayouts) {
-            native(process.execPath, [
-              "scripts/qualify-package.js",
-              "--archive", join(env.ARCHIVE_DIRECTORY, identity.archive),
-              "--provenance", provenance,
-              "--npm", env.CONSUMER_NPM_PATH,
-              "--expected-node", env.EXPECTED_NODE,
-              "--expected-npm", env.EXPECTED_NPM,
-              "--layout", layout,
-              "--output", join(env.RESULT_DIRECTORY, `${layout}-result.json`),
-            ], {
-              stdio: "inherit",
-              windowsHide: true,
-              timeout: budgets.suite,
-              phase: `installed-only-${layout}`,
-            });
-          }
-          JS
-      - uses: ./.github/actions/upload-evidence
-        if: always() && !cancelled()
-        timeout-minutes: 5
-        with:
-          name: "installed-only-results-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}"
-          path: "${{ runner.temp }}/installed-only-results"
-          retention-days: "30"
+        run: node scripts/qualify-installed.js
 
   complete:
     name: Installed-only / complete package acceptance

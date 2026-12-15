@@ -10,9 +10,11 @@ import {
 } from "./release-contract.js";
 import {
   validateMinimalCli,
+  policyControlPaths,
   frozenDefaultPolicyDigest,
   readFrozenInstalledPolicy,
 } from "./consumer-layouts.js";
+import { readConsumerProof } from "./consumer-proof.js";
 import { isHistorical102 } from "./historical-cli-1-0-2.js";
 import { validateStandaloneCli } from "./standalone-cli-contract.js";
 import { verifyAudit } from "./release-inventory.js";
@@ -137,22 +139,104 @@ export function verifyReport(
     );
 }
 
+/** Replay each complete transported result against its original CI or fresh-lane receipt. */
+export function verifyCandidateReports(
+  directory,
+  release,
+  lane,
+  { bytes = regularBytes, ciReceipt, fresh },
+) {
+  let expected;
+  if (release.promotion) {
+    const matches = ciReceipt.lanes.filter(
+      (item) => item.lane.os === lane.os && item.lane.node === lane.node,
+    );
+    assert.equal(matches.length, 1, "Missing or duplicate original CI lane");
+    expected = matches[0];
+    assert.equal(
+      expected.releaseEvidence?.manifestSha256,
+      release.promotion.buildManifestSha256,
+    );
+  } else {
+    expected = JSON.parse(bytes(join(directory, "fresh-lane.json")));
+    assert.equal(expected.schemaVersion, 1);
+    assert.deepEqual(expected.lane, lane);
+    assert.equal(expected.source, release.source.commit);
+    assert.match(fresh.manifestSha256, /^[a-f0-9]{64}$/u);
+    assert.equal(expected.manifestSha256, fresh.manifestSha256);
+    for (const key of ["run", "attempt"]) {
+      assert.ok(Number.isSafeInteger(fresh[key]) && fresh[key] > 0);
+      assert.equal(expected[key], fresh[key]);
+    }
+  }
+  const files = release.archive.files;
+  const { policyInputsSha256 } = readFrozenInstalledPolicy(
+    files,
+    expected.consumers.root.policyControls,
+  );
+  const platform = lane.os.startsWith("windows") ? "win32-x64" : "linux-x64";
+  const native = release.distribution.native.find(
+    (entry) => entry.platform === platform,
+  );
+  const { reports, performance } = readConsumerProof(
+    directory,
+    {
+      ...lane,
+      source: release.source.commit,
+      npm: release.policy.consumerNpm,
+      sourceInputsSha256: native.sourceInputsSha256,
+      defaultPolicySha256: frozenDefaultPolicyDigest(files),
+      policyInputsSha256,
+      policyControlsSha256: Object.fromEntries(
+        policyControlPaths.map((name) => [
+          name,
+          files.find((file) => file.path === name).sha256,
+        ]),
+      ),
+    },
+    { bytes, expected },
+  );
+  if (release.promotion)
+    assert.deepEqual(
+      performance,
+      expected.performance,
+      "Measurement differs from original CI receipt",
+    );
+  for (const report of reports)
+    verifyReport(report, release, lane, "transported archive", report.layout);
+}
+
 export function verifyLane(
   directory,
   release,
   lane,
   qualification,
-  { read = readJson, bytes = regularBytes, historical = false } = {},
+  {
+    read = readJson,
+    bytes = regularBytes,
+    historical = false,
+    ciReceipt,
+    fresh,
+  } = {},
 ) {
+  const candidate =
+    qualification === "transported archive" && release.schemaVersion >= 7;
+  if (candidate)
+    verifyCandidateReports(directory, release, lane, {
+      bytes,
+      ciReceipt,
+      fresh,
+    });
   for (const layout of ["root", "isolated"]) {
-    verifyReport(
-      read(join(directory, `${layout}-result.json`)),
-      release,
-      lane,
-      qualification,
-      layout,
-      { historical },
-    );
+    if (!candidate)
+      verifyReport(
+        read(join(directory, `${layout}-result.json`)),
+        release,
+        lane,
+        qualification,
+        layout,
+        { historical },
+      );
     verifyAudit(read(join(directory, `${layout}-audit.json`)));
     const inventory = read(join(directory, `${layout}-inventory.json`));
     assert.equal(inventory.layout, layout);

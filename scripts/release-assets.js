@@ -7,8 +7,11 @@ import { fileURLToPath } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
 import { evidenceIndex, gh } from "./release-provider.js";
+import { verifyCandidateReports } from "./release-qualification-contract.js";
+import { verifyBuildEvidence } from "./release-promotion-evidence.js";
 import { listEvidenceFiles } from "./release-records.js";
 import {
+  lanes,
   jsonBytes,
   releaseArtifactBytes,
   releasePackages,
@@ -55,7 +58,7 @@ export function bundleReleaseAssets(
     save(target, releaseArtifactBytes(join(directory, entry.name)));
   }
   save(join(evidence, "evidence-index.json"), {
-    schemaVersion: 1,
+    schemaVersion: release.schemaVersion >= 7 ? 2 : 1,
     manifestSha256,
     source: release.source.commit,
     files,
@@ -125,6 +128,39 @@ export function verifyDraftAssets(expected, observed) {
   }
 }
 
+/** Reuse the already verified ZIP. No second report archive or live Actions access. */
+function verifyArchivedCandidates(directory, release, manifestSha256) {
+  const context = readJson(join(directory, "context.json"));
+  const origins = context.consumerEvidence;
+  assert.equal(origins?.schemaVersion, 1, "Missing archived consumer evidence");
+  const ciReceipt = release.promotion
+    ? verifyBuildEvidence(release, directory)
+    : undefined;
+  const roster = lanes(release.matrix);
+  assert.equal(origins.fresh.length, ciReceipt ? 0 : roster.length);
+  for (const lane of roster) {
+    let fresh;
+    if (!ciReceipt) {
+      const matches = origins.fresh.filter(
+        (entry) => entry.lane.os === lane.os && entry.lane.node === lane.node,
+      );
+      assert.equal(matches.length, 1, "Missing or duplicate archived lane");
+      assert.ok(matches[0].attempt <= Number(context.qualification.attempt));
+      fresh = {
+        run: Number(context.qualification.run),
+        attempt: matches[0].attempt,
+        manifestSha256,
+      };
+    }
+    verifyCandidateReports(
+      join(directory, `candidate-${lane.os}-${lane.node}`),
+      release,
+      lane,
+      { ciReceipt, fresh },
+    );
+  }
+}
+
 /** Admit original immutable flat assets and current digest-indexed proof bundles. */
 export function acquireArchiveEvidence(
   directory,
@@ -144,6 +180,12 @@ export function acquireArchiveEvidence(
     sha256(regularBytes(join(directory, "release-manifest.json"))),
   );
   assert.equal(index.source, release.source.commit);
+  if (release.schemaVersion >= 7)
+    assert.equal(
+      index.schemaVersion,
+      2,
+      "Embedded releases require indexed candidate evidence",
+    );
   assert.ok(
     Array.isArray(index.assets) &&
       index.assets.length > 0 &&
@@ -251,7 +293,11 @@ export function acquireArchiveEvidence(
     for (const entry of index.evidence.files) admit(entry, true);
     assert.ok(!names.has("evidence-index.json"));
     const inner = readJson(join(proofRoot, "evidence-index.json"));
-    assert.equal(inner.schemaVersion, 1);
+    assert.equal(
+      inner.schemaVersion,
+      release.schemaVersion >= 7 ? 2 : 1,
+      "Archived proof inventory version differs from the release contract",
+    );
     assert.equal(inner.manifestSha256, index.manifestSha256);
     assert.equal(inner.source, index.source);
     assert.deepEqual(
@@ -268,6 +314,8 @@ export function acquireArchiveEvidence(
     );
     for (const entry of inner.files)
       verifyBytes(entry, join(proofRoot, entry.name));
+    if (inner.schemaVersion === 2)
+      verifyArchivedCandidates(proofRoot, release, index.manifestSha256);
   }
   for (const path of requested) {
     safeMember(path);

@@ -38,11 +38,12 @@ import {
 } from "../src/policy-inputs.js";
 import {
   absencePolicyInputsSha256,
-  compactConsumers,
   installedReportVersions,
   policyControlPaths,
-  requiredLayouts,
 } from "./consumer-layouts.js";
+
+import { readConsumerProof } from "./consumer-proof.js";
+import { regularBytes, save, sha256 } from "./release-records.js";
 
 export function gitSnapshot(directory = process.cwd()) {
   const git = (...args) =>
@@ -221,27 +222,47 @@ async function main(mode) {
   const directory = join(process.env.RUNNER_TEMP, "ci-evidence");
   mkdirSync(directory, { recursive: true });
   if (mode === "lane") {
-    const consumers = compactConsumers(
-      requiredLayouts.map((layout) =>
-        JSON.parse(
-          readFileSync(
-            join(
-              process.env.JSON_QUALITY_LAYOUT_OUTPUT,
-              `${layout}-result.json`,
-            ),
-          ),
-        ),
-      ),
+    const lane = { os: process.env.CI_OS, node: process.versions.node };
+    const output = process.env.JSON_QUALITY_LAYOUT_OUTPUT;
+    const platform = lane.os.startsWith("windows") ? "win32-x64" : "linux-x64";
+    const { consumers, consumerProof, performance } = readConsumerProof(
+      output,
       {
         source: ctx.sha,
-        node: process.versions.node,
+        ...lane,
         npm: nodeSupport.consumerNpm,
-        os: process.env.CI_OS,
         defaultPolicySha256: ctx.snapshot.defaultPolicySha256,
         policyInputsSha256: ctx.snapshot.policyInputsSha256,
         policyControlsSha256: ctx.snapshot.policyControlsSha256,
+        sourceInputsSha256: ctx.snapshot.nativeSourceInputsSha256[platform],
       },
     );
+    const manifestSha256 = sha256(
+      regularBytes(
+        join(
+          process.env.JSON_QUALITY_ARCHIVE_DIRECTORY,
+          "release-manifest.json",
+        ),
+      ),
+    );
+    if (process.env.CI_FRESH === "true") {
+      assert.equal(ctx.eventName, "workflow_dispatch");
+      save(join(output, "fresh-lane.json"), {
+        schemaVersion: 1,
+        run: ctx.runId,
+        attempt: ctx.runAttempt,
+        source: ctx.sha,
+        lane,
+        manifestSha256,
+        consumers,
+        consumerProof,
+      });
+      publishCiResult(
+        {},
+        "Fresh installed layouts and both measurements verified. No PR proof emitted.",
+      );
+      return;
+    }
     const transport = await reader()(
       `/actions/artifacts/${Number(process.env.CI_ARCHIVE_ID)}`,
     );
@@ -254,28 +275,16 @@ async function main(mode) {
       runId: ctx.runId,
       runAttempt: ctx.runAttempt,
       snapshot: ctx.snapshot,
-      lane: { os: process.env.CI_OS, node: process.versions.node },
+      lane,
       host: {
         ...hostIdentity(),
         node: process.versions.node,
         npm: consumers.root.npm,
       },
       consumers,
+      consumerProof,
       ...(process.env.CI_RELEASE_EVIDENCE === "true"
-        ? {
-            releaseEvidence: {
-              manifestSha256: createHash("sha256")
-                .update(
-                  readFileSync(
-                    join(
-                      process.env.JSON_QUALITY_ARCHIVE_DIRECTORY,
-                      "release-manifest.json",
-                    ),
-                  ),
-                )
-                .digest("hex"),
-            },
-          }
+        ? { releaseEvidence: { manifestSha256 } }
         : {}),
       transport: Object.fromEntries(
         ["id", "name", "digest", "size_in_bytes", "workflow_run"].map((key) => [
@@ -283,14 +292,7 @@ async function main(mode) {
           transport[key],
         ]),
       ),
-      performance: Object.fromEntries(
-        ["check", "format"].map((name) => [
-          name,
-          JSON.parse(
-            readFileSync(join(process.env.RUNNER_TEMP, `perf-${name}.json`)),
-          ),
-        ]),
-      ),
+      performance,
     };
     const path = join(
       directory,

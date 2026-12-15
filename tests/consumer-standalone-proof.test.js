@@ -12,52 +12,7 @@ import {
   verifyLane,
   verifyReport,
 } from "../scripts/release-qualification-contract.js";
-import {
-  frozenPolicyFixtureFiles,
-  qualifiedCiFixture,
-} from "./ci-proof-fixture.js";
-
-function laneInput() {
-  const fixture = qualifiedCiFixture();
-  const record = fixture.records[0];
-  const reports = Object.entries(record.consumers).map(([layout, result]) => ({
-    ...result,
-    nativeToolchain: { npm: result.npm },
-    layout,
-    status: "passed",
-  }));
-  const root = reports.find(({ layout }) => layout === "root");
-  const release = {
-    schemaVersion: 5,
-    distribution: {
-      native: [
-        {
-          platform: root.nativeComponent.platform,
-          sourceInputsSha256:
-            fixture.ctx.snapshot.nativeSourceInputsSha256[
-              root.nativeComponent.platform
-            ],
-        },
-      ],
-    },
-    version: root.packageVersion,
-    source: { commit: root.sourceCommit },
-    policy: { consumerNpm: root.npm },
-    archive: {
-      sha256: root.archiveSha256,
-      integrity: root.minimalCli.corePackage.integrity,
-      files: [
-        { path: "src/cli.js", sha256: "7".repeat(64) },
-        ...frozenPolicyFixtureFiles(),
-        {
-          path: root.nativeComponent.directory + "/component.json",
-          sha256: root.nativeComponent.manifestSha256,
-        },
-      ],
-    },
-  };
-  return { fixture, record, reports, root, release };
-}
+import { laneInput } from "./ci-proof-fixture.js";
 
 test("the admitted installed corpus includes the required selection cases independently of the producer list", () => {
   const { root } = laneInput();
@@ -335,6 +290,97 @@ test("release derives the expected policy from the frozen resolver members", () 
   );
 });
 
+test("fresh and promoted candidate receipts require exact layout bytes, compact fields and both benchmark observations", () => {
+  for (const promoted of [false, true]) {
+    const { record, release, reports } = laneInput();
+    const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+    const data = new Map();
+    const put = (name, value) =>
+      data.set(name, Buffer.from(JSON.stringify(value) + "\n"));
+    const lock = Buffer.from("{}");
+    for (const report of reports) {
+      const layout = report.layout;
+      report.executable = "original";
+      put(layout + "-result.json", report);
+      put(layout + "-audit.json", {
+        auditReportVersion: 2,
+        vulnerabilities: {},
+        metadata: { vulnerabilities: { total: 0 } },
+      });
+      put(layout + "-inventory.json", {
+        layout,
+        node: record.lane.node,
+        lockSha256: digest(lock),
+      });
+      put(layout + "-locations.json", [{}]);
+      put(layout + ".cdx.json", { bomFormat: "CycloneDX" });
+      data.set(layout + "-lock.json", lock);
+    }
+    for (const [operation, report] of Object.entries(record.performance))
+      put("perf-" + operation + ".json", report);
+    const files = [
+      "root-result.json",
+      "isolated-result.json",
+      "perf-check.json",
+      "perf-format.json",
+    ];
+    record.consumerProof = {
+      schemaVersion: 1,
+      sha256: Object.fromEntries(
+        files.map((name) => [name, digest(data.get(name))]),
+      ),
+    };
+    const manifestSha256 = "a".repeat(64);
+    const fresh = { run: 71, attempt: 1, manifestSha256 };
+    if (promoted) {
+      release.promotion = { buildManifestSha256: manifestSha256 };
+      record.releaseEvidence = { manifestSha256 };
+    }
+    const bytes = (path) => {
+      assert.ok(data.has(path), "Missing " + path);
+      return data.get(path);
+    };
+    const verify = () => {
+      if (!promoted)
+        put("fresh-lane.json", {
+          schemaVersion: 1,
+          ...fresh,
+          source: release.source.commit,
+          lane: record.lane,
+          consumers: record.consumers,
+          consumerProof: record.consumerProof,
+        });
+      verifyLane("", release, record.lane, "transported archive", {
+        bytes,
+        read: (path) => JSON.parse(bytes(path)),
+        ...(promoted ? { ciReceipt: { lanes: [record] } } : { fresh }),
+      });
+    };
+    verify();
+    for (const path of files) {
+      const original = data.get(path);
+      data.set(path, Buffer.concat([original, Buffer.from("\n")]));
+      assert.throws(verify, /digest/u, path);
+      data.delete(path);
+      assert.throws(verify, /Missing/u, path);
+      data.set(path, original);
+    }
+    const saved = record.consumers.isolated.minimalCli.generatedLockSha256;
+    record.consumers.isolated.minimalCli.generatedLockSha256 = "1".repeat(64);
+    assert.throws(verify, /projection/u);
+    record.consumers.isolated.minimalCli.generatedLockSha256 = saved;
+    const wrong = structuredClone(record.performance.format);
+    wrong.identities[0].nativeIdentity.coreSourceInputsSha256 = "e".repeat(64);
+    for (const sample of wrong.samples)
+      sample.identity.coreSourceInputsSha256 = "e".repeat(64);
+    put("perf-format.json", wrong);
+    record.consumerProof.sha256["perf-format.json"] = digest(
+      data.get("perf-format.json"),
+    );
+    assert.throws(verify, /native source/u);
+  }
+});
+
 test("release receives frozen policy descriptors in both installed report paths", () => {
   const { record, root, release } = laneInput();
   release.policy.reference = record.lane.node;
@@ -391,13 +437,52 @@ test("release receives frozen policy descriptors in both installed report paths"
         [`${layout}-signatures.json`, {}],
       ]),
     );
+    const fresh = { run: 71, attempt: 1, manifestSha256: "b".repeat(64) };
+    const names = [
+      "root-result.json",
+      "isolated-result.json",
+      "perf-check.json",
+      "perf-format.json",
+    ];
+    files["perf-check.json"] = record.performance.check;
+    files["perf-format.json"] = record.performance.format;
+    const encode = (path) => Buffer.from(JSON.stringify(files[path]));
+    const consumers = Object.fromEntries(
+      ["root", "isolated"].map((layout) => [
+        layout,
+        Object.fromEntries(
+          Object.keys(record.consumers[layout]).map((key) => [
+            key,
+            files[layout + "-result.json"][key],
+          ]),
+        ),
+      ]),
+    );
+    files["fresh-lane.json"] = {
+      schemaVersion: 1,
+      ...fresh,
+      source: release.source.commit,
+      lane: record.lane,
+      consumers,
+      consumerProof: {
+        schemaVersion: 1,
+        sha256: Object.fromEntries(
+          names.map((name) => [
+            name,
+            createHash("sha256").update(encode(name)).digest("hex"),
+          ]),
+        ),
+      },
+    };
     const verify = () =>
       verifyLane("", release, record.lane, qualification, {
+        fresh,
         read: (path) => {
           assert.ok(Object.hasOwn(files, path));
           return files[path];
         },
         bytes: (path) => {
+          if (Object.hasOwn(files, path)) return encode(path);
           assert.match(path, /^(?:root|isolated)-lock\.json$/u);
           return lock;
         },

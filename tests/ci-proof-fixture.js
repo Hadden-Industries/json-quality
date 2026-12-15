@@ -63,7 +63,17 @@ function performanceFixture(
     schemaVersion: 2,
     status: "passed",
     environment: { node: `v${node}`, platform: tree.platform },
-    workload: { operation, repetitions: 1 },
+    workload: {
+      operation,
+      repetitions: 5,
+      warmups: 1,
+      files: operation === "check" ? 30 : 50,
+      changed: 0,
+      nonJsonRecords: 0,
+      excludedFiles: 0,
+      prunedFiles: 0,
+      fixtureSha256: "f".repeat(64),
+    },
     identities: [
       {
         variant: "candidate",
@@ -72,21 +82,99 @@ function performanceFixture(
         nativeIdentity: { coreSourceInputsSha256 },
       },
     ],
-    samples: [
-      {
-        variant: "candidate",
-        repetition: 0,
-        identity: { coreSourceInputsSha256 },
-        tree: { ...tree },
-      },
-    ],
-    observations: [-1, 0].map((repetition) => ({
+    samples: Array.from({ length: 5 }, (_, repetition) => ({
+      variant: "candidate",
+      repetition,
+      identity: { coreSourceInputsSha256 },
+      counts: { "git-ignore": 2 },
+      children: [{ role: "git-ignore" }, { role: "git-ignore" }],
+      wallMs: 10,
+      tree: { ...tree },
+    })),
+    observations: [-1, 0, 1, 2, 3, 4].map((repetition) => ({
       variant: "candidate",
       repetition,
       ...tree,
     })),
   };
 }
+/** Independent original bytes written by the package-report and benchmark fixtures. */
+export function consumerProofFixture(record) {
+  const files = {
+    ...Object.fromEntries(
+      Object.entries(record.consumers).map(([layout, value]) => [
+        layout + "-result.json",
+        {
+          ...value,
+          status: "passed",
+          layout,
+          nativeToolchain: { npm: value.npm },
+        },
+      ]),
+    ),
+    ...Object.fromEntries(
+      Object.entries(record.performance).map(([operation, report]) => [
+        "perf-" + operation + ".json",
+        report,
+      ]),
+    ),
+  };
+  return {
+    schemaVersion: 1,
+    sha256: Object.fromEntries(
+      Object.entries(files).map(([name, value]) => [
+        name,
+        createHash("sha256")
+          // json-identity-contract: bytes; owner: CI fixture; reason: Match the original report archive spelling including the final newline.
+          .update(JSON.stringify(value, null, 2) + "\n")
+          .digest("hex"),
+      ]),
+    ),
+  };
+}
+
+export function laneInput() {
+  const fixture = qualifiedCiFixture();
+  const record = fixture.records[0];
+  const reports = Object.entries(record.consumers).map(([layout, result]) => ({
+    ...result,
+    nativeToolchain: { npm: result.npm },
+    layout,
+    status: "passed",
+  }));
+  const root = reports.find(({ layout }) => layout === "root");
+  const release = {
+    schemaVersion: 7,
+    distribution: {
+      native: [
+        {
+          platform: root.nativeComponent.platform,
+          sourceInputsSha256:
+            fixture.ctx.snapshot.nativeSourceInputsSha256[
+              root.nativeComponent.platform
+            ],
+        },
+      ],
+    },
+    version: root.packageVersion,
+    source: { commit: root.sourceCommit },
+    policy: { consumerNpm: root.npm },
+    archive: {
+      sha256: root.archiveSha256,
+      integrity: root.minimalCli.corePackage.integrity,
+      files: [
+        { path: "src/cli.js", sha256: "7".repeat(64) },
+        ...frozenPolicyFixtureFiles(),
+        {
+          path: root.nativeComponent.directory + "/component.json",
+          sha256: root.nativeComponent.manifestSha256,
+        },
+      ],
+    },
+  };
+  return { fixture, record, reports, root, release };
+}
+
 export function qualifiedCiFixture(
   attempt = 1,
   fork = false,
@@ -310,6 +398,8 @@ export function qualifiedCiFixture(
       ),
     })),
   );
+  for (const record of records)
+    record.consumerProof = consumerProofFixture(record);
   const needs = Object.fromEntries(
     ["policy", "product", "native", "dependencies", "codeql"].map((name) => [
       name,

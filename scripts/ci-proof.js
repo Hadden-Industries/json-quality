@@ -21,7 +21,8 @@ import { assertHostedPlatform } from "./ci-host.js";
 import { budgets } from "./qualification-budgets.js";
 import { policyControlPaths, validateConsumers } from "./consumer-layouts.js";
 import { securityScans } from "./security-scans.js";
-import { validatePerformance } from "./performance-contract.js";
+import { validateConsumerProof } from "./consumer-proof.js";
+import { validateLanePerformance } from "./performance-contract.js";
 import { repository } from "./release-identity.js";
 import {
   ubuntuRunner,
@@ -276,19 +277,12 @@ function lanes(records, ctx, matrix) {
       sourceInputsSha256,
       "Standalone native source differs from committed component",
     );
-    for (const operation of ["check", "format"]) {
-      validatePerformance(record.performance[operation], {
-        source: ctx.sha,
-        ...lane,
-        operation,
-      });
-      assert.equal(
-        record.performance[operation].identities[0].nativeIdentity
-          .coreSourceInputsSha256,
-        sourceInputsSha256,
-        "Performance native source differs from committed component",
-      );
-    }
+    validateConsumerProof(record.consumerProof);
+    validateLanePerformance(record.performance, {
+      source: ctx.sha,
+      ...lane,
+      sourceInputsSha256,
+    });
     assert.ok(
       positive(record.transport.id) && positive(record.transport.size_in_bytes),
     );

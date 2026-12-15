@@ -64,7 +64,7 @@ test("source and product admission reject explicit YAML false rather than treati
     [
       ".github/workflows/qualification.yml",
       "producer",
-      "npm run check:product",
+      "npm run test:producer",
     ],
   ]) {
     const workflow = parse(

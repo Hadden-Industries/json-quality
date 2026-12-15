@@ -203,7 +203,7 @@ function checkQualificationUploads(workflows) {
       "qualification",
       "qualification",
       [
-        ["ci-lane-" + lane, "inputs.emit-proof"],
+        ["ci-lane-" + lane, "inputs.emit-proof && !inputs.release-mode"],
         [
           "consumer-" + lane,
           "(inputs.release-mode || inputs.emit-proof) && success()",
@@ -425,15 +425,24 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
         `${path}: package qualification requires one blocking source gate`,
       );
     }
-  const productChecks = workflows
-    .get("./.github/workflows/qualification.yml")
-    .jobs.producer.steps.filter((step) => step.run === "npm run check:product");
-  assert.ok(
-    productChecks.length === 1 &&
-      !Object.hasOwn(productChecks[0], "if") &&
-      !productChecks[0]["continue-on-error"],
-    "Reusable producer must run the complete remaining qualification phase",
-  );
+  const referenceProducer = workflows.get(
+    "./.github/workflows/qualification.yml",
+  ).jobs.producer;
+  for (const command of [
+    "npm run audit:dependencies",
+    "npm run test:producer",
+  ]) {
+    const checks = referenceProducer.steps.filter(
+      (step) => step.run === command,
+    );
+    assert.ok(
+      checks.length === 1 &&
+        !Object.hasOwn(checks[0], "if") &&
+        !checks[0]["continue-on-error"] &&
+        !referenceProducer["continue-on-error"],
+      "Reusable producer must run the complete remaining qualification phase",
+    );
+  }
   checkSharedQualification(
     workflows.get("./.github/workflows/json-quality.yml"),
   );
