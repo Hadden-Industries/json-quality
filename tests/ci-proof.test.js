@@ -31,6 +31,162 @@ import { budgets } from "../scripts/qualification-budgets.js";
 import { nextPatchVersion } from "./node-matrix-fixture.js";
 
 const noWait = async () => {};
+test("installed lanes await missing and pending retained producers before checking the original upload", async () => {
+  const f = fixture(2);
+  const path = "/actions/runs/71/attempts/2/jobs?per_page=100";
+  const requests = [],
+    waits = [];
+  let count = 0;
+  await assert.rejects(
+    downloadEvidence({
+      id: 502,
+      runId: 71,
+      runAttempt: 2,
+      repositoryId: 11,
+      headSha: f.run.head_sha,
+      producer: "product",
+      now: () => f.now,
+      sleep: async (ms) => waits.push(ms),
+      read: async (route, options) => {
+        requests.push(route);
+        if (route.endsWith("/zip")) throw new Error("Reached original ZIP");
+        const value = await f.read(route);
+        if (route !== path) return value;
+        count++;
+        const { jobs } = structuredClone(value);
+        const producer = jobs.find(
+          (job) => job.name === "Product / Reference producer",
+        );
+        assert.ok(producer);
+        if (count === 1) jobs.splice(jobs.indexOf(producer), 1);
+        if (count === 2)
+          Object.assign(producer, { status: "in_progress", conclusion: null });
+        if (count > 1) assert.equal(options?.refresh, true);
+        return { jobs, total_count: jobs.length };
+      },
+    }),
+    /Reached original ZIP/u,
+  );
+  assert.equal(count, 3);
+  assert.deepEqual(waits, [budgets.read / 4, budgets.read / 4]);
+  assert.equal(
+    requests.filter((route) => route.includes("/attempts/1/jobs?")).length,
+    1,
+  );
+  assert.equal(requests.at(-1), "/actions/artifacts/502/zip");
+});
+
+test("producer registration stops at the deadline, the third observation or a contradictory result", async () => {
+  for (const [patch, window, expected, reason] of [
+    [
+      { status: "queued", conclusion: null },
+      budgets.collection,
+      3,
+      /registration/u,
+    ],
+    [
+      { status: "in_progress", conclusion: null },
+      budgets.read / 4,
+      1,
+      /deadline/u,
+    ],
+    [{ conclusion: "failure" }, budgets.collection, 1, /success/u],
+    [
+      { status: "in_progress", conclusion: "cancelled" },
+      budgets.collection,
+      1,
+      /null/u,
+    ],
+    [
+      { head_sha: "e".repeat(40) },
+      budgets.collection,
+      1,
+      assert.AssertionError,
+    ],
+  ]) {
+    const f = fixture(2);
+    let observations = 0,
+      now = f.now;
+    await assert.rejects(
+      downloadEvidence({
+        id: 502,
+        runId: 71,
+        runAttempt: 2,
+        repositoryId: 11,
+        headSha: f.run.head_sha,
+        producer: "product",
+        now: () => now,
+        deadline: f.now + window,
+        sleep: async (ms) => {
+          now += ms;
+        },
+        read: async (route) => {
+          assert.ok(!route.includes("artifacts/"));
+          const value = await f.read(route);
+          if (!route.includes("/attempts/2/jobs?")) return value;
+          observations++;
+          const copy = structuredClone(value);
+          Object.assign(
+            copy.jobs.find(
+              (job) => job.name === "Product / Reference producer",
+            ),
+            patch,
+          );
+          return copy;
+        },
+      }),
+      reason,
+    );
+    assert.equal(observations, expected);
+    assert.equal(now - f.now, ((expected - 1) * budgets.read) / 4);
+  }
+});
+
+test("a cancelled acceptance before assignment does not block the later original success", async () => {
+  const f = fixture(2);
+  const select = (patch) =>
+    selectProof({
+      ctx: f.main,
+      now: f.now,
+      read: async (route) => {
+        const data = await f.read(route);
+        if (!route.includes("/attempts/1/jobs?")) return data;
+        const copy = structuredClone(data);
+        const job = copy.jobs.find((job) => job.name === "CI / acceptance");
+        assert.equal(job.status, "completed");
+        Object.assign(
+          job,
+          { conclusion: "cancelled", runner_id: 0, steps: [] },
+          patch,
+        );
+        return copy;
+      },
+    });
+  assert.equal((await select({})).artifact.binding.attempt, 2);
+  for (const ambiguous of [
+    { runner_id: null },
+    { runner_name: "assigned" },
+    { steps: [{ conclusion: "success" }] },
+    { status: "in_progress" },
+    { conclusion: "failure" },
+  ])
+    await assert.rejects(select(ambiguous), /execution identity/u);
+});
+
+test("a later cancellation before assignment still supersedes an earlier copied success", async () => {
+  const f = fixture(3);
+  const read = async (path) => {
+    const data = await f.read(path);
+    if (!path.includes("/attempts/2/jobs?")) return data;
+    const value = structuredClone(data);
+    const job = value.jobs.find(
+      (job) => job.name === "Product / Reference producer",
+    );
+    Object.assign(job, { runner_id: 0, conclusion: "cancelled", steps: [] });
+    return value;
+  };
+  await assert.rejects(createReceipt({ ...f, read }), /superseded/u);
+});
 test("a copied success cannot conceal an intervening failed lane execution", async () => {
   const f = fixture(3);
   const read = async (path) => {

@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { artifactLimits } from "./artifact-policy.js";
 import { isDeepStrictEqual } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { budgets } from "./qualification-budgets.js";
 
 const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
 const executionIdentity = (job) => {
@@ -87,6 +89,65 @@ export function originalAttemptReader(read) {
   return request;
 }
 
+/** After needs succeeds, wait only for the current attempt's producer projection.
+ * Refresh the shared index so later execution and check lookups see the settled roster.
+ * Pagination, identity and terminal contradictions are never registration delay.
+ */
+export async function registeredProducer(
+  run,
+  jobName,
+  read,
+  { now = Date.now, deadline = now() + budgets.read, sleep = delay } = {},
+) {
+  const history = originalAttemptReader(read);
+  const path = `/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`;
+  const end = Math.min(deadline, now() + budgets.read);
+  const wait = budgets.read / 4;
+  for (let observation = 0; observation < 3; observation++) {
+    assert.ok(now() < end, "Producer registration deadline exceeded");
+    const { head, byName } = await history(path, { refresh: observation > 0 });
+    assert.ok(now() < end, "Producer registration deadline exceeded");
+    if (byName.size) assert.equal(head, run.head_sha);
+    const job = byName.get(jobName);
+    if (job) {
+      if (job.status === "completed") {
+        assert.equal(
+          job.conclusion,
+          "success",
+          "Producer did not complete successfully",
+        );
+        return job;
+      }
+      assert.ok(
+        ["queued", "in_progress", "pending", "waiting", "requested"].includes(
+          job.status,
+        ),
+        "Unexpected producer status",
+      );
+      assert.equal(job.conclusion, null);
+    }
+    assert.ok(
+      observation < 2,
+      "Producer registration did not settle within its observation bound",
+    );
+    assert.ok(now() + wait < end, "Producer registration deadline exceeded");
+    await sleep(wait);
+  }
+}
+
+/** GitHub can timestamp cancellation without assigning a runner. A missing
+ * runner ID or any evidence of execution remains ambiguous and must fail closed. */
+function cancelledBeforeAssignment(job) {
+  return (
+    job.status === "completed" &&
+    job.conclusion === "cancelled" &&
+    job.runner_id === 0 &&
+    (job.runner_name == null || job.runner_name === "") &&
+    (job.steps === undefined ||
+      (Array.isArray(job.steps) && job.steps.length === 0))
+  );
+}
+
 /** Locate the first matching successful execution, including copied jobs whose
  * displayed attempt, job ID and check-run URL have changed on a partial rerun. */
 export async function originalExecution(job, run, read) {
@@ -102,6 +163,10 @@ export async function originalExecution(job, run, read) {
     if (byName.size) assert.equal(head, run.head_sha);
     const original = byName.get(job.name);
     if (!original) continue;
+    if (cancelledBeforeAssignment(original)) {
+      assert.ok(!producer, "A later cancellation superseded this execution");
+      continue;
+    }
     if (original.conclusion === "skipped") {
       assert.ok(!producer, "A later skipped job superseded this execution");
       continue;

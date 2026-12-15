@@ -88,13 +88,25 @@ function registry() {
   };
   return {
     ...data,
-    collect: () =>
+    setCurrent(current) {
+      data.current = current;
+    },
+    collect: ({ active = false, sleep, rosters = [] } = {}) =>
       producedArtifacts(71, 2, "release-registry.yml", {
-        environment: { GITHUB_REPOSITORY_ID: "11" },
+        active,
+        sleep,
+        environment: {
+          GITHUB_REPOSITORY_ID: "11",
+          GITHUB_RUN_ID: "71",
+          GITHUB_SHA: run.head_sha,
+        },
         now: () => f.now,
         read: async (route) => {
+          if (route.endsWith("/2/jobs?per_page=100") && rosters.length)
+            return rosters.shift();
           const response = {
-            "/actions/runs/71": run,
+            "/actions/runs/71": data.current ?? run,
+            "/actions/runs/71/attempts/2": run,
             "/actions/runs/71/attempts/1": original,
             "/actions/runs/71/attempts/1/jobs?per_page=100": roster,
             "/actions/runs/71/attempts/2/jobs?per_page=100": {
@@ -169,6 +181,48 @@ test("checkpoint acquisition retains the original registry check and exact ID th
   f.artifact.id++;
   assert.throws(reopen);
   assert.equal(downloads, 1);
+});
+
+test("a completed approval keeps its selected attempt even after a later rerun", async () => {
+  const f = registry();
+  const later = { ...f.run, run_attempt: 3, conclusion: "failure" };
+  f.setCurrent(later);
+  const { observed, acquire, recheck } = await f.collect();
+  assert.equal(observed.run.run_attempt, 2);
+  assert.equal((await acquire(name, role, "fixture")).identity.attempt, 1);
+  await recheck();
+  later.run_attempt++;
+  await assert.rejects(recheck(), /changed during collection/u);
+  for (const change of [
+    { run_attempt: 1 },
+    { head_sha: "a".repeat(40) },
+    { status: "in_progress" },
+  ]) {
+    f.setCurrent({ ...later, ...change });
+    await assert.rejects(f.collect());
+  }
+});
+
+test("active registry collectors await REST visibility of completed dependencies", async () => {
+  const f = registry();
+  let waits = 0;
+  const { acquire, observed } = await f.collect({
+    active: true,
+    sleep: async () => {
+      waits++;
+    },
+    rosters: [
+      { jobs: [], total_count: 0 },
+      {
+        jobs: [{ ...f.latest, status: "in_progress", conclusion: null }],
+        total_count: 1,
+      },
+    ],
+  });
+  const { identity } = await acquire(name, role, "fixture");
+  assert.equal(identity.binding.jobId, 31);
+  assert.equal(observed.jobs.jobs[0].id, 44);
+  assert.equal(waits, 2);
 });
 
 test("incomplete or conflicting original registry evidence stops before download", async () => {

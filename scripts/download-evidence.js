@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import {
   originalExecution,
   originalAttemptReader,
+  registeredProducer,
 } from "./github-job-execution.js";
 import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
 import { recoveryArtifactNames } from "./release-records.js";
@@ -35,6 +36,7 @@ export async function downloadEvidence({
   runAttempt,
   maximum = artifactLimits.payloadBytes,
   now = Date.now,
+  sleep,
   deadline = now() + budgets.collection,
 }) {
   assert.ok(Number.isSafeInteger(id) && id > 0);
@@ -67,12 +69,11 @@ export async function downloadEvidence({
         ? "pull_request"
         : "workflow_dispatch",
     );
-    const { byName } = await read(
-      `/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
-    );
-    const job = byName.get(jobName);
-    assert.equal(job?.status, "completed");
-    assert.equal(job.conclusion, "success");
+    const job = await registeredProducer(run, jobName, read, {
+      now,
+      deadline,
+      sleep,
+    });
     const execution = await originalExecution(job, run, read);
     expectedArtifact = await acknowledgedArtifactReader(read, run, { now })({
       execution,

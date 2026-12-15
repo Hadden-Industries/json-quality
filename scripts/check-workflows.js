@@ -187,15 +187,38 @@ git config --global core.autocrlf false`;
 function checkQualificationUploads(workflows) {
   const lane = "${{ matrix.os }}-${{ matrix.node }}";
   for (const [file, jobName, roles] of [
-    ["ci", "acceptance", ["ci-proof"]],
-    ["main-qualification", "host", ["ci-host-${{ matrix.os }}"]],
-    ["qualification", "producer", ["qualified-producer"]],
-    ["qualification", "qualification", ["ci-lane-" + lane, "consumer-" + lane]],
-    ["release-qualification", "resolve", ["qualified-producer"]],
-    ["release-qualification", "security", ["release-security"]],
-    ["release-registry", "registry", ["registry-" + lane]],
-    ["release-registry", "security", ["public-security"]],
-    ["release-registry", "qualified", ["public-registry"]],
+    [
+      "ci",
+      "acceptance",
+      [
+        [
+          "ci-proof",
+          "github.event_name == 'pull_request' && steps.proof.outputs.path != ''",
+        ],
+      ],
+    ],
+    ["main-qualification", "host", [["ci-host-${{ matrix.os }}", undefined]]],
+    ["qualification", "producer", [["qualified-producer", "success()"]]],
+    [
+      "qualification",
+      "qualification",
+      [
+        ["ci-lane-" + lane, "inputs.emit-proof"],
+        [
+          "consumer-" + lane,
+          "(inputs.release-mode || inputs.emit-proof) && success()",
+        ],
+      ],
+    ],
+    [
+      "release-qualification",
+      "resolve",
+      [["qualified-producer", "steps.reuse.outputs.reused == 'true'"]],
+    ],
+    ["release-qualification", "security", [["release-security", "always()"]]],
+    ["release-registry", "registry", [["registry-" + lane, "always()"]]],
+    ["release-registry", "security", [["public-security", "always()"]]],
+    ["release-registry", "qualified", [["public-registry", "always()"]]],
   ]) {
     const path = ".github/workflows/" + file + ".yml";
     const { steps } = workflows.get("./" + path).jobs[jobName];
@@ -208,6 +231,10 @@ function checkQualificationUploads(workflows) {
     assert.equal(uploads.length, roles.length, message);
     for (const [i, upload] of uploads.entries()) {
       const notice = steps[steps.indexOf(upload) + 1];
+      // An acknowledgement conditional on success cannot detect an upload
+      // skipped by an unrelated guard. Check both halves of each handoff.
+      const [role, condition] = roles[i];
+      assert.equal(upload.if, condition, message);
       assert.ok(
         upload.id &&
           !upload["continue-on-error"] &&
@@ -229,7 +256,7 @@ function checkQualificationUploads(workflows) {
         {
           PRODUCER_CHECK_RUN_ID: "${{ job.check_run_id }}",
           PRODUCER_WORKFLOW: path,
-          PRODUCER_ARTIFACT_ROLE: roles[i],
+          PRODUCER_ARTIFACT_ROLE: role,
           PRODUCER_ARTIFACT_ID: `\${{ steps.${upload.id}.outputs.artifact-id }}`,
           PRODUCER_ARTIFACT_DIGEST: `\${{ steps.${upload.id}.outputs.artifact-digest }}`,
         },

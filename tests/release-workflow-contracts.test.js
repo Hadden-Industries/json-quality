@@ -10,6 +10,30 @@ import { checkWorkflows } from "../scripts/check-workflows.js";
 const read = (path) =>
   parse(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
 
+test("every acknowledged role requires its intended upload guard", () => {
+  for (const [file, job, id] of [
+    ["ci", "acceptance", "proofUpload"],
+    ["main-qualification", "host", "probe"],
+    ["qualification", "producer", "archive"],
+    ["qualification", "qualification", "laneUpload"],
+    ["qualification", "qualification", "consumer"],
+    ["release-qualification", "resolve", "archive"],
+    ["release-qualification", "security", "securityUpload"],
+    ["release-registry", "registry", "registryUpload"],
+    ["release-registry", "security", "securityUpload"],
+    ["release-registry", "qualified", "publicUpload"],
+  ]) {
+    const path = ".github/workflows/" + file + ".yml";
+    const document = read(path);
+    document.jobs[job].steps.find((step) => step.id === id).if = false;
+    assert.throws(
+      () => checkWorkflows({ overrides: { [path]: stringify(document) } }),
+      /upload (guard|acknowledgement)/u,
+      file + " " + id,
+    );
+  }
+});
+
 test("release setup admits the maintained producer and narrow writer", () => {
   assert.ok(checkWorkflows().localActions >= 5);
 });

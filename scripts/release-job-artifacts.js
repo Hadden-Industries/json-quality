@@ -8,6 +8,7 @@ import { createQualificationReader } from "./github-evidence.js";
 import {
   originalExecution,
   originalAttemptReader,
+  registeredProducer,
 } from "./github-job-execution.js";
 import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
 import { downloadEvidence } from "./download-evidence.js";
@@ -27,6 +28,7 @@ export async function producedArtifacts(
     read = createQualificationReader(environment.GH_TOKEN, { now, deadline }),
     download = downloadEvidence,
     active = false,
+    sleep,
   } = {},
 ) {
   assert.ok(
@@ -36,9 +38,24 @@ export async function producedArtifacts(
   assert.match(String(attempt), /^[1-9]\d*$/u);
   const base = `/actions/runs/${runId}`;
   read = originalAttemptReader(read);
-  const run = await read(base);
+  // An owner can approve an earlier completed attempt. Hold the mutable
+  // latest view separately so a concurrent rerun cannot move the goalposts.
+  const latest = await read(base);
+  const run = active ? latest : await read(`${base}/attempts/${attempt}`);
   assert.equal(run.id, Number(runId));
   assert.equal(run.run_attempt, Number(attempt));
+  assert.ok(
+    Number.isSafeInteger(latest.run_attempt) &&
+      latest.run_attempt >= run.run_attempt,
+  );
+  for (const field of ["id", "head_sha", "path", "event", "head_branch"])
+    assert.equal(
+      latest[field],
+      run[field],
+      "Selected attempt differs from run identity",
+    );
+  assert.equal(latest.repository.id, run.repository.id);
+  assert.equal(latest.head_repository.id, run.head_repository.id);
   assert.equal(run.path, ".github/workflows/" + workflow);
   assert.equal(run.repository.id, Number(environment.GITHUB_REPOSITORY_ID));
   assert.equal(run.head_repository.id, run.repository.id);
@@ -49,16 +66,30 @@ export async function producedArtifacts(
     assert.equal(run.id, Number(environment.GITHUB_RUN_ID));
     assert.equal(run.head_sha, environment.GITHUB_SHA);
   } else {
+    assert.equal(latest.status, "completed");
+    if (latest.run_attempt === run.run_attempt) {
+      assert.equal(latest.conclusion, run.conclusion);
+      assert.equal(latest.check_suite_id, run.check_suite_id);
+    }
     assert.equal(run.status, "completed");
     assert.equal(run.conclusion, "success");
   }
-  const { jobs, total_count, byName, head } = await read(
-    `${base}/attempts/${attempt}/jobs?per_page=100`,
-  );
-  assert.equal(head, run.head_sha);
+  const rosterPath = `${base}/attempts/${attempt}/jobs?per_page=100`;
+  const roster = await read(rosterPath);
+  if (!active || roster.jobs.length) assert.equal(roster.head, run.head_sha);
+  const observed = {
+    run,
+    jobs: { jobs: roster.jobs, total_count: roster.total_count },
+  };
   const acknowledge = acknowledgedArtifactReader(read, run, { now });
   async function acquire(jobName, role, root, producerWorkflow = run.path) {
-    const current = byName.get(jobName);
+    const current = active
+      ? await registeredProducer(run, jobName, read, { now, deadline, sleep })
+      : roster.byName.get(jobName);
+    if (active) {
+      const { jobs, total_count } = await read(rosterPath);
+      observed.jobs = { jobs, total_count };
+    }
     assert.equal(current?.status, "completed");
     assert.equal(current.conclusion, "success");
     const execution = await originalExecution(current, run, read);
@@ -111,9 +142,9 @@ export async function producedArtifacts(
     ])
       assert.equal(
         last[key],
-        run[key],
+        latest[key],
         "Producing run changed during collection",
       );
   }
-  return { observed: { run, jobs: { jobs, total_count } }, acquire, recheck };
+  return { observed, acquire, recheck };
 }
