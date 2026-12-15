@@ -16,7 +16,7 @@ import {
   acquireQualificationProducer,
   producedArtifacts,
 } from "./release-job-artifacts.js";
-import { repository } from "./release-identity.js";
+import { repository, requiresCutoverRehearsal } from "./release-identity.js";
 import { verifyStageInventory } from "./release-stage-inventory.js";
 import {
   sha256,
@@ -155,7 +155,8 @@ export async function preflightDispatch(
         observed: collection.observed,
       },
     );
-    verifyRestoreSelection(decision.restoreRehearsal);
+    if (requiresCutoverRehearsal(release))
+      verifyRestoreSelection(decision.restoreRehearsal);
     verifyController(release, decision, { GITHUB_SHA: actual });
     const scratch = mkdtempSync(join(tmpdir(), "json-quality-preflight-"));
     try {

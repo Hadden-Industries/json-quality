@@ -17,6 +17,7 @@ import {
   sha256,
 } from "./release-contract.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
+import { requiresCutoverRehearsal } from "./release-identity.js";
 import { windowsRunner, ubuntuRunner } from "./runner-policy.js";
 
 export const priorCheckpoint = Object.freeze({
@@ -94,9 +95,8 @@ export function restoreSubject(
   qualification,
   manifestSha256,
 ) {
-  assert.ok([7, 8].includes(candidate.schemaVersion));
+  assert.ok(requiresCutoverRehearsal(candidate));
   assert.equal(candidate.package, legacy.package);
-  assert.equal(candidate.version, "2.0.0");
   assert.ok(isHistorical102(legacy));
   assert.equal(
     releaseCommit(legacy),
@@ -271,7 +271,7 @@ export function verifyRestoreReceipt(
     kind: "simulated",
     npmTransitions: [candidate.version, legacy.version, candidate.version],
     interrupted: "outcome-unknown",
-    reconciled: "completed",
+    reconciled: "family-effects-settled",
     githubWrites: 0,
     returnState: "completed",
   });

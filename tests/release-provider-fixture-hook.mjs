@@ -90,6 +90,23 @@ registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "node:child_process")
       return { url: nativeModule, shortCircuit: true };
+    // Only the isolated, explicitly synthetic cutover lacks a published tag.
+    // Keep the actual provider/ref and controller checks in release-provider.
+    if (
+      specifier === "./release-signing.js" &&
+      process.env.TEST_CUTOVER_TAG === "true"
+    ) {
+      const verifier = `import assert from "node:assert/strict";
+        export function verifyOwnerTagSignature(tag,id,source) {
+          assert.equal(tag,"v2.0.0");
+          assert.equal(id,"d".repeat(40));
+          assert.equal(source,process.env.GITHUB_SHA);
+        }`;
+      return {
+        url: "data:text/javascript," + encodeURIComponent(verifier),
+        shortCircuit: true,
+      };
+    }
     if (
       !isBuiltin(specifier) &&
       !/^(?:file:|data:|[./]|[A-Za-z]:)/u.test(specifier) &&

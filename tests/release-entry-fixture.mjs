@@ -70,6 +70,8 @@ export function writerWorld(
     schema3 = false,
     promoted = false,
     pilotRetirement = false,
+    cutover = false,
+    restoreAttempt = "2",
     embedded = phase === "stage",
   } = {},
 ) {
@@ -82,6 +84,10 @@ export function writerWorld(
   mkdirSync(scratch);
   const release = JSON.parse(Buffer.from(legacy.manifest, "base64")),
     packages = releasePackages(release);
+  if (cutover) {
+    assert.ok(phase === "stage" && embedded && !promoted);
+    release.version = "2.0.0";
+  }
   if (schema3 || promoted) {
     release.schemaVersion = 3;
     release.distribution = {
@@ -231,7 +237,23 @@ export function writerWorld(
       ? jsonBytes(release)
       : Buffer.from(legacy.manifest, "base64");
   writeFileSync(join(directory, "release-manifest.json"), manifest);
-  writeFileSync(join(directory, "signed-tag.json"), jsonBytes(legacy.tag));
+  // The cutover has no published tag. Its signature service alone is simulated
+  // by the provider fixture. Ordinary cases retain their real historical tag.
+  const tag = cutover
+    ? {
+        reference: {
+          ref: "refs/tags/v2.0.0",
+          object: { type: "tag", sha: "d".repeat(40) },
+        },
+        annotation: {
+          sha: "d".repeat(40),
+          tag: "v2.0.0",
+          object: { type: "commit", sha: release.source.commit },
+          verification: { verified: true, reason: "valid" },
+        },
+      }
+    : legacy.tag;
+  writeFileSync(join(directory, "signed-tag.json"), jsonBytes(tag));
   const controller = embedded
       ? (release.promotion?.releaseCommit ?? release.source.commit)
       : "a".repeat(40),
@@ -239,6 +261,7 @@ export function writerWorld(
     attempt = "1";
   const env = {
     ...process.env,
+    TEST_CUTOVER_TAG: cutover ? "true" : "false",
     // Provider fixtures run without hosted effects, even when the test host is Actions.
     GITHUB_ACTIONS: "false",
     GITHUB_REPOSITORY: repository,
@@ -319,6 +342,44 @@ export function writerWorld(
       ]),
     ),
   };
+  if (cutover) {
+    const labels = {
+      githubLatest: { id: 448596014, tag_name: "v1.0.2", prerelease: false },
+      npmLatest: {
+        [release.package]: "1.0.2",
+        "@hadden-industries/json-quality-win32-x64": "1.0.2",
+        "@hadden-industries/json-quality-linux-x64": "1.0.2",
+      },
+    };
+    review.priorAvailability = {
+      githubLatest: labels.githubLatest,
+      npmLatest: { [release.package]: "1.0.2" },
+    };
+    review.restoreRehearsal = {
+      run: "62",
+      attempt: restoreAttempt,
+      receipts: {},
+    };
+    // Reproduce only the admitted receipt fields consumed at the write guard.
+    // The full restoration contract has its own two-host fixtures.
+    for (const [i, platform] of ["linux-x64", "win32-x64"].entries()) {
+      const raw = jsonBytes({
+        schemaVersion: 1,
+        kind: "restore-rehearsal",
+        platform,
+        run: 62,
+        attempt: i + 1,
+        checkRunId: 100 + i,
+        controller,
+        labels,
+        subject: {
+          qualification: { ...qualification, manifestSha256: env.MANIFEST_SHA },
+        },
+      });
+      writeFileSync(join(directory, "restore-" + platform + ".json"), raw);
+      review.restoreRehearsal.receipts[platform] = sha256(raw);
+    }
+  }
   const reviewBytes = jsonBytes(review);
   env.REVIEW_SHA = sha256(reviewBytes);
   const observed = qualificationResult(release, 16, 1);
@@ -438,10 +499,19 @@ export function writerWorld(
         jobs,
       },
       "actions/artifacts/50": artifact(50, `admitted-${phase}-1`),
-      "git/ref/tags/v1.0.0": legacy.tag.reference,
-      [`git/tags/${legacy.tag.annotation.sha}`]: legacy.tag.annotation,
+      [`git/ref/tags/${tag.annotation.tag}`]: tag.reference,
+      [`git/tags/${tag.annotation.sha}`]: tag.annotation,
     },
   };
+  if (cutover) {
+    state.github.latest = {
+      ...prior,
+      ...review.priorAvailability.githubLatest,
+    };
+    state.npm[release.package].latest = "1.0.2";
+    for (const platform of ["linux-x64", "win32-x64"])
+      state.npm[release.package + "-" + platform] = { latest: "1.0.2" };
+  }
   let prepared = null;
   if (phase === "promote") {
     const family = {

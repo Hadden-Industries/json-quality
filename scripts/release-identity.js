@@ -10,6 +10,9 @@ export const currentManifest = Object.freeze({ fresh: 7, promoted: 8 });
 export const hasPairedOrigins = (release) =>
   release.schemaVersion === currentManifest.fresh ||
   release.schemaVersion === currentManifest.promoted;
+/** Only this stable cutover replaces the pinned three-package 1.0.2 default. */
+export const requiresCutoverRehearsal = (release) =>
+  hasPairedOrigins(release) && release.version === "2.0.0";
 export const isEmbeddedRelease = (release) =>
   [5, 6].includes(release.schemaVersion) || hasPairedOrigins(release);
 export const releasePackageNames = Object.freeze([packageName]);

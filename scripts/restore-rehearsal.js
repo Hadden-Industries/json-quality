@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { hostIdentity } from "./ci-host.js";
+import { requiresCutoverRehearsal } from "./release-identity.js";
 import { resolveNativeComponent } from "../src/native-packages.js";
 import { verifyStableAssets } from "./release-asset-identity.js";
 import { retainedQualifiedTarget } from "./archived-release-evidence.js";
@@ -372,6 +373,7 @@ export function reopenRestorePair({
   assert.equal(review.manifestSha256, manifestSha256);
   verifyRestoreDefaults(labels, legacy, review);
   const checks = new Set();
+  let selectedHost = false;
   for (const platform of Object.keys(restoreHosts)) {
     const bytes = read(platform);
     assert.equal(
@@ -389,6 +391,7 @@ export function reopenRestorePair({
     });
     assert.equal(String(receipt.run), selected.run);
     assert.ok(receipt.attempt <= Number(selected.attempt));
+    if (receipt.attempt === Number(selected.attempt)) selectedHost = true;
     assert.equal(receipt.controller, review.controllerSource);
     assert.ok(
       decisionInstant(receipt.observedAt, "observedAt") <=
@@ -402,6 +405,7 @@ export function reopenRestorePair({
     2,
     "A single job cannot prove both restore platforms",
   );
+  assert.ok(selectedHost, "No host executed on the selected rehearsal attempt");
 }
 
 /** Stage intake obtains both acknowledged originals before permitting a writer admission. */
@@ -411,6 +415,7 @@ export async function admitRestoreRehearsal(
   candidate,
   env = process.env,
 ) {
+  if (!requiresCutoverRehearsal(candidate)) return;
   const reviewBytes = regularBytes(join(directory, "release-review.json"));
   assert.equal(
     sha256(reviewBytes),

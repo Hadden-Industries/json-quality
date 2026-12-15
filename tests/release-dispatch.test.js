@@ -259,8 +259,22 @@ test("the stage request and the reviewed successful qualification must select on
     await assert.rejects(() => verify(changed), /qualification/u);
   }
   assert.equal((await verify(request)).valid, true);
+  // This historical version fixture is not the 2.0.0 package-layout cutover.
+  assert.notEqual(release.version, "2.0.0");
+  assert.ok(
+    (await verify(requestFor({ ...review, restoreRehearsal: undefined })))
+      .valid,
+  );
+  const cutover = { ...release, version: "2.0.0" };
   await assert.rejects(
-    () => verify(requestFor({ ...review, restoreRehearsal: undefined })),
+    verify(
+      requestFor({
+        ...review,
+        version: cutover.version,
+        restoreRehearsal: undefined,
+      }),
+      { release: cutover },
+    ),
     /two-host/u,
   );
   await assert.rejects(

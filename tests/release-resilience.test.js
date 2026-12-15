@@ -75,6 +75,89 @@ function release() {
   };
 }
 
+test("the 2.0.0 staging writer rechecks each companion default after approval and before the request", async (t) => {
+  for (const platform of ["linux-x64", "win32-x64"])
+    await t.test(platform, (subtest) => {
+      const world = writerWorld(subtest, "stage", { cutover: true });
+      const companion = world.release.package + "-" + platform;
+      const receipt = JSON.parse(
+        readFileSync(join(world.directory, "restore-" + platform + ".json")),
+      );
+      assert.equal(receipt.labels.npmLatest[companion], "1.0.2");
+      world.update((state) => {
+        state.npm[companion].latest = "1.0.3";
+      });
+      const result = world.run("stage");
+      assert.ifError(result.error);
+      assert.notEqual(result.status, 0);
+      assert.match(
+        result.stderr,
+        /Companion default changed before stage request/u,
+      );
+      assert.deepEqual(world.state().mutations, []);
+      const journal = readFileSync(
+        join(world.directory, "stage-17-1.jsonl"),
+        "utf8",
+      )
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.equal(journal[1].state, "request-not-sent");
+      assert.equal(journal[1].requestStarted, false);
+    });
+});
+
+test("the 2.0.0 writer refuses disappeared or altered original rehearsal receipts", async (t) => {
+  for (const [platform, missing] of [
+    ["win32-x64", true],
+    ["linux-x64", false],
+  ])
+    await t.test(platform, (subtest) => {
+      const world = writerWorld(subtest, "stage", { cutover: true });
+      const path = join(world.directory, "restore-" + platform + ".json");
+      const bytes = readFileSync(path);
+      if (missing) rmSync(path);
+      else writeFileSync(path, Buffer.concat([bytes, Buffer.from("\n")]));
+      const result = world.run("stage");
+      assert.ifError(result.error);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /restore receipt (?:changed|missing)/u);
+      assert.deepEqual(world.state().mutations, []);
+    });
+});
+
+test("the selected cutover attempt must have executed at least one original rehearsal host", (t) => {
+  const world = writerWorld(t, "stage", { cutover: true, restoreAttempt: "3" });
+  const result = world.run("stage");
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /No restore host ran in the selected attempt/u);
+  assert.deepEqual(world.state().mutations, []);
+});
+
+test("unchanged defaults allow only the unified 2.0.0 request", (t) => {
+  const world = writerWorld(t, "stage", { cutover: true });
+  const result = world.run("stage");
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const { mutations, calls } = world.state();
+  assert.deepEqual(
+    mutations.map((m) => m.package),
+    [world.release.package],
+  );
+  const reads = calls.filter(
+    ({ args }) => args[1] === "view" && args[3] === "dist-tags",
+  );
+  assert.deepEqual(reads.map(({ args }) => args[2]).sort(), [
+    "@hadden-industries/json-quality-linux-x64",
+    "@hadden-industries/json-quality-win32-x64",
+  ]);
+  const publish = calls.findIndex(
+    ({ args }) => args[1] === "stage" && args[2] === "publish",
+  );
+  assert.ok(reads.every((call) => calls.indexOf(call) < publish));
+});
+
 test("a failed native stage keeps bounded private diagnostics bound to the single unknown request", (t) => {
   const world = writerWorld(t, "stage");
   const marker = "sensitive-test-provider-text";

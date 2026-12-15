@@ -43,7 +43,12 @@ import { native, npmCommand } from "./qualification-process.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
 import { verifyNativeAssets } from "./release-asset-verification.js";
 import { verifyReleaseAttestation } from "./release-attestation-readiness.js";
-import { hasPairedOrigins } from "./release-identity.js";
+import {
+  hasPairedOrigins,
+  legacyNativePackages,
+  requiresCutoverRehearsal,
+} from "./release-identity.js";
+import { priorTarget, verifyRestoreSelection } from "./restore-contract.js";
 import { bundleReleaseAssets, verifyDraftAssets } from "./release-assets.js";
 export { verifyDraftAssets } from "./release-assets.js";
 import { recordNoRequest, journalEffect } from "./release-records.js";
@@ -186,6 +191,85 @@ function retainStageFailure(path, journal, error, response, successfulStderr) {
   );
 }
 
+/** Admission already verified the full host proofs. Reopen their exact reviewed
+ * bytes after the approval wait and query only the two known companion names.
+ * The unified release's own package list deliberately no longer contains them. */
+function guardCompanionDefaults(directory, release, review, isolation) {
+  const selected = review.restoreRehearsal;
+  verifyRestoreSelection(selected);
+  let labels,
+    latestAttempt = 0;
+  for (const platform of Object.keys(legacyNativePackages)) {
+    const path = join(directory, "restore-" + platform + ".json");
+    assert.ok(
+      existsSync(path),
+      "Reviewed restore receipt missing: " + platform,
+    );
+    const bytes = regularBytes(path);
+    assert.equal(
+      sha256(bytes),
+      selected.receipts[platform],
+      "Reviewed restore receipt changed: " + platform,
+    );
+    const receipt = JSON.parse(bytes);
+    assert.equal(receipt.schemaVersion, 1);
+    assert.equal(receipt.kind, "restore-rehearsal");
+    assert.equal(receipt.platform, platform);
+    assert.equal(receipt.controller, review.controllerSource);
+    assert.equal(receipt.run, Number(selected.run));
+    assert.ok(
+      Number.isSafeInteger(receipt.attempt) &&
+        receipt.attempt > 0 &&
+        receipt.attempt <= Number(selected.attempt),
+    );
+    latestAttempt = Math.max(latestAttempt, receipt.attempt);
+    assert.deepEqual(receipt.subject.qualification, {
+      run: review.qualification.run,
+      attempt: review.qualification.attempt,
+      manifestSha256: review.manifestSha256,
+    });
+    assert.ok(receipt.labels?.npmLatest, "Missing reviewed restore defaults");
+    labels ??= receipt.labels;
+    assert.deepEqual(receipt.labels, labels, "Restore host defaults disagree");
+  }
+  assert.equal(
+    latestAttempt,
+    Number(selected.attempt),
+    "No restore host ran in the selected attempt",
+  );
+  assert.deepEqual(labels.githubLatest, review.priorAvailability.githubLatest);
+  assert.equal(
+    labels.npmLatest[release.package],
+    review.priorAvailability.npmLatest[release.package],
+  );
+  for (const { package: name } of Object.values(legacyNativePackages)) {
+    const expected = labels.npmLatest[name];
+    assert.equal(
+      expected,
+      priorTarget.version,
+      "Missing reviewed companion default: " + name,
+    );
+    const tags = npmViewObject(
+      npmCommand(
+        [
+          "view",
+          name,
+          "dist-tags",
+          "--json",
+          "--prefer-online",
+          "--registry=https://registry.npmjs.org/",
+        ],
+        { env: isolation },
+      ),
+    );
+    assert.equal(
+      tags.latest,
+      expected,
+      "Companion default changed before stage request: " + name,
+    );
+  }
+}
+
 export function stage(directory, scratch, env = process.env) {
   const { release, context } = consumeWriterAdmission(directory, "stage", env);
   const isolation = npmEnvironment(scratch);
@@ -263,6 +347,8 @@ export function stage(directory, scratch, env = process.env) {
         "Package default changed before stage request",
       );
     }
+    if (requiresCutoverRehearsal(release))
+      guardCompanionDefaults(directory, release, review, isolation);
   };
   // Preflight the entire family before the first privileged effect.
   for (const subject of selected) {

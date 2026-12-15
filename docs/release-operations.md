@@ -225,12 +225,17 @@ See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
 ### Rehearse restoration before staging
 
 For the 2.0.0 cutover, dispatch `restore-rehearsal.yml` on main after the exact candidate has qualified.
+The pinned 1.0.2 rehearsal applies only to the stable 2.0.0 cutover.
+Prereleases and later patches keep their own qualification and approval requirements.
 Supply the selected `qualification_run`, `qualification_attempt` and `manifest_sha`.
 Use the reviewed controller.
 The rehearsal verifies the signed 1.0.2 target and checks the previous and current installations on Windows and Linux.
 It simulates restoration and re-promotion without changing live labels.
+The rehearsal verifies the interrupted journal through the recovery reader, including both excluded GitHub release classifications, before simulating a return to the candidate.
 
 Download both original receipts within their 30-day window.
+At least one host must have executed on the selected attempt.
+For a partial rerun, retain the earlier successful host's own receipt and original job identity.
 Record `restoreRehearsal` in the owner review with decimal-string `run` and `attempt` for the successful rehearsal.
 Include `receipts` mapping `linux-x64` and `win32-x64` to the SHA-256 digests of the respective JSON files.
 Keep `restore-linux-x64.json`, `restore-win32-x64.json` and `release-review.json` together.
@@ -241,6 +246,7 @@ npm run verify:restore-rehearsal -- MANIFEST ORIGINAL_1_0_2_TARGET DIRECTORY REV
 ```
 
 Staging independently authenticates the original host jobs and compares current defaults.
+Immediately before submission, the writer checks the core and both historical companions against the reviewed defaults again.
 A missing receipt, a different controller or changed labels require a new observation before approval.
 Neither rehearsal nor offline verification authorizes restoration.
 
