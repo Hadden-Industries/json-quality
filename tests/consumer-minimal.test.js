@@ -463,7 +463,8 @@ test("installed bulk proof binds the actual candidate, written bytes and named o
 });
 
 test("installed named preview uses the same frozen policy and full candidate evidence", async (t) => {
-  const coreSourceInputsSha256 = await verifiedNativeSourceInputs();
+  const { manifest } = await installedNativeComponent();
+  const coreSourceInputsSha256 = manifest.sourceInputsSha256;
   const root = temporaryDirectory(t, "json-installed-preview-evidence-");
   const path = "authored.json";
   const before = '{"n":1.00}';
@@ -500,6 +501,7 @@ test("installed named preview uses the same frozen policy and full candidate evi
       {
         versions: installedVersions,
         coreSourceInputsSha256,
+        nativeVersions: manifest.components,
         defaultPolicySha256: absencePolicy.defaultPolicySha256,
         sources: [[path, before]],
         candidates: [[path, after]],
@@ -515,6 +517,22 @@ test("installed named preview uses the same frozen policy and full candidate evi
     );
   read(result);
   rejectSubstitutedNativeComponent(result, coreSourceInputsSha256, read);
+  for (const field of ["icuVersion", "unicodeVersion"]) {
+    const events = result.stdout
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const claims = events.filter((event) => event[field] !== undefined);
+    assert.ok(claims.length >= 2, field);
+    for (const event of claims) event[field] = "1.0";
+    const stdout =
+      events.map((event) => JSON.stringify(event)).join("\n") + "\n";
+    assert.throws(
+      () => read({ ...result, stdout }),
+      /different verified native version/u,
+    );
+  }
+
   assert.equal(readFileSync(join(root, path), "utf8"), before);
 });
 

@@ -46,6 +46,44 @@ export function validateLanePerformance(
   );
 }
 
+/** Check the supervisor receipt before any measured sample can earn credit. */
+export function validateProcessDomain(tree, platform, stderr) {
+  assert.ok(platform === "win32" || platform === "linux");
+  assert.equal(tree.schemaVersion, 1, "Process-domain schema version");
+  assert.equal(tree.platform, platform, "Process-domain platform");
+  assert.equal(tree.status, "passed", stderr || "Process-domain status");
+  assert.equal(tree.cleanup, "passed", "Process-domain cleanup");
+  assert.equal(tree.quiescence, "passed", "Process-domain quiescence");
+  assert.equal(tree.exitCode, 0, "Process-domain exit code");
+  assert.equal(tree.timedOut, false, "Process-domain timeout");
+  assert.equal(tree.cancelled, false, "Process-domain cancellation");
+  assert.equal(tree.units, "bytes", "Process-domain units");
+  assert.equal(tree.driverIncluded, true, "Process-domain driver");
+  assert.equal(tree.controllerIncluded, false, "Process-domain controller");
+  assert.equal(
+    tree.method,
+    platform === "win32" ? "windows-job" : "linux-process-group",
+    "Process-domain method",
+  );
+  assert.equal(
+    tree.metric,
+    platform === "win32" ? "peak-committed-bytes" : "sampled-sum-rss-bytes",
+    "Process-domain metric",
+  );
+  assert.ok(
+    Number.isFinite(tree.peakBytes) && tree.peakBytes > 0,
+    "Process-domain peak bytes",
+  );
+  assert.ok(
+    Number.isSafeInteger(tree.samples) && tree.samples > 0,
+    "Process-domain sample count",
+  );
+  assert.ok(
+    Number.isSafeInteger(tree.processCount) && tree.processCount > 0,
+    "Process-domain process count",
+  );
+}
+
 export function validatePerformance(report, { source, node, os, operation }) {
   assert.equal(
     report.schemaVersion,
@@ -105,27 +143,6 @@ export function validatePerformance(report, { source, node, os, operation }) {
   for (const [index, tree] of report.observations.entries()) {
     assert.equal(tree.variant, "candidate");
     assert.equal(tree.repetition, index - 1);
-    assert.equal(tree.schemaVersion, 1);
-    assert.equal(tree.platform, platform);
-    assert.equal(tree.status, "passed");
-    assert.equal(tree.cleanup, "passed");
-    assert.equal(tree.quiescence, "passed");
-    assert.equal(tree.exitCode, 0);
-    assert.equal(tree.timedOut, false);
-    assert.equal(tree.cancelled, false);
-    assert.equal(tree.units, "bytes");
-    assert.equal(tree.driverIncluded, true);
-    assert.equal(tree.controllerIncluded, false);
-    assert.equal(
-      tree.method,
-      platform === "win32" ? "windows-job" : "linux-process-group",
-    );
-    assert.equal(
-      tree.metric,
-      platform === "win32" ? "peak-committed-bytes" : "sampled-sum-rss-bytes",
-    );
-    assert.ok(Number.isFinite(tree.peakBytes) && tree.peakBytes > 0);
-    assert.ok(Number.isSafeInteger(tree.samples) && tree.samples > 0);
-    assert.ok(Number.isSafeInteger(tree.processCount) && tree.processCount > 0);
+    validateProcessDomain(tree, platform);
   }
 }

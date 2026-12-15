@@ -117,6 +117,16 @@ const { NativeSession } = await import(
 );
 const nativeObserver = observeNativeWork(NativeSession, watched);
 const eventModule = pathToFileURL(join(subject, "src/events.js"));
+const failureWorker = join(subject, "src/cli-failure-worker.js");
+const isFailureDelivery = (child) =>
+  child.spawnfile === process.execPath &&
+  child.spawnargs?.length === 3 &&
+  child.spawnargs[0] === process.execPath &&
+  child.spawnargs[1] === failureWorker &&
+  child.spawnargs[2] === "stdout" &&
+  child.exitCode === 0;
+const selectedGitOperation = (operation) =>
+  ["rev-parse", "ls-files", "check-ignore"].includes(operation);
 let validatorModules;
 try {
   const { runJsonQualityCli } = await import(
@@ -294,6 +304,16 @@ try {
               event.phase,
               event.messageId,
               event.ruleId,
+              event.line,
+              event.column,
+              event.endLine,
+              event.endColumn,
+              event.arguments?.value?.representation ?? null,
+              event.value?.kind ?? null,
+              event.value == null
+                ? null
+                : event.arguments?.value?.reference?.referenceId ===
+                  event.value.referenceId,
             ];
           }
           if (sourceOpen && event.type === "terminal") {
@@ -506,6 +526,8 @@ try {
     snapshot.workerStarts = observation.workers;
     snapshot.otherProcessStarts =
       observation.processes.length - snapshot.git.length;
+    snapshot.failureDeliveryStarts =
+      observation.processes.filter(isFailureDelivery).length;
     if (selected) {
       const peer = (path) =>
         path !== ".json-quality.json" &&
@@ -525,6 +547,10 @@ try {
         snapshot.unrelatedBodyOpens ||
         snapshot.dataDirectories.length ||
         snapshot.workerStarts ||
+        snapshot.otherProcessStarts !== snapshot.failureDeliveryStarts ||
+        snapshot.git.some(
+          ({ operation }) => !selectedGitOperation(operation),
+        ) ||
         Object.entries(snapshot.native.providerRegistrations).some(
           ([kind, count]) => kind !== "physical" && count > 0,
         ),

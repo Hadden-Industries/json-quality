@@ -17,6 +17,7 @@ import {
 import { readConsumerProof } from "./consumer-proof.js";
 import { isHistorical102 } from "./historical-cli-1-0-2.js";
 import { validateStandaloneCli } from "./standalone-cli-contract.js";
+import { validateInstalledGit } from "./installed-git-contract.js";
 import { verifyAudit } from "./release-inventory.js";
 import { securityScans } from "./security-scans.js";
 import { verifyCodeql } from "./release-security.js";
@@ -27,7 +28,7 @@ export function verifyReport(
   lane,
   qualification,
   layout,
-  { historical = false } = {},
+  { historical = false, observedGitObjects = new Set() } = {},
 ) {
   assert.equal(report.status, "passed");
   assert.equal(report.sourceCommit, release.source.commit);
@@ -46,6 +47,11 @@ export function verifyReport(
   const embedded = release.schemaVersion >= 5;
   const historical102 = isHistorical102(release);
   if (historical102) {
+    assert.equal(
+      report.immutableGit,
+      undefined,
+      "Historical recipients did not attest immutable Git outcomes",
+    );
     assert.ok(historical, "The original 1.0.2 report is historical evidence");
     assert.equal(
       report.standaloneCli,
@@ -111,6 +117,27 @@ export function verifyReport(
       },
       archived,
     );
+    const qualifier = release.archive.files.filter(
+      ({ path }) => path === "src/qualification-cli.js",
+    );
+    assert.equal(
+      qualifier.length,
+      1,
+      "Missing or duplicate frozen Git qualification entry",
+    );
+    validateInstalledGit(
+      report.immutableGit,
+      {
+        ...report,
+        layout,
+        nativeComponent: identity,
+        coreSourceInputsSha256: native[0].sourceInputsSha256,
+        defaultPolicySha256: frozenDefaultPolicyDigest(release.archive.files),
+        gitQualificationEntrySha256: qualifier[0].sha256,
+      },
+      archived,
+      observedGitObjects,
+    );
   }
   assert.deepEqual(
     embedded ? report.nativeComponent : report.nativePackage,
@@ -144,7 +171,7 @@ export function verifyCandidateReports(
   directory,
   release,
   lane,
-  { bytes = regularBytes, ciReceipt, fresh },
+  { bytes = regularBytes, ciReceipt, fresh, observedGitObjects = new Set() },
 ) {
   let expected;
   if (release.promotion) {
@@ -185,6 +212,9 @@ export function verifyCandidateReports(
       source: release.source.commit,
       npm: release.policy.consumerNpm,
       sourceInputsSha256: native.sourceInputsSha256,
+      gitQualificationEntrySha256: files.find(
+        (file) => file.path === "src/qualification-cli.js",
+      )?.sha256,
       defaultPolicySha256: frozenDefaultPolicyDigest(files),
       policyInputsSha256,
       policyControlsSha256: Object.fromEntries(
@@ -203,7 +233,9 @@ export function verifyCandidateReports(
       "Measurement differs from original CI receipt",
     );
   for (const report of reports)
-    verifyReport(report, release, lane, "transported archive", report.layout);
+    verifyReport(report, release, lane, "transported archive", report.layout, {
+      observedGitObjects,
+    });
 }
 
 export function verifyLane(
@@ -219,6 +251,7 @@ export function verifyLane(
     fresh,
   } = {},
 ) {
+  const observedGitObjects = new Set();
   const candidate =
     qualification === "transported archive" && release.schemaVersion >= 7;
   if (candidate)
@@ -226,6 +259,7 @@ export function verifyLane(
       bytes,
       ciReceipt,
       fresh,
+      observedGitObjects,
     });
   for (const layout of ["root", "isolated"]) {
     if (!candidate)
@@ -235,7 +269,7 @@ export function verifyLane(
         lane,
         qualification,
         layout,
-        { historical },
+        { historical, observedGitObjects },
       );
     verifyAudit(read(join(directory, `${layout}-audit.json`)));
     const inventory = read(join(directory, `${layout}-inventory.json`));

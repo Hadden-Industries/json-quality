@@ -83,6 +83,7 @@ function context(ctx) {
   for (const path of policyControlPaths)
     assert.match(ctx.snapshot.policyControlsSha256?.[path], /^[a-f0-9]{64}$/u);
   assert.match(ctx.snapshot.cliEntrySha256, /^[a-f0-9]{64}$/u);
+  assert.match(ctx.snapshot.gitQualificationEntrySha256, /^[a-f0-9]{64}$/u);
   for (const platform of ["linux-x64", "win32-x64"]) {
     assert.match(
       ctx.snapshot.nativeManifestSha256?.[platform],
@@ -223,6 +224,7 @@ export async function verifyProducingAttempt(job, attempt, run, read) {
   );
 }
 function lanes(records, ctx, matrix) {
+  const observedGitObjects = new Set();
   assert.equal(
     records.length,
     matrixLanes(matrix).length,
@@ -258,6 +260,8 @@ function lanes(records, ctx, matrix) {
       defaultPolicySha256: ctx.snapshot.defaultPolicySha256,
       policyInputsSha256: ctx.snapshot.policyInputsSha256,
       policyControlsSha256: ctx.snapshot.policyControlsSha256,
+      gitQualificationEntrySha256: ctx.snapshot.gitQualificationEntrySha256,
+      observedGitObjects,
     });
     const installed = record.consumers.root;
     const platform = installed.nativeComponent.platform;

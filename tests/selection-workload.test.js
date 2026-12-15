@@ -545,6 +545,15 @@ for (const [label, target, mutation, reason, mode] of [
     [/write acknowledgement operation or bytes/u],
     "writes",
   ],
+  [
+    "native acknowledgements on a preview and an extra native candidate",
+    "selected-preview-positive",
+    'samples[0].native.acknowledgedBoundIdentities["a.json"] = samples[0].native.candidateIdentities["a.json"]; samples[1].native.candidateIdentities["eligible-peer.json"] = samples[1].native.candidateIdentities["a.json"];',
+    [
+      /native retained, candidate or acknowledgement identities/u,
+      /native retained, candidate or acknowledgement identities/u,
+    ],
+  ],
 ]) {
   test(
     "benchmark rejects " + label + " while retaining both samples",
@@ -607,7 +616,7 @@ for (const [label, target, mutation, reason, mode] of [
   );
 }
 
-for (const [label, target, mutation, secondMutation, expected] of [
+for (const [label, target, mutation, secondMutation, expected, mode] of [
   [
     "source shape and completion",
     "selected-check-invalid-peer",
@@ -659,6 +668,24 @@ for (const [label, target, mutation, secondMutation, expected] of [
     "",
     [/invalid event sequence witness/u],
   ],
+  [
+    "an NFC finding at the numeric member or with a numeric value role",
+    "selected-nfc-preview",
+    'if (event.type === "finding") { event.line = "2"; event.endLine = "2"; event.column = "8"; event.endColumn = "12"; }',
+    'if (event.type === "finding") event.arguments.value.representation = "number-lexeme";',
+    [
+      /source identities, terminal completion or findings/u,
+      /source identities, terminal completion or findings/u,
+    ],
+    "matched",
+  ],
+  [
+    "unrelated reads from an unobserved child process",
+    "selected-preview-positive",
+    `if (event.type === "selection") { const child = spawnSync(process.execPath, ["-e", "require('node:fs').readFileSync('unrelated/invalid.json')"]); if (child.status !== 0) throw new Error("Unrelated-read control failed"); }`,
+    "",
+    [/selected route launched an unexplained subprocess/u],
+  ],
 ]) {
   test(
     "the worker rejects " + label + " in actual serialized events",
@@ -674,6 +701,7 @@ for (const [label, target, mutation, secondMutation, expected] of [
       await writeFile(
         preload,
         [
+          'import { spawnSync } from "node:child_process";',
           "const stream = process.stdout;",
           "let write = stream.write;",
           "let original;",
@@ -717,6 +745,7 @@ for (const [label, target, mutation, secondMutation, expected] of [
       );
       const { child, report } = await trial(t, [
         "--selected-only",
+        ...(mode ? ["--mode", mode] : []),
         "--python",
         process.execPath,
         "--tree-observer",
@@ -726,6 +755,12 @@ for (const [label, target, mutation, secondMutation, expected] of [
       assert.equal(report.stopped.case, target);
       const samples = report.trials.at(-1).samples;
       assert.equal(samples.length, expected.length);
+      if (label === "unrelated reads from an unobserved child process") {
+        assert.equal(samples[0].otherProcessStarts, 1);
+        assert.equal(samples[0].failureDeliveryStarts, 0);
+        assert.equal(samples[0].unrelatedBodyOpens, 0);
+        assert.equal(samples[0].unrelatedSentinelBodyReadBytes, 0);
+      }
       for (const [i, sample] of samples.entries())
         assert.match(sample.issues.join(" "), expected[i]);
       assert.ok(

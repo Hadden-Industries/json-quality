@@ -20,6 +20,7 @@ import { cpus, release, totalmem } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
+import { validateProcessDomain } from "./performance-contract.js";
 import {
   fixtureEnvironment,
   identify,
@@ -340,6 +341,7 @@ const measurementIdentity = () =>
     ["controller", fileURLToPath(import.meta.url)],
     ["worker", worker],
     ["observer", treeObserver],
+    ["process-contract", join(parent, "performance-contract.js")],
     ["generator", join(parent, "selection-workload.mjs")],
     ["native", join(parent, "selection-native-observer.mjs")],
     ["selection", join(parent, "../tests/selection-observer.mjs")],
@@ -492,6 +494,7 @@ function observationCounters(sample, spec) {
       "stdoutEventBytes",
       "workerStarts",
       "otherProcessStarts",
+      "failureDeliveryStarts",
       "candidateCount",
       "sampleScratchPeakBytes",
       "processHighWaterRssBytes",
@@ -665,11 +668,30 @@ function fixtureNative(sample, spec, manifest, targets, protocol, issues) {
   );
   const retained = !spec.check && spec.exit !== 2;
   const census = repository || retained;
-  const candidateBytes = protocol.candidateCount
-    ? manifest.selected
-        .filter(({ path }) => targets.includes(path))
-        .reduce((total, { candidate }) => total + candidate.bytes, 0)
-    : 0;
+  const candidates = protocol.candidateCount
+    ? manifest.selected.filter(({ path }) => targets.includes(path))
+    : [];
+  const candidateBytes = candidates.reduce(
+    (total, { candidate }) => total + candidate.bytes,
+    0,
+  );
+  const identity = ({ sha256, bytes }) => ({
+    sha256,
+    byteLength: String(bytes),
+  });
+  const retainedMembers = retained
+    ? originals.filter(({ path }) =>
+        manifest.selected.some((member) => member.path === path),
+      )
+    : [];
+  const originalIdentities = Object.fromEntries(
+    retainedMembers.map((member) => [member.path, identity(member)]),
+  );
+  const candidateIdentities = Object.fromEntries(
+    candidates.map(({ path, candidate }) => [path, identity(candidate)]),
+  );
+  const acknowledgedIdentities =
+    spec.write && spec.changed ? candidateIdentities : {};
   const native = sample.native;
   if (
     !isDeepStrictEqual(native.originalCaptures, {
@@ -704,6 +726,17 @@ function fixtureNative(sample, spec, manifest, targets, protocol, issues) {
       "native captures, providers, census or binding disagree with the fixture",
     );
   if (
+    !isDeepStrictEqual(native.retainedIdentities, originalIdentities) ||
+    !isDeepStrictEqual(native.candidateIdentities, candidateIdentities) ||
+    !isDeepStrictEqual(
+      native.acknowledgedBoundIdentities,
+      acknowledgedIdentities,
+    )
+  )
+    issues.push(
+      "native retained, candidate or acknowledgement identities disagree with fixture membership",
+    );
+  if (
     sample.bodyOpens <
     sample.unrelatedBodyOpens + new Set(sample.openedTargets).size
   )
@@ -732,12 +765,58 @@ function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
   for (const { path, sha256, bytes } of originals) {
     const badSyntax = spec.adverse && path === sentinelName;
     let finding = null;
-    if (badSyntax) finding = ["error", "syntax", "syntax", null];
-    else if (spec.changed && targets.includes(path))
-      finding =
-        spec.operation === "normalize"
-          ? ["error", "lint", "unnormalized", "json-quality/nfc-strings"]
-          : ["error", "presentation", "format-contract", null];
+    if (badSyntax)
+      finding = [
+        "error",
+        "syntax",
+        "syntax",
+        null,
+        "1",
+        "2",
+        "1",
+        "2",
+        null,
+        null,
+        null,
+      ];
+    else if (spec.changed && targets.includes(path)) {
+      if (spec.operation === "normalize") {
+        const index = manifest.selected.findIndex(
+          (member) => member.path === path,
+        );
+        const { raw, original, offset } = authoredNfcToken(index);
+        const lines = original.subarray(0, offset).toString().split("\n");
+        const line = String(lines.length);
+        const column = Array.from(lines.at(-1)).length + 1;
+        finding = [
+          "error",
+          "lint",
+          "unnormalized",
+          "json-quality/nfc-strings",
+          line,
+          String(column),
+          line,
+          String(column + Array.from(raw.toString()).length),
+          "decoded-utf8",
+          "value",
+          true,
+        ];
+      } else {
+        finding = [
+          "error",
+          "presentation",
+          "format-contract",
+          null,
+          "1",
+          "1",
+          "1",
+          "1",
+          null,
+          null,
+          null,
+        ];
+      }
+    }
     checked.update(
       // json-identity-contract: ordered-tuple; owner: selection benchmark; reason: Fixed source identity and terminal evidence fields match the worker's streamed tuple.
       JSON.stringify([
@@ -966,20 +1045,25 @@ function repositoryVerdict(final, manifest, operation, variant, root, passed) {
   );
 }
 
-function normalizationWitness(spec, index, fixture) {
-  const digest = createHash("sha256");
-  if (!spec.changed) return { changes: [], sha256: digest.digest("hex") };
+function authoredNfcToken(index) {
   const { original } = targetFixture(
     index ? 0 : options.payloadBytes,
     true,
     index,
     "normalize",
   );
-  const decoded = Buffer.from("e\u0301");
-  const normalized = Buffer.from("é");
   const raw = Buffer.from('"e\u0301"');
   const offset = original.indexOf(raw);
   assert.notEqual(offset, -1, "NFC fixture must contain the original spelling");
+  return { original, raw, offset };
+}
+
+function normalizationWitness(spec, index, fixture) {
+  const digest = createHash("sha256");
+  if (!spec.changed) return { changes: [], sha256: digest.digest("hex") };
+  const { raw, offset } = authoredNfcToken(index);
+  const decoded = Buffer.from("e\u0301");
+  const normalized = Buffer.from("é");
   const change = {
     sourceByteOffset: String(offset),
     rawByteLength: String(raw.length),
@@ -1025,7 +1109,12 @@ function fixtureEffects(
     event.path === path &&
     event.requestId === call?.id &&
     event.schemaVersion === report.subjects[variant].eventSchemaVersion &&
-    implementationMatches(event, variant);
+    implementationMatches(event, variant) &&
+    (event.operationScope === undefined ||
+      (event.operationScope.kind ===
+        (spec.scope === "selected" ? "selected-files" : "repository") &&
+        event.operationScope.policy === "repository" &&
+        event.operationScope.completeRepositoryCheck === false));
   const identityMatches = (observed, expected) =>
     observed?.sha256 === expected.sha256 &&
     observed?.byteLength === String(expected.bytes);
@@ -1237,6 +1326,17 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
       issues.push(
         "selected route opened unrelated data or traversed the data tree",
       );
+    const expectedFailureDeliveries =
+      spec.exit === 2 && sample.eventProtocol?.commandValid === null ? 1 : 0;
+    if (
+      sample.otherProcessStarts !== sample.failureDeliveryStarts ||
+      sample.failureDeliveryStarts !== expectedFailureDeliveries ||
+      sample.git.some(
+        ({ operation }) =>
+          !["rev-parse", "ls-files", "check-ignore"].includes(operation),
+      )
+    )
+      issues.push("selected route launched an unexplained subprocess");
     if (
       spec.standalone &&
       (sample.gitUnavailable !== true ||
@@ -1361,6 +1461,63 @@ async function moveCorpus(source, destination) {
   }
   await rename(source, destination);
 }
+
+// A joined marker can be recovered only after a complete inherited failure
+// object. Quotes and escapes inside that object cannot introduce a report.
+function joinedWorkerMarker(line) {
+  if (!line.startsWith("{")) return -1;
+  let depth = 0,
+    quoted = false;
+  for (let index = 0; index < line.length; index++) {
+    const character = line[index];
+    if (quoted && character === "\\") index++;
+    else if (character === '"') quoted = !quoted;
+    else if (!quoted && character === "{") depth++;
+    else if (!quoted && character === "}" && --depth === 0) {
+      const offset = index + 1;
+      if (!line.startsWith(marker, offset)) return -1;
+      try {
+        return JSON.parse(line.slice(0, offset)).type === "failure"
+          ? offset
+          : -1;
+      } catch {
+        return -1;
+      }
+    }
+  }
+  return -1;
+}
+
+async function verifyDataRoot(root, fixture) {
+  assert.ok(
+    (await lstat(root)).isDirectory(),
+    "Nonregular benchmark data root",
+  );
+  const expected = new Map(
+    fixture.manifest.map(({ path }) => {
+      const [name, child] = path.split("/", 2);
+      return [name, child === undefined ? "file" : "directory"];
+    }),
+  );
+  if (fixture.git) expected.set(".git", "directory");
+  const observed = (await readdir(root, { withFileTypes: true }))
+    .map((entry) => [
+      entry.name,
+      entry.isDirectory()
+        ? "directory"
+        : entry.isFile()
+          ? "file"
+          : "nonregular",
+    ])
+    .sort();
+  const names = [...expected].sort();
+  return {
+    status: isDeepStrictEqual(observed, names) ? "passed" : "failed",
+    expected: names,
+    observed,
+  };
+}
+
 async function runCase(variant, source, spec, repetition) {
   const scope = await mkdtemp(join(scratchParent, "json-selection-benchmark-"));
   const root = join(scope, "data");
@@ -1374,6 +1531,7 @@ async function runCase(variant, source, spec, repetition) {
     samples: [],
     issues: [],
     corpusVerification: { status: "unobserved" },
+    dataRootVerification: { status: "unobserved" },
   };
   let attached = false;
   let safeToRemove = true;
@@ -1481,9 +1639,21 @@ async function runCase(variant, source, spec, repetition) {
     const { stdout: outputText, stderr, ...tree } = JSON.parse(child.stdout);
     run.processDomain = tree;
     safeToRemove = tree.cleanup === "passed" && tree.quiescence === "passed";
+    if (safeToRemove) {
+      try {
+        run.dataRootVerification = await verifyDataRoot(root, manifest);
+      } catch (error) {
+        run.dataRootVerification = { status: "failed", error: error.message };
+      }
+    }
     const lines = outputText.split("\n");
-    const boundary = lines.findIndex((line) => line.startsWith(marker));
-    const tagged = lines[boundary];
+    let boundary = lines.findIndex((line) => line.startsWith(marker)),
+      offset = 0;
+    if (boundary < 0)
+      boundary = lines.findIndex(
+        (line) => (offset = joinedWorkerMarker(line)) >= 0,
+      );
+    const tagged = lines[boundary]?.slice(offset);
     assert.ok(tagged, "Missing worker report");
     // Keep every available observation in the denominator even if the
     // inherited failure channel or a later independent check is invalid.
@@ -1497,10 +1667,9 @@ async function runCase(variant, source, spec, repetition) {
       nativeRetainedAmplification: null,
       issues: ["Worker observation did not complete admission"],
     }));
-    assert.equal(tree.cleanup, "passed");
-    assert.equal(tree.quiescence, "passed");
-    assert.equal(tree.status, "passed", stderr);
+    validateProcessDomain(tree, process.platform, stderr);
     assert.equal(child.status, 0, child.stderr);
+    assert.equal(offset, 0, "Missing LF after inherited failure");
     assert.ok(outputText.endsWith("\n"), "Incomplete worker report line");
     assert.ok(
       !lines.slice(boundary + 1).some(Boolean),
@@ -1520,6 +1689,11 @@ async function runCase(variant, source, spec, repetition) {
         bytes: Buffer.from(line + "\n"),
       });
     }
+    assert.equal(
+      run.dataRootVerification.status,
+      "passed",
+      "Unexpected data-root inventory after quiescence",
+    );
     const actual = Object.fromEntries(
       await Promise.all(
         [

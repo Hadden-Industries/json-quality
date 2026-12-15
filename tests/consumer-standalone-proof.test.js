@@ -15,6 +15,8 @@ import {
   shortDirectoryPath,
   temporaryDirectory,
 } from "./temporary-directory.js";
+import { installedGitFixture } from "./installed-git-fixture.js";
+import { artifactLimits } from "../scripts/artifact-policy.js";
 import { compactConsumers } from "../scripts/consumer-layouts.js";
 import { createReceipt } from "../scripts/ci-proof.js";
 import {
@@ -570,6 +572,8 @@ test("package report compaction refuses absent standalone installed proof", () =
         defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
         policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
         policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
+        gitQualificationEntrySha256:
+          fixture.ctx.snapshot.gitQualificationEntrySha256,
       }),
     /Missing standalone CLI proof/u,
   );
@@ -606,6 +610,7 @@ test("agreement between all installed lanes cannot replace the frozen CLI or com
             observation.entrySha256 = wrong;
         } else {
           layout.nativeComponent.manifestSha256 = wrong;
+          layout.immutableGit.nativeComponent.manifestSha256 = wrong;
           layout.minimalCli.nativeComponent.manifestSha256 = wrong;
           proof.nativeComponent.manifestSha256 = wrong;
           for (const observation of proof.observations)
@@ -647,6 +652,10 @@ test("agreement between installed and performance evidence cannot replace the co
     consumer.standaloneCli.coreSourceInputsSha256 = wrong;
     for (const observation of consumer.standaloneCli.observations)
       observation.coreSourceInputsSha256 = wrong;
+    consumer.immutableGit = installedGitFixture(
+      consumer,
+      consumer.standaloneCli.layout,
+    );
   }
   for (const performance of Object.values(record.performance)) {
     performance.identities[0].nativeIdentity.coreSourceInputsSha256 = wrong;
@@ -834,6 +843,7 @@ test("release receives frozen policy descriptors in both installed report paths"
             ...report,
             layout,
             standaloneCli: { ...report.standaloneCli, layout },
+            immutableGit: installedGitFixture(report, layout),
           },
         ],
         [
@@ -986,6 +996,15 @@ function replaceFrozenDescriptor({ root, release }, path, mutate) {
   );
   root.minimalCli.policyInputsSha256 = digest;
   root.standaloneCli.policyInputsSha256 = digest;
+  root.immutableGit = installedGitFixture(
+    {
+      ...root,
+      minimalCli: { ...root.minimalCli, cohortVersion: cohort.cohortVersion },
+    },
+    root.layout,
+    undefined,
+    resolver,
+  );
 }
 
 test("embedded release versions are taken from the authenticated archived cohort", () => {
@@ -1114,6 +1133,135 @@ test("release refuses a successful report that omitted standalone installed proo
     /Missing standalone CLI proof/u,
   );
 });
+test("installed Git proof survives compaction and omission loses current CI and release credit", async () => {
+  const { fixture, record, reports, root, release } = laneInput();
+  const context = {
+    source: fixture.ctx.sha,
+    ...record.lane,
+    npm: root.npm,
+    defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+    policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
+    policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
+    gitQualificationEntrySha256:
+      fixture.ctx.snapshot.gitQualificationEntrySha256,
+  };
+  const receive = () =>
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    });
+  const check = (report) =>
+    verifyReport(report, release, record.lane, "transported archive", "root");
+  check(root);
+  const compact = compactConsumers(reports, context);
+  const receipt = await receive();
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(receipt)) <= artifactLimits.proofBytes,
+  );
+  assert.deepEqual(compact.root.immutableGit, root.immutableGit);
+  assert.deepEqual(
+    receipt.lanes[0].consumers.root.immutableGit,
+    root.immutableGit,
+  );
+  const missing = structuredClone(root);
+  delete missing.immutableGit;
+  assert.throws(() => check(missing), /Missing installed Git/u);
+  assert.throws(
+    () =>
+      compactConsumers(
+        reports.map((item) => (item === root ? missing : item)),
+        context,
+      ),
+    /Missing installed Git/u,
+  );
+  delete record.consumers.root.immutableGit;
+  await assert.rejects(receive(), /Missing installed Git/u);
+});
+
+test("the immutable Git receiver rejects substituted controls at both admission boundaries", async () => {
+  const { fixture, record, reports, root, release } = laneInput();
+  const context = {
+    source: fixture.ctx.sha,
+    ...record.lane,
+    npm: root.npm,
+    defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+    policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
+    policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
+    gitQualificationEntrySha256:
+      fixture.ctx.snapshot.gitQualificationEntrySha256,
+  };
+  const receive = () =>
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    });
+  const genuine = record.consumers.root.immutableGit;
+  for (const change of [
+    (p) => p.runs.pop(),
+    (p) => p.runs[1].observations.pop(),
+    (p) => {
+      p.runs[1] = { ...p.runs[0], phase: "offline" };
+    },
+    (p) => {
+      p.runs[0].downgrades[1].operationScope.policy = "repository";
+    },
+    (p) => {
+      p.runs[1].observations[1].argv[7] = "1".repeat(40);
+    },
+    (p) => {
+      const call = p.runs[0].observations[0];
+      call.stdout = call.stdout.trimEnd();
+    },
+    (p) => {
+      const call = p.runs[1].observations[1];
+      call.stdout = call.stdout
+        .split("\n")
+        .filter((line) => !line.includes('"type":"finding"'))
+        .join("\n");
+    },
+    (p) => {
+      p.layout = "isolated";
+    },
+    (p) => {
+      p.entrySha256 = "a".repeat(64);
+    },
+    (p) => {
+      p.archiveSha256 = "9".repeat(64);
+    },
+    (p) => {
+      p.coreSourceInputsSha256 = "0".repeat(64);
+    },
+  ]) {
+    const altered = structuredClone(genuine);
+    change(altered);
+    const report = { ...root, immutableGit: altered };
+    assert.throws(() =>
+      verifyReport(report, release, record.lane, "transported archive", "root"),
+    );
+    assert.throws(() =>
+      compactConsumers(
+        reports.map((item) => (item === root ? report : item)),
+        context,
+      ),
+    );
+    record.consumers.root.immutableGit = altered;
+    await assert.rejects(receive());
+  }
+  record.consumers.root.immutableGit = genuine;
+  record.consumers.isolated.immutableGit.runs = structuredClone(genuine.runs);
+  await assert.rejects(receive(), /Repeated installed Git fixture/u);
+});
+
 test("the complete standalone route survives compaction and both acceptance boundaries", async () => {
   const { fixture, record, reports, root, release } = laneInput();
   const context = {
@@ -1123,6 +1271,8 @@ test("the complete standalone route survives compaction and both acceptance boun
     defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
     policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
     policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
+    gitQualificationEntrySha256:
+      fixture.ctx.snapshot.gitQualificationEntrySha256,
   };
   const compact = compactConsumers(reports, context);
   assert.deepEqual(compact.root.standaloneCli, root.standaloneCli);
@@ -1153,6 +1303,8 @@ test("current readers refuse substituted or missing standalone observations", ()
     defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
     policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
     policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
+    gitQualificationEntrySha256:
+      fixture.ctx.snapshot.gitQualificationEntrySha256,
   };
   for (const change of [
     (proof) => {

@@ -10,6 +10,7 @@ import { jobNames, repository, workflow } from "../scripts/ci-proof.js";
 import { pythonVersion } from "../scripts/ci-host.js";
 import { ubuntuRunner, ubuntuRunnerPattern } from "../scripts/runner-policy.js";
 import { nodeMatrixFixture } from "./node-matrix-fixture.js";
+import { installedGitFixture } from "./installed-git-fixture.js";
 import {
   MINIMAL_CLI_CASES,
   MINIMAL_CLI_COMMANDS,
@@ -179,6 +180,7 @@ export function laneInput() {
       integrity: root.minimalCli.corePackage.integrity,
       files: [
         { path: "src/cli.js", sha256: "7".repeat(64) },
+        { path: "src/qualification-cli.js", sha256: "6".repeat(64) },
         ...frozenPolicyFixtureFiles(),
         {
           path: root.nativeComponent.directory + "/component.json",
@@ -218,6 +220,7 @@ export function qualifiedCiFixture(
       ]),
     ),
     cliEntrySha256: "7".repeat(64),
+    gitQualificationEntrySha256: "6".repeat(64),
     nativeManifestSha256: {
       "linux-x64": "d".repeat(64),
       "win32-x64": "d".repeat(64),
@@ -636,7 +639,7 @@ export function standaloneReceipt(
 }
 
 function withStandaloneReceipt(consumer, layout, nativeSourceInputsSha256) {
-  return {
+  const result = {
     ...consumer,
     standaloneCli: standaloneReceipt(
       consumer,
@@ -645,6 +648,7 @@ function withStandaloneReceipt(consumer, layout, nativeSourceInputsSha256) {
       nativeSourceInputsSha256[consumer.nativeComponent.platform],
     ),
   };
+  return { ...result, immutableGit: installedGitFixture(result, layout) };
 }
 
 /** Actions-shaped check and annotation responses, independent of the notice encoder. */

@@ -33,6 +33,7 @@ import {
   standaloneReceipt,
 } from "./ci-proof-fixture.js";
 import { createReceipt } from "../scripts/ci-proof.js";
+import { installedGitFixture } from "./installed-git-fixture.js";
 import { mkdirSync } from "node:fs";
 import { sha512 } from "../scripts/release-contract.js";
 
@@ -101,6 +102,9 @@ test("complete reuse admits all original attempts and layouts without invoking a
     snapshot.cliEntrySha256 = release.archive.files.find(
       ({ path }) => path === "src/cli.js",
     ).sha256;
+    snapshot.gitQualificationEntrySha256 = release.archive.files.find(
+      ({ path }) => path === "src/qualification-cli.js",
+    ).sha256;
     for (const platform of Object.keys(snapshot.nativeManifestSha256)) {
       snapshot.nativeManifestSha256[platform] = release.archive.files.find(
         ({ path }) =>
@@ -135,6 +139,11 @@ test("complete reuse admits all original attempts and layouts without invoking a
         release.archive.files.find((member) => member.path === "src/cli.js")
           .sha256,
         source,
+      );
+      consumer.immutableGit = installedGitFixture(
+        consumer,
+        layout,
+        f.ctx.snapshot.gitQualificationEntrySha256,
       );
       for (const report of Object.values(lane.performance)) {
         report.identities[0].nativeIdentity.coreSourceInputsSha256 = source;

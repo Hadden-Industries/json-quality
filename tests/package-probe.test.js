@@ -19,6 +19,30 @@ import { policyProvenance } from "../src/policy-provenance.js";
 import { validateJsonQualityEvent } from "../src/events.js";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
+function misattributeGitSyntax(events) {
+  const [policy, member] = events.filter((event) => event.type === "terminal");
+  const fieldNames = [
+    "parserComplete",
+    "findingCount",
+    "presentationChecked",
+    "qualityPassed",
+    "semanticRulesApplicable",
+    "formatEligible",
+    "normalizeEligible",
+    "contractSatisfied",
+    "diagnosticSha256",
+  ];
+  for (const field of fieldNames)
+    [policy[field], member[field]] = [member[field], policy[field]];
+  const index = events.findIndex((event) => event.type === "finding");
+  const [finding] = events.splice(index, 1);
+  events.splice(events.indexOf(policy), 0, {
+    ...finding,
+    path: policy.path,
+    source: policy.source,
+  });
+}
+
 test("maintained consumer corpus exercises the current public cohort before transported qualification", async (t) => {
   const root = temporaryRepository(t, "json-quality-consumer-corpus-");
   const policyBytes = Buffer.from(
@@ -85,7 +109,8 @@ test("maintained consumer corpus exercises the current public cohort before tran
     ].map((name) => name + " exit 1"),
   );
   const output = result.stdout;
-  verifyInstalledDowngradeRefusals(output);
+  const downgrades = verifyInstalledDowngradeRefusals(output);
+  assert.equal(downgrades.length, 2);
   assert.throws(
     () => verifyInstalledDowngradeRefusals(output.trimEnd()),
     /final line ending/u,
@@ -124,9 +149,28 @@ test("maintained consumer corpus exercises the current public cohort before tran
     defaultPolicySha256: frozen.defaultPolicySha256,
     entrySha256: digest(join(packageRoot, "src", "qualification-cli.js")),
   };
-  qualifyInstalledGit(options);
+  const observations = qualifyInstalledGit(options);
+  assert.deepEqual(
+    observations.map(({ exitCode }) => exitCode),
+    [0, 1],
+  );
+  for (const { argv, stdout } of observations) {
+    assert.deepEqual(argv.slice(0, 4), [
+      "--trusted-root",
+      "<fixture>",
+      "--candidate-root",
+      "<fixture>",
+    ]);
+    assert.ok(stdout.endsWith("\n"));
+    assert.ok(!stdout.includes(root));
+  }
   const spawn = childProcess.spawnSync;
-  for (const [status, mutate] of [
+  for (const [status, mutate, reason = /command evidence/u] of [
+    [
+      1,
+      misattributeGitSyntax,
+      /Git qualification observed different source assessments/u,
+    ],
     [
       0,
       (events) => {
@@ -173,7 +217,7 @@ test("maintained consumer corpus exercises the current public cohort before tran
     );
     syncBuiltinESMExports();
     try {
-      assert.throws(() => qualifyInstalledGit(options), /command evidence/u);
+      assert.throws(() => qualifyInstalledGit(options), reason);
       assert.equal(
         observed,
         true,

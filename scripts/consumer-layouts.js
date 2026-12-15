@@ -10,6 +10,7 @@ import {
   historical102Commands,
 } from "./historical-cli-1-0-2.js";
 import { validateStandaloneCli } from "./standalone-cli-contract.js";
+import { validateInstalledGit } from "./installed-git-contract.js";
 import { packageName } from "./release-identity.js";
 import { sha256 } from "./release-records.js";
 import {
@@ -34,6 +35,7 @@ const fields = [
   "installSource",
   "minimalCli",
   "standaloneCli",
+  "immutableGit",
   "policyControls",
 ];
 
@@ -66,6 +68,8 @@ export function validateConsumers(
     defaultPolicySha256,
     policyInputsSha256,
     policyControlsSha256,
+    gitQualificationEntrySha256,
+    observedGitObjects = new Set(),
   },
 ) {
   assert.deepEqual(
@@ -76,6 +80,7 @@ export function validateConsumers(
   const shared = ({
     minimalCli: _minimalCli,
     standaloneCli: _standaloneCli,
+    immutableGit: _immutableGit,
     ...value
   }) => value;
   assert.deepEqual(
@@ -144,6 +149,18 @@ export function validateConsumers(
       },
       value.nativeComponent,
       versions,
+    );
+    validateInstalledGit(
+      consumer.immutableGit,
+      {
+        ...consumer,
+        layout,
+        defaultPolicySha256,
+        gitQualificationEntrySha256,
+        coreSourceInputsSha256: consumer.standaloneCli.coreSourceInputsSha256,
+      },
+      { ...versions, policyInputsSha256 },
+      observedGitObjects,
     );
   }
   assert.deepEqual(

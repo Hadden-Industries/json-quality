@@ -111,6 +111,7 @@ export function gitSnapshot(directory = process.cwd()) {
     policyInputsSha256,
     policyControlsSha256,
     cliEntrySha256: digest(blob("src/cli.js")),
+    gitQualificationEntrySha256: digest(blob("src/qualification-cli.js")),
     nativeManifestSha256,
     nativeSourceInputsSha256,
   };
@@ -236,6 +237,7 @@ async function main(mode) {
         policyInputsSha256: ctx.snapshot.policyInputsSha256,
         policyControlsSha256: ctx.snapshot.policyControlsSha256,
         sourceInputsSha256: ctx.snapshot.nativeSourceInputsSha256[platform],
+        gitQualificationEntrySha256: ctx.snapshot.gitQualificationEntrySha256,
       },
     );
     const manifestSha256 = sha256(

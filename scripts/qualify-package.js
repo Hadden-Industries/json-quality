@@ -314,8 +314,11 @@ try {
   );
   // The trusted wrapper must actually refuse a smaller scope. A child exit
   // alone cannot establish which two requests reached the refusal boundary.
-  const checkPublicConsumer = (phase, refusalsPhase) => {
-    failureCode = installedFailureCodes[phase];
+  const qualificationEntrySha256 = coreFiles.find(
+    ({ path }) => path === "src/qualification-cli.js",
+  )?.sha256;
+  const checkPublicConsumer = (phase, probePhase, refusalsPhase) => {
+    failureCode = installedFailureCodes[probePhase];
     const output = runPublicConsumer(
       probe,
       fixture,
@@ -324,20 +327,23 @@ try {
         : undefined,
     );
     failureCode = installedFailureCodes[refusalsPhase];
-    verifyInstalledDowngradeRefusals(output);
-    qualifyInstalledGit({
+    const downgrades = verifyInstalledDowngradeRefusals(output);
+    const observations = qualifyInstalledGit({
       root: fixture,
       packageRoot: coreRoot,
       policyBytes: fixturePolicy,
       versions,
       coreSourceInputsSha256: direct.sourceInputsSha256,
       defaultPolicySha256: frozenDefaultPolicyDigest(coreFiles),
-      entrySha256: coreFiles.find(
-        ({ path }) => path === "src/qualification-cli.js",
-      )?.sha256,
+      entrySha256: qualificationEntrySha256,
     });
+    return { phase, downgrades, observations };
   };
-  checkPublicConsumer("public-consumer", "public-refusals");
+  const initialGit = checkPublicConsumer(
+    "initial",
+    "public-consumer",
+    "public-refusals",
+  );
   failureCode = installedFailureCodes["installed-payload"];
   const lock = JSON.parse(readFileSync(join(consumer, "package-lock.json")));
   if (
@@ -374,6 +380,7 @@ try {
     packageVersion: provenance.version,
     versions,
     coreSourceInputsSha256: direct.sourceInputsSha256,
+    nativeVersions: manifest.components,
   });
   assert.equal(
     minimalCli.policyInputsSha256,
@@ -432,7 +439,11 @@ try {
       phase: `${values.layout}-offline-reinstall`,
     },
   );
-  checkPublicConsumer("offline-public-consumer", "offline-public-refusals");
+  const offlineGit = checkPublicConsumer(
+    "offline",
+    "offline-public-consumer",
+    "offline-public-refusals",
+  );
   if (values.evidence) {
     failureCode = installedFailureCodes["recipient-evidence"];
     await recipientEvidence({
@@ -478,6 +489,22 @@ try {
     minimalCli: { ...minimalCli, ...minimalInstallation },
     standaloneCli,
     policyControls,
+  };
+  report.immutableGit = {
+    schemaVersion: 1,
+    layout: report.layout,
+    sourceCommit: report.sourceCommit,
+    archiveSha256: report.archiveSha256,
+    installSource: report.installSource,
+    node: report.node,
+    npm: report.npm,
+    platform: report.platform,
+    nativeComponent,
+    cohortVersion: versions.cohortVersion,
+    eventSchemaVersion: versions.eventSchemaVersion,
+    coreSourceInputsSha256: direct.sourceInputsSha256,
+    entrySha256: qualificationEntrySha256,
+    runs: [initialGit, offlineGit],
   };
   if (values.output)
     writeFileSync(values.output, JSON.stringify(report, null, 2) + "\n", {

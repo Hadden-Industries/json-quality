@@ -269,6 +269,7 @@ export function readInstalledCliEvidence(
     versions,
     defaultPolicySha256,
     coreSourceInputsSha256,
+    nativeVersions,
     sources,
     terminal: expected,
     candidates = [],
@@ -320,6 +321,14 @@ export function readInstalledCliEvidence(
         coreSourceInputsSha256,
         "Installed CLI observed a different verified native component",
       );
+    for (const field of ["icuVersion", "unicodeVersion"])
+      if (event[field] !== undefined)
+        assert.equal(
+          event[field],
+          nativeVersions?.[field],
+          "Installed CLI observed a different verified native version: " +
+            field,
+        );
   }
   const terminal = observer.finish({ status: result.status, complete: true });
   if (request.policy === "repository") {
@@ -383,7 +392,7 @@ export function readInstalledCliEvidence(
     assert.equal(checked.excludedSourceCount, "0");
     assert.equal(checked.prunedDirectoryCount, "0");
   }
-  return opening;
+  return { opening, events };
 }
 
 export function assertInstalledPolicyDigest(
@@ -413,14 +422,17 @@ export function verifyInstalledDowngradeRefusals(stdout) {
       true,
       "Invalid installed downgrade refusal",
     );
-  assert.deepEqual(
-    refusals.map(({ requestId, type, operation, code, operationScope }) => ({
+  const observations = refusals.map(
+    ({ requestId, type, operation, code, operationScope }) => ({
       requestId,
       type,
       operation,
       code,
       operationScope,
-    })),
+    }),
+  );
+  assert.deepEqual(
+    observations,
     [
       {
         requestId: "packed-downgrade-selected",
@@ -447,6 +459,177 @@ export function verifyInstalledDowngradeRefusals(stdout) {
     ],
     "Installed downgrade refusal differs from the requested check scope",
   );
+  return observations;
+}
+
+const gitPolicyPath = ".json-quality.json";
+const gitValuePath = "consumer-qualification-value.json";
+
+const gitSourceAssessment = (path, passed) => ({
+  path,
+  scope: "source",
+  parserComplete: passed,
+  rulesComplete: true,
+  semanticRulesApplicable: passed,
+  presentationSelected: true,
+  presentationChecked: passed,
+  diagnosticsComplete: true,
+  domainAdmission: "unassessed",
+  qualityPassed: passed,
+  expectedMatched: null,
+  contractSatisfied: passed,
+  formatEligible: passed,
+  normalizeEligible: passed,
+  findingCount: passed ? "0" : "1",
+  linkedExpectationsComplete: false,
+});
+
+/** Verify the two independently known Git inputs before retaining any report events. */
+export function verifyInstalledGitResult(
+  result,
+  {
+    root,
+    qualification,
+    policyBytes,
+    input,
+    requestId,
+    expected,
+    versions,
+    coreSourceInputsSha256,
+    defaultPolicySha256,
+  },
+) {
+  assert.equal(result.status, expected, result.stderr + result.stdout);
+  assert.ok(typeof root === "string" && root.length > 0);
+  const passed = expected === 0;
+  const { opening, events } = readInstalledCliEvidence(
+    result,
+    {
+      operation: "qualify-git",
+      kind: "immutable-git-json",
+      policy: "trusted-git",
+      requestId,
+      qualification,
+    },
+    {
+      versions,
+      coreSourceInputsSha256,
+      sources: [
+        [gitPolicyPath, policyBytes],
+        [gitValuePath, input],
+      ],
+      terminal: {
+        type: "execution-terminal",
+        qualification,
+        inventoryComplete: true,
+        linkedExpectationsComplete: true,
+        sourceObservationsComplete: true,
+        diagnosticsComplete: true,
+        domainComplete: false,
+        inventoryMemberCount: "2",
+        excludedSourceCount: "0",
+        prunedDirectoryCount: "0",
+        qualityPassed: passed,
+        contractSatisfied: passed,
+      },
+    },
+  );
+  for (const event of events)
+    assert.equal(
+      event.root,
+      undefined,
+      "Installed Git evidence must not expose a fixture root",
+    );
+  assert.deepEqual(opening.qualification, qualification);
+  assert.deepEqual(opening.configurationOrigin, {
+    kind: "git-blob",
+    path: gitPolicyPath,
+    commitId: qualification.trustedCommitId,
+    blobId: qualification.trustedPolicyBlobId,
+  });
+  assert.equal(opening.configurationBytesSha256, digest(policyBytes));
+  assert.equal(
+    opening.configurationByteLength,
+    String(Buffer.byteLength(policyBytes)),
+  );
+  assertInstalledPolicyDigest(opening, defaultPolicySha256);
+  assert.equal(
+    policyInputsDigest(versions.cohortVersion, {
+      configurationOrigin: { kind: "repository-absence", path: gitPolicyPath },
+      defaultPolicySha256,
+      policyResolverInputsSha256: opening.policyResolverInputsSha256,
+    }),
+    versions.policyInputsSha256,
+    "Installed Git qualification observed a different frozen policy resolver",
+  );
+  const assessments = [
+    gitSourceAssessment(gitPolicyPath, true),
+    gitSourceAssessment(gitValuePath, passed),
+  ];
+  assert.deepEqual(
+    events
+      .filter((event) => event.type === "terminal")
+      .map((event) =>
+        Object.fromEntries(
+          Object.keys(assessments[0]).map((key) => [key, event[key]]),
+        ),
+      ),
+    assessments,
+    "Installed Git qualification observed different source assessments",
+  );
+  assert.deepEqual(
+    events
+      .filter((event) => event.type === "finding")
+      .map(
+        ({
+          path,
+          scope,
+          severity,
+          phase,
+          messageId,
+          line,
+          column,
+          endLine,
+          endColumn,
+          ruleId,
+          value,
+          arguments: args,
+        }) => ({
+          path,
+          scope,
+          severity,
+          phase,
+          messageId,
+          line,
+          column,
+          endLine,
+          endColumn,
+          ruleId,
+          value,
+          arguments: args,
+        }),
+      ),
+    passed
+      ? []
+      : [
+          {
+            path: gitValuePath,
+            scope: "source",
+            severity: "error",
+            phase: "syntax",
+            messageId: "syntax",
+            line: "1",
+            column: "2",
+            endLine: "1",
+            endColumn: "2",
+            ruleId: null,
+            value: null,
+            arguments: {},
+          },
+        ],
+    "Installed Git qualification observed different syntax attribution",
+  );
+  return events;
 }
 
 /** Exercise the real installed qualifier with independent detached fixture objects. */
@@ -459,8 +642,7 @@ export function qualifyInstalledGit({
   defaultPolicySha256,
   entrySha256,
 }) {
-  const policyPath = ".json-quality.json";
-  assert.deepEqual(readFileSync(join(root, policyPath)), policyBytes);
+  assert.deepEqual(readFileSync(join(root, gitPolicyPath)), policyBytes);
   // Use only an alternate index and unreferenced Git objects in this disposable
   // repo. Suppress inherited Git locations, configuration and signing defaults.
   const observation = randomUUID();
@@ -514,127 +696,87 @@ export function qualifyInstalledGit({
     "Installed Git qualification entry differs from frozen archive",
   );
   const policyBlob = hashObject(policyBytes);
-  const path = "consumer-qualification-value.json";
+  const observations = [];
   const good = Buffer.from('{\n  "value": 1.00\n}\n');
   const bad = Buffer.from("{");
   let workingCreated = false;
   try {
-    add(policyPath, policyBlob);
-    add(path, hashObject(Buffer.from("0\n")));
+    add(gitPolicyPath, policyBlob);
+    add(gitValuePath, hashObject(Buffer.from("0\n")));
     const trusted = commit("trusted immutable fixture");
-    add(path, hashObject(good));
+    add(gitValuePath, hashObject(good));
     const candidate = commit("valid immutable fixture");
-    add(path, hashObject(bad));
+    add(gitValuePath, hashObject(bad));
     const broken = commit("invalid immutable fixture");
     const commits = [trusted, candidate, broken];
     for (const oid of commits) assert.match(oid, /^[a-f0-9]{40}$/u);
     assert.equal(new Set(commits).size, commits.length);
     // Valid committed data must still pass beside invalid working bytes at the
     // same physical path. All three Git commits contain synthetic JSON only.
-    writeFileSync(join(root, path), bad, { flag: "wx" });
+    writeFileSync(join(root, gitValuePath), bad, { flag: "wx" });
     workingCreated = true;
     for (const [oid, input, expected] of [
       [candidate, good, 0],
       [broken, bad, 1],
     ]) {
       const requestId = "packed-qualification-" + expected;
-      const result = spawnSync(
-        process.execPath,
-        [
-          entry,
-          "--trusted-root",
-          root,
-          "--candidate-root",
-          root,
-          "--trusted-commit-id",
-          trusted,
-          "--candidate-commit-id",
-          oid,
-          "--request-id",
-          requestId,
-        ],
-        {
-          cwd: root,
-          env: Object.fromEntries(
-            Object.entries(environment).filter(
-              ([name]) => !/^JSON_QUALITY_/iu.test(name),
-            ),
+      const argv = [
+        "--trusted-root",
+        root,
+        "--candidate-root",
+        root,
+        "--trusted-commit-id",
+        trusted,
+        "--candidate-commit-id",
+        oid,
+        "--request-id",
+        requestId,
+      ];
+      const result = spawnSync(process.execPath, [entry, ...argv], {
+        cwd: root,
+        env: Object.fromEntries(
+          Object.entries(environment).filter(
+            ([name]) => !/^JSON_QUALITY_/iu.test(name),
           ),
-          encoding: "utf8",
-          timeout: 15000,
-          maxBuffer: 2097152,
-          windowsHide: true,
-        },
-      );
-
-      assert.equal(result.status, expected, result.stderr + result.stdout);
-      const qualification = {
-        trustedCommitId: trusted,
-        candidateCommitId: oid,
-        trustedPolicyBlobId: policyBlob,
-        scope: "immutable-git-json",
-      };
-      const opening = readInstalledCliEvidence(
-        result,
-        {
-          operation: "qualify-git",
-          kind: "immutable-git-json",
-          policy: "trusted-git",
-          requestId,
-          qualification,
-        },
-        {
-          versions,
-          coreSourceInputsSha256,
-          sources: [
-            [policyPath, policyBytes],
-            [path, input],
-          ],
-          terminal: {
-            type: "execution-terminal",
-            qualification,
-            inventoryComplete: true,
-            linkedExpectationsComplete: true,
-            sourceObservationsComplete: true,
-            diagnosticsComplete: true,
-            domainComplete: false,
-            inventoryMemberCount: "2",
-            excludedSourceCount: "0",
-            prunedDirectoryCount: "0",
-            qualityPassed: expected === 0,
-            contractSatisfied: expected === 0,
-          },
-        },
-      );
-      assert.deepEqual(opening.qualification, qualification);
-      assert.deepEqual(opening.configurationOrigin, {
-        kind: "git-blob",
-        path: policyPath,
-        commitId: trusted,
-        blobId: policyBlob,
+        ),
+        encoding: "utf8",
+        timeout: 15000,
+        maxBuffer: 2097152,
+        windowsHide: true,
       });
-      assert.equal(opening.configurationBytesSha256, digest(policyBytes));
-      assert.equal(opening.configurationByteLength, String(policyBytes.length));
-      assertInstalledPolicyDigest(opening, defaultPolicySha256);
-      assert.equal(
-        policyInputsDigest(versions.cohortVersion, {
-          configurationOrigin: { kind: "repository-absence", path: policyPath },
-          defaultPolicySha256,
-          policyResolverInputsSha256: opening.policyResolverInputsSha256,
-        }),
-        versions.policyInputsSha256,
-        "Installed Git qualification observed a different frozen policy resolver",
-      );
+
+      verifyInstalledGitResult(result, {
+        root: realpathSync(root),
+        qualification: {
+          trustedCommitId: trusted,
+          candidateCommitId: oid,
+          trustedPolicyBlobId: policyBlob,
+          scope: "immutable-git-json",
+        },
+        policyBytes,
+        input,
+        requestId,
+        expected,
+        versions,
+        coreSourceInputsSha256,
+        defaultPolicySha256,
+      });
+      observations.push({
+        argv: argv.map((value) => (value === root ? "<fixture>" : value)),
+        exitCode: result.status,
+        stdout: result.stdout,
+      });
     }
-    assert.deepEqual(readFileSync(join(root, path)), bad);
-    assert.deepEqual(readFileSync(join(root, policyPath)), policyBytes);
+    assert.deepEqual(readFileSync(join(root, gitValuePath)), bad);
+    assert.deepEqual(readFileSync(join(root, gitPolicyPath)), policyBytes);
   } finally {
     rmSync(index, { force: true });
-    if (workingCreated) rmSync(join(root, path));
+    if (workingCreated) rmSync(join(root, gitValuePath));
   }
   assert.equal(git(["ls-files", "--stage"]), indexBefore);
   assert.equal(refs(), refsBefore);
   assert.equal(git(["symbolic-ref", "HEAD"]), headBefore);
+  return observations;
 }
 
 /** Run from the graph root whose npm-generated lock is part of discovery. */
@@ -646,6 +788,7 @@ export function qualifyMinimalCli({
   packageVersion,
   versions,
   coreSourceInputsSha256,
+  nativeVersions,
 }) {
   const metadataBytes = readFileSync(join(root, "package.json")),
     metadata = JSON.parse(metadataBytes),
@@ -771,6 +914,7 @@ export function qualifyMinimalCli({
       versions,
       defaultPolicySha256,
       coreSourceInputsSha256,
+      nativeVersions,
       ...evidence,
     });
   };
@@ -1033,7 +1177,7 @@ export function qualifyMinimalCli({
     rmSync(policy);
     prepare("{}\n");
     run(["check"], 0);
-    const execution = proveCheck(checkRequests.repository, {
+    const { opening: execution } = proveCheck(checkRequests.repository, {
       kind: "repository",
       sources: repositorySources("{}\n"),
       terminal: checkedRepository(true),
