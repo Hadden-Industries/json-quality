@@ -956,6 +956,61 @@ test("NFC preview claims fit the candidate and identify the original escaped key
   assert.throws(() => replay(request, short));
 });
 
+test("selected finding totals agree with all completed physical and virtual sources when supplied", (t) => {
+  const root = temporaryDirectory(t, "selection-count-");
+  writeFileSync(join(root, "a.json"), "1\n");
+  writeFileSync(join(root, "b.json"), "{");
+  for (const [args, input, request, status, count] of [
+    [
+      ["a.json"],
+      undefined,
+      { kind: "selected-files", files: ["a.json"] },
+      0,
+      "0",
+    ],
+    [
+      ["a.json", "b.json"],
+      undefined,
+      { kind: "selected-files", files: ["a.json", "b.json"] },
+      1,
+      "1",
+    ],
+    [
+      ["--stdin", "--stdin-filepath", "a.json"],
+      "1\n",
+      { kind: "stdin", stdinPath: "a.json" },
+      0,
+      "0",
+    ],
+    [
+      ["--stdin", "--stdin-filepath", "a.json"],
+      "{",
+      { kind: "stdin", stdinPath: "a.json" },
+      1,
+      "1",
+    ],
+  ]) {
+    const result = run(
+      root,
+      ["check", "--ndjson", "--request-id", "bind", ...args],
+      input,
+    );
+    assert.equal(result.status, status, result.stderr + result.stdout);
+    const records = result.stdout.trim().split("\n").map(JSON.parse);
+    const end = records.at(-1),
+      scope = { ...request, operation: "check" };
+    assert.equal(end.type, "selection-terminal");
+    delete end.findingCount;
+    replay(scope, records, status);
+    end.findingCount = count;
+    assert.ok(validateJsonQualityEvent(end));
+    replay(scope, records, status);
+    end.findingCount = String(BigInt(count) + 1n);
+    assert.ok(validateJsonQualityEvent(end));
+    assert.throws(() => replay(scope, records, status));
+  }
+});
+
 test("physical checks and stdin never assert logical provider linkage", (t) => {
   const root = temporaryRepository(t, "physical-linkage-");
   writeFileSync(join(root, "data.json"), "1\n");

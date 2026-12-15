@@ -1,18 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
 import { budgets } from "../scripts/qualification-process.js";
 import test from "node:test";
-import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import { publicConsumerFailure } from "../scripts/qualify-installed.js";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { temporaryRepository } from "./temporary-repository.js";
+import {
+  qualifyInstalledGit,
+  verifyInstalledDowngradeRefusals,
+} from "../scripts/consumer-cli-probe.js";
+import { installedNativeComponent } from "../src/installed-component.js";
+import { policyProvenance } from "../src/policy-provenance.js";
+import { validateJsonQualityEvent } from "../src/events.js";
+import cohort from "../schemas/contract-cohort.json" with { type: "json" };
 
-test("maintained consumer corpus exercises the current public cohort before transported qualification", (t) => {
+test("maintained consumer corpus exercises the current public cohort before transported qualification", async (t) => {
   const root = temporaryRepository(t, "json-quality-consumer-corpus-");
-  writeFileSync(
-    join(root, ".json-quality.json"),
+  const policyBytes = Buffer.from(
     JSON.stringify(
       {
         schemaVersion: 4,
@@ -34,6 +43,7 @@ test("maintained consumer corpus exercises the current public cohort before tran
       2,
     ) + "\n",
   );
+  writeFileSync(join(root, ".json-quality.json"), policyBytes);
   writeFileSync(join(root, "source.json"), "{}\n");
   const probe = fileURLToPath(
     new URL("../scripts/consumer-probe.mjs", import.meta.url),
@@ -70,9 +80,108 @@ test("maintained consumer corpus exercises the current public cohort before tran
       "collision",
       "native",
       "linked",
-      "immutable-git",
       "eslint",
       "cli",
     ].map((name) => name + " exit 1"),
   );
+  const output = result.stdout;
+  verifyInstalledDowngradeRefusals(output);
+  assert.throws(
+    () => verifyInstalledDowngradeRefusals(output.trimEnd()),
+    /final line ending/u,
+  );
+  const refusals = output
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const raw = refusals.find(
+    (event) => event.requestId === "packed-downgrade-raw",
+  );
+  assert.equal(raw.operationScope.policy, "explicit-contract");
+  raw.operationScope.policy = "repository";
+  assert.ok(validateJsonQualityEvent(raw));
+  const substituted =
+    refusals.map((event) => JSON.stringify(event)).join("\n") + "\n";
+  assert.throws(
+    () => verifyInstalledDowngradeRefusals(substituted),
+    /differs from the requested check scope/u,
+  );
+
+  const packageRoot = fileURLToPath(new URL("../", import.meta.url));
+  const digest = (file) =>
+    createHash("sha256").update(readFileSync(file)).digest("hex");
+  const frozen = policyProvenance(
+    { kind: "repository-absence", path: ".json-quality.json" },
+    null,
+  );
+  const { manifest } = await installedNativeComponent();
+  const options = {
+    root,
+    packageRoot,
+    policyBytes,
+    versions: { ...cohort, policyInputsSha256: frozen.policyInputsSha256 },
+    coreSourceInputsSha256: manifest.sourceInputsSha256,
+    defaultPolicySha256: frozen.defaultPolicySha256,
+    entrySha256: digest(join(packageRoot, "src", "qualification-cli.js")),
+  };
+  qualifyInstalledGit(options);
+  const spawn = childProcess.spawnSync;
+  for (const [status, mutate] of [
+    [
+      0,
+      (events) => {
+        events.at(-1).qualification.candidateCommitId = "f".repeat(40);
+      },
+    ],
+    [
+      0,
+      (events) => {
+        events.push(events.at(-1));
+      },
+    ],
+    [
+      1,
+      (events) => {
+        events.splice(1, events.length - 2);
+      },
+    ],
+  ]) {
+    let observed = false;
+    const substitution = t.mock.method(
+      childProcess,
+      "spawnSync",
+      function (executable, args, settings) {
+        const result = Reflect.apply(spawn, this, [executable, args, settings]);
+        if (
+          !args[0].endsWith("qualification-cli.js") ||
+          result.status !== status
+        )
+          return result;
+        observed = true;
+        const events = result.stdout
+          .trimEnd()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        mutate(events);
+        assert.ok(events.every(validateJsonQualityEvent));
+        return {
+          ...result,
+          stdout:
+            events.map((event) => JSON.stringify(event)).join("\n") + "\n",
+        };
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => qualifyInstalledGit(options), /command evidence/u);
+      assert.equal(
+        observed,
+        true,
+        "The real qualifier must have produced the mutated stream",
+      );
+    } finally {
+      substitution.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
 });

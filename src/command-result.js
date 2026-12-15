@@ -267,6 +267,7 @@ export function commandEvidence(
     /** @type {string|undefined} */ previousWrite,
     /** @type {string|undefined} */ previousPreview,
     sources = 0n,
+    originalFindings = 0n,
     physicalInputs = 0n,
     streamInputs = 0n,
     mandatoryProtected = 0n,
@@ -1353,6 +1354,7 @@ export function commandEvidence(
       )
         unsafeOriginal = true;
       sources++;
+      originalFindings += source.findings;
       quality &&= event.qualityPassed;
       satisfied &&= event.contractSatisfied;
     } else {
@@ -1554,6 +1556,8 @@ export function commandEvidence(
           repositoryDone ||
           !event.diagnosticsComplete ||
           event.type !== (full ? "execution-terminal" : "selection-terminal") ||
+          (event.findingCount !== undefined &&
+            event.findingCount !== String(originalFindings)) ||
           event.qualityPassed !== quality ||
           event.contractSatisfied !== satisfied
         )

@@ -405,6 +405,7 @@ const report = {
   progressPath,
 };
 const eventValidators = new Map();
+const policyProvenances = new Map();
 for (const [variant, source] of variants) {
   report.subjects[variant] = await subjectIdentity(source);
   const cohort = JSON.parse(
@@ -414,7 +415,31 @@ for (const [variant, source] of variants) {
     Number.isSafeInteger(cohort.eventSchemaVersion) &&
       cohort.eventSchemaVersion > 0,
   );
+  assert.ok(
+    [6, 7].includes(cohort.eventSchemaVersion),
+    "Unsupported measured event version",
+  );
+  const component = JSON.parse(
+    await readFile(
+      join(
+        source,
+        "native/prebuilt",
+        process.platform + "-" + process.arch,
+        "component.json",
+      ),
+      "utf8",
+    ),
+  );
   report.subjects[variant].eventSchemaVersion = cohort.eventSchemaVersion;
+  report.subjects[variant].implementation = {
+    coreSourceInputsSha256: component.sourceInputsSha256,
+    icuVersion: component.components.icuVersion,
+    unicodeVersion: component.components.unicodeVersion,
+  };
+  const { policyProvenance } = await import(
+    pathToFileURL(join(source, "src/policy-provenance.js"))
+  );
+  policyProvenances.set(variant, policyProvenance);
   const { validateJsonQualityEvent } = await import(
     pathToFileURL(join(source, "src/events.js"))
   );
@@ -723,6 +748,11 @@ function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
         !badSyntax,
         true,
         !badSyntax,
+        true,
+        !badSyntax && path !== protectedName,
+        !badSyntax && finding?.[2] !== "format-contract",
+        !badSyntax && finding?.[2] !== "unnormalized",
+        "unassessed",
         repository ? false : null,
         path === protectedName ? true : null,
         !finding,
@@ -747,6 +777,11 @@ function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
         true,
         true,
         true,
+        true,
+        true,
+        true,
+        true,
+        "unassessed",
         null,
         null,
         true,
@@ -760,6 +795,12 @@ function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
     originals: checked.digest("hex"),
     candidates: transformed.digest("hex"),
   };
+}
+
+function implementationMatches(event, variant) {
+  return Object.entries(report.subjects[variant].implementation).every(
+    ([key, identity]) => event?.[key] === undefined || event[key] === identity,
+  );
 }
 
 function fixtureEvents(
@@ -781,6 +822,43 @@ function fixtureEvents(
     event.schemaVersion === report.subjects[variant].eventSchemaVersion;
   if (witness?.schemaValid !== true || !correlated(sample.final))
     issues.push("output does not satisfy the measured subject event contract");
+  if (
+    report.subjects[variant].eventSchemaVersion === 7 &&
+    witness?.commandValid !==
+      (spec.exit === 2 &&
+      witness?.opening === null &&
+      witness?.commandValid === null
+        ? null
+        : true)
+  )
+    issues.push("output does not satisfy complete command evidence");
+  const policy = policyProvenances.get(variant)(
+    { kind: "repository-file", path: ".json-quality.json" },
+    {
+      sha256: manifest.policy.sha256,
+      byteLength: String(manifest.policy.bytes),
+    },
+  );
+  if (
+    witness?.implementationValid !== true ||
+    ![
+      witness?.opening,
+      witness?.executionTerminal,
+      witness?.preflight,
+      sample.final,
+    ].every((event) => implementationMatches(event, variant)) ||
+    (witness?.opening &&
+      (sample.coreSourceInputsSha256 !==
+        report.subjects[variant].implementation.coreSourceInputsSha256 ||
+        witness.opening.coreSourceInputsSha256 !==
+          report.subjects[variant].implementation.coreSourceInputsSha256 ||
+        !Object.entries(policy).every(([key, value]) =>
+          isDeepStrictEqual(witness.opening[key], value),
+        )))
+  )
+    issues.push(
+      "measured component or policy identity disagrees with frozen fixture inputs",
+    );
   if (witness?.valid !== true || witness.first !== protocol.opening)
     issues.push("invalid event sequence witness");
   const repository = spec.scope === "repository";
@@ -886,6 +964,167 @@ function repositoryVerdict(final, manifest, operation, variant, root, passed) {
     final.excludedSourceCount === "0" &&
     final.prunedDirectoryCount === "0"
   );
+}
+
+function normalizationWitness(spec, index, fixture) {
+  const digest = createHash("sha256");
+  if (!spec.changed) return { changes: [], sha256: digest.digest("hex") };
+  const { original } = targetFixture(
+    index ? 0 : options.payloadBytes,
+    true,
+    index,
+    "normalize",
+  );
+  const decoded = Buffer.from("e\u0301");
+  const normalized = Buffer.from("é");
+  const raw = Buffer.from('"e\u0301"');
+  const offset = original.indexOf(raw);
+  assert.notEqual(offset, -1, "NFC fixture must contain the original spelling");
+  const change = {
+    sourceByteOffset: String(offset),
+    rawByteLength: String(raw.length),
+    valueKind: "string",
+    pointer: "/label",
+    decodedByteLength: String(decoded.length),
+    decodedSha256: identify(decoded).sha256,
+    normalizedByteLength: String(normalized.length),
+    normalizedSha256: identify(normalized).sha256,
+  };
+  for (const value of Object.values(change))
+    digest
+      .update(String(Buffer.byteLength(value)))
+      .update(":")
+      .update(value);
+  return {
+    changes: [
+      {
+        ...change,
+        sourceByteLength: String(fixture.original.bytes),
+        sourceSha256: fixture.original.sha256,
+      },
+    ],
+    sha256: digest.digest("hex"),
+  };
+}
+
+function fixtureEffects(
+  sample,
+  spec,
+  variant,
+  manifest,
+  call,
+  protocol,
+  targets,
+  operation,
+  issues,
+) {
+  const validator = eventValidators.get(variant);
+  const eventMatches = (event, type, path) =>
+    validator(event) &&
+    event.type === type &&
+    event.path === path &&
+    event.requestId === call?.id &&
+    event.schemaVersion === report.subjects[variant].eventSchemaVersion &&
+    implementationMatches(event, variant);
+  const identityMatches = (observed, expected) =>
+    observed?.sha256 === expected.sha256 &&
+    observed?.byteLength === String(expected.bytes);
+  const projected = protocol.candidateCount ? targets : [];
+  const delivered = !spec.refusal && !spec.check ? projected : [];
+  const written = spec.write && spec.changed ? delivered : [];
+  const formatted = !spec.write && operation === "format" ? delivered : [];
+  const normalized = !spec.write && operation === "normalize" ? delivered : [];
+  for (const [actual, expected] of [
+    [sample.deliveredCandidates, projected],
+    [sample.written, written],
+    [sample.candidates ?? {}, formatted],
+    [sample.normalizationChanges, normalized],
+  ]) {
+    if (
+      !record(actual) ||
+      !isDeepStrictEqual(Object.keys(actual).sort(), [...expected].sort())
+    )
+      issues.push(
+        "transform records disagree with the expected fixture membership",
+      );
+  }
+  for (const name of projected) {
+    const index = manifest.selected.findIndex((member) => member.path === name);
+    const fixture = manifest.selected[index];
+    const candidate = sample.deliveredCandidates?.[name];
+    const changed =
+      fixture.original.sha256 !== fixture.candidate.sha256 ||
+      fixture.original.bytes !== fixture.candidate.bytes;
+    if (
+      !eventMatches(candidate, "source", name) ||
+      candidate.scope !== "candidate" ||
+      !identityMatches(candidate?.source, fixture.candidate) ||
+      !identityMatches(candidate, fixture.candidate) ||
+      (variant === "candidate" &&
+        (candidate.candidateKind !== "physical" ||
+          candidate.sourceSha256 !== fixture.original.sha256 ||
+          candidate.sourceByteLength !== String(fixture.original.bytes) ||
+          candidate.changed !== changed)) ||
+      !identityMatches(
+        sample.native.candidateIdentities[name],
+        fixture.candidate,
+      ) ||
+      !identityMatches(sample.native.retainedIdentities[name], fixture.original)
+    )
+      issues.push(
+        "candidate and native original or bound bytes disagree for " + name,
+      );
+    if (written.includes(name)) {
+      const effect = sample.written?.[name];
+      if (
+        !eventMatches(effect, "written", name) ||
+        effect.operation !== operation ||
+        !identityMatches(effect, fixture.candidate) ||
+        !identityMatches(
+          sample.native.acknowledgedBoundIdentities[name],
+          fixture.candidate,
+        )
+      )
+        issues.push(
+          "write acknowledgement operation or bytes disagree for " + name,
+        );
+    }
+    if (formatted.includes(name)) {
+      const preview = sample.candidates?.[name];
+      if (
+        !eventMatches(preview, "format-preview-change", name) ||
+        preview.operation !== operation ||
+        preview.changed !== changed ||
+        preview.sourceSha256 !== fixture.original.sha256 ||
+        preview.sourceByteLength !== String(fixture.original.bytes) ||
+        preview.candidateSha256 !== fixture.candidate.sha256 ||
+        preview.candidateByteLength !== String(fixture.candidate.bytes)
+      )
+        issues.push(
+          "format preview change or source identities disagree for " + name,
+        );
+    }
+    if (normalized.includes(name)) {
+      const expected = normalizationWitness(spec, index, fixture);
+      const changes = sample.normalizationChanges?.[name];
+      if (
+        candidate?.normalizationChangesSha256 !== expected.sha256 ||
+        !Array.isArray(changes) ||
+        changes.length !== expected.changes.length ||
+        changes.some(
+          (change, i) =>
+            !eventMatches(change, "normalization-preview-change", name) ||
+            change.operation !== operation ||
+            !Object.entries(expected.changes[i]).every(
+              ([key, value]) => change[key] === value,
+            ),
+        )
+      )
+        issues.push(
+          "NFC preview span or sequence digest disagrees for " + name,
+        );
+    }
+  }
 }
 
 function validate(sample, spec, variant, manifest, actual, call, root) {
@@ -1006,22 +1245,17 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
     )
       issues.push("standalone selected route launched a process");
   }
-  const same = (observed, expected) =>
-    observed?.sha256 === expected.sha256 &&
-    observed?.byteLength === String(expected.bytes);
-  for (const name of protocol.candidateCount ? targets : []) {
-    const fixture = manifest.selected.find((member) => member.path === name);
-    const delivered = sample.deliveredCandidates?.[name];
-    if (
-      !same(delivered, fixture.candidate) ||
-      ((variant === "candidate" || delivered?.originalSha256 !== undefined) &&
-        delivered?.originalSha256 !== fixture.original.sha256) ||
-      !same(sample.native.candidateIdentities[name], fixture.candidate)
-    )
-      issues.push("candidate and native bound digest disagree for " + name);
-    if (!same(sample.native.retainedIdentities[name], fixture.original))
-      issues.push("retained native original disagrees for " + name);
-  }
+  fixtureEffects(
+    sample,
+    spec,
+    variant,
+    manifest,
+    call,
+    protocol,
+    targets,
+    operation,
+    issues,
+  );
   if (expectedExit === 0 && !spec.check) {
     if (
       sample.final?.complete !== true ||
@@ -1049,43 +1283,6 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
         )
       )
         issues.push("observed replacements differ from changed targets");
-    }
-    for (const name of targets) {
-      const fixture = manifest.selected.find((member) => member.path === name);
-      if (spec.write && spec.changed) {
-        if (
-          !same(sample.written?.[name], fixture.candidate) ||
-          !same(
-            sample.native.acknowledgedBoundIdentities[name],
-            fixture.candidate,
-          )
-        )
-          issues.push("write acknowledgement digest disagrees for " + name);
-      } else if (!spec.write && operation === "format") {
-        const candidate = sample.candidates?.[name];
-        if (
-          !candidate ||
-          candidate.originalSha256 !== fixture.original.sha256 ||
-          candidate.candidateSha256 !== fixture.candidate.sha256
-        )
-          issues.push("incorrect independent candidate digest for " + name);
-      } else if (!spec.write && operation === "normalize") {
-        const changes = sample.normalizationChanges?.[name];
-        if (
-          !Array.isArray(changes) ||
-          changes.length !== Number(spec.changed) ||
-          changes.some(
-            (change) =>
-              !record(change) ||
-              change.pointer !== "/label" ||
-              change.originalSha256 !== fixture.original.sha256 ||
-              change.decodedSha256 !==
-                identify(Buffer.from("e\u0301")).sha256 ||
-              change.normalizedSha256 !== identify(Buffer.from("é")).sha256,
-          )
-        )
-          issues.push("incorrect NFC preview span evidence for " + name);
-      }
     }
   }
   if (spec.check) {
@@ -1118,7 +1315,9 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
         final.complete !== true ||
         final.inputKind !== "physical" ||
         final.policyObservationComplete !== true ||
-        final.inputComplete !== undefined
+        final.inputComplete !== undefined ||
+        (final.findingCount !== undefined &&
+          final.findingCount !== String(protocol.eventCounts.finding ?? 0))
       )
         issues.push("missing complete check verdict in the expected scope");
       if (
@@ -1231,6 +1430,7 @@ async function runCase(variant, source, spec, repetition) {
         selected: spec.scope === "selected",
         unrelatedFiles: options.unrelatedFiles,
         schemaVersion: report.subjects[variant].eventSchemaVersion,
+        implementation: report.subjects[variant].implementation,
         targets: spec.targets ?? ["a.json"],
       };
     });
@@ -1281,14 +1481,27 @@ async function runCase(variant, source, spec, repetition) {
     const { stdout: outputText, stderr, ...tree } = JSON.parse(child.stdout);
     run.processDomain = tree;
     safeToRemove = tree.cleanup === "passed" && tree.quiescence === "passed";
-    assert.equal(tree.cleanup, "passed");
-    assert.equal(tree.quiescence, "passed");
-    assert.equal(tree.status, "passed", stderr);
-    assert.equal(child.status, 0, child.stderr);
     const lines = outputText.split("\n");
     const boundary = lines.findIndex((line) => line.startsWith(marker));
     const tagged = lines[boundary];
     assert.ok(tagged, "Missing worker report");
+    // Keep every available observation in the denominator even if the
+    // inherited failure channel or a later independent check is invalid.
+    // Until admission completes these samples cannot contribute timings.
+    const measured = JSON.parse(tagged.slice(marker.length));
+    assert.ok(Array.isArray(measured), "Expected worker observations");
+    run.samples = measured.map((sample, index) => ({
+      ...(record(sample) ? sample : { observation: sample }),
+      temperature: index ? "warm-process" : "new-process",
+      selectedReadAmplification: null,
+      nativeRetainedAmplification: null,
+      issues: ["Worker observation did not complete admission"],
+    }));
+    assert.equal(tree.cleanup, "passed");
+    assert.equal(tree.quiescence, "passed");
+    assert.equal(tree.status, "passed", stderr);
+    assert.equal(child.status, 0, child.stderr);
+    assert.ok(outputText.endsWith("\n"), "Incomplete worker report line");
     assert.ok(
       !lines.slice(boundary + 1).some(Boolean),
       "Unexpected output after the worker report",
@@ -1335,7 +1548,6 @@ async function runCase(variant, source, spec, repetition) {
           run.issues.push("Actual replacement bytes disagree for " + path);
       }
     }
-    const measured = JSON.parse(tagged.slice(marker.length));
     if (measured.length !== calls.length)
       run.issues.push("Probe stopped before all planned calls were observed");
     for (const [index, sample] of measured.entries()) {
@@ -1379,7 +1591,7 @@ async function runCase(variant, source, spec, repetition) {
         ? selectedReads.reduce((total, bytes) => total + bytes, 0)
         : null;
       const nativeRetained = sample?.native?.retainedPhysical?.bytes;
-      run.samples.push({
+      run.samples[index] = {
         ...(record(sample) ? sample : { observation: sample }),
         temperature: index ? "warm-process" : "new-process",
         selectedInputBytes,
@@ -1392,7 +1604,7 @@ async function runCase(variant, source, spec, repetition) {
             ? nativeRetained / selectedInputBytes
             : null,
         issues,
-      });
+      };
     }
     assert.equal(inherited.size, 0, "Unmatched inherited output");
     // The supervisor has proved quiescence. Read unrelated data only after

@@ -27,7 +27,6 @@ import {
 } from "./qualify-installed.js";
 import { qualifyPublicApi } from "./qualify-api.js";
 import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
-import { validateJsonQualityEvent } from "../src/events.js";
 import {
   archivePolicyControls,
   readFrozenInstalledPolicy,
@@ -36,7 +35,9 @@ import {
 import { installMinimalConsumer } from "./consumer-minimal.js";
 import {
   checkMinimalCliCommands,
+  qualifyInstalledGit,
   qualifyMinimalCli,
+  verifyInstalledDowngradeRefusals,
 } from "./consumer-cli-probe.js";
 import { nodeSupport } from "./node-matrix.js";
 import {
@@ -279,8 +280,7 @@ try {
       files: coreFiles,
     });
   execFileSync("git", ["init", "-q", fixture], { windowsHide: true });
-  writeFileSync(
-    join(fixture, ".json-quality.json"),
+  const fixturePolicy = Buffer.from(
     JSON.stringify(
       {
         schemaVersion: 4,
@@ -302,6 +302,7 @@ try {
       2,
     ) + "\n",
   );
+  writeFileSync(join(fixture, ".json-quality.json"), fixturePolicy);
   writeFileSync(join(fixture, "source.json"), "{}\n");
   // One maintained public corpus is copied into the isolated installation.
   const corpus = readFileSync(new URL("./consumer-probe.mjs", import.meta.url));
@@ -323,23 +324,18 @@ try {
         : undefined,
     );
     failureCode = installedFailureCodes[refusalsPhase];
-    const refusals = output.trim().split(/\r?\n/u).map(JSON.parse);
-    for (const event of refusals) {
-      assert.equal(validateJsonQualityEvent(event), true);
-      assert.equal(event.code, "trusted-scope-required");
-      assert.equal(event.operation, "check");
-    }
-    assert.deepEqual(
-      refusals.map((item) => [
-        item.requestId,
-        item.type,
-        item.operationScope.kind,
-      ]),
-      [
-        ["packed-downgrade-selected", "failure", "selected-files"],
-        ["packed-downgrade-raw", "failure", "stdin"],
-      ],
-    );
+    verifyInstalledDowngradeRefusals(output);
+    qualifyInstalledGit({
+      root: fixture,
+      packageRoot: coreRoot,
+      policyBytes: fixturePolicy,
+      versions,
+      coreSourceInputsSha256: direct.sourceInputsSha256,
+      defaultPolicySha256: frozenDefaultPolicyDigest(coreFiles),
+      entrySha256: coreFiles.find(
+        ({ path }) => path === "src/qualification-cli.js",
+      )?.sha256,
+    });
   };
   checkPublicConsumer("public-consumer", "public-refusals");
   failureCode = installedFailureCodes["installed-payload"];

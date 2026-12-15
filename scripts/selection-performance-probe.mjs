@@ -117,7 +117,7 @@ const { NativeSession } = await import(
 );
 const nativeObserver = observeNativeWork(NativeSession, watched);
 const eventModule = pathToFileURL(join(subject, "src/events.js"));
-let validateEvent;
+let validatorModules;
 try {
   const { runJsonQualityCli } = await import(
     pathToFileURL(join(subject, "src/cli.js"))
@@ -129,7 +129,11 @@ try {
     targets,
     unrelatedFiles,
     schemaVersion,
+    implementation,
   } of calls) {
+    const implementationFields = Object.entries(implementation);
+    const operation = argv[0] === "check-files" ? "check" : argv[0];
+    const dryRun = argv.includes("--dry-run");
     const observation = observeSelection(root);
     const snapshot = {
       id,
@@ -154,6 +158,8 @@ try {
       first: null,
       opening: null,
       schemaValid: true,
+      commandValid: null,
+      implementationValid: true,
       executionTerminal: null,
       preflight: null,
       valid: true,
@@ -161,6 +167,9 @@ try {
     const originals = createHash("sha256");
     const candidates = createHash("sha256");
     let sourceOpen,
+      reader,
+      captureScope,
+      captureNumber = 0n,
       candidatesStarted = false;
     const nativeWork = nativeObserver.start();
     const eventsDigest = createHash("sha256");
@@ -174,7 +183,7 @@ try {
       sampleError;
     const max = (value, datum) =>
       value === null || BigInt(datum) > BigInt(value) ? datum : value;
-    function consume(chunk) {
+    function consume(chunk, [{ validateJsonQualityEvent }, command]) {
       let line;
       eventsDigest.update(chunk);
       responseBytes += Buffer.byteLength(chunk);
@@ -183,7 +192,37 @@ try {
         const event = JSON.parse(carry.slice(0, line));
         carry = carry.slice(line + 1);
         // Keep only small witness projections, even for large full checks.
-        protocol.schemaValid &&= validateEvent(event);
+        if (command && protocol.commandValid !== false) {
+          try {
+            reader ??= command.commandEvidence({
+              operation,
+              root,
+              requestId: id,
+              kind: selected ? "selected-files" : "repository",
+              policy: "repository",
+              selectionBasis: operation === "check" ? undefined : "named",
+              dryRun,
+              files: selected || operation !== "check" ? targets : undefined,
+            });
+            reader.accept(event);
+          } catch {
+            protocol.schemaValid &&= validateJsonQualityEvent(event);
+            protocol.commandValid = false;
+          }
+        } else if (!command) {
+          protocol.schemaValid &&= validateJsonQualityEvent(event);
+        }
+        for (const [key, identity] of implementationFields) {
+          if (event[key] !== undefined && event[key] !== identity)
+            protocol.implementationValid = false;
+        }
+        if (["source", "finding", "terminal"].includes(event.type)) {
+          protocol.valid &&=
+            event.operationScope === undefined &&
+            event.record === undefined &&
+            event.recordCount === undefined &&
+            event.linkage === undefined;
+        }
         protocol.first ??= event.type;
         if (event.type === "execution" || event.type === "selection")
           protocol.opening = event;
@@ -200,6 +239,16 @@ try {
         if (event.type === "normalization-preview-change")
           protocol.valid &&= candidatesStarted && protocol.preflight === null;
         if (event.type === "source") {
+          const capture = /^([^:]+):source:([1-9][0-9]{0,19})$/u.exec(
+            event.source?.referenceId,
+          );
+          if (capture) {
+            captureScope ??= capture[1];
+            const number = BigInt(capture[2]);
+            protocol.valid &&=
+              captureScope === capture[1] && number > captureNumber;
+            captureNumber = number;
+          } else protocol.valid = false;
           const candidate = event.scope === "candidate";
           protocol.valid &&= candidate
             ? (selected || protocol.executionTerminal !== null) &&
@@ -260,6 +309,11 @@ try {
                 event.parserComplete,
                 event.rulesComplete,
                 event.semanticRulesApplicable,
+                event.presentationSelected,
+                event.presentationChecked,
+                event.formatEligible,
+                event.normalizeEligible,
+                event.domainAdmission,
                 event.linkedExpectationsComplete ?? null,
                 event.expectedMatched,
                 event.contractSatisfied,
@@ -302,44 +356,30 @@ try {
             // A no-op preview has an observed candidate but no change events.
             if (argv[0] === "normalize" && argv.includes("--dry-run"))
               snapshot.normalizationChanges[event.path] ??= [];
-            snapshot.deliveredCandidates[event.path] = {
-              sha256: event.sha256,
-              byteLength: event.byteLength,
-              originalSha256: event.sourceSha256,
-            };
+            snapshot.deliveredCandidates[event.path] = event;
           }
         } else if (event.type === "written" && watchedPath) {
-          snapshot.written[event.path] = {
-            sha256: event.sha256,
-            byteLength: event.byteLength,
-          };
+          snapshot.written[event.path] = event;
         } else if (
           event.type === "normalization-preview-change" &&
           watchedPath
         ) {
-          (snapshot.normalizationChanges[event.path] ??= []).push({
-            originalSha256: event.sourceSha256,
-            decodedSha256: event.decodedSha256,
-            normalizedSha256: event.normalizedSha256,
-            pointer: event.pointer,
-          });
-        } else if (event.type === "format-preview-change") {
-          if (watchedPath) {
-            snapshot.candidates ??= {};
-            snapshot.candidates[event.path] = {
-              originalSha256: event.sourceSha256,
-              candidateSha256: event.candidateSha256,
-            };
-          }
+          // The fixture contains at most one normalization change per target.
+          const changes = (snapshot.normalizationChanges[event.path] ??= []);
+          if (changes.length === 0) changes.push(event);
+          else protocol.valid = false;
+        } else if (event.type === "format-preview-change" && watchedPath) {
+          snapshot.candidates ??= {};
+          snapshot.candidates[event.path] = event;
         }
       }
     }
     const stdoutWrite = process.stdout.write;
     process.stdout.write = function (chunk, encoding, callback) {
       const delivered = typeof encoding === "function" ? encoding : callback;
-      const observe = () => {
+      const observe = (modules) => {
         try {
-          consume(chunk);
+          consume(chunk, modules);
         } catch (error) {
           protocol.schemaValid = false;
           delivered?.(error);
@@ -349,18 +389,16 @@ try {
       };
       // The CLI has already loaded this validator before its first event.
       // Resolve the cached export here and retain the original cold import cost.
-      if (validateEvent) queueMicrotask(observe);
-      else
-        import(eventModule).then(
-          ({ validateJsonQualityEvent }) => {
-            validateEvent = validateJsonQualityEvent;
-            observe();
-          },
-          (error) => {
-            protocol.schemaValid = false;
-            delivered?.(error);
-          },
-        );
+      validatorModules ??= Promise.all([
+        import(eventModule),
+        schemaVersion === 7
+          ? import(pathToFileURL(join(subject, "src/command-result.js")))
+          : undefined,
+      ]);
+      validatorModules.then(observe, (error) => {
+        protocol.schemaValid = false;
+        delivered?.(error);
+      });
       return true;
     };
     const sampler = setInterval(() => {
@@ -423,6 +461,17 @@ try {
     snapshot.nativeScratchEventPeakBytes = nativeScratch;
     snapshot.externalProviderCalls = null;
     snapshot.eventParseComplete = carry.length === 0;
+    if (reader && protocol.commandValid !== false) {
+      try {
+        reader.finish({
+          status: snapshot.exit,
+          complete: snapshot.eventParseComplete,
+        });
+        protocol.commandValid = true;
+      } catch {
+        protocol.commandValid = false;
+      }
+    }
     protocol.valid &&= !sourceOpen;
     protocol.originalSourceSha256 = originals.digest("hex");
     protocol.candidateSourceSha256 = candidates.digest("hex");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Dependency-only installed CLI proof: this module never imports the package SDK.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   readFileSync,
@@ -10,8 +10,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { commandEvidence } from "../src/command-result.js";
+import { validateJsonQualityEvent } from "../src/events.js";
+import { policyInputsDigest } from "../src/policy-inputs.js";
 import { discoverCli } from "../src/cli-discovery.js";
 
 const name = "@hadden-industries/json-quality";
@@ -311,7 +313,7 @@ export function readInstalledCliEvidence(
     observer.accept(event);
     if (
       event.coreSourceInputsSha256 !== undefined ||
-      (event === opening && request.policy === "repository")
+      (event === opening && request.policy !== "explicit-contract")
     )
       assert.equal(
         event.coreSourceInputsSha256,
@@ -393,6 +395,246 @@ export function assertInstalledPolicyDigest(
     expectedDefaultPolicySha256,
     "CLI execution used a different packaged default policy",
   );
+}
+
+/** The packed SDK emits only the two trusted-adapter downgrades on stdout. */
+export function verifyInstalledDowngradeRefusals(stdout) {
+  assert.ok(
+    stdout.endsWith("\n"),
+    "Installed downgrade evidence is missing its final line ending",
+  );
+  const refusals = stdout
+    .slice(0, -1)
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  for (const refusal of refusals)
+    assert.equal(
+      validateJsonQualityEvent(refusal),
+      true,
+      "Invalid installed downgrade refusal",
+    );
+  assert.deepEqual(
+    refusals.map(({ requestId, type, operation, code, operationScope }) => ({
+      requestId,
+      type,
+      operation,
+      code,
+      operationScope,
+    })),
+    [
+      {
+        requestId: "packed-downgrade-selected",
+        type: "failure",
+        operation: "check",
+        code: "trusted-scope-required",
+        operationScope: {
+          kind: "selected-files",
+          policy: "repository",
+          completeRepositoryCheck: false,
+        },
+      },
+      {
+        requestId: "packed-downgrade-raw",
+        type: "failure",
+        operation: "check",
+        code: "trusted-scope-required",
+        operationScope: {
+          kind: "stdin",
+          policy: "explicit-contract",
+          completeRepositoryCheck: false,
+        },
+      },
+    ],
+    "Installed downgrade refusal differs from the requested check scope",
+  );
+}
+
+/** Exercise the real installed qualifier with independent detached fixture objects. */
+export function qualifyInstalledGit({
+  root,
+  packageRoot,
+  policyBytes,
+  versions,
+  coreSourceInputsSha256,
+  defaultPolicySha256,
+  entrySha256,
+}) {
+  const policyPath = ".json-quality.json";
+  assert.deepEqual(readFileSync(join(root, policyPath)), policyBytes);
+  // Use only an alternate index and unreferenced Git objects in this disposable
+  // repo. Suppress inherited Git locations, configuration and signing defaults.
+  const observation = randomUUID();
+  const index = join(root, ".git", "consumer-qualification-" + observation);
+  const environment = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !/^GIT_/iu.test(name)),
+    ),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+    GIT_AUTHOR_NAME: "Package fixture",
+    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+    GIT_COMMITTER_NAME: "Package fixture",
+    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+  };
+  const git = (args, { input, alternate = false } = {}) =>
+    execFileSync("git", ["-C", root, ...args], {
+      input,
+      encoding: "utf8",
+      env: alternate ? { ...environment, GIT_INDEX_FILE: index } : environment,
+      windowsHide: true,
+      timeout: 15000,
+      maxBuffer: 262144,
+    }).trim();
+  const hashObject = (input) =>
+    git(["hash-object", "-w", "--stdin"], { input });
+  const add = (name, oid) =>
+    git(["update-index", "--add", "--cacheinfo", "100644", oid, name], {
+      alternate: true,
+    });
+  const commit = (text) =>
+    git([
+      "commit-tree",
+      git(["write-tree"], { alternate: true }),
+      "--no-gpg-sign",
+      "-m",
+      text + " " + observation,
+    ]);
+  const refs = () => git(["for-each-ref", "--format=%(refname) %(objectname)"]);
+  const refsBefore = refs();
+  const headBefore = git(["symbolic-ref", "HEAD"]);
+  const indexBefore = git(["ls-files", "--stage"]);
+  const bin = JSON.parse(readFileSync(join(packageRoot, "package.json"))).bin[
+    "json-quality-qualify-git"
+  ];
+  assert.equal(bin, "src/qualification-cli.js");
+  const entry = join(packageRoot, bin);
+  assert.equal(
+    digest(readFileSync(entry)),
+    entrySha256,
+    "Installed Git qualification entry differs from frozen archive",
+  );
+  const policyBlob = hashObject(policyBytes);
+  const path = "consumer-qualification-value.json";
+  const good = Buffer.from('{\n  "value": 1.00\n}\n');
+  const bad = Buffer.from("{");
+  let workingCreated = false;
+  try {
+    add(policyPath, policyBlob);
+    add(path, hashObject(Buffer.from("0\n")));
+    const trusted = commit("trusted immutable fixture");
+    add(path, hashObject(good));
+    const candidate = commit("valid immutable fixture");
+    add(path, hashObject(bad));
+    const broken = commit("invalid immutable fixture");
+    const commits = [trusted, candidate, broken];
+    for (const oid of commits) assert.match(oid, /^[a-f0-9]{40}$/u);
+    assert.equal(new Set(commits).size, commits.length);
+    // Valid committed data must still pass beside invalid working bytes at the
+    // same physical path. All three Git commits contain synthetic JSON only.
+    writeFileSync(join(root, path), bad, { flag: "wx" });
+    workingCreated = true;
+    for (const [oid, input, expected] of [
+      [candidate, good, 0],
+      [broken, bad, 1],
+    ]) {
+      const requestId = "packed-qualification-" + expected;
+      const result = spawnSync(
+        process.execPath,
+        [
+          entry,
+          "--trusted-root",
+          root,
+          "--candidate-root",
+          root,
+          "--trusted-commit-id",
+          trusted,
+          "--candidate-commit-id",
+          oid,
+          "--request-id",
+          requestId,
+        ],
+        {
+          cwd: root,
+          env: Object.fromEntries(
+            Object.entries(environment).filter(
+              ([name]) => !/^JSON_QUALITY_/iu.test(name),
+            ),
+          ),
+          encoding: "utf8",
+          timeout: 15000,
+          maxBuffer: 2097152,
+          windowsHide: true,
+        },
+      );
+
+      assert.equal(result.status, expected, result.stderr + result.stdout);
+      const qualification = {
+        trustedCommitId: trusted,
+        candidateCommitId: oid,
+        trustedPolicyBlobId: policyBlob,
+        scope: "immutable-git-json",
+      };
+      const opening = readInstalledCliEvidence(
+        result,
+        {
+          operation: "qualify-git",
+          kind: "immutable-git-json",
+          policy: "trusted-git",
+          requestId,
+          qualification,
+        },
+        {
+          versions,
+          coreSourceInputsSha256,
+          sources: [
+            [policyPath, policyBytes],
+            [path, input],
+          ],
+          terminal: {
+            type: "execution-terminal",
+            qualification,
+            inventoryComplete: true,
+            linkedExpectationsComplete: true,
+            sourceObservationsComplete: true,
+            diagnosticsComplete: true,
+            domainComplete: false,
+            inventoryMemberCount: "2",
+            excludedSourceCount: "0",
+            prunedDirectoryCount: "0",
+            qualityPassed: expected === 0,
+            contractSatisfied: expected === 0,
+          },
+        },
+      );
+      assert.deepEqual(opening.qualification, qualification);
+      assert.deepEqual(opening.configurationOrigin, {
+        kind: "git-blob",
+        path: policyPath,
+        commitId: trusted,
+        blobId: policyBlob,
+      });
+      assert.equal(opening.configurationBytesSha256, digest(policyBytes));
+      assert.equal(opening.configurationByteLength, String(policyBytes.length));
+      assertInstalledPolicyDigest(opening, defaultPolicySha256);
+      assert.equal(
+        policyInputsDigest(versions.cohortVersion, {
+          configurationOrigin: { kind: "repository-absence", path: policyPath },
+          defaultPolicySha256,
+          policyResolverInputsSha256: opening.policyResolverInputsSha256,
+        }),
+        versions.policyInputsSha256,
+        "Installed Git qualification observed a different frozen policy resolver",
+      );
+    }
+    assert.deepEqual(readFileSync(join(root, path)), bad);
+    assert.deepEqual(readFileSync(join(root, policyPath)), policyBytes);
+  } finally {
+    rmSync(index, { force: true });
+    if (workingCreated) rmSync(join(root, path));
+  }
+  assert.equal(git(["ls-files", "--stage"]), indexBefore);
+  assert.equal(refs(), refsBefore);
+  assert.equal(git(["symbolic-ref", "HEAD"]), headBefore);
 }
 
 /** Run from the graph root whose npm-generated lock is part of discovery. */

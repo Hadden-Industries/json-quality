@@ -76,6 +76,54 @@ function timingRange(summary) {
   return [summary.minimumMs, summary.medianMs, summary.maximumMs];
 }
 
+test("inherited failure correlation rejects credit but retains both measured samples", async (t) => {
+  const root = temporaryDirectory(t, "selection-bad-inherited-");
+  const observer = join(root, "observer.cjs");
+  const supervisor = fileURLToPath(
+    new URL("../scripts/observe-process-tree.py", import.meta.url),
+  );
+  await writeFile(
+    observer,
+    [
+      'const {spawnSync}=require("node:child_process");',
+      'const result=spawnSync(process.env.PYTHON || "python",[' +
+        JSON.stringify(supervisor) +
+        ',...process.argv.slice(2)],{stdio:["ignore","pipe","inherit"],encoding:"utf8",windowsHide:true});',
+      'if(result.status!==0){process.stdout.write(result.stdout??"");process.exit(result.status??1);}',
+      "const tree=JSON.parse(result.stdout);",
+      'const lines=tree.stdout.split("\\n");',
+      'const marker=lines.findIndex(line=>line.startsWith("@@selection-report@@"));',
+      'if(marker>0 && lines[marker].includes("selected-protected")){',
+      "  const failure=JSON.parse(lines[0]);",
+      '  failure.requestId="foreign-id";',
+      "  lines[0]=JSON.stringify(failure);",
+      '  tree.stdout=lines.join("\\n");',
+      "}",
+      'process.stdout.write(JSON.stringify(tree)+"\\n");',
+    ].join("\n"),
+  );
+  const { child, report } = await trial(t, [
+    "--selected-only",
+    "--python",
+    process.execPath,
+    "--tree-observer",
+    observer,
+  ]);
+  assert.equal(child.status, 1, child.stderr);
+  const last = report.trials.at(-1);
+  assert.equal(last.case, "selected-protected");
+  assert.match(last.issues.join(" "), /Unknown failure request/u);
+  assert.equal(last.samples.length, 2);
+  assert.ok(last.samples.every((sample) => Number.isFinite(sample.commandMs)));
+  const rows = report.summaries.filter((row) => row.case === last.case);
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.equal(row.observed, 1);
+    assert.equal(row.accepted, 0);
+    assert.deepEqual(timingRange(row), [null, null, null]);
+  }
+});
+
 test("a failed supervisor cannot authorize deletion of an unconfirmed process domain", async (t) => {
   const observer = join(
     temporaryDirectory(t, "json-selection-failure-"),
@@ -361,7 +409,7 @@ const tinyCorpus = [
   "3",
 ];
 
-for (const [label, target, mutation, reason] of [
+for (const [label, target, mutation, reason, mode] of [
   [
     "selected completeness and request correlation",
     "selected-check-invalid-peer",
@@ -440,6 +488,63 @@ for (const [label, target, mutation, reason] of [
     "delete samples[0].final.message; samples[1].final.qualityPassed = true;",
     [/measured subject event contract/u, /measured subject event contract/u],
   ],
+  [
+    "substituted native or policy identity in the opening",
+    "selected-check-invalid-peer",
+    'samples[0].eventProtocol.opening.coreSourceInputsSha256 = "0".repeat(64); samples[1].eventProtocol.opening.policyInputsSha256 = "0".repeat(64);',
+    [/component or policy identity/u, /component or policy identity/u],
+  ],
+  [
+    "a contradictory selected finding count and changed opening policy default",
+    "selected-check-invalid-peer",
+    'samples[0].final.findingCount = "1"; samples[1].eventProtocol.opening.defaultPolicySha256 = "0".repeat(64);',
+    [/complete check verdict/u, /component or policy identity/u],
+  ],
+  [
+    "a preview that contradicts its candidate change or length",
+    "selected-preview-positive",
+    'samples[0].candidates["a.json"].changed = false; samples[1].candidates["a.json"].candidateByteLength = "0";',
+    [
+      /format preview change or source identities/u,
+      /format preview change or source identities/u,
+    ],
+  ],
+  [
+    "a candidate with the wrong original length or a preview with a foreign component",
+    "selected-preview-positive",
+    'samples[0].deliveredCandidates["a.json"].sourceByteLength = "0"; samples[1].final.coreSourceInputsSha256 = "0".repeat(64);',
+    [
+      /candidate and native original or bound bytes/u,
+      /component or policy identity/u,
+    ],
+  ],
+  [
+    "an NFC preview with a displaced span or substituted value role",
+    "selected-nfc-preview",
+    'samples[0].normalizationChanges["a.json"][0].sourceByteOffset = "999"; samples[1].normalizationChanges["a.json"][0].valueKind = "key";',
+    [
+      /NFC preview span or sequence digest/u,
+      /NFC preview span or sequence digest/u,
+    ],
+    "matched",
+  ],
+  [
+    "an NFC candidate with a missing or substituted sequence commitment",
+    "selected-nfc-preview",
+    'delete samples[0].deliveredCandidates["a.json"].normalizationChangesSha256; samples[1].deliveredCandidates["a.json"].normalizationChangesSha256 = "0".repeat(64);',
+    [
+      /candidate and native original or bound bytes|NFC preview span or sequence digest/u,
+      /NFC preview span or sequence digest/u,
+    ],
+    "matched",
+  ],
+  [
+    "a write acknowledgement for another operation",
+    "selected-write-changed",
+    'samples[0].written["a.json"].operation = "normalize";',
+    [/write acknowledgement operation or bytes/u],
+    "writes",
+  ],
 ]) {
   test(
     "benchmark rejects " + label + " while retaining both samples",
@@ -477,6 +582,7 @@ for (const [label, target, mutation, reason] of [
       );
       const { child, report } = await trial(t, [
         ...(target.startsWith("selected") ? ["--selected-only"] : []),
+        ...(mode ? ["--mode", mode] : []),
         "--python",
         process.execPath,
         "--tree-observer",
@@ -487,7 +593,7 @@ for (const [label, target, mutation, reason] of [
       const trialResult = report.trials.at(-1);
       assert.equal(trialResult.case, target);
       assert.equal(trialResult.processDomain.quiescence, "passed");
-      assert.equal(trialResult.samples.length, 2);
+      assert.equal(trialResult.samples.length, reason.length);
       for (const [i, sample] of trialResult.samples.entries())
         assert.match(sample.issues.join(" "), reason[i]);
       for (const summary of report.summaries.filter(
@@ -501,69 +607,135 @@ for (const [label, target, mutation, reason] of [
   );
 }
 
-test("the worker validates actual source events before projecting their completion", async (t) => {
-  const root = temporaryDirectory(t, "json-selection-raw-protocol-");
-  const preload = join(root, "events.mjs");
-  const observer = join(root, "observer.cjs");
-  const supervisor = fileURLToPath(
-    new URL("../scripts/observe-process-tree.py", import.meta.url),
-  );
-  // Mutate only the serialized CLI writes delivered to the real worker. The
-  // subject still performs its ordinary execution and output admission.
-  await writeFile(
-    preload,
+for (const [label, target, mutation, secondMutation, expected] of [
+  [
+    "source shape and completion",
+    "selected-check-invalid-peer",
+    'if (event.type === "terminal") event.diagnosticsComplete = false;',
+    'if (event.type === "source") event.extra = true;',
     [
-      "const stream = process.stdout;",
-      "let write = stream.write;",
-      'Object.defineProperty(stream, "write", {',
-      "  get: () => write,",
-      "  set: (handler) => {",
-      "    write = function (chunk, ...args) {",
-      "      if (Buffer.isBuffer(chunk) && chunk.at(-1) === 10) {",
-      "        const event = JSON.parse(chunk.toString());",
-      '        if (event.type === "terminal" && event.requestId.endsWith("-0-0")) event.diagnosticsComplete = false;',
-      '        if (event.type === "source" && event.requestId.endsWith("-0-1")) event.extra = true;',
-      "        return handler.call(this, Buffer.from(JSON.stringify(event) + String.fromCharCode(10)), ...args);",
-      "      }",
-      "      return handler.call(this, chunk, ...args);",
-      "    };",
-      "  },",
-      "});",
-    ].join("\n"),
-  );
-  await writeFile(
-    observer,
+      /source identities, terminal completion or findings/u,
+      /measured subject event contract/u,
+    ],
+  ],
+  [
+    "presentation verdict and physical JSON framing",
+    "selected-check-invalid-peer",
+    'if (event.type === "terminal") event.presentationSelected = false;',
+    'if (event.type === "terminal") event.recordCount = "2";',
     [
-      'const {spawnSync} = require("node:child_process");',
-      "const args = process.argv.slice(2);",
-      'args.splice(args.indexOf("--") + 2, 0, "--import", ' +
-        JSON.stringify(pathToFileURL(preload).href) +
-        ");",
-      'const child = spawnSync(process.env.PYTHON || "python", [' +
-        JSON.stringify(supervisor) +
-        ', ...args], {stdio:"inherit", windowsHide:true});',
-      "process.exitCode = child.status ?? 1;",
-    ].join("\n"),
+      /source identities, terminal completion or findings/u,
+      /complete command evidence/u,
+    ],
+  ],
+  [
+    "physical source operation scope",
+    "selected-check-invalid-peer",
+    'if (event.type === "terminal") event.operationScope = {kind: "stdin", policy: "repository", completeRepositoryCheck: false};',
+    "",
+    [/invalid event sequence witness/u],
+  ],
+  [
+    "format-candidate eligibility",
+    "selected-preview-positive",
+    'if (event.type === "terminal" && event.scope === "candidate") event.formatEligible = false;',
+    'if (event.type === "terminal" && event.scope === "source") event.presentationChecked = false;',
+    [
+      /source identities, terminal completion or findings/u,
+      /source identities, terminal completion or findings/u,
+    ],
+  ],
+  [
+    "a reused capture",
+    "selected-preview-positive",
+    'if (event.type === "source" && event.scope === "source") original = event.source.referenceId; if ((event.type === "source" || event.type === "terminal") && event.scope === "candidate") event.source.referenceId = original;',
+    "",
+    [/invalid event sequence witness/u],
+  ],
+  [
+    "a foreign capture",
+    "selected-preview-positive",
+    'if ((event.type === "source" || event.type === "terminal") && event.scope === "candidate") event.source.referenceId = event.source.referenceId.replace(/^[^:]+/, "foreign");',
+    "",
+    [/invalid event sequence witness/u],
+  ],
+]) {
+  test(
+    "the worker rejects " + label + " in actual serialized events",
+    async (t) => {
+      const root = temporaryDirectory(t, "json-selection-raw-protocol-");
+      const preload = join(root, "events.mjs");
+      const observer = join(root, "observer.cjs");
+      const supervisor = fileURLToPath(
+        new URL("../scripts/observe-process-tree.py", import.meta.url),
+      );
+      // Mutate only the serialized CLI writes delivered to the real worker. The
+      // subject still performs its ordinary execution and output admission.
+      await writeFile(
+        preload,
+        [
+          "const stream = process.stdout;",
+          "let write = stream.write;",
+          "let original;",
+          'Object.defineProperty(stream, "write", {',
+          "  get: () => write,",
+          "  set: (handler) => {",
+          "    write = function (chunk, ...args) {",
+          "      if (Buffer.isBuffer(chunk) && chunk.at(-1) === 10) {",
+          "        const event = JSON.parse(chunk.toString());",
+          "        if (event.requestId.includes(" +
+            JSON.stringify(target) +
+            ")) {",
+          '          if (event.requestId.endsWith("-0-0")) { ' +
+            mutation +
+            " }",
+          '          if (event.requestId.endsWith("-0-1")) { ' +
+            secondMutation +
+            " }",
+          "        }",
+          "        return handler.call(this, Buffer.from(JSON.stringify(event) + String.fromCharCode(10)), ...args);",
+          "      }",
+          "      return handler.call(this, chunk, ...args);",
+          "    };",
+          "  },",
+          "});",
+        ].join("\n"),
+      );
+      await writeFile(
+        observer,
+        [
+          'const {spawnSync} = require("node:child_process");',
+          "const args = process.argv.slice(2);",
+          'args.splice(args.indexOf("--") + 2, 0, "--import", ' +
+            JSON.stringify(pathToFileURL(preload).href) +
+            ");",
+          'const child = spawnSync(process.env.PYTHON || "python", [' +
+            JSON.stringify(supervisor) +
+            ', ...args], {stdio:"inherit", windowsHide:true});',
+          "process.exitCode = child.status ?? 1;",
+        ].join("\n"),
+      );
+      const { child, report } = await trial(t, [
+        "--selected-only",
+        "--python",
+        process.execPath,
+        "--tree-observer",
+        observer,
+      ]);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(report.stopped.case, target);
+      const samples = report.trials.at(-1).samples;
+      assert.equal(samples.length, expected.length);
+      for (const [i, sample] of samples.entries())
+        assert.match(sample.issues.join(" "), expected[i]);
+      assert.ok(
+        report.summaries
+          .filter((summary) => summary.case === target)
+          .every(({ accepted }) => accepted === 0),
+      );
+    },
   );
-  const { child, report } = await trial(t, [
-    "--selected-only",
-    "--python",
-    process.execPath,
-    "--tree-observer",
-    observer,
-  ]);
-  assert.equal(child.status, 1, child.stderr);
-  assert.equal(report.stopped.case, "selected-check-invalid-peer");
-  const [cold, warm] = report.trials[0].samples;
-  assert.equal(cold.eventProtocol.schemaValid, true);
-  assert.match(
-    cold.issues.join(" "),
-    /source identities, terminal completion or findings/u,
-  );
-  assert.equal(warm.eventProtocol.schemaValid, false);
-  assert.match(warm.issues.join(" "), /measured subject event contract/u);
-  assert.ok(report.summaries.every(({ accepted }) => accepted === 0));
-});
+}
 
 test("unchanged corpus is verified before reuse and separately from measurement", async (t) => {
   const { child, report } = await trial(t, [...tinyCorpus, "--selected-only"]);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copied byte-for-byte into the transported consumer; imports resolve there.
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   writeFileSync,
   writeSync,
@@ -185,151 +185,6 @@ async function checkRequiredAndLinkedSources() {
   }
 }
 
-function checkImmutableQualification() {
-  // Use only an alternate index and unreferenced Git objects in this disposable
-  // repo. Suppress inherited Git locations, configuration and signing defaults.
-  const observation = randomUUID();
-  const index = join(root, ".git", "consumer-qualification-" + observation);
-  const environment = {
-    ...Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => !/^GIT_/iu.test(name)),
-    ),
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
-    GIT_AUTHOR_NAME: "Package fixture",
-    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
-    GIT_COMMITTER_NAME: "Package fixture",
-    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
-  };
-  const git = (args, { input, alternate = false } = {}) =>
-    execFileSync("git", ["-C", root, ...args], {
-      input,
-      encoding: "utf8",
-      env: alternate ? { ...environment, GIT_INDEX_FILE: index } : environment,
-      windowsHide: true,
-      timeout: 15000,
-      maxBuffer: 262144,
-    }).trim();
-  const hashObject = (input) =>
-    git(["hash-object", "-w", "--stdin"], { input });
-  const add = (name, oid) =>
-    git(["update-index", "--add", "--cacheinfo", "100644", oid, name], {
-      alternate: true,
-    });
-  const commit = (text) =>
-    git([
-      "commit-tree",
-      git(["write-tree"], { alternate: true }),
-      "--no-gpg-sign",
-      "-m",
-      text + " " + observation,
-    ]);
-  const refs = () => git(["for-each-ref", "--format=%(refname) %(objectname)"]);
-  const refsBefore = refs();
-  const headBefore = git(["symbolic-ref", "HEAD"]);
-  const indexBefore = git(["ls-files", "--stage"]);
-  const bin = JSON.parse(readFileSync(join(packageRoot, "package.json"))).bin[
-    "json-quality-qualify-git"
-  ];
-  assert.equal(bin, "src/qualification-cli.js");
-  const policyBlob = hashObject(original);
-  const path = "consumer-qualification-value.json";
-  const good = Buffer.from('{\n  "value": 1.00\n}\n');
-  let workingCreated = false;
-  try {
-    add(".json-quality.json", policyBlob);
-    add(path, hashObject(Buffer.from("0\n")));
-    const trusted = commit("trusted immutable fixture");
-    add(path, hashObject(good));
-    const candidate = commit("valid immutable fixture");
-    add(path, hashObject(Buffer.from("{")));
-    const broken = commit("invalid immutable fixture");
-    const commits = [trusted, candidate, broken];
-    for (const oid of commits) assert.match(oid, /^[a-f0-9]{40}$/u);
-    assert.equal(new Set(commits).size, commits.length);
-    // Valid committed data must still pass beside invalid working bytes at the
-    // same physical path. All three Git commits contain synthetic JSON only.
-    writeFileSync(join(root, path), "{", { flag: "wx" });
-    workingCreated = true;
-    for (const [oid, expected] of [
-      [candidate, 0],
-      [broken, 1],
-    ]) {
-      const requestId = "packed-qualification-" + expected;
-      const result = spawnSync(
-        process.execPath,
-        [
-          join(packageRoot, bin),
-          "--trusted-root",
-          root,
-          "--candidate-root",
-          root,
-          "--trusted-commit-id",
-          trusted,
-          "--candidate-commit-id",
-          oid,
-          "--request-id",
-          requestId,
-        ],
-        {
-          cwd: root,
-          env: Object.fromEntries(
-            Object.entries(environment).filter(
-              ([name]) => !/^JSON_QUALITY_/iu.test(name),
-            ),
-          ),
-          encoding: "utf8",
-          timeout: 15000,
-          maxBuffer: 2097152,
-          windowsHide: true,
-        },
-      );
-      assert.ifError(result.error);
-      assert.equal(result.signal, null);
-      assert.equal(result.status, expected, result.stderr + result.stdout);
-      assert.equal(result.stderr, "");
-      const events = result.stdout
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      for (const event of events) {
-        assert.equal(api.validateJsonQualityEvent(event), true);
-        assert.equal(event.requestId, requestId);
-      }
-      const opening = events[0],
-        terminal = events.at(-1);
-      assert.equal(opening.type, "execution");
-      assert.deepEqual(opening.qualification, {
-        trustedCommitId: trusted,
-        candidateCommitId: oid,
-        trustedPolicyBlobId: policyBlob,
-        scope: "immutable-git-json",
-      });
-      assert.deepEqual(terminal.operationScope, {
-        kind: "immutable-git-json",
-        policy: "trusted-git",
-        completeRepositoryCheck: false,
-      });
-      assert.equal(terminal.type, "execution-terminal");
-      assert.equal(terminal.inventoryMemberCount, "2");
-      assert.equal(terminal.contractSatisfied, expected === 0);
-      if (expected === 0)
-        assert.equal(
-          events.find(
-            (event) => event.type === "terminal" && event.path === path,
-          )?.sourceSha256,
-          pin(good).sha256,
-        );
-    }
-    assert.equal(readFileSync(join(root, path), "utf8"), "{");
-  } finally {
-    rmSync(index, { force: true });
-    if (workingCreated) rmSync(join(root, path));
-  }
-  assert.equal(git(["ls-files", "--stage"]), indexBefore);
-  assert.equal(refs(), refsBefore);
-  assert.equal(git(["symbolic-ref", "HEAD"]), headBefore);
-}
 try {
   assert.equal(
     await api.normalizeJsonSource(' { "e\\u0301": "e\\u0301", "n": 1e2 } '),
@@ -666,8 +521,6 @@ try {
 
   checkpoint("linked");
   await checkRequiredAndLinkedSources();
-  checkpoint("immutable-git");
-  checkImmutableQualification();
 
   checkpoint("eslint");
   const { ESLint } = createRequire(import.meta.url)("eslint"),
