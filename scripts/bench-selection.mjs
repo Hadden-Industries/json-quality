@@ -2,7 +2,7 @@
 // This workload compares matched guarantees and keeps scope-change results separate.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   lstat,
   mkdir,
@@ -369,6 +369,7 @@ async function verifyInputs(variant, source) {
 
 const report = {
   schemaVersion: 2,
+  runId: randomUUID(),
   measurement: await measurementIdentity(),
   configuration: {
     ...options,
@@ -1269,6 +1270,9 @@ function fixtureEffects(
   }
 }
 
+const inheritedTerminal = (type) =>
+  type === "failure" || type === "write-failure";
+
 // Transport framing and request ownership are checked for the whole run.
 // Once correlated, an outcome mismatch belongs to that invocation alone.
 function inheritedOutcome(sample, call, inherited) {
@@ -1288,9 +1292,11 @@ function inheritedOutcome(sample, call, inherited) {
     Object.keys(sample.eventCounts).length !== 0
   )
     return ["Missing or inconsistent inherited failure delivery"];
+  const { type } = delivered.event;
+  if (!inheritedTerminal(type)) return ["Invalid inherited refusal terminal"];
   sample.final = delivered.event;
-  sample.eventCounts.failure = 1;
-  sample.eventProtocol.first = "failure";
+  sample.eventCounts[type] = 1;
+  sample.eventProtocol.first = type;
   sample.stdoutEventBytes = delivered.bytes.length;
   sample.stdoutEventSha256 = identify(delivered.bytes).sha256;
   const commandEvidence = commandReaders.get(call.variant);
@@ -1572,7 +1578,8 @@ function joinedWorkerMarker(line) {
     else if (!quoted && character === "}" && --depth === 0) {
       let offset = index + 1;
       try {
-        if (JSON.parse(line.slice(start, offset)).type !== "failure") return -1;
+        if (!inheritedTerminal(JSON.parse(line.slice(start, offset))?.type))
+          return -1;
       } catch {
         return -1;
       }
@@ -1736,7 +1743,11 @@ async function runCase(variant, source, spec, repetition) {
           )
         : [];
     const calls = Array.from({ length: spec.write ? 1 : 2 }, (_, index) => {
-      const id = [variant, spec.name, repetition, index].join("-");
+      // Inherited failures lack a root. Their request must distinguish even
+      // identical cases observed on separate invocations of this controller.
+      const id = [report.runId, variant, spec.name, repetition, index].join(
+        "-",
+      );
       return {
         id,
         argv: invocation(spec, variant, root, id),
@@ -1890,9 +1901,10 @@ async function runCase(variant, source, spec, repetition) {
     const inherited = new Map();
     for (const line of lines.slice(0, boundary)) {
       const event = JSON.parse(line);
-      assert.equal(event.type, "failure");
+      // Framing and attribution belong to the transport. The terminal family
+      // is checked against the correlated invocation in inheritedOutcome.
       assert.ok(
-        calls.some(({ id }) => id === event.requestId),
+        record(event) && calls.some(({ id }) => id === event.requestId),
         "Unknown failure request",
       );
       assert.ok(!inherited.has(event.requestId), "Duplicate inherited failure");

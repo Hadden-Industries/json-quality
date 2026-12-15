@@ -12,7 +12,7 @@ import { temporaryDirectory } from "./temporary-directory.js";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 
-async function observe(t, fault) {
+async function observe(t, fault, staleDelivery) {
   let settled = false;
   const root = temporaryDirectory(t, "selection-transport-", () => settled);
   const observer = join(root, "observer.cjs");
@@ -20,6 +20,7 @@ async function observe(t, fault) {
   const attestation = join(root, "before-mutation.json");
   const storageObservation = join(root, "final-storage-observation.json");
   const sharedCleanup = join(root, "shared-cleanup-attempt.txt");
+  const capturedDelivery = join(root, "captured-delivery.json");
   const preload = join(root, "supervisor-result.mjs");
   const supervisor = join(project, "scripts/observe-process-tree.py");
   await writeFile(
@@ -136,8 +137,13 @@ async function observe(t, fault) {
       'case "cold-undelivered-failure":',
       'case "cold-inherited-wrong-operation":',
       'case "cold-inherited-write-fields":',
+      'case "capture-inherited-failure":',
+      'case "cold-inherited-replay":',
       'case "warm-inherited-write-fields":',
       'case "warm-inherited-wrong-operation":',
+      'case "warm-inherited-write-failure":',
+      'case "warm-inherited-malformed":',
+      'case "warm-inherited-duplicate":',
       'case "warm-inherited-wrong-exit": {',
       '  if (!tree.stdout.includes("selected-protected")) break;',
       '  const lines=tree.stdout.split("\\n");',
@@ -149,7 +155,20 @@ async function observe(t, fault) {
       "  const sample = samples[deliveryIndex];",
       "  const delivered=JSON.parse(lines[deliveryIndex]);",
       '  if (delivered.type !== "failure" || delivered.requestId !== sample.id) throw new Error("Expected a correlated inherited failure");',
-      '  if (fault.endsWith("wrong-operation")) {',
+      '  if (fault === "capture-inherited-failure") {',
+      "    fs.writeFileSync(" +
+        JSON.stringify(capturedDelivery) +
+        ", JSON.stringify({ fixture: process.cwd(), line: lines[0] }));",
+      '  } else if (fault === "cold-inherited-replay") {',
+      "    lines[0] = " + JSON.stringify(staleDelivery ?? null) + ";",
+      '  } else if (fault === "warm-inherited-write-failure") {',
+      "    const {schemaVersion, requestId, operation, operationScope, selectionBasis, message}=delivered;",
+      '    lines[1]=JSON.stringify({schemaVersion, requestId, operation, operationScope, selectionBasis, message, type:"write-failure", complete:false, preflightComplete:false, writtenPathCount:"0", uncertainPath:null, stage:"preflight", code:"rewrite-protected"});',
+      '  } else if (fault === "warm-inherited-malformed") {',
+      '    lines[1]="{";',
+      '  } else if (fault === "warm-inherited-duplicate") {',
+      "    lines[1]=lines[0];",
+      '  } else if (fault.endsWith("wrong-operation")) {',
       '    delivered.operation="normalize";',
       "    lines[deliveryIndex]=JSON.stringify(delivered);",
       '  } else if (fault.endsWith("write-fields")) {',
@@ -322,6 +341,7 @@ async function observe(t, fault) {
       observer,
       "--selected-only",
       ...(fault === "stage" ? ["--mode", "writes"] : []),
+      ...(fault === "cold-inherited-replay" ? ["--payload-bytes", "16"] : []),
       ...(sharedFault
         ? ["--unrelated-bytes", "192", "--unrelated-files", "3"]
         : []),
@@ -376,7 +396,14 @@ async function observe(t, fault) {
     }
     settled = true;
   }
-  return { child, report, last, storageObservation, sharedCleanup };
+  return {
+    child,
+    report,
+    last,
+    storageObservation,
+    sharedCleanup,
+    capturedDelivery,
+  };
 }
 
 function assertAdverseSamples(report, trial, expected) {
@@ -716,7 +743,12 @@ test("matching request IDs with stale argv do not authorize cleanup or timing cr
   assert.match(last.issues.join("\n"), /planned selection calls/iu);
   assertAdverseSamples(report, last, 2);
   for (const [index, sample] of last.samples.entries()) {
-    assert.equal(sample.id, `candidate-selected-check-invalid-peer-0-${index}`);
+    assert.equal(
+      sample.id,
+      [report.runId, "candidate", "selected-check-invalid-peer", 0, index].join(
+        "-",
+      ),
+    );
     assert.equal(
       sample.argv[sample.argv.indexOf("--root") + 1],
       sample.eventProtocol.opening.root + "-stale",
@@ -877,7 +909,7 @@ test("a cold inherited normalization refusal cannot authorize a warm format timi
   assert.match(cold.issues.join("\n"), /wrong transform operation or scope/iu);
 });
 
-function inheritedFailures(trial) {
+function inheritedFailures(trial, warmType = "failure") {
   const lines = trial.workloadOutput.stdout.split("\n");
   assert.equal(lines.length, 4);
   const [cold, warm, tagged, suffix] = lines;
@@ -885,12 +917,66 @@ function inheritedFailures(trial) {
   assert.equal(suffix, "");
   const delivered = [cold, warm].map((line) => JSON.parse(line));
   for (const [index, failure] of delivered.entries()) {
-    assert.equal(failure.type, "failure");
+    assert.equal(failure.type, index === 0 ? "failure" : warmType);
     assert.equal(failure.requestId, trial.samples[index].id);
     assert.equal(validateJsonQualityEvent(failure), true);
   }
   return delivered;
 }
+
+test("an inherited refusal cannot replace delivery in a different benchmark run", async (t) => {
+  const original = await observe(t, "capture-inherited-failure");
+  assert.equal(original.child.status, 0, original.child.stderr);
+  const captured = JSON.parse(
+    await readFile(original.capturedDelivery, "utf8"),
+  );
+  const oldRefusal = JSON.parse(captured.line);
+  const earlier = original.report.trials.find(
+    (trial) => trial.case === "selected-protected",
+  );
+  assert.equal(oldRefusal.type, "failure");
+  assert.equal(validateJsonQualityEvent(oldRefusal), true);
+  assert.equal(oldRefusal.requestId, earlier.samples[0].id);
+  assert.equal(
+    captured.fixture,
+    earlier.samples[0].argv[earlier.samples[0].argv.indexOf("--root") + 1],
+  );
+
+  const { child, report, last } = await observe(
+    t,
+    "cold-inherited-replay",
+    captured.line,
+  );
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(last.case, "selected-protected");
+  assertAdverseSamples(report, last, 2);
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+  assert.match(original.report.runId, uuid);
+  assert.match(report.runId, uuid);
+  assert.notEqual(report.runId, original.report.runId);
+  assert.equal(
+    oldRefusal.requestId,
+    [original.report.runId, "candidate", earlier.case, 0, 0].join("-"),
+  );
+  const [cold, warm] = last.samples;
+  assert.notEqual(cold.argv[cold.argv.indexOf("--root") + 1], captured.fixture);
+  assert.notEqual(last.fixture.policy.sha256, earlier.fixture.policy.sha256);
+  assert.equal(cold.id, [report.runId, "candidate", last.case, 0, 0].join("-"));
+  assert.equal(warm.id, [report.runId, "candidate", last.case, 0, 1].join("-"));
+  assert.deepEqual(
+    last.samples.map((sample) => sample.exit),
+    [2, 2],
+  );
+  assert.deepEqual(
+    last.samples.map((sample) => sample.replacements),
+    [[], []],
+  );
+  assert.notEqual(cold.id, oldRefusal.requestId);
+  const [firstLine, secondLine] = last.workloadOutput.stdout.split("\n");
+  assert.equal(firstLine, captured.line);
+  assert.equal(JSON.parse(secondLine).requestId, warm.id);
+  assert.match(last.issues.join("\n"), /Unknown failure request/iu);
+});
 
 test("schema-valid cold write fields cannot authorize either protected preview timing", async (t) => {
   const { child, report, last } = await observe(
@@ -921,6 +1007,10 @@ for (const [fault, issue] of [
     "warm-inherited-write-fields",
     /refusal|dry.run|write.mode|command evidence|inherited failure/iu,
   ],
+  [
+    "warm-inherited-write-failure",
+    /write-failure|refusal|command evidence|inherited failure/iu,
+  ],
 ]) {
   test(
     fault + " preserves the valid cold protected preview timing",
@@ -930,7 +1020,10 @@ for (const [fault, issue] of [
       assert.equal(last.case, "selected-protected");
       assert.equal(last.samples.length, 2);
       const [cold, warm] = last.samples;
-      const [, deliveredWarm] = inheritedFailures(last);
+      const [, deliveredWarm] = inheritedFailures(
+        last,
+        fault === "warm-inherited-write-failure" ? "write-failure" : "failure",
+      );
       assert.ok(
         Number.isFinite(cold.commandMs) && Number.isFinite(warm.commandMs),
       );
@@ -943,6 +1036,22 @@ for (const [fault, issue] of [
       if (fault === "warm-inherited-write-fields") {
         assert.equal(deliveredWarm.writtenPathCount, "0");
         assert.equal(deliveredWarm.uncertainPath, null);
+      }
+      if (fault === "warm-inherited-write-failure") {
+        assert.ok(warm.argv.includes("--dry-run"));
+        assert.equal(deliveredWarm.operation, "format");
+        assert.equal(deliveredWarm.complete, false);
+        assert.equal(deliveredWarm.preflightComplete, false);
+        assert.equal(deliveredWarm.writtenPathCount, "0");
+        assert.equal(deliveredWarm.uncertainPath, null);
+        assert.deepEqual(
+          last.samples.map((sample) => sample.exit),
+          [2, 2],
+        );
+        assert.deepEqual(
+          last.samples.map((sample) => sample.replacements),
+          [[], []],
+        );
       }
       const rows = report.summaries.filter((row) => row.case === last.case);
       assert.equal(rows.length, 2);
@@ -962,6 +1071,22 @@ for (const [fault, issue] of [
         [null, null, null],
       );
       assert.match(warm.issues.join("\n"), issue);
+    },
+  );
+}
+
+for (const [fault, issue] of [
+  ["warm-inherited-malformed", /JSON/u],
+  ["warm-inherited-duplicate", /Duplicate inherited failure/u],
+]) {
+  test(
+    fault + " rejects both timings as a shared delivery error",
+    async (t) => {
+      const { child, report, last } = await observe(t, fault);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(last.case, "selected-protected");
+      assert.match(last.issues.join("\n"), issue);
+      assertAdverseSamples(report, last, 2);
     },
   );
 }

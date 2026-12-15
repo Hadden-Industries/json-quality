@@ -186,6 +186,7 @@ export function selectionCallState(
     sample.eventParseComplete !== true ||
     sample.eventIdMismatch !== false ||
     sample.id !== call.id ||
+    sample.exit !== (call.spec.exit ?? 0) ||
     !Array.isArray(sample.replacements) ||
     (!call.spec.write && sample.replacements.length !== 0) ||
     (call.selected && selectionIsolationFailed(sample, call))

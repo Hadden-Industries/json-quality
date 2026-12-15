@@ -895,6 +895,13 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
     [/non-write route replaced files/u],
   ],
   [
+    "a successful repository check for a negative control",
+    "full-check-invalid-peer",
+    "",
+    'writeFileSync(new URL("warm-call", import.meta.url), event.requestId);',
+    [/expected exit 1, observed 0/u],
+  ],
+  [
     "contradictory NFC token kinds on either supplied reference",
     "selected-nfc-preview",
     'if (event.type === "finding") event.value.valueKind = "number";',
@@ -929,13 +936,24 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
       const supervisor = fileURLToPath(
         new URL("../scripts/observe-process-tree.py", import.meta.url),
       );
-      // Mutate only the serialized CLI writes delivered to the real worker. The
-      // subject still performs its ordinary execution and output admission.
+      // Repair this fixture before the worker installs its observation hooks.
+      const successfulNegative = target === "full-check-invalid-peer";
       await writeFile(
         preload,
         [
           'import { execFile, spawnSync } from "node:child_process";',
           'import { copyFileSync, renameSync, writeFileSync } from "node:fs";',
+          ...(successfulNegative
+            ? [
+                'import { join } from "node:path";',
+                "const [, root, , plan] = process.argv.slice(2);",
+                "if (JSON.parse(plan)[0].spec.name === " +
+                  JSON.stringify(target) +
+                  ") {",
+                '  writeFileSync(join(root, "unrelated", "invalid.json"), "0\\n");',
+                "}",
+              ]
+            : []),
           "const stream = process.stdout;",
           "let write = stream.write;",
           "let original;",
@@ -989,7 +1007,19 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
       assert.equal(report.stopped.case, target);
       const observed = report.trials.at(-1);
       const { samples } = observed;
-      if (target === "full-check-positive")
+      if (successfulNegative) {
+        const [cold] = samples;
+        assert.ok(cold);
+        assert.equal(cold.exit, 0);
+        assert.equal(cold.eventProtocol.schemaValid, true);
+        assert.equal(cold.eventProtocol.commandValid, true);
+        assert.equal(cold.eventParseComplete, true);
+        assert.equal(cold.eventIdMismatch, false);
+        assert.equal(cold.final.type, "execution-terminal");
+        assert.equal(cold.final.contractSatisfied, true);
+        assert.deepEqual(cold.replacements, []);
+      }
+      if (target === "full-check-positive" || successfulNegative)
         assert.ok(
           !(await readdir(root)).includes("warm-call"),
           "The warm repository check emitted a real event",
