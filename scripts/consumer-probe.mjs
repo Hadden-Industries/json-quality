@@ -22,6 +22,7 @@ import sourceContract from "@hadden-industries/json-quality/source-contract-sche
 import eventContract from "@hadden-industries/json-quality/event-schema" with { type: "json" };
 import platforms from "@hadden-industries/json-quality/native-platforms" with { type: "json" };
 import cohort from "@hadden-industries/json-quality/contract-cohort" with { type: "json" };
+import { rewriteReason } from "./rewrite-diagnostic.mjs";
 
 // Flush before entering each check so an abrupt exit still identifies it.
 // stdout belongs exclusively to the two trusted refusal events.
@@ -552,8 +553,11 @@ try {
   // the public terminal coordinates before asserting, never its free text.
   const rewriteAll = async (operation, check = operation) => {
     const terminal = (await repository({}, operation, { all: true })).at(-1);
-    if (terminal.type === "write-failure")
+    if (terminal.type === "write-failure") {
       checkpoint([check, terminal.stage, terminal.code].join("-"));
+      if (process.argv[3] === "--trace-checks")
+        writeSync(2, "reason:" + rewriteReason(terminal.message) + "\n");
+    }
     assert.equal(terminal.type, "write-terminal", terminal.message);
     return terminal;
   };

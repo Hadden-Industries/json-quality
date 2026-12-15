@@ -90,6 +90,7 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - name: Qualify the frozen installed family in both layouts
+        id: layouts
         shell: bash
         env:
           EXPECTED_NODE: ${{ matrix.node }}
@@ -98,6 +99,18 @@ jobs:
           ARCHIVE_DIRECTORY: ${{ runner.temp }}/installed-only-archive
           EXPECTED_SHA: ${{ github.sha }}
         run: node scripts/qualify-installed.js
+      - name: Compare Windows rewrite behavior in an independent installation
+        if: failure() && runner.os == 'Windows' && steps.layouts.outcome == 'failure'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          EXPECTED_NODE: ${{ matrix.node }}
+          EXPECTED_NPM: ${{ needs.producer.outputs.consumer-npm }}
+          CONSUMER_NPM_PATH: ${{ runner.temp }}/installed-only-npm/node_modules/npm/bin/npm-cli.js
+          ARCHIVE_DIRECTORY: ${{ runner.temp }}/installed-only-archive
+          EXPECTED_SHA: ${{ github.sha }}
+        # Only the bounded comparison records on stdout belong in the job log.
+        run: node scripts/diagnose-windows-rewrite.js 2>/dev/null
 
   complete:
     name: Installed-only / complete package acceptance

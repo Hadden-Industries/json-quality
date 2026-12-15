@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { requiredLayouts } from "./consumer-layouts.js";
+import { isRewriteReason } from "./rewrite-diagnostic.mjs";
 import eventSchema from "../schemas/event.schema.json" with { type: "json" };
 
 /** Private child protocol. Only these exit codes identify a failing subphase.
@@ -79,21 +80,35 @@ for (const check of ["format", "normalize", "recheck"])
       stages.add([check, stage, code].join("-"));
 
 function admittedFailure(detail) {
-  return (
-    typeof detail === "string" &&
-    stages.has(detail.split(" ", 1)[0]) &&
-    /^[a-z-]+ (?:exit -?\d{1,10}|timeout|process-error)(?: at consumer-probe\.mjs:[1-9]\d{0,3})?$/u.test(
+  if (typeof detail !== "string") return false;
+  const match =
+    /^([a-z-]+)(?: ([a-z-]+))? (?:exit -?\d{1,10}|timeout|process-error)(?: at consumer-probe\.mjs:[1-9]\d{0,3})?$/u.exec(
       detail,
-    )
+    );
+  return Boolean(
+    match &&
+    stages.has(match[1]) &&
+    (!match[2] ||
+      (match[1].includes("-rewrite-") && isRewriteReason(match[2]))),
   );
 }
 
 /** Preserve progress even when the child exits without a JavaScript frame. */
 export function publicConsumerFailure(error, probe) {
-  let stage = "unobserved";
-  for (const line of String(error.stderr ?? "").split(/\r?\n/u))
-    if (line.startsWith("probe:") && stages.has(line.slice(6)))
+  let stage = "unobserved",
+    detail = "";
+  for (const line of String(error.stderr ?? "").split(/\r?\n/u)) {
+    if (line.startsWith("probe:") && stages.has(line.slice(6))) {
       stage = line.slice(6);
+      detail = "";
+    }
+    if (
+      stage.includes("-rewrite-") &&
+      line.startsWith("reason:") &&
+      isRewriteReason(line.slice(7))
+    )
+      detail = " " + line.slice(7);
+  }
   const reason =
     error.code === "ETIMEDOUT"
       ? "timeout"
@@ -101,7 +116,7 @@ export function publicConsumerFailure(error, probe) {
         ? "exit " + error.status
         : "process-error";
   const location = publicConsumerLocation(error.stderr, probe);
-  return stage + " " + reason + (location ? " at " + location : "");
+  return stage + detail + " " + reason + (location ? " at " + location : "");
 }
 
 /** Run the installed corpus within the time left after installation or replay.

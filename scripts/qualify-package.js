@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import {
+  copyFileSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -306,6 +307,10 @@ try {
   const corpus = readFileSync(new URL("./consumer-probe.mjs", import.meta.url));
   const probe = join(consumer, "consumer-probe.mjs");
   writeFileSync(probe, corpus);
+  copyFileSync(
+    new URL("./rewrite-diagnostic.mjs", import.meta.url),
+    join(consumer, "rewrite-diagnostic.mjs"),
+  );
   // The trusted wrapper must actually refuse a smaller scope. A child exit
   // alone cannot establish which two requests reached the refusal boundary.
   const checkPublicConsumer = (phase, refusalsPhase) => {

@@ -197,6 +197,21 @@ test("installed-only reruns consume the original one-day archive, summarize both
     (step) => step.run === "node scripts/qualify-installed.js",
   );
   assert.ok(step);
+  const diagnostic = installed.steps.find(
+    (item) =>
+      item.run === "node scripts/diagnose-windows-rewrite.js 2>/dev/null",
+  );
+  assert.equal(step.id, "layouts");
+  assert.ok(!step["continue-on-error"]);
+  assert.equal(
+    diagnostic.if,
+    "failure() && runner.os == 'Windows' && steps.layouts.outcome == 'failure'",
+  );
+  assert.ok(
+    installed.steps.indexOf(diagnostic) > installed.steps.indexOf(step),
+  );
+  assert.deepEqual(diagnostic.env, step.env);
+  assert.ok(diagnostic["timeout-minutes"] > 0);
   const cwd = temporaryDirectory(t, "installed-rerun-");
   mkdirSync(join(cwd, "scripts"));
   // The real launcher must hand both recipients the same archived subject. Avoid network installation here.

@@ -22,6 +22,41 @@ import {
   verifyReport,
 } from "../scripts/release-qualification-contract.js";
 import { laneInput } from "./ci-proof-fixture.js";
+import { rewriteReason } from "../scripts/rewrite-diagnostic.mjs";
+import { diagnosticResult } from "../scripts/diagnose-windows-rewrite.js";
+
+test("the Windows comparison reports only verified outcomes and fixed exception categories", () => {
+  const failure = {
+    outcome: "write-failure",
+    stage: "preflight",
+    code: "rewrite-failed",
+    reason: "access-readback",
+  };
+  assert.equal(
+    rewriteReason("Replacement access metadata differs."),
+    failure.reason,
+  );
+  assert.equal(
+    rewriteReason("Apply replacement access metadata: ::warning::private"),
+    "apply-access",
+  );
+  assert.equal(
+    rewriteReason("Replacement access metadata differs. extra"),
+    "other",
+  );
+  assert.deepEqual(
+    diagnosticResult({ ...failure, message: "private" }),
+    failure,
+  );
+  assert.deepEqual(
+    diagnosticResult({ outcome: "formatted", message: "private" }),
+    { outcome: "formatted" },
+  );
+  for (const key of ["outcome", "stage", "code", "reason"])
+    assert.throws(() =>
+      diagnosticResult({ ...failure, [key]: "::error::private" }),
+    );
+});
 
 test(
   "Windows qualification retains NTFS scratch or selects an existing fallback",
@@ -216,6 +251,22 @@ test("a consumer that terminates without a stack preserves its last known check 
   );
 });
 
+test("the installed summary keeps only known rewrite exceptions with a validated failure stage", () => {
+  const file = join(process.cwd(), "consumer-probe.mjs");
+  for (const [detail, expected] of [
+    ["stage-policy", " stage-policy"],
+    ["private-message", ""],
+    ["stage-policy::error::secret", ""],
+  ]) {
+    const stderr =
+      "probe:format-preflight-rewrite-failed\nreason:" + detail + "\n";
+    assert.equal(
+      publicConsumerFailure({ stderr, status: 1 }, file),
+      "format-preflight-rewrite-failed" + expected + " exit 1",
+    );
+  }
+});
+
 test("a stalled public probe reports its checkpoint before the layout deadline", (t) => {
   const cwd = temporaryDirectory(t, "installed-timeout-");
   const launcher = new URL("../scripts/qualify-installed.js", import.meta.url);
@@ -284,7 +335,7 @@ test("transported layouts expose only bounded diagnostics even for noisy and unk
     join(cwd, "scripts/qualify-package.js"),
     `
     const code=Number(process.env.FAILURE_CODE);
-    if(code===53||code===54)process.stdout.write("repository exit 1 at consumer-probe.mjs:381");
+    if(code===53||code===54)process.stdout.write("format-preflight-rewrite-failed access-readback exit 1 at consumer-probe.mjs:381");
     else console.log("::warning::private-report");
     if(code===54)console.log("::warning::private-report");
     console.error("npm timing private-report Completed in 1ms");
@@ -300,7 +351,10 @@ test("transported layouts expose only bounded diagnostics even for noisy and unk
   for (const [code, reason] of [
     [43, "recipient-install"],
     [44, "installed-payload"],
-    [53, "public-consumer, repository exit 1 at consumer-probe.mjs:381"],
+    [
+      53,
+      "public-consumer, format-preflight-rewrite-failed access-readback exit 1 at consumer-probe.mjs:381",
+    ],
     [54, "offline-public-consumer"],
     [55, "public-refusals"],
     [56, "offline-public-refusals"],
