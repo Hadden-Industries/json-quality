@@ -195,12 +195,34 @@ Read-only admission never executes downloaded candidate code or gains publicatio
 
 Release-capable producer, recipient and aggregate proof artifacts request up to 90 days of native Actions retention.
 The effective reuse deadline is the earliest expiry of any indispensable artifact or original run/check record, subject to repository and organization limits.
-The trusted `candidate-retention.yml` workflow runs after successful main qualification or an owner dispatch, authenticates the latest ordinary merged candidate, and verifies its successor before removing any predecessor artifact.
+A successful push qualification on the current main commit can trigger the trusted `candidate-retention.yml` workflow.
+It verifies the successor, associated PR and original uploads before removing only superseded, unused CI artifacts.
+Manual dispatch defaults to the read-only `report` operation.
+Select `apply` only for authorized cleanup.
+The report groups physical IDs by family and estimates elapsed and remaining byte-hours of the surviving uploads using actual provider times.
+One PR update means one CI run, including any artifacts from its retries.
+The merged PR view combines linked updates, including superseded ones.
+These views overlap.
+Do not add them together.
+Each view shows up to 12 of the largest surviving entries and counts the rows omitted.
+At most 56 distinct metadata lookups share the reader budget with inventory pages and retries.
+Unlinked, ambiguous, fork and over-budget items remain in the physical totals with unknown attribution.
+The projected lifetime assumes survival until provider expiry.
+No report grants deletion authority.
+It cannot reconstruct older deletions or predict charges.
+Unknown ownership prevents cleanup.
+After waiting for a writer, recheck all protected consumers and successor identities before removing each eligible artifact.
 Cleanup shares the release mutation concurrency group and rechecks consumer state before each one-shot deletion.
 Running, failed or otherwise unresolved release consumers stop cleanup conservatively; native production origins, writer evidence and published assets are outside its deletion scope.
 Temporary PR consumers and active releases can require overlap; no candidate is re-uploaded periodically to reset expiry.
 An unavailable or oversized provider inventory leaves custody intact and reports that cleanup is incomplete.
-Workflow dependency lockfile migration remains a separate compatibility change; current external action references retain reviewed full SHA pins.
+The shared release mutation group retains pending work with `queue: max` and keeps the running operation active.
+The provider queue has a limit, and arrival order cannot establish authority.
+A pending stage run or an observation older than an hour can invalidate a previously approved dispatch.
+Check the recorded outcome before requesting any new attempt.
+
+Workflow dependency lockfile migration remains a separate compatibility change.
+Current external action references retain reviewed full SHA pins.
 
 ### Rehearse the next release runs locally
 

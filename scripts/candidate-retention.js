@@ -2,11 +2,13 @@
 /** Keep one qualified main candidate; cleanup never runs in PR or release admission. */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { collectInventory } from "./artifact-storage.js";
 import { readFileSync } from "node:fs";
 import { readRawProof } from "./artifact-upload-binding.js";
 import { gitSnapshot } from "./ci-command.js";
 import {
   acceptance,
+  newestMatchingCandidate,
   repository,
   originalAttemptReader,
   selectProof,
@@ -23,7 +25,7 @@ const gateName = "Main / qualification";
 const hostJobs = [ubuntuRunner(), windowsRunner()].map((os) => "Observe " + os);
 const blocksCleanup = (run, currentRun) =>
   run.id !== currentRun &&
-  /\/(?:main-qualification|release-qualification|stage-release|release-registry|github-release|promote-release|verify-release-completion)\.yml$/u.test(
+  /\/(?:main-qualification|release-qualification|stage-release|release-registry|github-release|promote-release|verify-release-completion|verify-archive-completion|restore-rehearsal)\.yml$/u.test(
     run.path ?? "",
   ) &&
   (run.status !== "completed" || run.conclusion !== "success");
@@ -179,18 +181,34 @@ export function selectSupersededArtifacts({
   runs,
   currentRun,
   protectedIds = [],
+  repositoryId,
   referencesComplete = false,
 }) {
-  if (!referencesComplete) return [];
+  if (
+    !referencesComplete ||
+    !Number.isSafeInteger(repositoryId) ||
+    repositoryId <= 0
+  )
+    return [];
   if (runs.some((run) => blocksCleanup(run, currentRun))) return [];
   const protectedSet = new Set([...selectedIds, ...protectedIds]);
   const byId = new Map(runs.map((run) => [run.id, run]));
   return artifacts.filter((artifact) => {
     const run = byId.get(artifact.workflow_run?.id);
     return (
-      !artifact.expired &&
+      artifact.expired === false &&
       !protectedSet.has(artifact.id) &&
       run?.id < selectedRun &&
+      [run.repository, run.head_repository].every(
+        (repo) => repo?.id === repositoryId && repo.full_name === repository,
+      ) &&
+      artifact.workflow_run.repository_id === repositoryId &&
+      artifact.workflow_run.head_repository_id === repositoryId &&
+      /^[a-f0-9]{40}$/u.test(run.head_sha) &&
+      run.head_sha === artifact.workflow_run.head_sha &&
+      /^sha256:[a-f0-9]{64}$/u.test(artifact.digest) &&
+      Number.isSafeInteger(artifact.size_in_bytes) &&
+      artifact.size_in_bytes > 0 &&
       run.path === ".github/workflows/ci.yml" &&
       run.event === "pull_request" &&
       run.status === "completed" &&
@@ -230,27 +248,24 @@ export async function retainLatestCandidate({
     hosts,
     now: now(),
   });
-  const collect = async (base, key) => {
-    const values = [];
-    for (let page = 1; page <= 10; page++) {
-      const value = await read(`${base}?per_page=100&page=${page}`);
-      values.push(...value[key]);
-      if (values.length === value.total_count) return values;
-      assert.ok(
-        values.length < value.total_count && value[key].length === 100,
-        "Incomplete retention inventory",
-      );
-    }
-    throw new Error(
-      "Retention inventory exceeds collection bound; no cleanup authorized",
-    );
-  };
+  const collect = (base, key) => collectInventory(read, base, key);
   const artifacts = await collect("/actions/artifacts", "artifacts");
   const openPulls = async () => {
     const pulls = [];
+    const numbers = new Set();
     for (let page = 1; page <= 10; page++) {
       const items = await read(`/pulls?state=open&per_page=100&page=${page}`);
       assert.ok(Array.isArray(items) && items.length <= 100);
+      for (const item of items) {
+        assert.ok(
+          Number.isSafeInteger(item.number) &&
+            item.number > 0 &&
+            !numbers.has(item.number),
+          "Invalid or duplicate open PR",
+        );
+        assert.match(item.head.sha, /^[a-f0-9]{40}$/u);
+        numbers.add(item.number);
+      }
       pulls.push(...items);
       if (items.length < 100) return pulls;
     }
@@ -278,6 +293,7 @@ export async function retainLatestCandidate({
   const protectedIds = protectPulls(await openPulls(), runs);
   const selected = selectSupersededArtifacts({
     artifacts,
+    repositoryId: ctx.repositoryId,
     selectedIds,
     selectedRun: selection.run.id,
     runs: await cleanupRuns(runs, ctx, read),
@@ -305,9 +321,37 @@ export async function retainLatestCandidate({
     // Reobserve mutable state immediately before each one-shot effect. Do not
     // retry an unknown deletion or broaden cleanup to writer/native evidence.
     assert.equal((await read("/git/ref/heads/main")).object.sha, ctx.sha);
+    const freshInventory = await collect("/actions/artifacts", "artifacts");
+    const target = freshInventory.find((item) => item.id === artifact.id);
+    assert.ok(target, "Target disappeared during cleanup");
+    for (const key of ["name", "digest", "size_in_bytes", "workflow_run"])
+      assert.deepEqual(
+        target[key],
+        artifact[key],
+        "Candidate changed during cleanup",
+      );
+    const replacement = freshInventory.filter(
+      (item) => item.workflow_run?.id === selection.run.id,
+    );
+    assert.deepEqual(
+      candidateArtifacts(receipt, replacement, selection.artifact),
+      selectedIds,
+    );
+    assert.ok(
+      replacement
+        .filter((item) => selectedIds.has(item.id))
+        .every((item) => Date.parse(item.expires_at) > now()),
+      "Replacement evidence expired during cleanup",
+    );
     const freshRuns = await collect("/actions/runs", "workflow_runs");
+    const latest = newestMatchingCandidate(ctx, selection.pr, freshRuns);
+    assert.equal(latest?.id, selection.run.id, "Replacement CI run changed");
+    assert.equal(latest.run_attempt, selection.run.run_attempt);
+    assert.equal(latest.status, "completed");
+    assert.equal(latest.conclusion, "success");
     const stillSafe = selectSupersededArtifacts({
-      artifacts: [artifact],
+      artifacts: [target],
+      repositoryId: ctx.repositoryId,
       selectedIds,
       selectedRun: selection.run.id,
       runs: await cleanupRuns(freshRuns, ctx, read),
@@ -317,9 +361,11 @@ export async function retainLatestCandidate({
     });
     assert.equal(stillSafe.length, 1, "Consumer state changed during cleanup");
     const observed = await read(`/actions/artifacts/${artifact.id}`);
-    for (const key of ["id", "name", "digest", "size_in_bytes"])
+    assert.equal(observed.expired, false);
+    for (const key of ["id", "name", "digest", "size_in_bytes", "workflow_run"])
       assert.deepEqual(observed[key], artifact[key]);
     if (remove) {
+      assert.equal((await read("/git/ref/heads/main")).object.sha, ctx.sha);
       console.log(
         JSON.stringify({
           state: "attempting-candidate-deletion",

@@ -858,7 +858,13 @@ Do not repeatedly launch a full matrix until a failure disappears.
 
 ### Artifact retention
 
-Hosted retention follows the artifact's purpose:
+Before cleanup, run the `report` operation of `candidate-retention.yml` for current artifact counts, observed bytes and time to expiry.
+The `apply` operation is separate and checks the current qualified successor again.
+A queued request can outlive the one-hour pending-stage observation.
+Preserve the original reservation and check the outcome before requesting a fresh attempt.
+Never assume dispatch order or queue position permits an effect.
+
+Hosted retention follows the artifact's purpose.
 
 - Same-run lane receipts and producer transport without PR reuse: 1 day.
 - Stage, registry and archive admission bundles use a one-day transfer.

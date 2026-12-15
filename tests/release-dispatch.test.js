@@ -463,9 +463,13 @@ test("the production terminal gate accepts each valid branch and rejects skipped
 });
 
 test("candidate cleanup protects its successor, active consumers, native origins and unknown ownership", () => {
+  const repo = { id: 11, full_name: "Hadden-Industries/json-quality" };
   const runs = [
     {
       id: 1,
+      repository: repo,
+      head_repository: repo,
+      head_sha: "a".repeat(40),
       path: ".github/workflows/ci.yml",
       event: "pull_request",
       status: "completed",
@@ -476,10 +480,18 @@ test("candidate cleanup protects its successor, active consumers, native origins
     id: 10,
     name: "qualified-producer-1",
     expired: false,
-    workflow_run: { id: 1 },
+    workflow_run: {
+      id: 1,
+      repository_id: 11,
+      head_repository_id: 11,
+      head_sha: runs[0].head_sha,
+    },
+    digest: "sha256:" + "f".repeat(64),
+    size_in_bytes: 123,
   };
   const args = {
     artifacts: [artifact],
+    repositoryId: 11,
     selectedIds: new Set([20]),
     selectedRun: 2,
     runs,

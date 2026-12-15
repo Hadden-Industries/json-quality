@@ -484,9 +484,20 @@ async function newestCandidateRun(ctx, pr, read) {
   );
   assert.equal(runs.total_count, runs.workflow_runs.length);
   assert.ok(runs.total_count > 0 && runs.total_count < 100);
+  return newestMatchingCandidate(ctx, pr, runs.workflow_runs);
+}
+
+/** Reuse the same PR and repository identity rules when refreshing custody. */
+export function newestMatchingCandidate(ctx, pr, runs) {
   // A fork can have no provider PR links. Keep ambiguous rows in contention,
   // and never discard a newer failed or unfinished run in favour of success.
-  const candidates = runs.workflow_runs.filter((run) => {
+  const candidates = runs.filter((run) => {
+    if (
+      run.path !== workflow ||
+      run.head_sha !== pr.head.sha ||
+      run.event !== "pull_request"
+    )
+      return false;
     if (run.pull_requests?.length)
       return run.pull_requests.some(({ number }) => number === pr.number);
     const headId = run.head_repository?.id;

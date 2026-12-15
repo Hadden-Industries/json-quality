@@ -34,6 +34,57 @@ test("every acknowledged role requires its intended upload guard", () => {
   }
 });
 
+test("manual retention defaults to a bounded read-only storage report", () => {
+  const path = ".github/workflows/candidate-retention.yml";
+  const flow = read(path);
+  for (const change of [
+    (f) => (f.on.workflow_dispatch.inputs.operation.default = "apply"),
+    (f) => (f.jobs.storage.permissions.actions = "write"),
+    (f) =>
+      (f.jobs.storage.steps.at(-1).run =
+        "node scripts/candidate-retention.js --apply"),
+    (f) => (f.jobs.retain.if = f.jobs.retain.if.replace("'apply'", "'report'")),
+  ]) {
+    const doc = structuredClone(flow);
+    change(doc);
+    assert.throws(
+      () => checkWorkflows({ overrides: { [path]: stringify(doc) } }),
+      /storage report/u,
+    );
+  }
+});
+
+test("the release mutation queue keeps pending work without cancelling live writers", () => {
+  for (const name of [
+    "release-qualification",
+    "stage-release",
+    "github-release",
+    "promote-release",
+    "candidate-retention",
+  ]) {
+    const path = ".github/workflows/" + name + ".yml";
+    const flow = read(path);
+    assert.deepEqual(flow.concurrency, {
+      group: "json-quality-release-mutation",
+      "cancel-in-progress": false,
+      queue: "max",
+    });
+    for (const change of [
+      (f) => delete f.concurrency.queue,
+      (f) => (f.concurrency.group = "other"),
+      (f) => (f.concurrency["cancel-in-progress"] = true),
+      (f) => (Object.values(f.jobs)[0].concurrency = { ...flow.concurrency }),
+    ]) {
+      const doc = structuredClone(flow);
+      change(doc);
+      assert.throws(
+        () => checkWorkflows({ overrides: { [path]: stringify(doc) } }),
+        /release mutation queue/u,
+      );
+    }
+  }
+});
+
 test("release setup admits the maintained producer and narrow writer", () => {
   assert.ok(checkWorkflows().localActions >= 5);
 });

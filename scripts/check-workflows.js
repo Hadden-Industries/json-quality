@@ -650,6 +650,65 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     !scans.steps.some((step) => step.run?.includes("native/stage.py")),
     "Scan outputs are not production components",
   );
+  // A single provider queue preserves waiting requests. It does not confer
+  // authority or relax freshness checks at the subsequent write boundary.
+  for (const name of [
+    "release-qualification",
+    "stage-release",
+    "github-release",
+    "promote-release",
+    "candidate-retention",
+  ]) {
+    const request = workflows.get("./.github/workflows/" + name + ".yml");
+    if (name === "candidate-retention") {
+      const storageLabel = "Read-only storage report contract changed";
+      const operation = request.on.workflow_dispatch.inputs.operation;
+      assert.equal(operation.default, "report", storageLabel);
+      assert.deepEqual(operation.options, ["report", "apply"], storageLabel);
+      const { storage, retain } = request.jobs;
+      assert.deepEqual(
+        storage.permissions,
+        {
+          contents: "read",
+          actions: "read",
+          "pull-requests": "read",
+        },
+        storageLabel,
+      );
+      assert.match(
+        storage.if,
+        /github\.event_name == 'workflow_dispatch' && inputs\.operation == 'report'$/u,
+        storageLabel,
+      );
+      assert.match(
+        retain.if,
+        /github\.event_name == 'workflow_dispatch' && inputs\.operation == 'apply' && github\.actor == 'MaksymShostak'/u,
+        storageLabel,
+      );
+      assert.deepEqual(
+        storage.steps.filter((step) => step.run).map((step) => step.run),
+        ["node scripts/artifact-storage.js"],
+        storageLabel,
+      );
+      assert.equal(
+        retain.steps.at(-1).run,
+        "node scripts/candidate-retention.js --apply",
+        storageLabel,
+      );
+    }
+    const label = name + ": release mutation queue changed";
+    assert.deepEqual(
+      request.concurrency,
+      {
+        group: "json-quality-release-mutation",
+        "cancel-in-progress": false,
+        queue: "max",
+      },
+      label,
+    );
+    for (const job of Object.values(request.jobs))
+      assert.equal(job.concurrency, undefined, label);
+  }
   const promotion = workflows.get("./.github/workflows/promote-release.yml");
   const producerSteps = actions.get("./.github/actions/setup-producer")?.runs
     .steps;
@@ -1032,7 +1091,6 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     "github",
     "npm",
   ]);
-  assert.equal(promotion.concurrency["cancel-in-progress"], false);
   for (const service of ["admit", "npm", "github", "complete"]) {
     const job = promotion.jobs[service];
     assert.equal(

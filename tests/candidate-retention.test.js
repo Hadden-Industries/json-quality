@@ -5,6 +5,274 @@ import { retainLatestCandidate } from "../scripts/candidate-retention.js";
 import { createReceipt } from "../scripts/ci-proof.js";
 import { sha256 } from "../scripts/release-records.js";
 import { qualifiedCiFixture } from "./ci-proof-fixture.js";
+import { storageReport, storageSummary } from "../scripts/artifact-storage.js";
+
+test("the storage report counts physical copies, protects unknown names and refuses changing pages", async () => {
+  const at = Date.UTC(2026, 11, 15, 12);
+  const entries = Array.from({ length: 101 }, (_, index) => ({
+    id: index + 1,
+    name: index === 100 ? "# private unexpected name" : "consumer-ubuntu",
+    digest: "sha256:" + "a".repeat(64),
+    expired: false,
+    size_in_bytes: 1000,
+    created_at: new Date(at - 3600000).toISOString(),
+    expires_at: new Date(at + 7200000).toISOString(),
+  }));
+  const read = async (path) => {
+    assert.match(path, /^\/actions\/artifacts\?per_page=100&page=[12]$/u);
+    return {
+      total_count: 101,
+      artifacts: path.endsWith("1")
+        ? entries.slice(0, 100)
+        : entries.slice(100),
+    };
+  };
+  const report = await storageReport(read, () => at);
+  assert.deepEqual(report.roles[0], {
+    role: "CI lane or aggregate",
+    consumer: "CI acceptance and main qualification",
+    protection: "Candidate proof and replay",
+    count: 100,
+    bytes: "100000",
+    elapsedByteHours: "100000",
+    remainingByteHours: "200000",
+    projectedByteHours: "300000",
+    earliestExpiry: entries[0].expires_at,
+    latestExpiry: entries[0].expires_at,
+  });
+  assert.equal(report.roles[1].role, "unknown (retain)");
+  assert.ok(!JSON.stringify(report).includes("private unexpected name"));
+  await assert.rejects(
+    storageReport(
+      async (path) => ({
+        ...(await read(path)),
+        total_count: path.endsWith("2") ? 102 : 101,
+      }),
+      () => at,
+    ),
+    /Changing retention inventory/u,
+  );
+});
+
+function storageFixture() {
+  const at = Date.UTC(2026, 11, 15, 12);
+  const repo = { id: 11, full_name: "Hadden-Industries/json-quality" };
+  const artifacts = [],
+    routes = new Map(),
+    calls = [];
+  function addRun(id, number = 17) {
+    const head = {
+      ref: "private-branch",
+      sha: id.toString(16).padStart(40, "0"),
+      repo,
+    };
+    const base = { ref: "main", sha: "a".repeat(40), repo };
+    const link = { id: 500 + number, number, head, base };
+    const run = {
+      id,
+      event: "pull_request",
+      path: ".github/workflows/ci.yml",
+      head_sha: head.sha,
+      head_branch: head.ref,
+      repository: repo,
+      head_repository: repo,
+      pull_requests: [link],
+      run_attempt: 1,
+      conclusion: "success",
+    };
+    const pr = {
+      ...link,
+      state: "closed",
+      merged: true,
+      merged_at: new Date(at - 1000).toISOString(),
+    };
+    routes.set("/actions/runs/" + id, run);
+    routes.set("/pulls/" + number, pr);
+    const artifact = {
+      id: artifacts.length + 1,
+      name: "consumer-ubuntu-26.04-26.15.0-1",
+      expired: false,
+      size_in_bytes: 1000,
+      created_at: new Date(at - 3600000).toISOString(),
+      expires_at: new Date(at + 7200000).toISOString(),
+      workflow_run: {
+        id,
+        repository_id: repo.id,
+        head_repository_id: repo.id,
+        head_sha: head.sha,
+      },
+    };
+    artifacts.push(artifact);
+    return { run, pr, artifact };
+  }
+  async function read(path) {
+    calls.push(path);
+    if (path === "/actions/artifacts?per_page=100&page=1")
+      return { total_count: artifacts.length, artifacts };
+    const value = routes.get(path);
+    if (value instanceof Error) throw value;
+    return value;
+  }
+  return {
+    addRun,
+    artifacts,
+    routes,
+    calls,
+    at,
+    report: () => storageReport(read, () => at, repo.id),
+  };
+}
+
+test("storage charges each surviving attempt to its CI update and includes superseded heads in merged PR totals", async () => {
+  const f = storageFixture();
+  const first = f.addRun(71);
+  first.run.conclusion = "cancelled";
+  const second = f.addRun(72);
+  second.run.run_attempt = 2;
+  f.artifacts.push({
+    ...second.artifact,
+    id: 99,
+    name: "native-linux-x64-private-name",
+    size_in_bytes: 10,
+    expires_at: new Date(f.at + 10800000).toISOString(),
+  });
+  Object.assign(f.addRun(73, 18).pr, {
+    merged: false,
+    merged_at: null,
+    state: "open",
+  });
+  f.addRun(74).artifact.expired = true;
+  f.addRun(75).run.event = "workflow_dispatch";
+  const report = await f.report();
+  assert.equal(report.expired, 1);
+  assert.equal(report.total.bytes, "4010");
+  assert.deepEqual(
+    report.updates.rows.map(({ pr, run, bytes }) => [pr, run, bytes]).sort(),
+    [
+      [17, 71, "1000"],
+      [17, 72, "1010"],
+      [18, 73, "1000"],
+    ],
+  );
+  assert.deepEqual(report.mergedPullRequests.rows, [
+    {
+      pr: 17,
+      updates: 2,
+      count: 3,
+      bytes: "2010",
+      elapsedByteHours: "2010",
+      remainingByteHours: "4030",
+      projectedByteHours: "6040",
+      earliestExpiry: first.artifact.expires_at,
+      latestExpiry: f.artifacts[2].expires_at,
+    },
+  ]);
+  assert.deepEqual(f.calls, [
+    "/actions/artifacts?per_page=100&page=1",
+    "/actions/runs/71",
+    "/pulls/17",
+    "/actions/runs/72",
+    "/actions/runs/73",
+    "/pulls/18",
+    "/actions/runs/75",
+  ]);
+  assert.equal(
+    report.attribution.reduce((n, row) => n + BigInt(row.bytes), 0n),
+    4010n,
+  );
+  assert.match(storageSummary(report), /surviving/i);
+  assert.doesNotMatch(
+    JSON.stringify(report) + storageSummary(report),
+    /private-/u,
+  );
+});
+
+test("storage leaves forks, unlinked, ambiguous, conflicting and unavailable identities unknown", async () => {
+  const f = storageFixture();
+  f.addRun(1).artifact.workflow_run.head_repository_id = 90;
+  f.addRun(2).run.pull_requests = [];
+  const ambiguous = f.addRun(3).run;
+  ambiguous.pull_requests.push(ambiguous.pull_requests[0]);
+  f.addRun(4).run.head_sha = "b".repeat(40);
+  f.addRun(5, 5).pr.merged_at = null;
+  f.addRun(6, 6).pr.id = 7;
+  f.addRun(7).run.pull_requests[0].head.repo = { id: 90 };
+  f.addRun(8).artifact.workflow_run = null;
+  f.addRun(9);
+  f.routes.set("/actions/runs/9", new Error("private-error"));
+  f.addRun(10, 10).run.repository = { id: 11, full_name: "foreign" };
+  f.addRun(11, 11).run.pull_requests[0].head.sha = "a".repeat(40);
+  f.addRun(12, 12).pr.head = null;
+  f.addRun(13, 13).pr.merged_at = "0";
+  f.addRun(14, 14).run.pull_requests[0].base.sha = null;
+  const report = await f.report();
+  assert.equal(report.total.bytes, "14000");
+  assert.deepEqual(report.updates.rows, []);
+  assert.deepEqual(report.mergedPullRequests.rows, []);
+  assert.ok(
+    report.attribution.every((row) => row.category.startsWith("unknown")),
+  );
+  assert.ok(
+    !f.calls.includes("/actions/runs/1") && !f.calls.includes("/pulls/17"),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(report) + storageSummary(report),
+    /private-error/u,
+  );
+});
+
+test("storage keeps cached identities after a reader limit and refuses invalid observation windows", async () => {
+  const f = storageFixture();
+  const first = f.addRun(71);
+  f.addRun(72);
+  f.addRun(73);
+  f.artifacts.push({ ...first.artifact, id: 4 });
+  f.routes.set(
+    "/actions/runs/72",
+    Object.assign(new Error(), { code: "LOOKUP_LIMIT_EXCEEDED" }),
+  );
+  const report = await f.report();
+  assert.equal(report.total.bytes, "4000");
+  assert.equal(report.mergedPullRequests.rows[0].bytes, "2000");
+  assert.equal(
+    report.attribution.find((row) => /budget/u.test(row.category)).bytes,
+    "2000",
+  );
+  assert.equal(f.calls.length, 4);
+  assert.equal(report.lookups, 3);
+  first.artifact.created_at = 0;
+  await assert.rejects(f.report(), /observation window/u);
+});
+
+test("storage caps lookups and output, reconciles omitted rows and keeps byte-hours exact until display", async () => {
+  const f = storageFixture();
+  for (let i = 1; i <= 100; i++) {
+    const { artifact } = f.addRun(i, i);
+    artifact.size_in_bytes = Number.MAX_SAFE_INTEGER;
+    artifact.created_at = new Date(f.at - 1800000).toISOString();
+    artifact.expires_at = new Date(f.at + 1800000).toISOString();
+  }
+  const report = await f.report();
+  assert.equal(
+    report.total.projectedByteHours,
+    String(100n * BigInt(Number.MAX_SAFE_INTEGER)),
+  );
+  assert.ok(f.calls.length <= 64);
+  assert.ok(report.attribution.some((row) => /budget/u.test(row.category)));
+  for (const view of [report.updates, report.mergedPullRequests]) {
+    assert.ok(view.omitted > 0);
+    assert.equal(view.rows.length + view.omitted, (f.calls.length - 1) / 2);
+    assert.equal(
+      view.rows[0].projectedByteHours,
+      String(Number.MAX_SAFE_INTEGER),
+    );
+  }
+  assert.ok(Buffer.byteLength(JSON.stringify(report)) <= 32768);
+  const summary = storageSummary(report);
+  assert.ok(Buffer.byteLength(summary) <= 16384);
+  assert.match(summary, /omitted/u);
+  assert.match(summary, /budget/u);
+});
 
 async function retentionWorld() {
   const f = qualifiedCiFixture(2);
@@ -41,7 +309,7 @@ async function retentionWorld() {
       expired: false,
       digest: `sha256:${"d".repeat(64)}`,
       size_in_bytes: 123,
-      workflow_run: { id: 60 },
+      workflow_run: { ...f.artifact.workflow_run, id: 60 },
     })),
     {
       id: 910,
@@ -61,11 +329,18 @@ async function retentionWorld() {
     { ...f.run, id: 60 },
     { ...f.run, id: 50, head_sha: "e".repeat(40) },
   ];
-  const state = { mainMoved: false, activeRelease: false, incomplete: false };
+  const state = {
+    mainMoved: false,
+    activeRelease: false,
+    incomplete: false,
+    partial: false,
+    queued: false,
+  };
+  let mainReads = 0,
+    inventoryReads = 0;
   const attempts = new Map();
   const jobReads = [];
-  let inventoryReads = 0;
-  let mainReads = 0;
+  let runInventoryReads = 0;
   const read = async (path, options) => {
     if (path === "/git/ref/heads/main")
       return {
@@ -74,24 +349,45 @@ async function retentionWorld() {
         },
       };
     if (path === "/actions/artifacts/501/zip") return bytes;
+    if (
+      path === "/actions/artifacts?per_page=100&page=1" &&
+      ++inventoryReads > 1 &&
+      state.successorMissing
+    )
+      return {
+        total_count: artifacts.length - 1,
+        artifacts: artifacts.slice(1),
+      };
+    if (
+      path === "/actions/artifacts?per_page=100&page=1" &&
+      inventoryReads > 1 &&
+      state.targetMissing
+    )
+      return {
+        total_count: artifacts.length - 1,
+        artifacts: artifacts.filter((a) => a.id !== 900),
+      };
     if (path === "/actions/artifacts?per_page=100&page=1")
       return {
         total_count: artifacts.length + Number(state.incomplete),
-        artifacts,
+        artifacts: state.partial
+          ? [...artifacts.slice(0, -1), artifacts[0]]
+          : artifacts,
       };
     if (path === "/actions/runs?per_page=100&page=1") {
-      state.onInventory?.(++inventoryReads);
-      const selected = state.activeRelease
-        ? [
-            ...runs,
-            {
-              id: 80,
-              path: ".github/workflows/stage-release.yml",
-              status: "in_progress",
-              conclusion: null,
-            },
-          ]
-        : runs;
+      state.onInventory?.(++runInventoryReads);
+      const selected =
+        state.activeRelease || state.queued
+          ? [
+              ...runs,
+              {
+                id: 80,
+                path: ".github/workflows/stage-release.yml",
+                status: state.queued ? "queued" : "in_progress",
+                conclusion: null,
+              },
+            ]
+          : runs;
       return { total_count: selected.length, workflow_runs: selected };
     }
     if (attempts.has(path)) {
@@ -99,7 +395,7 @@ async function retentionWorld() {
       return attempts.get(path);
     }
     if (path === "/pulls?state=open&per_page=100&page=1")
-      return [{ head: { sha: "e".repeat(40) } }];
+      return state.pulls ?? [{ number: 20, head: { sha: "e".repeat(40) } }];
     const artifact = artifacts.find(
       ({ id }) => path === `/actions/artifacts/${id}`,
     );
@@ -121,7 +417,7 @@ async function retentionWorld() {
       read,
       remove: async (id) => deleted.push(id),
     });
-  return { run, deleted, state, f, runs, attempts, jobReads };
+  return { run, deleted, state, f, runs, artifacts, attempts, jobReads };
 }
 
 // Model two distinct completed attempts on a previous main SHA. The later
@@ -219,7 +515,6 @@ test("active releases and unmatched main failures hold cleanup without speculati
     (w) => (w.full.conclusion = "failure"),
     (w) => (w.full.event = "push"),
     (w) => (w.full.path = ".github/workflows/installed-qualification.yml"),
-    (w) => w.runs.push({ ...w.full, run_attempt: 1 }),
     (w) => w.full.workflow_id++,
     (w) => (w.full.head_sha = "e".repeat(40)),
     (w) => (w.full.head_branch = "development"),
@@ -317,6 +612,64 @@ test("cleanup stops if a full recovery disappears or becomes active before a rem
     await assert.rejects(world.run(), /Consumer state changed/u);
     assert.deepEqual(world.deleted, [900]);
   }
+});
+
+test("overlapping pages and queued consumers withhold permission to prune", async () => {
+  const duplicate = await mainRecovery();
+  duplicate.runs.push({ ...duplicate.full, run_attempt: 1 });
+  await assert.rejects(duplicate.run(), /Duplicate retention inventory/u);
+  assert.deepEqual(duplicate.jobReads, []);
+  assert.deepEqual(duplicate.deleted, []);
+  const overlap = await retentionWorld();
+  overlap.state.partial = true;
+  await assert.rejects(overlap.run(), /Duplicate retention inventory/u);
+  assert.deepEqual(overlap.deleted, []);
+  const lost = await retentionWorld();
+  lost.state.successorMissing = true;
+  await assert.rejects(lost.run());
+  assert.deepEqual(lost.deleted, []);
+  const queued = await retentionWorld();
+  queued.state.queued = true;
+  assert.equal((await queued.run()).state, "retained-no-safe-cleanup");
+  assert.deepEqual(queued.deleted, []);
+});
+
+test("cleanup stops on missing targets, duplicate PRs and superseding same-head work", async () => {
+  for (const change of [
+    (w) => (w.state.targetMissing = true),
+    (w) =>
+      (w.state.pulls = [11, 11].map((number) => ({
+        number,
+        head: { sha: "9".repeat(40) },
+      }))),
+    (w) => w.runs.push({ ...w.f.run, id: 73, conclusion: "failure" }),
+    (w) =>
+      (w.state.onInventory = (n) => {
+        if (n === 2) w.runs[0] = { ...w.f.run, status: "in_progress" };
+      }),
+  ]) {
+    const world = await retentionWorld();
+    change(world);
+    await assert.rejects(world.run(), assert.AssertionError);
+    assert.deepEqual(world.deleted, []);
+  }
+});
+
+test("unrelated fork updates do not displace a successor and never count as same-repository cleanup targets", async () => {
+  const world = await retentionWorld();
+  const fork = {
+    ...world.f.run,
+    id: 73,
+    head_repository: { id: 25, full_name: "contributor/json-quality" },
+    pull_requests: [],
+  };
+  world.runs.push(fork);
+  await world.run();
+  assert.deepEqual(world.deleted, [900, 901, 902]);
+  const changed = await retentionWorld();
+  changed.runs[1] = { ...fork, id: 60 };
+  await changed.run();
+  assert.deepEqual(changed.deleted, []);
 });
 
 test("retention authenticates the real successor and deletes only unused originals and recovery aliases", async () => {
