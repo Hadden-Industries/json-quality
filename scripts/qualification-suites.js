@@ -28,6 +28,7 @@ const producerOnly = new Set([
   "tests/release-dispatch.test.js",
   "tests/release-history-preparation.test.js",
   "tests/release-job-artifacts.test.js",
+  "tests/release-journey.test.js",
   "tests/release-native-freeze.test.js",
   "tests/release-resilience.test.js",
   "tests/release-reuse.test.js",

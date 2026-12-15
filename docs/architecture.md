@@ -187,7 +187,9 @@ The affected selector recognizes `.test.js` and `.test.mjs`, snapshots graph tex
 Unknown or non-import scope selects the full suite.
 
 Strict source JSDoc checking, committed declarations and offline 2020-12 schema projections add package contracts without introducing a second runtime implementation.
-CI proof binds the entire tested merge tree, frozen runtimes and runner images, including JSON/schema/native/generated inputs; uncertainty selects `FULL_REQUIRED` without automatically running tests.
+CI proof binds the tested merge tree, JSON, schemas, native and generated inputs, frozen runtimes and supported platform contracts.
+Each job records its runner image for provenance.
+[Main qualification](ci-trust.md#interpret-the-main-observer-result) permits different image builds within a supported platform and reports `FULL_REQUIRED` on uncertainty without automatically running tests.
 
 See [shared authority ownership](centralized-contracts.md), [resource controls](resource-limits.md), [consumer contracts](consumer-guide.md) and [native protocol](native-protocol.md).
 Source correctness, independent review, security, hosted/platform qualification, package publication and downstream adoption remain separate evidence classes.

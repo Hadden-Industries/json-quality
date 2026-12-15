@@ -9,13 +9,14 @@
               Release automation and owner handoffs
             </title>
             <desc id="release-handoffs-desc">
-              Resolve reusable qualification evidence and original archives,
-              then have the owner review identities, sign the tag and choose the
-              npm channel. Automation stages one package. The owner checks its
-              digest and approves it with npm 2FA. Qualify both platforms,
-              review the results and archive the immutable GitHub release.
-              Verify availability against the reviewed decision. Direct latest
-              publication does not require a pilot-to-latest promotion.
+              Reuse qualified 2.0.0 bytes or explicitly request fresh
+              qualification. Rehearse restoration to 1.0.2 and return on Windows
+              and Linux. The owner reviews both receipts, signs the tag and
+              selects the npm channel. Stage one package. The owner downloads
+              and compares the staged bytes before approving that item with npm
+              2FA. Verify public installs on both platforms. After owner
+              acceptance, archive on GitHub and independently confirm
+              immutability, assets and defaults.
             </desc>
             <defs>
               <marker
@@ -133,8 +134,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Resolve qualified</tspan>
-                <tspan x="256.0" dy="30">candidate and archive</tspan>
+                <tspan x="256.0" dy="0">Qualify 2.0.0 and</tspan>
+                <tspan x="256.0" dy="30">rehearse 1.0.2 restore</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -156,7 +157,7 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Review identity, sign tag</tspan>
+                <tspan x="704.0" dy="0">Review receipts, sign tag</tspan>
                 <tspan x="704.0" dy="30">and choose npm channel</tspan>
               </text>
             </g>
@@ -201,8 +202,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Approve the verified</tspan>
-                <tspan x="704.0" dy="30">stage with npm 2FA</tspan>
+                <tspan x="704.0" dy="0">Compare staged bytes</tspan>
+                <tspan x="704.0" dy="30">and approve with 2FA</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -270,8 +271,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Recheck evidence and</tspan>
-                <tspan x="256.0" dy="30">archive immutable release</tspan>
+                <tspan x="256.0" dy="0">Archive on GitHub</tspan>
+                <tspan x="256.0" dy="30">and verify immutability</tspan>
               </text>
             </g>
             <text
@@ -283,7 +284,7 @@
               fill="#1d2733"
             >
               <tspan x="480" dy="0">
-                Verify the reviewed channel; promote or restore only if needed.
+                Confirm the release ID, assets and defaults in a read-only job.
               </tspan>
             </text>
             <text

@@ -1,26 +1,29 @@
 # Release operations
 
-Release owners use five manually dispatched workflows to qualify and publish one npm package with two native components.
+Release owners use five main workflows and a separate restoration rehearsal to qualify and publish one npm package with two native components.
 For a first release, complete [publisher and environment setup](#before-first-use).
 If an effect may already have reached npm or GitHub, start with [failure and recovery](#failure-recovery-and-evidence) before dispatching anything else.
 
 The release writer stages one npm archive for owner review.
 Each embedded component needs its own authenticated production record.
 
-Reuse qualified archives, then have the owner review identities, sign the tag and choose the npm channel.
+[![Release handoffs from restoration rehearsal through staged inspection, owner approval and independent archive verification.](diagrams/release-handoffs.svg)](diagrams/release-handoffs.svg)
+
+Reuse qualified archives and [rehearse restoration](#rehearse-restoration-before-staging) on both hosts for the 2.0.0 cutover.
+Have the owner review identities and receipts, sign the tag and choose the npm channel.
 Approve the exact single stage before the public Windows and Ubuntu consumer jobs run.
 Verify the public family, archive the immutable release and confirm availability against the reviewed channel decision.
 Direct `latest` publication does not require a later pilot-to-latest promotion.
 Open the diagram for a full-size view.
 
 1. [Qualify the package family](#qualification-and-owner-review) with `release-qualification.yml`.
-   Retain the frozen manifest digest, signed tag and owner review.
+   Retain the frozen manifest digest, both rehearsal receipts, signed tag and owner review.
 2. [Stage the package](#stage-and-approve) with `stage-release.yml`.
    Inspect the one pending item and approve its exact byte identity.
 3. [Verify public installations](#public-recipients-and-immutable-archival) with `release-registry.yml`.
    Review the registry evidence and record the pilot decision.
 4. [Archive the verified assets](#publish-the-immutable-github-release) with `github-release.yml`.
-   Verify the published release is immutable.
+   Check the independent completion receipt for immutability, asset identity and defaults.
 5. [Promote or restore availability](#promotion-and-restoration) with `promote-release.yml`.
    Verify the labels against the owner’s decision.
 
@@ -56,7 +59,7 @@ To prepare the archive, edit that manifest, run `npm run sync:version`, then run
 The projector updates the lockfile without installing dependencies or rebuilding payloads.
 This source preparation does not establish release qualification or publication.
 
-Qualify and publish that final coordinate through the existing `pilot` route, then promote the same qualified artifacts after acceptance.
+By default, qualify and publish that final coordinate through the existing `pilot` route, then promote the same qualified artifacts after acceptance.
 Do not qualify an RC and relabel its metadata to produce different final-version bytes.
 Once publication consumes a version, a pilot defect requires a new version and fresh qualification; published archives cannot be replaced.
 
@@ -753,8 +756,8 @@ npm exec -- node scripts/prepare-release-history.js stage RUN ATTEMPT OUTPUT SCR
 The output includes an unsigned schema-3 `release-history.json` and content-addressed `release-stage-parts`.
 Confirm every member is cleared for permanent public retention and the complete unique retained size fits the approved budget before signing or publishing anything.
 Sign the index and all referenced sidecars together under the existing owner-controlled checkpoint procedure.
-Supply the compact signed reference as `stage_checkpoint_json` to core staging, registry qualification, or archival when recovering an unavailable original stage.
-Select a checkpoint that accounts for both origins when both are unavailable.
+Supply the compact signed reference as `stage_checkpoint_json` to registry qualification or archival when recovering an unavailable original stage.
+For historical releases with two unavailable stages, select a checkpoint that accounts for both origins.
 The same release decision, package bytes, original requests, exact provider attempts and existing qualification gates remain required.
 Private or oversized payloads still require an approved custody location before they can use durable recovery.
 
@@ -870,7 +873,8 @@ Hosted retention follows the artifact's purpose.
 - Release-capable compact PR proof, producer transport, recipient graphs and release qualification inputs: up to 90 days.
 - Designated native production payloads and their rights and build evidence request 90 days.
   Other native payloads and Linux symbols request 30 days.
-- Final effect journals and public-registry evidence bundles: 90 days.
+- Restoration rehearsal receipts remain available for up to 30 days.
+- Final effect journals, public-registry evidence bundles and archive observation receipts request 90 days.
 
 Ordinary test/npm output and failure diagnostics remain native Actions logs, with no uploaded log copies.
 The shared JSON workflow streams NDJSON into the job log and creates no report artifact.

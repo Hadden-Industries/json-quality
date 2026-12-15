@@ -253,6 +253,17 @@ Fresh advisory collection uses disposable input storage and retains only the com
 They cover retained partial reruns, recovery names, changed final producer identity, interrupted input collection, active consumers, concurrent main movement and cold promoted writers.
 `tests/release-workflow-contracts.test.js` executes the actual availability result gate for successful, failed and skipped writers and mutates the maintained YAML to test bootstrap ordering, disabled steps and lost evidence.
 `tests/release-history-preparation.test.js` runs the checkpoint CLI with collected provider fixtures and checks that failed or skipped completion retains the original outcomes without reporting completed publication.
+`tests/release-journey.test.js` takes the simulated 2.0.0 cutover through both qualification routes and a cold staging writer.
+It checks the original transfer IDs, both installed layouts, current audit requests, both restore receipts and the private stage comparison.
+The installed reports, unpublished tag, analyses and provider responses in this test are fixtures.
+Use `tests/staged-inspection.test.js`, `tests/archive-observation.test.js` and `tests/release-promotion-transfer.test.js` to exercise the subsequent public evidence, immutable readback and recovery decisions.
+
+For the release handoff, record the exact revision, workflow identities, test selection and unresolved hosted checks.
+Include the read-only storage report and the matched ZIP measurements printed by the recovery and promotion tests.
+Keep projected retention separate from the byte-hours already observed.
+Report the extra 60 days for the designated native pair separately from any saving on repeated transfers.
+Count the cost of the entire merged PR, including earlier updates and reruns.
+
 The donor's [cancelled fallback run](https://github.com/Hadden-Industries/markdown-quality/actions/runs/43900658316), [successful reused qualification](https://github.com/Hadden-Industries/markdown-quality/actions/runs/43917797156) and [completed archival graph](https://github.com/Hadden-Industries/markdown-quality/actions/runs/43980861855) provide operational reference points.
 Local rehearsal verifies the controller contracts; it does not establish hosted scheduling, OIDC permissions, registry propagation or owner 2FA.
 
@@ -328,7 +339,9 @@ Publication writes are one-shot and retain their separate release journal/reconc
 | Lightweight host record                                     | Main observer in the same run                            | 1 day                                                                                 |
 | Native component payload and original rights/build identity | Explicit component staging/package assembly              | Up to 90 days for designated production, 30 days for PR builds and separate symbols   |
 | Release consumer/security evidence                          | Deliberate release admission                             | Up to 90 days                                                                         |
-| Admitted next-step bundle                                   | Exactly the next release writer                          | 1 day                                                                                 |
+| Restoration rehearsal receipts                              | Owner review and stage admission                         | 30 days                                                                               |
+| Stage, registry and archive admission bundles               | Next release job                                         | 1 day                                                                                 |
+| Promotion admission and archive observations                | Independent completion and recovery                      | 90 days                                                                               |
 | Effect journals and recovery records                        | One-shot release reconciliation                          | 90 days operationally; required release proof is preserved with the immutable release |
 
 Compiler, sanitizer and other diagnostics stay in native stdout/stderr and summaries under repository run retention.
