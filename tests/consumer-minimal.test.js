@@ -21,7 +21,9 @@ import {
 } from "../scripts/consumer-minimal.js";
 import { archiveInventory, sha256 } from "../scripts/release-contract.js";
 import { isolatedNpmEnvironment } from "../scripts/release-inventory.js";
-import { readPackReport } from "../scripts/pack.js";
+import { readPackReport, runNpmPack } from "../scripts/pack.js";
+import { stageCore } from "../scripts/package-stage.js";
+import { installCurrent } from "../scripts/restore-rehearsal.js";
 import {
   MINIMAL_CLI_CASES,
   MINIMAL_CLI_COMMANDS,
@@ -626,6 +628,48 @@ test("installed bulk check binds the observed NFC finding to its actual fixture 
   assert.throws(
     () => read(replay(invalidLocation)),
     /different fixture findings/u,
+  );
+});
+
+test("the restore rehearsal qualifies a real candidate against its packaged native versions", async (t) => {
+  const directory = temporaryDirectory(t, "json-restore-current-");
+  const source = join(directory, "core");
+  const npm = process.env.npm_execpath;
+  const metadata = stageCore(
+    fileURLToPath(new URL("../", import.meta.url)),
+    source,
+  );
+  const packed = runNpmPack(source, { npm, destination: directory });
+  const archive = join(directory, "candidate.tgz");
+  const payload = readFileSync(join(directory, packed.filename));
+  writeFileSync(archive, payload, { flag: "wx" });
+  const { files } = await archiveInventory(archive, npm);
+  const { manifest } = await installedNativeComponent();
+  const candidate = {
+    package: metadata.name,
+    version: metadata.version,
+    archive: { files, sha256: sha256(payload), integrity: packed.integrity },
+    distribution: { native: [manifest] },
+  };
+  const result = await installCurrent(
+    directory,
+    npm,
+    candidate,
+    manifest.platform,
+    {
+      ...isolatedNpmEnvironment(directory),
+      // Producer npm 12 announces each exec on stderr. Keep warnings and errors.
+      NPM_CONFIG_LOGLEVEL: "warn",
+      NPM_CONFIG_OFFLINE: "true",
+      NPM_CONFIG_UPDATE_NOTIFIER: "false",
+    },
+  );
+  assert.equal(result.current.status, "passed");
+  assert.deepEqual(result.current.cases, MINIMAL_CLI_CASES);
+  assert.deepEqual(result.current.commands, MINIMAL_CLI_COMMANDS);
+  assert.equal(
+    result.current.generatedLockSha256,
+    sha256(Buffer.from(result.lock, "base64")),
   );
 });
 

@@ -228,7 +228,7 @@ function installPrevious(directory, npm, legacy, platform, env) {
   };
 }
 
-async function installCurrent(directory, npm, candidate, platform, env) {
+export async function installCurrent(directory, npm, candidate, platform, env) {
   const root = join(directory, "current");
   const inventory = await archiveInventory(
     join(directory, "candidate.tgz"),
@@ -264,6 +264,9 @@ async function installCurrent(directory, npm, candidate, platform, env) {
     coreSourceInputsSha256: candidate.distribution.native.find(
       (entry) => entry.platform === platform,
     ).sourceInputsSha256,
+    nativeVersions: JSON.parse(
+      inventory.contents.get(resolved.spec.directory + "/component.json"),
+    ).components,
   });
   return {
     lock: regularBytes(join(root, "package-lock.json")).toString("base64"),
