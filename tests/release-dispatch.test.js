@@ -4,6 +4,7 @@ import test from "node:test";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { temporaryDirectory } from "./temporary-directory.js";
+import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { verifyArchivedDecisions } from "../scripts/qualified-release-contract.js";
 import { verifyController } from "../scripts/release-evidence.js";
 import { writerWorld, qualificationResult } from "./release-entry-fixture.mjs";
@@ -84,9 +85,21 @@ test("equal controllers require the digest of the empty diff and the exact revie
 
 test("native control delta covers binary content outside the old path filter, independent of user formatting", (t) => {
   const cwd = temporaryDirectory(t, "controller-binary-");
+  const env = {
+    ...gitReadEnvironment(),
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_ATTR_NOSYSTEM: "1",
+  };
   const git = (args, input) =>
-    execFileSync("git", args, { cwd, input, windowsHide: true });
-  git(["init", "--bare", "--quiet", "--template="]);
+    execFileSync("git", args, {
+      cwd,
+      env,
+      input,
+      windowsHide: true,
+      timeout: 10000,
+    });
+  git(["init", "--bare", "--quiet", "--template=", "--object-format=sha1"]);
   // Trees suffice for git diff. Keep the fixture entirely in the disposable object store.
   const tree = (bytes) => {
     const blob = git(["hash-object", "-w", "--stdin"], Buffer.from(bytes))
