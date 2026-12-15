@@ -97,19 +97,25 @@ test("native control delta covers binary content outside the old path filter, in
       .trim();
   };
   const from = tree([0, 5, 6]),
-    to = tree([0, 6, 7]);
-  const diff = git([
-    "diff",
-    "--binary",
-    "--no-color",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-renames",
-    from,
-    to,
-    "--",
-  ]);
+    to = tree(Buffer.concat([Buffer.from([0, 6, 7]), Buffer.alloc(8192, 65)]));
+  const raw = (level) =>
+    git([
+      "-c",
+      "core.compression=" + level,
+      "diff",
+      "--binary",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-renames",
+      from,
+      to,
+      "--",
+    ]);
+  const diff = raw(0);
   assert.match(diff.toString(), /GIT binary patch/u);
+  assert.notDeepEqual(diff, raw(1));
+  assert.notDeepEqual(diff, raw(9));
   const release = { schemaVersion: 7, source: { commit: from } };
   const decision = {
     schemaVersion: 2,
@@ -126,7 +132,10 @@ test("native control delta covers binary content outside the old path filter, in
     git(["config", "--local", "diff.noprefix", "true"]);
     git(["config", "--local", "color.ui", "always"]);
     decision.controlDeltaSha256 = sha256(diff);
-    verify();
+    for (const level of ["0", "1", "9"]) {
+      git(["config", "--local", "core.compression", level]);
+      verify();
+    }
   } finally {
     process.chdir(start);
   }

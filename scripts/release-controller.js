@@ -32,6 +32,9 @@ export function controllerDelta(landedCommit, controllerSource) {
             // Empty context lines must retain the unified patch's space prefix.
             "diff.suppressBlankEmpty=false",
             "-c",
+            // Binary patch bytes must be independent of local compression preferences.
+            "core.compression=0",
+            "-c",
             "core.bigFileThreshold=512m",
             "diff",
             "--binary",
