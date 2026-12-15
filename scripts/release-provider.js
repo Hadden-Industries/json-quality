@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
 import { recoveryArtifactNames } from "./release-records.js";
-import { sameJobExecution } from "./github-job-execution.js";
+import {
+  cancelledBeforeAssignment,
+  sameJobExecution,
+} from "./github-job-execution.js";
 import {
   packageName,
   legacyPackageNames,
@@ -221,6 +224,9 @@ function originalJobAttempt(
     );
     const found = original.jobs.jobs.find((job) => job.name === name);
     if (!found || found.conclusion === "skipped") continue;
+    // A successful checkpoint can follow cancellation before scheduling.
+    // Effect recovery must still account for every failed writer attempt.
+    if (requireSuccess && cancelledBeforeAssignment(found)) continue;
     if (sameJobExecution(found, current)) {
       assert.equal(found.status, "completed");
       assert.equal(found.conclusion, current.conclusion);

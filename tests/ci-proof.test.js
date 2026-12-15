@@ -421,6 +421,58 @@ async function observation(f, probeAttempts = [f.main.runAttempt]) {
     },
   };
 }
+test("main observation waits only for missing or pending jobs on the current attempt", async () => {
+  for (const terminal of [false, true]) {
+    const source = await observation(fixture());
+    const read = source.read;
+    let projections = 0,
+      waits = 0;
+    const result = await observeQualification({
+      ...source,
+      environment: {},
+      sleep: async () => {
+        waits++;
+      },
+      read: async (path, options) => {
+        const reply = await read(path, options);
+        if (
+          !path.includes("/actions/runs/72/attempts/") ||
+          !path.includes("/jobs?")
+        )
+          return reply;
+        projections++;
+        if (terminal) reply.jobs[0].conclusion = "failure";
+        else if (projections === 1) return { total_count: 0, jobs: [] };
+        else if (projections === 2)
+          Object.assign(reply.jobs[0], {
+            status: "in_progress",
+            conclusion: null,
+          });
+        return reply;
+      },
+    });
+    assert.equal(result.mode, terminal ? "FULL_REQUIRED" : "REUSED");
+    assert.equal(waits, terminal ? 0 : 2);
+  }
+});
+
+test("a PR check authenticates the head while the receipt authenticates the tested integration", async () => {
+  const f = fixture();
+  assert.notEqual(f.ctx.sha, f.run.head_sha);
+  assert.equal(f.run.head_sha, f.ctx.event.pull_request.head.sha);
+  const input = await proof(f);
+  assert.equal(input.receipt.snapshot.commit, f.ctx.sha);
+  assert.equal(input.selection.artifact.binding.headSha, f.run.head_sha);
+  assert.equal((await verifyProof(input)).mode, "REUSED");
+  const read = async (route, options) => {
+    const value = await f.read(route, options);
+    if (route === "/git/commits/" + f.ctx.sha)
+      return { ...value, tree: { sha: "9".repeat(40) } };
+    return value;
+  };
+  await assert.rejects(verifyProof({ ...input, read }));
+});
+
 test("approved fork PRs can pass complete acceptance but cannot seed main reuse", async () => {
   const f = fixture(1, true);
   const receipt = await createReceipt({

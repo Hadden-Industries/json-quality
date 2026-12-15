@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { producedArtifacts } from "../scripts/release-job-artifacts.js";
+import { producingAttempt } from "../scripts/release-provider.js";
 import { reopenRegistryArtifact } from "../scripts/qualified-release-checkpoint.js";
 import { uploadNotice } from "../scripts/artifact-upload-binding.js";
 import { recoverableUpload } from "../scripts/upload-evidence.js";
@@ -181,6 +182,28 @@ test("checkpoint acquisition retains the original registry check and exact ID th
   f.artifact.id++;
   assert.throws(reopen);
   assert.equal(downloads, 1);
+});
+
+test("checkpoint lookup skips only conclusively unassigned earlier cancellations", async () => {
+  const f = registry();
+  const { observed } = await f.collect();
+  const cancelled = {
+    ...f.roster.jobs[0],
+    conclusion: "cancelled",
+    runner_id: 0,
+    runner_name: null,
+    steps: [],
+  };
+  const read = (_run, n) =>
+    n === 2
+      ? observed
+      : { run: f.original, jobs: { total_count: 1, jobs: [cancelled] } };
+  assert.equal(producingAttempt(observed, name, read), 2);
+  cancelled.runner_id = null;
+  assert.throws(
+    () => producingAttempt(observed, name, read),
+    /identity is unavailable/u,
+  );
 });
 
 test("a completed approval keeps its selected attempt even after a later rerun", async () => {

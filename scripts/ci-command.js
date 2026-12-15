@@ -10,7 +10,10 @@ import {
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { originalAttemptReader } from "./github-job-execution.js";
+import {
+  originalAttemptReader,
+  registeredProducer,
+} from "./github-job-execution.js";
 import { createQualificationReader } from "./github-evidence.js";
 import {
   compactLaneBytes,
@@ -146,8 +149,10 @@ export async function observeQualification({
   resolveMatrix = resolveQualificationMatrix,
   environment = process.env,
   now = Date.now,
+  sleep,
 }) {
   let result, summary;
+  const deadline = now() + budgets.collection;
   try {
     read = originalAttemptReader(read);
     const selection = await selectProof({ ctx, read, now: now() });
@@ -162,15 +167,15 @@ export async function observeQualification({
     assert.equal(run.repository.id, ctx.repositoryId);
     assert.equal(run.head_repository.id, ctx.repositoryId);
     assert.equal(run.head_sha, ctx.sha);
-    const { byName } = await read(
-      `/actions/runs/${run.id}/attempts/${ctx.runAttempt}/jobs?per_page=100`,
-    );
     const acknowledge = acknowledgedArtifactReader(read, run, { now });
     const hosts = [];
     const suffix = `-${ctx.runId}-${ctx.runAttempt}.json`;
     for (const os of matrix.os) {
-      const job = byName.get("Observe " + os);
-      assert.equal(job?.conclusion, "success");
+      const job = await registeredProducer(run, "Observe " + os, read, {
+        now,
+        deadline,
+        sleep,
+      });
       const artifact = await acknowledge({
         execution: { job, runAttempt: ctx.runAttempt },
         role: "ci-host-" + os,

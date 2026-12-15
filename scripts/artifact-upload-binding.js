@@ -71,6 +71,9 @@ async function readOriginalExecution(run, execution, read) {
 
 async function checkNotices(run, job, checkId, read) {
   const check = await read(`/check-runs/${checkId}`);
+  // PR runs 44118668668 (JSON) and 48022924560 (Markdown) report the PR
+  // head on the run, job and check. The tested merge commit is checked
+  // independently against its Git tree and ordered parents by verifyProof.
   assert.ok(positive(run.check_suite_id));
   assert.deepEqual(
     [

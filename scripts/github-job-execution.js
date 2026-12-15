@@ -137,7 +137,7 @@ export async function registeredProducer(
 
 /** GitHub can timestamp cancellation without assigning a runner. A missing
  * runner ID or any evidence of execution remains ambiguous and must fail closed. */
-function cancelledBeforeAssignment(job) {
+export function cancelledBeforeAssignment(job) {
   return (
     job.status === "completed" &&
     job.conclusion === "cancelled" &&
