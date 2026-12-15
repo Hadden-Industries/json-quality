@@ -266,6 +266,21 @@ test("release writers and their effect steps cannot be disabled or softened", ()
     }
 });
 
+test("staging cannot relabel a qualification attempt as the writer attempt", () => {
+  const path = ".github/workflows/stage-release.yml";
+  for (const field of [
+    "QUALIFICATION_ATTEMPT",
+    "QUALIFICATION_RUN",
+    "MANIFEST_SHA",
+  ]) {
+    const document = read(path);
+    document.env[field] = "${{ github.run_attempt }}";
+    assert.throws(() =>
+      checkWorkflows({ overrides: { [path]: stringify(document) } }),
+    );
+  }
+});
+
 test("every staging job must check out the exact dispatch SHA", () => {
   const path = ".github/workflows/stage-release.yml";
   for (const name of ["admit", "stage"]) {

@@ -12,7 +12,10 @@ import { pipeline } from "node:stream/promises";
 import { join, posix } from "node:path";
 import { artifactLimits } from "./artifact-policy.js";
 import { npmCli } from "./qualification-process.js";
-import { verifyPromotion } from "./release-promotion-evidence.js";
+import {
+  releaseCommit,
+  verifyPromotion,
+} from "./release-promotion-evidence.js";
 import {
   DEFAULT_PACKAGE_VERIFICATION_LIMITS as packageCapabilities,
   packageTarSink,
@@ -887,17 +890,127 @@ export function manualControl(env, phase) {
   for (const key of ["GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"])
     assert.match(env[key], /^[1-9]\d{0,15}$/u);
 }
-export function verifyDecision(bytes, digest, release, manifestSha, phase) {
+/** Bound the complete escaped input object before any dispatch or writer admission. */
+export function verifyDispatchSize(inputs) {
+  const inputBytes = Buffer.byteLength(JSON.stringify(inputs), "utf8");
+  assert.ok(
+    inputBytes <= 65535,
+    "Complete escaped dispatch inputs exceed 65,535-byte policy",
+  );
+  return inputBytes;
+}
+
+/** The original successful graph owns the time floor, even on a partial rerun. */
+function verifyDecisionSubject(
+  record,
+  release,
+  { qualification, controller, registry, observed },
+) {
+  const review = record.phase === "review";
+  const origin = review ? qualification : registry;
+  const phase = review ? "qualification" : "registry";
+  assert.ok(origin && observed, "Missing original " + phase + " evidence");
+  for (const key of ["run", "attempt"]) {
+    assert.match(origin[key], /^[1-9]\d{0,15}$/u);
+    const target = review
+      ? record.qualification?.[key]
+      : key === "run"
+        ? record.registryRun
+        : record.registryAttempt;
+    assert.equal(
+      target,
+      origin[key],
+      "Approved " + phase + " " + key + " differs",
+    );
+    assert.equal(
+      String(observed.run[key === "run" ? "id" : "run_attempt"]),
+      origin[key],
+      "Observed " + phase + " " + key + " differs",
+    );
+  }
+  const landed = releaseCommit(release);
+  if (review) {
+    assert.equal(record.landedCommit, landed, "Approved landed commit differs");
+    assert.match(record.controllerSource, /^[a-f0-9]{40}$/u);
+    assert.equal(
+      record.controllerSource,
+      controller,
+      "Approved controller differs",
+    );
+    assert.match(record.controlDeltaSha256, /^[a-f0-9]{64}$/u);
+    if (controller === landed)
+      assert.equal(
+        record.controlDeltaSha256,
+        sha256(Buffer.alloc(0)),
+        "Equal controller requires the empty delta",
+      );
+    assert.ok(
+      Object.hasOwn(record, "npmTag"),
+      "Explicit release channel required",
+    );
+  } else assert.match(registry.controller, /^[a-f0-9]{40}$/u);
+  verifyRun(
+    observed,
+    phase,
+    review ? landed : registry.controller,
+    release.matrix,
+    { reusedQualification: review && !!release.promotion },
+  );
+  const accepted = Date.parse(record.acceptedAt);
+  assert.ok(accepted <= Date.now(), "Decision time is in the future");
+  for (const job of observed.jobs.jobs) {
+    if (job.conclusion === "skipped") continue;
+    assert.ok(
+      Date.parse(job.completed_at) <= accepted,
+      "Acceptance precedes completed " + phase,
+    );
+  }
+  if (observed.run.updated_at)
+    assert.ok(
+      Date.parse(observed.run.updated_at) <= accepted,
+      "Acceptance precedes completed " + phase,
+    );
+}
+
+/** Pilot acceptance is tied to the exact retained registry execution. */
+export function registryDecisionSubject(directory, release, context) {
+  if (release.schemaVersion < 7) return;
+  const { registry } = context;
+  for (const id of [registry.run, registry.attempt])
+    assert.match(id, /^[1-9]\d{0,15}$/u);
+  return {
+    registry,
+    observed: readJson(
+      join(
+        directory,
+        `registry-provider-${registry.run}-${registry.attempt}.json`,
+      ),
+    ),
+  };
+}
+
+/** Current reviews require the authenticated release qualification, never the CI build attempt. */
+export function verifyDecision(
+  bytes,
+  digest,
+  release,
+  manifestSha,
+  phase,
+  subject = {},
+) {
   assert.match(digest, /^[a-f0-9]{64}$/u);
   assert.equal(sha256(bytes), digest);
   const record = JSON.parse(bytes);
-  assert.equal(record.schemaVersion, 1);
+  const current = release.schemaVersion >= 7;
+  assert.equal(record.schemaVersion, current && phase === "review" ? 2 : 1);
   assert.equal(record.phase, phase);
   assert.equal(record.owner, "maksymshostak");
   assert.equal(record.source, release.source.commit);
   assert.equal(record.version, release.version);
   assert.equal(record.manifestSha256, manifestSha);
   assert.ok(Number.isFinite(Date.parse(record.acceptedAt)));
+  if (current && ["review", "pilot"].includes(phase))
+    verifyDecisionSubject(record, release, subject);
   const names =
     phase === "review"
       ? ["semver", "security", "rights", "retention"]

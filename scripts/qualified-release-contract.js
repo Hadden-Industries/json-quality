@@ -16,6 +16,7 @@ import {
 import {
   sha256,
   verifyManifest,
+  verifyDecision,
   isLegacyReleaseManifest,
   verifyRun,
   nativeStageCompletedBeforeUploadFailure,
@@ -27,6 +28,65 @@ import {
   verifyProvenance,
   effectJournal,
 } from "./release-contract.js";
+
+/** Verify current approvals against immutable asset digests and the retained successful runs. */
+export function verifyArchivedDecisions(
+  release,
+  manifestSha256,
+  { context, files, providers, assets },
+) {
+  const provider = (phase) => {
+    const matches = providers.filter((entry) => entry.phase === phase);
+    assert.equal(matches.length, 1, "Missing or duplicate archived " + phase);
+    return matches[0].provider;
+  };
+  const original = (name) => {
+    const matches = assets.filter((entry) => entry.name === name);
+    assert.equal(
+      matches.length,
+      1,
+      "Missing or duplicate approval asset " + name,
+    );
+    const bytes = files.get(name);
+    assert.ok(bytes, "Missing original " + name);
+    assert.equal(
+      matches[0].digest,
+      "sha256:" + sha256(bytes),
+      "Changed archived " + name,
+    );
+    return bytes;
+  };
+  const reviewed = verifyDecision(
+    original("release-review.json"),
+    context.stage.reviewSha256,
+    release,
+    manifestSha256,
+    "review",
+    {
+      qualification: context.qualification,
+      controller: context.stage.controller,
+      observed: provider("qualification"),
+    },
+  );
+  const acceptance = original("release-acceptance.json");
+  const accepted = verifyDecision(
+    acceptance,
+    sha256(acceptance),
+    release,
+    manifestSha256,
+    "pilot",
+    {
+      registry: context.registry,
+      observed: provider("registry"),
+    },
+  );
+  assert.equal(accepted.reviewSha256, context.stage.reviewSha256);
+  assert.ok(
+    Date.parse(accepted.acceptedAt) >= Date.parse(reviewed.acceptedAt),
+    "Public acceptance precedes owner review",
+  );
+  return accepted;
+}
 
 /** Only a natively owner-signed checkpoint may supply these records after provider expiry. */
 export function verifyQualifiedTarget(record, expected) {
@@ -91,6 +151,13 @@ export function verifyQualifiedTarget(record, expected) {
     registry[0].provider.run.run_attempt,
     Number(proof.origin.attempt),
   );
+  if (release.schemaVersion >= 7)
+    verifyArchivedDecisions(release, expected.manifestSha256, {
+      context,
+      files,
+      providers: proof.providers,
+      assets: record.release.assets,
+    });
   for (const [phase, origin] of [
     ["qualification", context.qualification],
     ["stage", context.nativeStage],

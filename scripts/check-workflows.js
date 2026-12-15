@@ -983,6 +983,17 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     );
   }
   for (const [input, key, binding] of [
+    [
+      "qualification_run",
+      "QUALIFICATION_RUN",
+      "${{ inputs.qualification_run }}",
+    ],
+    [
+      "qualification_attempt",
+      "QUALIFICATION_ATTEMPT",
+      "${{ inputs.qualification_attempt }}",
+    ],
+    ["manifest_sha", "MANIFEST_SHA", "${{ inputs.manifest_sha }}"],
     ["review_json", "REVIEW_JSON", "${{ inputs.review_json }}"],
     ["review_sha", "REVIEW_SHA", "${{ inputs.review_sha }}"],
   ]) {

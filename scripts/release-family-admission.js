@@ -21,6 +21,7 @@ import {
   npmViewObject,
   effectJournal,
 } from "./release-contract.js";
+import { originalReviewController } from "./release-controller.js";
 import { guardFamily } from "./promotion-family.js";
 import {
   api,
@@ -129,6 +130,20 @@ export function prepareFamilyPromotion(
               release,
               env.MANIFEST_SHA,
               "review",
+              release.schemaVersion >= 7
+                ? {
+                    qualification: context.qualification,
+                    controller: originalReviewController(
+                      directory,
+                      "promote",
+                      context,
+                      env,
+                    ),
+                    observed: readJson(
+                      join(directory, "qualification-provider.json"),
+                    ),
+                  }
+                : undefined,
             );
           })()
         : null,

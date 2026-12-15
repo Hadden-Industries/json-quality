@@ -52,8 +52,6 @@ import {
   retainRecovery,
   verifyArchiveIntent,
 } from "./release-recovery.js";
-import { producedArtifacts } from "./release-job-artifacts.js";
-import { native } from "./qualification-process.js";
 import {
   verifyOperationDecision,
   originalAvailabilityEffect,
@@ -72,6 +70,12 @@ import {
   observeStagePredecessor,
   selectedStageCheckpoint,
 } from "./stage-predecessor.js";
+import {
+  verifyController,
+  originalReviewController,
+} from "./release-controller.js";
+export { verifyController };
+import { producedArtifacts } from "./release-job-artifacts.js";
 import { listEvidenceFiles } from "./release-records.js";
 
 function copyEvidence(from, to) {
@@ -163,36 +167,6 @@ export function verifyBundle(
   } else assert.equal(extra.length, 0, "Unindexed evidence payload");
   assert.ok([...names].every((name) => observed.has(name)));
   return release;
-}
-/** Controller changes need explicit review of the actual control delta, not artifact rewriting. */
-export function verifyController(release, decision, env) {
-  if (env.GITHUB_SHA === releaseCommit(release)) return;
-  assert.equal(
-    decision.controllerSource,
-    env.GITHUB_SHA,
-    "New controller is not explicitly reviewed",
-  );
-  const diff = native(
-    "git",
-    [
-      "diff",
-      releaseCommit(release),
-      env.GITHUB_SHA,
-      "--",
-      "scripts",
-      ".github",
-      "assets",
-      "schemas",
-      "package.json",
-      "package-lock.json",
-    ],
-    { encoding: null },
-  );
-  assert.equal(
-    decision.controlDeltaSha256,
-    sha256(diff),
-    "Controller delta differs from review",
-  );
 }
 /** A forward fix may finish readback only; original publication decisions stay immutable. */
 export function controllerReviewFor(decision, env, phase, recovery, release) {
@@ -375,12 +349,21 @@ export function refreshAdmission(
   );
   retainProvider(directory, "qualification", qualified);
   const reviewBytes = regularBytes(join(directory, "release-review.json"));
+  const originalController =
+    release.schemaVersion >= 7
+      ? originalReviewController(directory, phase, context, env)
+      : undefined;
   const decision = verifyDecision(
     reviewBytes,
     env.REVIEW_SHA,
     release,
     env.MANIFEST_SHA,
     "review",
+    {
+      qualification: context.qualification,
+      controller: originalController,
+      observed: qualified,
+    },
   );
   let currentReview = decision;
   if (
@@ -422,11 +405,17 @@ export function refreshAdmission(
     );
     assert.equal(currentReview.continuesReviewSha256, env.REVIEW_SHA);
   }
-  verifyController(
-    release,
-    controllerReviewFor(currentReview, env, phase, recovery, release),
+  const control = controllerReviewFor(
+    currentReview,
     env,
+    phase,
+    recovery,
+    release,
   );
+  // A separately approved forward fix never replaces the controller of the original request.
+  if (control !== decision && release.schemaVersion >= 7)
+    verifyController(release, decision, { GITHUB_SHA: originalController });
+  verifyController(release, control, env);
   if (phase === "promote" && env.RESTORE_VERSION)
     admitRestoration(directory, release, env);
   assert.equal(
@@ -963,6 +952,25 @@ export async function assembleQualification(
   verifyRun(origin, "qualification", releaseCommit(release), release.matrix, {
     reusedQualification: reused,
   });
+  assert.ok(
+    release.schemaVersion >= 7,
+    "Historical candidates cannot authorize new staging",
+  );
+  assert.ok(env.REVIEW_JSON, "Exact owner review decision is required");
+  const reviewBytes = Buffer.from(env.REVIEW_JSON);
+  const decision = verifyDecision(
+    reviewBytes,
+    env.REVIEW_SHA,
+    release,
+    env.MANIFEST_SHA,
+    "review",
+    {
+      qualification: { run: String(run), attempt: String(attempt) },
+      controller: env.GITHUB_SHA,
+      observed: origin,
+    },
+  );
+  verifyController(release, decision, env);
   const ciReceipt = reused
     ? verifyBuildEvidence(release, downloaded.directory)
     : undefined;
@@ -1013,16 +1021,6 @@ export async function assembleQualification(
   );
   artifacts.push(security.identity);
   copyEvidence(security.directory, join(output, "candidate-security"));
-  assert.ok(env.REVIEW_JSON, "Exact owner review decision is required");
-  const reviewBytes = Buffer.from(env.REVIEW_JSON);
-  const decision = verifyDecision(
-    reviewBytes,
-    env.REVIEW_SHA,
-    release,
-    env.MANIFEST_SHA,
-    "review",
-  );
-  verifyController(release, decision, env);
   save(join(output, "release-review.json"), reviewBytes);
   save(join(output, "signed-tag.json"), signedTag(release));
   save(join(output, "context.json"), {

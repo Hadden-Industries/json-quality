@@ -17,6 +17,7 @@ import {
   save,
   sha256,
   verifyDecision,
+  registryDecisionSubject,
   effectJournal,
   releasePackages,
   releaseNpmTag,
@@ -140,14 +141,8 @@ function npmEnvironment(directory) {
 export function stage(directory, scratch, env = process.env) {
   const { release, context } = consumeWriterAdmission(directory, "stage", env);
   const isolation = npmEnvironment(scratch);
-  const review = readJson(
-    join(
-      directory,
-      context.continuationReviewSha256
-        ? "continuation-review.json"
-        : "release-review.json",
-    ),
-  );
+  // consumeWriterAdmission has compared these exact bytes with the retained decision.
+  const review = JSON.parse(env.REVIEW_JSON);
   const phase = env.STAGE_PHASE;
   assert.equal(phase, "package", "Only one unified package may be staged");
   assert.ok(hasPairedOrigins(release), "Legacy releases are read-only");
@@ -481,6 +476,7 @@ export function archive(directory, scratch, env = process.env) {
     release,
     env.MANIFEST_SHA,
     "pilot",
+    registryDecisionSubject(directory, release, context),
   );
   assert.equal(decision.registryRun, context.registry.run);
   assert.equal(decision.registryAttempt, context.registry.attempt);

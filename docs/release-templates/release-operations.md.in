@@ -127,7 +127,9 @@ No artificial prerelease is required to warm npm or GitHub.
 Use the exact separately accepted version initially under the existing `pilot` availability tag, qualify real registry recipients, and promote only after acceptance.
 
 An owner may instead explicitly select `"npmTag":"latest"` in the digest-bound release review, including for a release candidate.
-This makes unpinned npm installations select that version; omission preserves `pilot`.
+This makes unpinned npm installations select that version.
+Specify `npmTag` explicitly in every new review, including the normal `pilot` choice.
+Older reviews retain their original channel rules.
 The version applies to the single registry package.
 RCs retain GitHub prerelease status on either channel.
 
@@ -220,17 +222,24 @@ See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
 
 ### Prepare the owner review
 
-Decision records use schema version 1, `owner: "maksymshostak"`, exact `version`, `source`, `manifestSha256`, an ISO `acceptedAt`, and `phase`.
+Current review decisions use schema version 2.
+Pilot acceptance and restoration decisions use schema version 1.
+Every decision includes `owner: "maksymshostak"`, exact `version`, `source`, `manifestSha256`, an ISO `acceptedAt`, and `phase`.
 Review decisions are `semver`, `security`, `rights`, `retention`.
 
 Each has `outcome: "accepted"`, a specific rationale of at least 20 characters, reviewer identity and nonempty HTTPS evidence entries with `url` and `sha256`.
 Security requires `independent: true`.
 Dispatch passes the SHA-256 of the exact decision bytes.
 
-A newer controller requires explicit `controllerSource` and `controlDeltaSha256` in the review decision.
-The native Git diff of `scripts`, `.github`, `assets`, `schemas`, `package.json` and `package-lock.json`, between the authorized landed release commit and controller, must match.
+Set `qualification` to an object containing `run` and `attempt` as decimal strings for the successful release qualification you reviewed.
+Keep `source` equal to the original package build commit.
+After the selected run completes, record its approval time and the controller fields printed by `node scripts/release-controller.js LANDED_COMMIT CONTROLLER_COMMIT`.
+Use full commit IDs for both arguments.
+Copy `landedCommit`, `controllerSource` and `controlDeltaSha256` exactly.
+This covers the entire binary Git diff, including changes outside workflow and script directories.
+Equal commits require the digest of the empty byte sequence.
 Original tarball/source qualification and publisher provenance retain their original identities.
-Promoted manifest schema 8 retains the original build commit and binds the landed commit, original CI run/attempt/PR, complete tree/parents and original manifest/proof digests separately.
+The current promoted manifest uses schema 8 and retains the original build commit and binds the landed commit, original CI run/attempt/PR, complete tree/parents and original manifest/proof digests separately.
 The signed version tag and corresponding-source archive use the landed commit; tarball names, native production subjects and original provenance stay unchanged.
 
 ### Preflight the complete dispatch
@@ -239,7 +248,13 @@ Prepare the exact REST-shaped request as `{"ref":"main","inputs":{...}}` in an e
 Before reserving or dispatching a writer, run `npm run preflight:release-dispatch -- WORKFLOW.yml REQUEST.json MANIFEST.json` from the checkout.
 Use the real workflow filename, request and qualified manifest paths.
 The command validates declared inputs, types, required values, JSON/digest bindings and the complete escaped inputs object against the conservative 65,535-byte policy.
-It performs no reservation, dispatch or retry, and does not replace normal decision admission.
+It performs no reservation, dispatch or publication.
+For staging, supply read-only GitHub access for the current main ref, selected qualification and pending-stage checks.
+Supply the exact review and inventory strings in `review_json` and `stage_inventory_json`.
+To derive missing run, attempt and digest fields, use `npm run preflight:release-dispatch -- stage-release.yml REQUEST.json MANIFEST.json PREPARED_REQUEST.json`.
+Use a new private output path.
+The preflight rejects conflicting values and stale decisions.
+Rerun normal admission before any protected write.
 
 ## Stage and approve
 

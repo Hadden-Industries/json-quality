@@ -50,6 +50,30 @@ try {
   assert.equal(result.status, 0, result.stderr);
 });
 
+test("a stage writer cannot reuse an admitted review for a different qualification attempt, channel or encoded input", (t) => {
+  const world = writerWorld(t, "stage");
+  const original = readFileSync(
+    join(world.directory, "release-review.json"),
+    "utf8",
+  );
+  for (const mutation of [
+    { QUALIFICATION_ATTEMPT: "2" },
+    { QUALIFICATION_RUN: "71" },
+    { REVIEW_JSON: original + " " },
+  ]) {
+    const result = world.run("stage", mutation);
+    assert.notEqual(result.status, 0);
+    assert.deepEqual(world.state().mutations, []);
+  }
+  const changed = { ...JSON.parse(original), npmTag: "latest" };
+  writeFileSync(
+    join(world.directory, "release-review.json"),
+    JSON.stringify(changed),
+  );
+  assert.notEqual(world.run("stage").status, 0);
+  assert.deepEqual(world.state().mutations, []);
+});
+
 test("ordinary dependency-free staging preserves a promoted build and verifies its landed signed tag", (t) => {
   const world = writerWorld(t, "stage", { promoted: true, npmTag: "latest" });
   const before = readFileSync(
@@ -127,9 +151,9 @@ test("native writer admits upload and reconciled SHA256 forms but refuses change
     });
 });
 
-test("single-package staging dispatch loads without project packages and preserves omitted or explicit channel", async (t) => {
-  for (const npmTag of [undefined, "latest"])
-    await t.test(npmTag ?? "omitted pilot", (subtest) => {
+test("single-package staging dispatch loads without project packages and preserves the reviewed channel", async (t) => {
+  for (const npmTag of ["pilot", "latest"])
+    await t.test(npmTag, (subtest) => {
       const world = writerWorld(subtest, "stage", { npmTag });
       const result = world.run("stage");
       assert.equal(result.status, 0, result.stderr);

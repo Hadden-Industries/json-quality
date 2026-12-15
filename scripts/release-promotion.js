@@ -10,6 +10,7 @@ import {
   sha256,
   verifyManifest,
   verifyDecision,
+  registryDecisionSubject,
   verifyRun,
   isPrerelease,
   npmViewObject,
@@ -142,6 +143,7 @@ export function preparePromotion(
     release,
     env.MANIFEST_SHA,
     "pilot",
+    registryDecisionSubject(directory, release, context),
   );
   assert.equal(acceptance.registryRun, context.registry.run);
   assert.equal(acceptance.registryAttempt, context.registry.attempt);

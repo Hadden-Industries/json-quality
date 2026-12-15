@@ -16,7 +16,17 @@ import {
   producingAttempt,
   currentMain,
 } from "./release-provider.js";
-import { manualControl, workflows, repository } from "./release-contract.js";
+import {
+  verifyController,
+  originalReviewController,
+} from "./release-controller.js";
+import {
+  manualControl,
+  workflows,
+  repository,
+  verifyDecision,
+  verifyDispatchSize,
+} from "./release-contract.js";
 import { verifyBuildEvidence } from "./release-promotion-evidence.js";
 import {
   readWriterReservations,
@@ -53,6 +63,71 @@ const scope = (env) => ({
     : {}),
 });
 
+/** Reopen the original bytes at both ends of transport, before creating any writer capability. */
+function verifyWriterReview(directory, phase, { release, context }, env) {
+  if (release.schemaVersion < 7) return;
+  const retained = readJson(join(directory, "context.json"));
+  assert.deepEqual(
+    retained.qualification,
+    context.qualification,
+    "Retained qualification changed",
+  );
+  assert.deepEqual(
+    retained.stage,
+    context.stage,
+    "Retained stage origin changed",
+  );
+  const review = regularBytes(join(directory, "release-review.json"));
+  const controller = originalReviewController(directory, phase, context, env);
+  const decision = verifyDecision(
+    review,
+    env.REVIEW_SHA,
+    release,
+    env.MANIFEST_SHA,
+    "review",
+    {
+      qualification: context.qualification,
+      controller,
+      observed: readJson(join(directory, "qualification-provider.json")),
+    },
+  );
+  if (phase === "stage") {
+    assert.equal(
+      context.qualification.run,
+      env.QUALIFICATION_RUN,
+      "Selected qualification run changed",
+    );
+    assert.equal(
+      context.qualification.attempt,
+      env.QUALIFICATION_ATTEMPT,
+      "Selected qualification attempt changed",
+    );
+    assert.ok(
+      review.equals(Buffer.from(env.REVIEW_JSON)),
+      "Encoded dispatch review differs from admitted bytes",
+    );
+    if (env.GITHUB_ACTIONS === "true") {
+      const inputs = readJson(env.GITHUB_EVENT_PATH).inputs;
+      verifyDispatchSize(inputs);
+      for (const name of [
+        "qualification_run",
+        "qualification_attempt",
+        "review_json",
+        "review_sha",
+        "manifest_sha",
+        "stage_inventory_json",
+        "stage_inventory_sha",
+        "recovery_json",
+      ])
+        assert.ok(
+          (inputs[name] ?? "") === (env[name.toUpperCase()] ?? ""),
+          "Dispatch input changed: " + name,
+        );
+    }
+    verifyController(release, decision, env);
+  }
+}
+
 /** Caller has completed full qualification, history, signatures and target/security admission. */
 export function prepareWriterAdmission(
   directory,
@@ -61,6 +136,7 @@ export function prepareWriterAdmission(
   env,
   prepared = null,
 ) {
+  verifyWriterReview(directory, phase, admitted, env);
   let writeGuards;
   if (env.GITHUB_ACTIONS === "true") {
     requireHostedStageInventory(
@@ -152,6 +228,7 @@ export function consumeWriterAdmission(directory, phase, env, readers = {}) {
     readJson(join(directory, "release-manifest.json")),
   );
   if (record.release.promotion) verifyBuildEvidence(record.release, directory);
+  verifyWriterReview(directory, phase, record, env);
   const read = readers.api ?? api,
     observe = readers.provider ?? provider;
   const artifact = read(`actions/artifacts/${env.ADMISSION_ARTIFACT_ID}`);

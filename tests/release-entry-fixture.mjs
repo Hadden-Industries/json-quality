@@ -17,6 +17,7 @@ import {
   jsonBytes,
   releasePackages,
   verifyDecision,
+  expectedJobs,
   verifyManifest,
 } from "../scripts/release-contract.js";
 import { prepareWriterAdmission } from "../scripts/release-writer-admission.js";
@@ -32,6 +33,35 @@ const legacy = JSON.parse(
   ),
 );
 const repository = "Hadden-Industries/json-quality";
+export function qualificationResult(release, id, attempt) {
+  const run = {
+    id,
+    run_attempt: attempt,
+    repository: { full_name: "Hadden-Industries/json-quality" },
+    path: ".github/workflows/release-qualification.yml",
+    event: "workflow_dispatch",
+    head_branch: "main",
+    head_sha: release.promotion?.releaseCommit ?? release.source.commit,
+    status: "completed",
+    conclusion: "success",
+    updated_at: "2026-11-12T00:00:00Z",
+  };
+  const jobs = (
+    release.promotion
+      ? ["resolve", "product", "codeql", "security", "qualified"]
+      : expectedJobs("qualification", release.matrix)
+  ).map((name) => ({
+    name,
+    run_id: id,
+    run_attempt: attempt,
+    status: "completed",
+    head_sha: run.head_sha,
+    conclusion: ["product", "codeql"].includes(name) ? "skipped" : "success",
+    completed_at: run.updated_at,
+  }));
+  return { run, jobs: { total_count: jobs.length, jobs } };
+}
+
 export function writerWorld(
   t,
   phase,
@@ -202,7 +232,9 @@ export function writerWorld(
       : Buffer.from(legacy.manifest, "base64");
   writeFileSync(join(directory, "release-manifest.json"), manifest);
   writeFileSync(join(directory, "signed-tag.json"), jsonBytes(legacy.tag));
-  const controller = "a".repeat(40),
+  const controller = embedded
+      ? (release.promotion?.releaseCommit ?? release.source.commit)
+      : "a".repeat(40),
     run = "17",
     attempt = "1";
   const env = {
@@ -240,8 +272,18 @@ export function writerWorld(
     RELEASE_PROVIDER_FIXTURE: join(root, "provider.json"),
     RELEASE_ADMITTED_DIRECTORY: directory,
   };
+  const qualification = { run: "16", attempt: "1" };
   const review = {
-    schemaVersion: 1,
+    schemaVersion: embedded ? 2 : 1,
+    ...(embedded
+      ? {
+          qualification,
+          landedCommit: controller,
+          controllerSource: controller,
+          controlDeltaSha256: sha256(Buffer.alloc(0)),
+          npmTag: npmTag ?? "pilot",
+        }
+      : {}),
     phase: "review",
     owner: "maksymshostak",
     source: release.source.commit,
@@ -279,18 +321,29 @@ export function writerWorld(
   };
   const reviewBytes = jsonBytes(review);
   env.REVIEW_SHA = sha256(reviewBytes);
+  const observed = qualificationResult(release, 16, 1);
+  if (embedded) {
+    env.QUALIFICATION_RUN = qualification.run;
+    env.QUALIFICATION_ATTEMPT = qualification.attempt;
+    env.REVIEW_JSON = reviewBytes.toString("utf8");
+    writeFileSync(
+      join(directory, "qualification-provider.json"),
+      jsonBytes(observed),
+    );
+  }
   verifyDecision(
     reviewBytes,
     env.REVIEW_SHA,
     release,
     env.MANIFEST_SHA,
     "review",
+    { qualification, controller, observed },
   );
   writeFileSync(join(directory, "release-review.json"), reviewBytes);
   const context = {
     schemaVersion: 1,
     repository,
-    qualification: { run: "16", attempt: "1" },
+    qualification,
     artifacts: [],
   };
   writeFileSync(join(directory, "context.json"), jsonBytes(context));
