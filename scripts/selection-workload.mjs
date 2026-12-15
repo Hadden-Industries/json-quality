@@ -102,7 +102,7 @@ export function expectedGit(spec, variant, targets, root) {
 // stop flag cannot undo a recorded unrelated read or provider invocation.
 export function selectionIsolationFailed(
   sample,
-  { targets, spec, variant, root },
+  { targets, spec, variant, root, requiredReads },
 ) {
   const peer = (path) =>
     typeof path !== "string" ||
@@ -115,6 +115,15 @@ export function selectionIsolationFailed(
   return (
     !Array.isArray(sample.openedTargets) ||
     !reads ||
+    requiredReads.some(
+      ({ path, bytes }) =>
+        !sample.openedTargets.includes(path) ||
+        !Object.hasOwn(reads, path) ||
+        !Number.isSafeInteger(reads[path]) ||
+        reads[path] < bytes,
+    ) ||
+    !Array.isArray(sample.replacements) ||
+    (!spec.write && sample.replacements.length !== 0) ||
     sample.openedTargets.some(peer) ||
     Object.keys(reads).some(peer) ||
     (targets.includes(protectedName) &&

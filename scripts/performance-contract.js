@@ -216,11 +216,7 @@ export function validateOrchestrationTrial(sample, workload, environment) {
   }
   assert.deepEqual(sample.counts, counts, "Performance child counts");
   const check = workload.operation === "check";
-  assert.deepEqual(
-    Object.keys(phases).sort(),
-    check ? ["census"] : ["census", "rewrite"],
-    "Performance phase stages",
-  );
+  requirePlannedStages(phases, workload.operation);
   for (const stage of Object.values(phases))
     for (const [type, { count: events, firstMs, lastMs }] of Object.entries(
       stage,
@@ -573,12 +569,21 @@ function permissionBatch(paths) {
   };
 }
 
+function requirePlannedStages(phases, operation) {
+  assert.deepEqual(
+    Object.keys(phases).sort(),
+    operation === "check" ? ["census"] : ["census", "rewrite"],
+    "Performance phase stages",
+  );
+}
+
 // Consume commands and SDK boundaries in the order they execute. Keep a
 // single cursor on the worker clock, including for the untimed warmup.
 export function validateTimeline(
   { children, phases },
   { operation, files, changed },
 ) {
+  requirePlannedStages(phases, operation);
   let index = 0,
     clock = 0;
   const advance = ({ firstMs, lastMs }) => {
@@ -643,7 +648,7 @@ export function validateTimeline(
   members(census);
   scan();
   advance(census["execution-terminal"]);
-  if (rewrite) {
+  if (operation !== "check") {
     guard();
     members(rewrite);
     const writes = operation === "format" && changed > 0;

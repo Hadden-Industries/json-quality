@@ -1674,6 +1674,20 @@ async function runCase(variant, source, spec, repetition) {
         ),
       };
     } else run.fixture = manifest;
+    const targets = spec.targets ?? ["a.json"];
+    // Pass only the bounded read obligations, never the unrelated inventory.
+    const requiredReads =
+      spec.scope === "selected"
+        ? [".json-quality.json", ...(spec.exit === 2 ? [] : targets)].map(
+            (path) => {
+              const member = manifest.manifest.find(
+                (item) => item.path === path,
+              );
+              assert.ok(member, "Missing planned benchmark input " + path);
+              return { path, bytes: member.bytes };
+            },
+          )
+        : [];
     const calls = Array.from({ length: spec.write ? 1 : 2 }, (_, index) => {
       const id = [variant, spec.name, repetition, index].join("-");
       return {
@@ -1686,7 +1700,8 @@ async function runCase(variant, source, spec, repetition) {
         unrelatedFiles: options.unrelatedFiles,
         schemaVersion: report.subjects[variant].eventSchemaVersion,
         implementation: report.subjects[variant].implementation,
-        targets: spec.targets ?? ["a.json"],
+        targets,
+        requiredReads,
       };
     });
     const direct = [
@@ -1875,15 +1890,22 @@ async function runCase(variant, source, spec, repetition) {
     for (const [index, sample] of measured.entries()) {
       const call = calls[index];
       const delivered = inherited.get(call?.id);
-      if (
-        delivered &&
-        sample?.id === call.id &&
-        sample.exit === 2 &&
-        sample.stdoutEventBytes === 0 &&
-        sample.final === undefined &&
-        record(sample.eventCounts) &&
-        Object.keys(sample.eventCounts).length === 0
-      ) {
+      if (delivered || sample.failureDeliveryStarts === 1) {
+        assert.ok(
+          delivered &&
+            spec.exit === 2 &&
+            sample.failureDeliveryStarts === 1 &&
+            sample.id === call.id &&
+            sample.exit === 2 &&
+            sample.eventProtocol?.commandValid === null &&
+            sample.eventProtocol.first === null &&
+            sample.stdoutEventBytes === 0 &&
+            sample.stdoutEventSha256 === emptyDiagnosticDigest &&
+            sample.final === undefined &&
+            record(sample.eventCounts) &&
+            Object.keys(sample.eventCounts).length === 0,
+          "Missing or inconsistent inherited failure delivery",
+        );
         sample.final = delivered.event;
         sample.eventCounts.failure = 1;
         if (sample.eventProtocol?.first === null)
@@ -1892,15 +1914,6 @@ async function runCase(variant, source, spec, repetition) {
         sample.stdoutEventSha256 = identify(delivered.bytes).sha256;
         inherited.delete(sample.id);
       }
-      // Check continuation after matching any inherited failure. Preserve
-      // individual diagnostic reasons even when the pair is ineligible.
-      if (
-        index + 1 < measured.length &&
-        selectionCallState(sample, call) !== "ready"
-      )
-        run.issues.push(
-          "Observation follows a worker stop or lacks continuation evidence",
-        );
       const issues = validate(
         sample,
         spec,
@@ -1910,6 +1923,12 @@ async function runCase(variant, source, spec, repetition) {
         call,
         root,
       );
+      // Decide continuation only after the actual command, delivery and
+      // measured effects have passed admission. Keep each diagnostic.
+      if (index + 1 < measured.length && issues.length)
+        run.issues.push(
+          "Observation follows a worker stop or invalid command evidence",
+        );
       const selectedInputBytes = manifest.manifest
         .filter((member) => (spec.targets ?? ["a.json"]).includes(member.path))
         .reduce((total, member) => total + member.bytes, 0);

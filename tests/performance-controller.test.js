@@ -117,6 +117,10 @@ async function benchmark(
       '    case "missing-child-interval": delete result.children[0].durationMs; break;',
       '    case "incomplete-child": result.children[0].code = null; break;',
       '    case "missing-required-child": result.children.pop(); break;',
+      '    case "format-without-rewrite":',
+      "      delete result.phases.rewrite;",
+      "      result.children.length = 4;",
+      "      break;",
       '    case "child-crosses-opening": {',
       "      const [first, next] = result.children;",
       "      const opening = result.phases.census.execution;",
@@ -618,6 +622,26 @@ for (const workload of ["check", "format"]) {
     });
   }
 }
+
+test("format with only census evidence cannot authorize fixture retirement", async (t) => {
+  const result = await benchmark(t, "format-without-rewrite", false, "format");
+  const { child, report, supplied } = result;
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.status, "failed");
+  assert.equal(report.workload.operation, "format");
+  assert.equal(report.warmups.length, 1);
+  const [{ phases, children }] = report.warmups;
+  assert.deepEqual(Object.keys(phases), ["census"]);
+  assert.deepEqual(
+    children.map(({ role }) => role),
+    ["git-root", "git-census", "git-root", "git-census"],
+  );
+  assert.deepEqual(report.samples, []);
+  assert.deepEqual(report.observations[0].supervisorOutput, supplied[0]);
+  assert.ok(!Object.hasOwn(report, "summaries"));
+  await assertScratch(result, true);
+  assert.match(report.error, /Performance phase stages/u);
+});
 
 test("a supervisor spawn timeout retains the structured outer error and inner receipt", async (t) => {
   const result = await benchmark(t, "supervisor-spawn-error");

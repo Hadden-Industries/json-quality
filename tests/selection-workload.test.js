@@ -372,7 +372,13 @@ for (const [caseName, mutation, values, accepted] of [
     "negative and zero",
     "samples[0].commandMs = -1; samples[1].commandMs = 0;",
     [-1, 0],
-    [0, 1],
+    [0, 0],
+  ],
+  [
+    "zero and negative",
+    "samples[0].commandMs = 0; samples[1].commandMs = -1;",
+    [0, -1],
+    [1, 0],
   ],
 ]) {
   test(
@@ -420,10 +426,12 @@ for (const [caseName, mutation, values, accepted] of [
         measurement.samples.map((sample) => sample.commandMs),
         values,
       );
-      assert.match(
-        measurement.samples[0].issues[0],
-        /Invalid command duration/u,
-      );
+      for (const [index, duration] of values.entries()) {
+        const issues = measurement.samples[index].issues;
+        if (duration !== 0)
+          assert.match(issues.join("\n"), /Invalid command duration/u);
+        else if (accepted[index]) assert.deepEqual(issues, []);
+      }
       assert.equal(report.summaries.length, 2);
       for (const [index, summary] of report.summaries.entries()) {
         assert.equal(summary.observed, 1);
@@ -873,6 +881,13 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
     [/selected route launched an unexplained subprocess/u],
   ],
   [
+    "an actual same-byte replacement before the warm check",
+    "selected-check-invalid-peer",
+    'if (event.type === "selection-terminal") { copyFileSync("a.json", "held-copy.tmp"); renameSync("held-copy.tmp", "a.json"); }',
+    "",
+    [/non-write route replaced files/u],
+  ],
+  [
     "contradictory NFC token kinds on either supplied reference",
     "selected-nfc-preview",
     'if (event.type === "finding") event.value.valueKind = "number";',
@@ -913,6 +928,7 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
         preload,
         [
           'import { execFile, spawnSync } from "node:child_process";',
+          'import { copyFileSync, renameSync } from "node:fs";',
           "const stream = process.stdout;",
           "let write = stream.write;",
           "let original;",
@@ -964,7 +980,8 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
       ]);
       assert.equal(child.status, 1, child.stderr);
       assert.equal(report.stopped.case, target);
-      const samples = report.trials.at(-1).samples;
+      const observed = report.trials.at(-1);
+      const { samples } = observed;
       assert.equal(samples.length, expected.length);
       const eol =
         label === "an actual Git EOL query reading the unrequested peer";
@@ -979,6 +996,16 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
         assert.equal(samples[0].failureDeliveryStarts, 0);
         assert.equal(samples[0].unrelatedBodyOpens, 0);
         assert.equal(samples[0].unrelatedSentinelBodyReadBytes, 0);
+      }
+      if (label === "an actual same-byte replacement before the warm check") {
+        assert.deepEqual(samples[0].replacements, ["a.json"]);
+        assert.equal(samples[0].eventProtocol.commandValid, true);
+        assert.equal(samples[0].eventParseComplete, true);
+        assert.equal(
+          observed.actual["a.json"].sha256,
+          observed.fixture.manifest.find(({ path }) => path === "a.json")
+            .sha256,
+        );
       }
       for (const [i, sample] of samples.entries()) {
         if (expected[i] === null) assert.deepEqual(sample.issues, []);

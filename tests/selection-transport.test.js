@@ -70,6 +70,10 @@ async function observe(t, fault) {
       'case "cold-invalid-command":',
       'case "cold-unavailable-command":',
       'case "cold-unrelated-body-read":',
+      'case "cold-incomplete-check-terminal":',
+      'case "cold-missing-selected-read":',
+      'case "cold-missing-selected-open":',
+      'case "cold-unexpected-replacement":',
       'case "last-worker-stop": {',
       '  const lines=tree.stdout.split("\\n");',
       "  const index=lines.findIndex((line)=>line.startsWith(marker));",
@@ -88,6 +92,10 @@ async function observe(t, fault) {
       '    case "cold-invalid-command": cold.eventProtocol.commandValid=false; break;',
       '    case "cold-unavailable-command": cold.eventProtocol.commandValid=null; break;',
       '    case "cold-unrelated-body-read": cold.unrelatedBodyReadBytes=1; break;',
+      '    case "cold-incomplete-check-terminal": cold.final.complete=false; break;',
+      '    case "cold-missing-selected-read": delete cold.targetBodyReadBytes["a.json"]; break;',
+      '    case "cold-missing-selected-open": cold.openedTargets=cold.openedTargets.filter((path)=>path!=="a.json"); break;',
+      '    case "cold-unexpected-replacement": cold.replacements=["a.json"]; break;',
       '    case "last-worker-stop": warm.stoppedBeforeNextCall=true; break;',
       "  }",
       "  lines[index]=marker+JSON.stringify(samples);",
@@ -124,6 +132,34 @@ async function observe(t, fault) {
       "    }",
       "  }",
       "  break;",
+      'case "cold-undelivered-failure":',
+      'case "cold-inherited-wrong-operation": {',
+      '  if (!tree.stdout.includes("selected-protected")) break;',
+      '  const lines=tree.stdout.split("\\n");',
+      "  const index=lines.findIndex((line)=>line.startsWith(marker));",
+      "  const samples=JSON.parse(lines[index].slice(marker.length));",
+      '  if (index !== 2 || samples.length !== 2) throw new Error("Expected two actual inherited refusals");',
+      "  const [cold] = samples;",
+      "  const delivered=JSON.parse(lines[0]);",
+      '  if (delivered.type !== "failure" || delivered.requestId !== cold.id) throw new Error("Expected correlated cold failure");',
+      "  if (" +
+        JSON.stringify(fault) +
+        ' === "cold-inherited-wrong-operation") {',
+      '    delivered.operation="normalize";',
+      "    lines[0]=JSON.stringify(delivered);",
+      "  } else {",
+      '    const bytes=Buffer.from(lines[0]+"\\n");',
+      "    cold.final=delivered;",
+      '    cold.eventProtocol.first="failure";',
+      "    cold.eventCounts={failure:1};",
+      "    cold.stdoutEventBytes=bytes.length;",
+      '    cold.stdoutEventSha256=require("node:crypto").createHash("sha256").update(bytes).digest("hex");',
+      "    lines[index]=marker+JSON.stringify(samples);",
+      "    lines.shift();",
+      "  }",
+      '  tree.stdout=lines.join("\\n");',
+      "  break;",
+      "}",
       'case "marker-in-json":',
       '  tree.stdout=JSON.stringify({type:"failure",message:marker+"[]"})+"\\n";',
       "  break;",
@@ -752,6 +788,82 @@ test("an adverse final worker observation preserves the earlier valid timing", a
       [1, 0, null, null, null],
     ],
   );
+});
+
+for (const [fault, issue] of [
+  ["cold-incomplete-check-terminal", /complete check verdict/iu],
+  ["cold-missing-selected-read", /insufficient observed body reads/iu],
+  ["cold-missing-selected-open", /insufficient observed body reads/iu],
+  ["cold-unexpected-replacement", /non-write route replaced files/iu],
+]) {
+  test(
+    fault + " preserves both observations without crediting warm",
+    async (t) => {
+      const { child, report, last } = await observe(t, fault);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(report.trials.length, 1);
+      assert.equal(last.case, "selected-check-invalid-peer");
+      assertAdverseSamples(report, last, 2);
+      const [cold, warm] = last.samples;
+      assert.equal(cold.eventProtocol.commandValid, true);
+      assert.equal(cold.stoppedBeforeNextCall, false);
+      assert.equal(warm.eventProtocol.commandValid, true);
+      assert.match(cold.issues.join("\n"), issue);
+      if (fault === "cold-incomplete-check-terminal")
+        assert.equal(cold.final.complete, false);
+      if (fault === "cold-missing-selected-read") {
+        assert.equal(cold.openedTargets.includes("a.json"), true);
+        assert.equal(Object.hasOwn(cold.targetBodyReadBytes, "a.json"), false);
+      }
+      if (fault === "cold-missing-selected-open") {
+        assert.ok(cold.targetBodyReadBytes["a.json"] > 0);
+        assert.equal(cold.openedTargets.includes("a.json"), false);
+      }
+      if (fault === "cold-unexpected-replacement")
+        assert.deepEqual(cold.replacements, ["a.json"]);
+    },
+  );
+}
+
+test("populated worker fields cannot replace the cold inherited failure delivery", async (t) => {
+  const { child, report, last } = await observe(t, "cold-undelivered-failure");
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(last.case, "selected-protected");
+  assertAdverseSamples(report, last, 2);
+  const [cold, warm] = last.samples;
+  assert.equal(cold.final.requestId, cold.id);
+  assert.equal(cold.final.type, "failure");
+  assert.deepEqual(cold.eventCounts, { failure: 1 });
+  assert.ok(cold.stdoutEventBytes > 0);
+  assert.match(cold.stdoutEventSha256, /^[0-9a-f]{64}$/u);
+  assert.equal(cold.eventProtocol.commandValid, null);
+  assert.equal(cold.failureDeliveryStarts, 1);
+  assert.match(
+    [...last.issues, ...cold.issues].join("\n"),
+    /inherited failure|failure delivery/iu,
+  );
+  const separate = last.workloadOutput.stdout
+    .split("\n")
+    .filter((line) => line.startsWith("{"));
+  assert.deepEqual(
+    separate.map((line) => JSON.parse(line).requestId),
+    [warm.id],
+  );
+});
+
+test("a cold inherited normalization refusal cannot authorize a warm format timing", async (t) => {
+  const { child, report, last } = await observe(
+    t,
+    "cold-inherited-wrong-operation",
+  );
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(last.case, "selected-protected");
+  assertAdverseSamples(report, last, 2);
+  const [cold, warm] = last.samples;
+  assert.equal(cold.argv[0], "format");
+  assert.equal(cold.final.operation, "normalize");
+  assert.equal(warm.final.operation, "format");
+  assert.match(cold.issues.join("\n"), /wrong transform operation or scope/iu);
 });
 
 test("a quiescent genuine supervisor and the authored data root earn timing credit", async (t) => {
