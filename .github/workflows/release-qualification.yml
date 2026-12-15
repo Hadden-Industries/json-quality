@@ -31,6 +31,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,6 +62,15 @@ jobs:
           name: qualified-producer-${{ github.run_attempt }}
           path: reused-release
           retention-days: 90
+      - name: Acknowledge the original qualified upload
+        if: steps.archive.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/release-qualification.yml
+          PRODUCER_ARTIFACT_ROLE: qualified-producer
+          PRODUCER_ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   product:
     needs: resolve
     if: inputs.force-fresh && needs.resolve.outputs.reused == 'false'
@@ -68,6 +78,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     with:
       matrix: ${{ needs.resolve.outputs.matrix }}
       release-mode: true
@@ -88,12 +99,15 @@ jobs:
       contents: read
       security-events: read
       actions: read
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
       - uses: ./.github/actions/download-evidence
+        env:
+          QUALIFICATION_PRODUCER: ${{ needs.resolve.outputs.reused == 'true' && 'resolve' || 'product' }}
         timeout-minutes: 15
         with:
           artifact-id: ${{ needs.resolve.outputs.archive-id || needs.product.outputs.archive-id }}
@@ -104,12 +118,22 @@ jobs:
           node scripts/release-assurance.js "${{ runner.temp }}/frozen" "${{ runner.temp }}/security"
           npm run verify:release-codeql -- "${{ runner.temp }}/frozen" "${{ runner.temp }}/security"
       - uses: ./.github/actions/upload-evidence
+        id: securityUpload
         timeout-minutes: 5
         if: always()
         with:
           name: "release-security-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/security"
           retention-days: 90
+      - name: Acknowledge the original release upload
+        if: steps.securityUpload.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/release-qualification.yml
+          PRODUCER_ARTIFACT_ROLE: release-security
+          PRODUCER_ARTIFACT_ID: ${{ steps.securityUpload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.securityUpload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   qualified:
     if: always()
     needs: [resolve, product, codeql, security]

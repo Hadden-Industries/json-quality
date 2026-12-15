@@ -30,16 +30,7 @@ async function retentionWorld() {
   const artifacts = [
     f.artifact,
     { ...f.records[0].transport, expired: false, expires_at },
-    ...f.records.map((lane, index) => ({
-      id: 600 + index,
-      name: `consumer-${lane.lane.os}-${lane.lane.node}-${lane.runAttempt}${index === 0 ? "-recovery-2" : ""}`,
-      digest: `sha256:${"c".repeat(64)}`,
-      size_in_bytes: 123,
-      expired: false,
-      created_at: new Date(f.now - 3000).toISOString(),
-      expires_at,
-      workflow_run: f.artifact.workflow_run,
-    })),
+    ...f.consumers.map((consumer) => ({ ...consumer, expires_at })),
     ...[
       "qualified-producer-1",
       "consumer-ubuntu-26.04-26.13.1-1-recovery-3",

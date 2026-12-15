@@ -11,7 +11,8 @@ import {
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { gitSnapshot, readRawProof, publishCiResult } from "./ci-command.js";
+import { readRawProof } from "./artifact-upload-binding.js";
+import { gitSnapshot, publishCiResult } from "./ci-command.js";
 import {
   selectProof,
   verifyProof,
@@ -19,7 +20,7 @@ import {
   workflow,
   originalAttemptReader,
 } from "./ci-proof.js";
-import { createRepositoryReader } from "./github-evidence.js";
+import { createQualificationReader } from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { budgets } from "./qualification-budgets.js";
 import {
@@ -32,18 +33,6 @@ import {
 } from "./release-contract.js";
 import { verifyLane } from "./release-qualification-contract.js";
 import { verifyBuildEvidence } from "./release-promotion-evidence.js";
-
-/** Eight lanes plus partial reruns need 66 normal requests including storage
- * redirects. Keep bounded retry headroom within the same collection deadline. */
-export function createReleaseReuseReader(token, options = {}) {
-  return createRepositoryReader({
-    ...options,
-    repository,
-    token,
-    budgetMs: budgets.collection,
-    maximumRequests: 96,
-  });
-}
 
 /** Reconstruct merge facts from native Git; provider PR association is checked separately. */
 export function mergeQualificationContext(environment, snapshot) {
@@ -79,41 +68,6 @@ export function mergeQualificationContext(environment, snapshot) {
       },
     },
   };
-}
-
-/** A retained bundle belongs to one authenticated original producing interval. */
-export function selectQualificationArtifact(inventory, name, execution) {
-  const names = new Set([name, `${name}-recovery-2`, `${name}-recovery-3`]);
-  const matches = inventory.filter((artifact) => names.has(artifact.name));
-  assert.ok(
-    matches.length > 0 && matches.length <= 3,
-    `Missing or ambiguous retained ${name}`,
-  );
-  assert.equal(
-    new Set(matches.map((artifact) => artifact.name)).size,
-    matches.length,
-    "Duplicate retained artifact name",
-  );
-  assert.equal(
-    new Set(matches.map((artifact) => artifact.digest)).size,
-    1,
-    `Conflicting retained ${name}`,
-  );
-  for (const artifact of matches) {
-    assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
-    const created = Date.parse(artifact.created_at);
-    assert.ok(
-      created >= Date.parse(execution.job.started_at) &&
-        created <= Date.parse(execution.job.completed_at),
-      `Retained ${name} differs from its producing interval`,
-    );
-  }
-  const artifact = matches
-    .filter((item) => !item.expired)
-    .sort((a, b) => a.id - b.id)[0];
-  assert.ok(artifact, `Expired retained ${name}`);
-  assert.equal(artifact.expired, false);
-  return artifact;
 }
 
 /** Versioned authorization is distinct from original source and native production subjects. */
@@ -168,16 +122,16 @@ export async function reuseQualification({
   read,
   destination,
   download = downloadEvidence,
-  now = Date.now,
+  now = () => Math.floor(performance.timeOrigin + performance.now()),
 }) {
   assert.equal(
     existsSync(destination),
     false,
     "Reuse output must be a new directory",
   );
+  const deadline = now() + budgets.collection;
   const scratch = mkdtempSync(join(tmpdir(), "json-quality-release-reuse-"));
   read = originalAttemptReader(read);
-  const deadline = now() + budgets.collection;
   try {
     const ctx = mergeQualificationContext(environment, snapshot);
     assert.equal((await read("/git/ref/heads/main")).object.sha, ctx.sha);
@@ -191,7 +145,11 @@ export async function reuseQualification({
       ...receipt.lanes.find((lane) => lane.lane.os === os)?.host,
       lane: os,
     }));
+    let verified;
     await verifyProof({
+      onVerifiedArtifacts: (product) => {
+        verified = product;
+      },
       ctx,
       matrix,
       hosts,
@@ -205,11 +163,6 @@ export async function reuseQualification({
       5,
       "Required release-capable proof is unavailable; explicit force-fresh required",
     );
-    const inventory = await read(
-      `/actions/runs/${selection.run.id}/artifacts?per_page=100`,
-    );
-    assert.equal(inventory.total_count, inventory.artifacts.length);
-    assert.ok(inventory.total_count < 100);
     const transfer = (artifact, path) =>
       download({
         id: artifact.id,
@@ -223,7 +176,7 @@ export async function reuseQualification({
         now,
       });
     const archives = join(scratch, "archives");
-    await transfer(receipt.lanes[0].transport, archives);
+    await transfer(verified.archive, archives);
     const manifestBytes = regularBytes(join(archives, "release-manifest.json"));
     const release = promoteManifest({
       manifestBytes,
@@ -246,18 +199,8 @@ export async function reuseQualification({
       release.source.lockSha256,
     );
     const artifacts = [];
-    for (const lane of lanes(matrix)) {
-      const executions = receipt.executions.filter(
-        (item) =>
-          item.job.name === `Product / Qualify ${lane.os} / Node ${lane.node}`,
-      );
-      assert.equal(executions.length, 1);
-      const execution = executions[0];
-      const artifact = selectQualificationArtifact(
-        inventory.artifacts,
-        `consumer-${lane.os}-${lane.node}-${execution.runAttempt}`,
-        execution,
-      );
+    for (const [index, lane] of lanes(matrix).entries()) {
+      const artifact = verified.consumers[index];
       const target = join(archives, `candidate-${lane.os}-${lane.node}`);
       await transfer(artifact, target);
       verifyLane(target, release, lane, "transported archive");
@@ -277,7 +220,8 @@ export async function reuseQualification({
     // The final barriers remain uncached even though original attempt reads are shared.
     assert.equal((await read("/git/ref/heads/main")).object.sha, ctx.sha);
     const final = await read(`/actions/runs/${selection.run.id}`);
-    assert.equal(final.run_attempt, selection.run.run_attempt);
+    for (const key of ["id", "run_attempt", "head_sha", "path", "status"])
+      assert.equal(final[key], selection.run[key]);
     assert.equal(final.conclusion, "success");
     for (const original of [
       selection.artifact,
@@ -286,7 +230,14 @@ export async function reuseQualification({
     ]) {
       const observed = await read(`/actions/artifacts/${original.id}`);
       assert.equal(observed.expired, false);
-      for (const key of ["id", "name", "digest", "size_in_bytes"])
+      assert.ok(Date.parse(observed.expires_at) > now());
+      for (const key of [
+        "id",
+        "name",
+        "digest",
+        "size_in_bytes",
+        "workflow_run",
+      ])
         assert.deepEqual(observed[key], original[key]);
     }
     cpSync(archives, destination, {
@@ -318,7 +269,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         : await reuseQualification({
             matrix: JSON.parse(process.env.RELEASE_MATRIX),
             destination: resolve(process.argv[2]),
-            read: createReleaseReuseReader(process.env.GH_TOKEN),
+            read: createQualificationReader(process.env.GH_TOKEN),
           });
     publishCiResult(
       result,

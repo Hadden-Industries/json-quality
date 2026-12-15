@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { downloadEvidence } from "../scripts/download-evidence.js";
+import { prepareWriterEvidence } from "../scripts/writer-evidence.js";
 import { budgets } from "../scripts/qualification-process.js";
 import { sourceInventoryWorkspace } from "../scripts/release-inventory.js";
 
@@ -107,6 +108,73 @@ test("artifact pack is deterministic and refuses diagnostic log copies", (t) => 
       .status,
     0,
   );
+});
+test("Actions transport compresses reports without rewriting nested archives or release assets", (t) => {
+  const temp = temporary(t),
+    source = join(temp, "source"),
+    dest = join(temp, "round-trip");
+  mkdirSync(source);
+  mkdirSync(dest);
+  const report = JSON.stringify(
+    Array.from({ length: 2048 }, (_, index) => ({
+      index,
+      role: "installed",
+      status: "passed",
+    })),
+  );
+  writeFileSync(join(source, "consumer.json"), report);
+  zip(join(source, "original.zip"), "proof.json");
+  const legacy = join(temp, "legacy.zip");
+  const make = command(["scripts/pack-artifact.py", source, legacy, "200000"]);
+  assert.equal(make.status, 0, make.stderr);
+  const env = {
+    RUNNER_TEMP: temp,
+    GITHUB_OUTPUT: join(temp, "outputs"),
+    GITHUB_RUN_ID: "345",
+    GITHUB_SHA: "2".repeat(40),
+    GITHUB_REPOSITORY_ID: "123",
+  };
+  const first = prepareWriterEvidence(source, "effect-archive-1", env);
+  const repeat = prepareWriterEvidence(source, "effect-archive-1", env);
+  assert.equal(first.digest, repeat.digest);
+  const original = readFileSync(legacy);
+  t.diagnostic(
+    `ZIP stored ${original.length} bytes, Actions ${first.size} bytes`,
+  );
+  assert.ok(first.size < original.length);
+  const methods = command([
+    "-c",
+    [
+      "import sys, zipfile",
+      "for path in sys.argv[1:]:",
+      "    with zipfile.ZipFile(path) as archive:",
+      "        print(*(i.compress_type for i in archive.infolist()))",
+    ].join("\n"),
+    legacy,
+    first.path,
+  ]);
+  assert.equal(methods.status, 0, methods.stderr);
+  assert.deepEqual(methods.stdout.trim().split(/\s+/u), ["0", "0", "8", "0"]);
+  const excess = command([
+    "scripts/extract-artifact.py",
+    first.path,
+    dest,
+    String(first.size),
+  ]);
+  assert.notEqual(excess.status, 0);
+  assert.deepEqual(readdirSync(dest), []);
+  const result = command([
+    "scripts/extract-artifact.py",
+    first.path,
+    dest,
+    "200000",
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of ["consumer.json", "original.zip"])
+    assert.deepEqual(
+      readFileSync(join(dest, name)),
+      readFileSync(join(source, name)),
+    );
 });
 test("release inventory scratch never enters its admitted evidence transport", (t) => {
   const temp = temporary(t),

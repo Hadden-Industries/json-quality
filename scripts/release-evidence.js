@@ -36,7 +36,6 @@ import {
   download,
   evidenceIndex,
   provider,
-  producingAttempt,
   readEffectHistory,
   readHistoryRecord,
   mergeStageWriterHistory,
@@ -53,6 +52,7 @@ import {
   retainRecovery,
   verifyArchiveIntent,
 } from "./release-recovery.js";
+import { producedArtifacts } from "./release-job-artifacts.js";
 import { native } from "./qualification-process.js";
 import {
   verifyOperationDecision,
@@ -931,29 +931,28 @@ function verifyRetirementOriginal(decision, directory, release, env) {
     "Retirement recovery cannot select another kind of effect",
   );
 }
-export function assembleQualification(
+export async function assembleQualification(
   run,
   attempt,
   output,
   scratch,
   env = process.env,
 ) {
-  const origin = provider(run, attempt);
+  const {
+    observed: origin,
+    acquire,
+    recheck,
+  } = await producedArtifacts(run, attempt, "release-qualification.yml", {
+    environment: env,
+  });
   const reused = origin.jobs.jobs.some(
     (job) => job.name === "product" && job.conclusion === "skipped",
   );
-  const producerCache = new Map();
-  const originalProducer = producingAttempt(
-    origin,
+  const downloaded = await acquire(
     reused ? "resolve" : "product / Reference producer",
-    provider,
-    producerCache,
-  );
-  const downloaded = download(
-    run,
-    originalProducer,
-    `qualified-producer-${originalProducer}`,
+    "qualified-producer",
     scratch,
+    reused ? origin.run.path : ".github/workflows/qualification.yml",
   );
   const manifestBytes = regularBytes(
     join(downloaded.directory, "release-manifest.json"),
@@ -978,17 +977,11 @@ export function assembleQualification(
       );
       continue;
     }
-    const original = producingAttempt(
-      origin,
+    const artifact = await acquire(
       `product / Qualify ${lane.os} / Node ${lane.node}`,
-      provider,
-      producerCache,
-    );
-    const artifact = download(
-      run,
-      original,
-      `consumer-${lane.os}-${lane.node}-${original}`,
+      `consumer-${lane.os}-${lane.node}`,
       scratch,
+      ".github/workflows/qualification.yml",
     );
     verifyLane(artifact.directory, release, lane, "transported archive");
     artifacts.push(artifact.identity);
@@ -997,18 +990,9 @@ export function assembleQualification(
       join(output, `candidate-${lane.os}-${lane.node}`),
     );
   }
-  const originalSecurity = producingAttempt(
-    origin,
-    "security",
-    provider,
-    producerCache,
-  );
-  const security = download(
-    run,
-    originalSecurity,
-    `release-security-${originalSecurity}`,
-    scratch,
-  );
+  const security = await acquire("security", "release-security", scratch);
+  await recheck();
+  const originalSecurity = security.identity.attempt;
   verifySecurity(
     readJson(join(security.directory, "security.json")),
     release,

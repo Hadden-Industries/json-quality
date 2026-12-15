@@ -11,7 +11,6 @@ import {
   promoteManifest,
   mergeQualificationContext,
   reuseQualification,
-  selectQualificationArtifact,
 } from "../scripts/release-reuse.js";
 import {
   releaseCommit,
@@ -36,64 +35,16 @@ import { createReceipt } from "../scripts/ci-proof.js";
 import { mkdirSync } from "node:fs";
 import { sha512 } from "../scripts/release-contract.js";
 
-test("retained consumers admit native recovery names only with one original digest and interval", () => {
-  const name = "consumer-ubuntu-26.04-26.13.1-1";
-  const execution = {
-    job: {
-      started_at: "2026-11-17T00:00:00Z",
-      completed_at: "2026-11-17T00:10:00Z",
-    },
-  };
-  const artifact = {
-    id: 1,
-    name: `${name}-recovery-2`,
-    expired: false,
-    digest: `sha256:${"a".repeat(64)}`,
-    created_at: "2026-11-17T00:05:00Z",
-  };
-  assert.equal(selectQualificationArtifact([artifact], name, execution).id, 1);
-  assert.equal(
-    selectQualificationArtifact(
-      [{ ...artifact, id: 2, name, expired: true }, artifact],
-      name,
-      execution,
-    ).id,
-    1,
-  );
-  assert.throws(
-    () =>
-      selectQualificationArtifact(
-        [
-          artifact,
-          { ...artifact, id: 2, name, digest: `sha256:${"b".repeat(64)}` },
-        ],
-        name,
-        execution,
-      ),
-    /Conflicting/u,
-  );
-  assert.throws(
-    () =>
-      selectQualificationArtifact(
-        [{ ...artifact, created_at: "2026-11-18T00:05:00Z" }],
-        name,
-        execution,
-      ),
-    /producing interval/u,
-  );
-  assert.throws(
-    () =>
-      selectQualificationArtifact(
-        [{ ...artifact, expired: true }],
-        name,
-        execution,
-      ),
-    /Expired/u,
-  );
-});
+import { createQualificationReader } from "../scripts/github-evidence.js";
 
 test("complete reuse admits all original attempts and layouts without invoking a producer", async (t) => {
-  const f = qualifiedCiFixture(2);
+  const matrix = qualifiedCiFixture().matrix;
+  for (let patch = 1; matrix.node.length < 9; patch++) {
+    const version = "24.8." + patch;
+    if (!matrix.node.includes(version)) matrix.node.push(version);
+  }
+  const f = qualifiedCiFixture(8, false, matrix);
+  assert.equal(f.records.length, 18);
   const world = writerWorld(t, "stage", { schema3: true });
   const release = structuredClone(world.release);
   release.source.commit = f.ctx.sha;
@@ -209,35 +160,56 @@ test("complete reuse admits all original attempts and layouts without invoking a
     digest: `sha256:${sha256(proofBytes)}`,
     size_in_bytes: proofBytes.length,
   });
-  const artifacts = f.records.map((lane, index) => ({
-    id: 600 + index,
-    name: `consumer-${lane.lane.os}-${lane.lane.node}-${lane.runAttempt}`,
-    expired: false,
-    digest: `sha256:${"b".repeat(64)}`,
-    size_in_bytes: 100,
-    created_at: new Date(f.now - 3000).toISOString(),
-    workflow_run: f.artifact.workflow_run,
-  }));
-  let calls = 0;
-  const read = async (path, options) => {
-    calls++;
-    if (path === "/git/ref/heads/main") return { object: { sha: f.main.sha } };
-    if (path === "/actions/artifacts/501/zip") return proofBytes;
-    if (path === "/actions/runs/71/artifacts?per_page=100")
-      return {
-        total_count: artifacts.length + 1,
-        artifacts: [f.artifact, ...artifacts],
-      };
-    const found = artifacts.find(
-      ({ id }) => path === `/actions/artifacts/${id}`,
-    );
-    return found ?? f.read(path, options);
-  };
+  let calls = 0,
+    waits = 0;
+  // Exercise the real transport budget, pagination, transient retry, redirect
+  // and metadata accounting while keeping provider and ZIP contents offline.
+  const reader = (mutate = (value) => value) =>
+    createQualificationReader("fixture", {
+      now: () => f.now,
+      random: () => 0,
+      sleep: async () => {
+        waits++;
+      },
+      fetchImpl: async (url) => {
+        calls++;
+        if (calls === 1) return new Response("", { status: 503 });
+        const address = new URL(url);
+        const path =
+          address.pathname.replace(
+            "/repos/Hadden-Industries/json-quality",
+            "",
+          ) + address.search;
+        if (address.hostname === "fixture.blob.core.windows.net")
+          return new Response(
+            path.includes("/501/") ? proofBytes : Buffer.alloc(100),
+          );
+        if (path.endsWith("/zip"))
+          return new Response(null, {
+            status: 302,
+            headers: {
+              location: "https://fixture.blob.core.windows.net" + path,
+            },
+          });
+        if (path === "/git/ref/heads/main")
+          return Response.json({ object: { sha: f.main.sha } });
+        const value = await f.read(path);
+        if (path.includes("/annotations?")) {
+          const page = Number(address.searchParams.get("page"));
+          return Response.json(
+            page === 10 ? value : Array(100).fill({ title: "unrelated" }),
+          );
+        }
+        if (path.startsWith("/check-runs/"))
+          value.output.annotations_count += 900;
+        return Response.json(mutate(value, path));
+      },
+    });
   let transfers = 0;
   const destination = join(world.root, "reused");
   const options = {
     matrix: f.matrix,
-    read,
+    read: reader(),
     snapshot: f.main.snapshot,
     now: () => f.now,
     destination,
@@ -251,7 +223,11 @@ test("complete reuse admits all original attempts and layouts without invoking a
       GITHUB_SHA: f.main.sha,
       RELEASE_VERSION: release.version,
     },
-    download: async ({ id, destination: path }) => {
+    download: async ({ id, destination: path, read, expectedArtifact }) => {
+      if (id === 600) assert.match(expectedArtifact.name, /-recovery-2$/u);
+      await read("/actions/artifacts/" + id);
+      await read("/actions/artifacts/" + id + "/zip", { raw: true });
+      await read("/actions/artifacts/" + id);
       transfers++;
       mkdirSync(path, { recursive: true });
       if (id === 502) {
@@ -292,7 +268,7 @@ test("complete reuse admits all original attempts and layouts without invoking a
   const result = await reuseQualification(options);
   assert.equal(result.reused, "true");
   let audits = 0;
-  const current = qualifyReleaseAssurance(
+  const current = await qualifyReleaseAssurance(
     destination,
     join(world.root, "current-audits"),
     {
@@ -321,25 +297,42 @@ test("complete reuse admits all original attempts and layouts without invoking a
   );
   for (const [name, bytes] of payloads)
     assert.deepEqual(readFileSync(join(destination, name)), bytes);
-  // Native download has two metadata observations, a GET and one storage redirect.
-  const nativeRequestEstimate = calls + transfers * 4 + 1;
+  assert.equal(waits, 1);
   t.diagnostic(
-    `Complete ${f.records.length}-lane partial-rerun admission: ${calls} metadata/proof calls plus ${transfers * 4} native transfer requests and one proof storage redirect = ${nativeRequestEstimate}.`,
+    `Complete 18-lane partial-rerun admission: ${calls} HTTP requests including redirects and retry.`,
   );
-  assert.ok(nativeRequestEstimate > 64);
-  assert.ok(nativeRequestEstimate < 96);
+  assert.ok(calls > 128);
+  const measured = calls;
+  // Probe residual retry margin on this same collection. Even the maximum
+  // roster must exhaust before it could authorize another whole collection.
+  const remaining = options.read;
+  await assert.rejects(
+    async () => {
+      for (let i = 0; i < measured; i++) await remaining("/git/ref/heads/main");
+    },
+    { code: "LOOKUP_LIMIT_EXCEEDED" },
+  );
+  assert.ok(calls > measured);
+  const spent = calls;
+  await assert.rejects(remaining("/git/ref/heads/main"), {
+    code: "LOOKUP_LIMIT_EXCEEDED",
+  });
+  assert.equal(
+    calls,
+    spent,
+    "An exhausted collection initiated another request",
+  );
   transfers = 0;
   const rejected = join(world.root, "changed-producer");
   await assert.rejects(
     reuseQualification({
       ...options,
       destination: rejected,
-      read: async (path, settings) => {
-        const value = await read(path, settings);
+      read: reader((value, path) => {
         return path === "/actions/artifacts/502" && transfers > 1
           ? { ...value, digest: `sha256:${"0".repeat(64)}` }
           : value;
-      },
+      }),
     }),
   );
   assert.equal(

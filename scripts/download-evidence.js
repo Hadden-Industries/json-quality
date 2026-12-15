@@ -12,6 +12,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  originalExecution,
+  originalAttemptReader,
+} from "./github-job-execution.js";
+import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
+import { recoveryArtifactNames } from "./release-records.js";
 import { createRepositoryReader } from "./github-evidence.js";
 import { native, budgets } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
@@ -25,11 +31,66 @@ export async function downloadEvidence({
   headRepositoryId = repositoryId,
   headSha,
   expectedArtifact,
+  producer,
+  runAttempt,
   maximum = artifactLimits.payloadBytes,
   now = Date.now,
   deadline = now() + budgets.collection,
 }) {
   assert.ok(Number.isSafeInteger(id) && id > 0);
+  // Qualification needs outputs can refer to retained jobs. Authenticate that
+  // ID against the original check before any archive reaches the installer.
+  if (producer !== undefined) {
+    assert.equal(expectedArtifact, undefined);
+    read = originalAttemptReader(read);
+    const run = await read(`/actions/runs/${runId}`);
+    assert.equal(run.id, runId);
+    assert.equal(run.run_attempt, runAttempt);
+    assert.equal(run.head_sha, headSha);
+    assert.equal(run.repository.id, repositoryId);
+    assert.equal(run.head_repository.id, headRepositoryId);
+    const release = run.path === ".github/workflows/release-qualification.yml";
+    const jobName = {
+      ".github/workflows/ci.yml": "Product / Reference producer",
+      ".github/workflows/main-qualification.yml":
+        "Explicit FULL / Product / Reference producer",
+      ".github/workflows/release-qualification.yml":
+        producer === "resolve" ? "resolve" : "product / Reference producer",
+    }[run.path];
+    assert.ok(
+      jobName &&
+        (producer === "product" || (release && producer === "resolve")),
+    );
+    assert.equal(
+      run.event,
+      run.path === ".github/workflows/ci.yml"
+        ? "pull_request"
+        : "workflow_dispatch",
+    );
+    const { byName } = await read(
+      `/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
+    );
+    const job = byName.get(jobName);
+    assert.equal(job?.status, "completed");
+    assert.equal(job.conclusion, "success");
+    const execution = await originalExecution(job, run, read);
+    expectedArtifact = await acknowledgedArtifactReader(read, run, { now })({
+      execution,
+      role: "qualified-producer",
+      workflow:
+        producer === "resolve"
+          ? run.path
+          : ".github/workflows/qualification.yml",
+      name: new Set(
+        recoveryArtifactNames("qualified-producer-" + execution.runAttempt),
+      ),
+    });
+    assert.equal(
+      id,
+      expectedArtifact.id,
+      "Unexpected qualification producer output",
+    );
+  }
   const admit = (metadata) => {
     if (expectedArtifact)
       for (const key of [
@@ -120,6 +181,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   });
   await downloadEvidence({
     id: Number(process.argv[2]),
+    producer: process.env.QUALIFICATION_PRODUCER,
+    runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
     destination: resolve(process.argv[3]),
     read,
     runId: Number(process.env.GITHUB_RUN_ID),

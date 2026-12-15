@@ -16,12 +16,8 @@ import {
   verifyLane,
   verifySecurity,
 } from "./release-evidence.js";
-import {
-  download,
-  sealBundle,
-  provider,
-  producingAttempt,
-} from "./release-provider.js";
+import { sealBundle } from "./release-provider.js";
+import { producedArtifacts } from "./release-job-artifacts.js";
 import { originalStageJournals } from "./release-public-state.js";
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -38,22 +34,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     regularBytes(join(directory, effectJournal("stage", context.stage))),
   );
   const originalStages = originalStageJournals(directory, context);
-  const observed = provider(
-      process.env.GITHUB_RUN_ID,
-      process.env.GITHUB_RUN_ATTEMPT,
-    ),
-    producerCache = new Map();
+  const { acquire, recheck } = await producedArtifacts(
+    process.env.GITHUB_RUN_ID,
+    process.env.GITHUB_RUN_ATTEMPT,
+    "release-registry.yml",
+    { active: true },
+  );
   for (const lane of lanes(release.matrix)) {
-    const original = producingAttempt(
-      observed,
+    const { directory: from, identity } = await acquire(
       `registry (${lane.os}, ${lane.node})`,
-      provider,
-      producerCache,
-    );
-    const { directory: from, identity } = download(
-      process.env.GITHUB_RUN_ID,
-      original,
-      `registry-${lane.os}-${lane.node}-${original}`,
+      `registry-${lane.os}-${lane.node}`,
       scratch,
     );
     verifyLane(from, release, lane, "public registry");
@@ -82,18 +72,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for (const name of names) copyFileSync(join(from, name), join(to, name), 1);
     context.artifacts.push(identity);
   }
-  const originalSecurity = producingAttempt(
-    observed,
-    "security",
-    provider,
-    producerCache,
-  );
-  const security = download(
-    process.env.GITHUB_RUN_ID,
-    originalSecurity,
-    `public-security-${originalSecurity}`,
-    scratch,
-  );
+  const security = await acquire("security", "public-security", scratch);
+  await recheck();
+  const originalSecurity = security.identity.attempt;
   const bytes = regularBytes(join(security.directory, "security.json"));
   verifySecurity(
     JSON.parse(bytes),

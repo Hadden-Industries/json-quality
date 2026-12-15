@@ -8,13 +8,13 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { qualifyReleaseAssurance } from "../scripts/release-assurance.js";
 import { sha256 } from "../scripts/release-records.js";
-import { qualifiedCiFixture } from "./ci-proof-fixture.js";
+import { fixtureCheck, qualifiedCiFixture } from "./ci-proof-fixture.js";
 import { temporaryDirectory } from "./temporary-directory.js";
 
-test("fresh assurance uses original producing attempts and retains only compact observations", (t) => {
+test("fresh assurance uses original producing attempts and retains only compact observations", async (t) => {
   const root = temporaryDirectory(t, "json-fresh-assurance-");
   const directory = join(root, "frozen"),
     output = join(root, "security");
@@ -38,11 +38,15 @@ test("fresh assurance uses original producing attempts and retains only compact 
       ...f.run,
       path: ".github/workflows/release-qualification.yml",
       run_attempt: attempt,
+      event: "workflow_dispatch",
+      head_branch: "main",
     },
     jobs: {
       total_count: f.records.length,
       jobs: f.records.map(({ lane }, index) => ({
         name: `product / Qualify ${lane.os} / Node ${lane.node}`,
+        id: index + 1,
+        check_run_url: `https://api.github.com/repos/${f.main.repository}/check-runs/${index + 1}`,
         run_id: f.run.id,
         run_attempt: attempt,
         head_sha: f.run.head_sha,
@@ -55,7 +59,10 @@ test("fresh assurance uses original producing attempts and retains only compact 
     },
   });
   const workspaces = new Set();
-  const acquire = (run, attempt, name, workspace) => {
+  const download = ({ runId: run, expectedArtifact, destination: target }) => {
+    const { attempt } = expectedArtifact.binding;
+    const workspace = dirname(target);
+    const name = expectedArtifact.name;
     assert.equal(Number(run), 71);
     assert.equal(
       attempt,
@@ -63,7 +70,6 @@ test("fresh assurance uses original producing attempts and retains only compact 
       "A retained lane must not be relabelled as attempt 2",
     );
     workspaces.add(workspace);
-    const target = join(workspace, name);
     mkdirSync(target);
     writeFileSync(join(workspace, `${name}.zip`), "disposable transport");
     for (const layout of ["root", "isolated"]) {
@@ -81,12 +87,50 @@ test("fresh assurance uses original producing attempts and retains only compact 
     metadata: { vulnerabilities: { total: 0 } },
   };
   const options = {
-    environment: { GITHUB_RUN_ID: "71", GITHUB_RUN_ATTEMPT: "2" },
-    observe: (run, attempt) => fresh(Number(attempt)),
-    acquire,
+    environment: {
+      GITHUB_RUN_ID: "71",
+      GITHUB_RUN_ATTEMPT: "2",
+      GITHUB_SHA: f.run.head_sha,
+      GITHUB_REPOSITORY_ID: "11",
+    },
+    now: () => f.now,
+    read: async (path) => {
+      if (path === "/actions/runs/71") return fresh(2).run;
+      if (path === "/actions/runs/71/attempts/1") return fresh(1).run;
+      if (path.includes("/jobs?"))
+        return fresh(Number(path.split("/")[5])).jobs;
+      if (path.startsWith("/check-runs/")) {
+        const i = Number(path.split("/")[2]) - 1;
+        const { os, node } = f.records[i].lane;
+        return fixtureCheck(
+          fresh(1).run,
+          fresh(1).jobs.jobs[i],
+          path.includes("/annotations?"),
+          [
+            [
+              `consumer-${os}-${node}`,
+              ".github/workflows/qualification.yml",
+              f.consumers[i],
+            ],
+          ],
+        );
+      }
+      return f.read(path);
+    },
+    download,
     run: () => JSON.stringify(report),
   };
-  const result = qualifyReleaseAssurance(directory, output, options);
+  await assert.rejects(
+    async () =>
+      qualifyReleaseAssurance(directory, output, {
+        ...options,
+        read: async () => {
+          throw new Error("Missing original upload metadata");
+        },
+      }),
+    /Missing original upload metadata/u,
+  );
+  const result = await qualifyReleaseAssurance(directory, output, options);
   assert.equal(result.results.length, 1 + 2 * f.records.length);
   assert.equal(
     result.policySha256,
@@ -112,15 +156,14 @@ test("fresh assurance uses original producing attempts and retains only compact 
     readFileSync(join(directory, "build-package-lock.json")),
     lock,
   );
-  assert.throws(
-    () =>
-      qualifyReleaseAssurance(directory, join(root, "failed"), {
-        ...options,
-        acquire: (...args) => {
-          acquire(...args);
-          throw new Error("interrupted recipient download");
-        },
-      }),
+  await assert.rejects(
+    qualifyReleaseAssurance(directory, join(root, "failed"), {
+      ...options,
+      download: (...args) => {
+        download(...args);
+        throw new Error("interrupted recipient download");
+      },
+    }),
     /interrupted recipient/u,
   );
   for (const workspace of workspaces)

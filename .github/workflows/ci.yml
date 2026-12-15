@@ -45,6 +45,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
   native:
     name: Native
     needs: policy
@@ -84,6 +85,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
       security-events: read
     steps:
@@ -102,7 +104,17 @@ jobs:
         if: github.event_name == 'pull_request' && steps.proof.outputs.path != ''
         timeout-minutes: 5
         uses: ./.github/actions/upload-evidence
+        id: proofUpload
         with:
           mode: upload
           path: ${{ steps.proof.outputs.path }}
           retention-days: 90
+      - name: Acknowledge the original ci upload
+        if: steps.proofUpload.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/ci.yml
+          PRODUCER_ARTIFACT_ROLE: ci-proof
+          PRODUCER_ARTIFACT_ID: ${{ steps.proofUpload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.proofUpload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js

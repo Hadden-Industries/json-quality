@@ -3,13 +3,16 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { gitSnapshot, readRawProof } from "./ci-command.js";
-import { repository, selectProof, verifyProof } from "./ci-proof.js";
-import { createRepositoryReader } from "./github-evidence.js";
+import { readRawProof } from "./artifact-upload-binding.js";
+import { gitSnapshot } from "./ci-command.js";
 import {
-  mergeQualificationContext,
-  selectQualificationArtifact,
-} from "./release-reuse.js";
+  repository,
+  originalAttemptReader,
+  selectProof,
+  verifyProof,
+} from "./ci-proof.js";
+import { createQualificationReader } from "./github-evidence.js";
+import { mergeQualificationContext } from "./release-reuse.js";
 import { native } from "./qualification-process.js";
 import { budgets } from "./qualification-budgets.js";
 
@@ -20,21 +23,23 @@ export function candidateArtifacts(receipt, inventory, proofArtifact) {
     5,
     "Latest candidate lacks release-capable proof",
   );
-  const selected = [proofArtifact, receipt.lanes[0].transport];
-  for (const lane of receipt.lanes) {
-    const executions = receipt.executions.filter(
-      ({ job }) =>
-        job.name ===
-        `Product / Qualify ${lane.lane.os} / Node ${lane.lane.node}`,
-    );
-    assert.equal(executions.length, 1);
-    selected.push(
-      selectQualificationArtifact(
-        inventory,
-        `consumer-${lane.lane.os}-${lane.lane.node}-${executions[0].runAttempt}`,
-        executions[0],
-      ),
-    );
+  const ids = new Map(inventory.map((a) => [a.id, a]));
+  assert.equal(ids.size, inventory.length);
+  const selected = [
+    proofArtifact,
+    receipt.lanes[0].transport,
+    ...receipt.uploadBindings.lanes.map(({ consumer }) => ({
+      id: consumer.artifactId,
+      name: consumer.name,
+      size_in_bytes: consumer.size,
+      digest: consumer.artifactDigest,
+    })),
+  ];
+  for (const artifact of selected) {
+    const current = ids.get(artifact.id);
+    assert.equal(current?.expired, false);
+    for (const key of ["name", "size_in_bytes", "digest"])
+      assert.equal(current[key], artifact[key]);
   }
   return new Set(selected.map(({ id }) => id));
 }
@@ -89,6 +94,7 @@ export async function retainLatestCandidate({
   snapshot = gitSnapshot(),
   now = Date.now,
 }) {
+  read = originalAttemptReader(read);
   const ctx = mergeQualificationContext(
     { ...environment, GITHUB_EVENT_NAME: "workflow_dispatch" },
     snapshot,
@@ -224,11 +230,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.env.GITHUB_WORKFLOW_REF,
     `${repository}/.github/workflows/candidate-retention.yml@refs/heads/main`,
   );
-  const read = createRepositoryReader({
-    repository,
-    token: process.env.GH_TOKEN,
-    budgetMs: budgets.collection,
-  });
+  const read = createQualificationReader(process.env.GH_TOKEN);
   if (process.env.GITHUB_EVENT_NAME === "workflow_dispatch") {
     assert.equal(process.env.GITHUB_ACTOR?.toLowerCase(), "maksymshostak");
   } else {

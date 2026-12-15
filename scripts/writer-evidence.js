@@ -35,6 +35,7 @@ export function prepareWriterEvidence(directory, name, env = process.env) {
       directory,
       path,
       String(artifactLimits.payloadBytes),
+      "--actions",
     ],
     { timeout: budgets.upload, phase: "writer-evidence-pack" },
   );

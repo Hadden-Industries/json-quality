@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { budgets } from "./qualification-budgets.js";
+import nodeSupport from "../assets/node-support.json" with { type: "json" };
 import { artifactLimits } from "./artifact-policy.js";
 
 const transientCodes = new Set([
@@ -47,12 +48,42 @@ export function retryDelay(response, attempt, now, random = Math.random) {
   );
 }
 
+/** Scope larger rosters to qualification readers. The maximum policy envelope
+ * also covers collections where the downloaded manifest supplies the matrix.
+ * Count lane/producer checks, one cached aggregate check, host checks, attempt
+ * rosters and suites, redirects, metadata rechecks and transient retry margin.
+ * Individual requests still have the shared deadline and collection byte caps. */
+export function createQualificationReader(token, options = {}) {
+  const platforms = nodeSupport.platforms.length;
+  const lanes = platforms * artifactLimits.matrixRuntimes;
+  const checks = lanes + 1 + 1 + platforms;
+  const requests =
+    checks * (1 + artifactLimits.acknowledgementPages) +
+    4 * artifactLimits.attempts + // PR and observer runs, job rosters and suites
+    6 * (lanes + 1) + // lookup, two metadata reads, redirect, payload and final barrier
+    3 * (platforms + 2) + // host and aggregate metadata, redirect and body
+    32; // registration polling, PR association, git, run and ref barriers
+  return repositoryReader({
+    ...options,
+    repository: releaseRepository,
+    token,
+    budgetMs: budgets.collection,
+    maximumRequests: requests + Math.ceil(requests / 4),
+  });
+}
+
+/** Ordinary reads remain limited independently of release collection capacity. */
+export function createRepositoryReader(options = {}) {
+  assert.ok((options.maximumRequests ?? 64) <= 128);
+  return repositoryReader(options);
+}
+
 /** Read retries never encompass JSON/schema/provenance admission or writes. */
-export function createRepositoryReader({
+function repositoryReader({
   repository,
   token,
   fetchImpl = fetch,
-  now = Date.now,
+  now = () => Math.floor(performance.timeOrigin + performance.now()),
   sleep = delay,
   random = Math.random,
   budgetMs = budgets.read,
@@ -63,11 +94,7 @@ export function createRepositoryReader({
 } = {}) {
   assert.match(repository, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u);
   assert.ok(token, "Read-only GitHub token unavailable");
-  assert.ok(
-    Number.isSafeInteger(maximumRequests) &&
-      maximumRequests > 0 &&
-      maximumRequests <= 128,
-  );
+  assert.ok(Number.isSafeInteger(maximumRequests) && maximumRequests > 0);
   assert.ok([budgets.read, budgets.collection].includes(budgetMs));
   assert.ok(
     Number.isSafeInteger(maximumDownloadBytes) && maximumDownloadBytes > 0,

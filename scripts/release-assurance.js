@@ -28,7 +28,7 @@ import {
   lanes,
 } from "./release-contract.js";
 import { verifyBuildEvidence } from "./release-promotion-evidence.js";
-import { provider, producingAttempt, download } from "./release-provider.js";
+import { producedArtifacts } from "./release-job-artifacts.js";
 
 /** Exact lock bytes are the audit subject; npm audit fix is never used. */
 export function auditFrozenLock(
@@ -117,15 +117,10 @@ export function qualifyFrozenGraphs(
 }
 
 /** Collect original fresh-path recipients before refreshing their frozen graphs. */
-export function qualifyReleaseAssurance(
+export async function qualifyReleaseAssurance(
   directory,
   output,
-  {
-    run = npmCommand,
-    environment = process.env,
-    observe = provider,
-    acquire = download,
-  } = {},
+  { run = npmCommand, environment = process.env, read, download, now } = {},
 ) {
   const release = readJson(join(directory, "release-manifest.json"));
   const firstLane = lanes(release.matrix)[0];
@@ -134,14 +129,11 @@ export function qualifyReleaseAssurance(
     !existsSync(join(directory, `candidate-${firstLane.os}-${firstLane.node}`))
   ) {
     // Current-run recipient artifacts can originate in older attempts on a rerun.
-    const observed = observe(
+    const { acquire, recheck } = await producedArtifacts(
       environment.GITHUB_RUN_ID,
       environment.GITHUB_RUN_ATTEMPT,
-    );
-    const cache = new Map();
-    assert.equal(
-      observed.run.path,
-      ".github/workflows/release-qualification.yml",
+      "release-qualification.yml",
+      { read, download, now, environment, active: true },
     );
     // Transport and extracted recipients are inputs, not retained observations.
     // Keep them outside both the admitted bundle and the uploaded output.
@@ -150,23 +142,18 @@ export function qualifyReleaseAssurance(
     );
     try {
       for (const lane of lanes(release.matrix)) {
-        const attempt = producingAttempt(
-          observed,
+        const artifact = await acquire(
           `product / Qualify ${lane.os} / Node ${lane.node}`,
-          observe,
-          cache,
-        );
-        const artifact = acquire(
-          environment.GITHUB_RUN_ID,
-          attempt,
-          `consumer-${lane.os}-${lane.node}-${attempt}`,
+          `consumer-${lane.os}-${lane.node}`,
           scratch,
+          ".github/workflows/qualification.yml",
         );
         renameSync(
           artifact.directory,
           join(scratch, `candidate-${lane.os}-${lane.node}`),
         );
       }
+      await recheck();
       return qualifyFrozenGraphs(directory, output, {
         run,
         recipients: scratch,
@@ -180,5 +167,5 @@ export function qualifyReleaseAssurance(
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.equal(process.argv.length, 4);
-  qualifyReleaseAssurance(...process.argv.slice(2));
+  await qualifyReleaseAssurance(...process.argv.slice(2));
 }

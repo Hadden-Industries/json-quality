@@ -182,6 +182,99 @@ git config --global core.autocrlf false`;
   }
 }
 
+/** A successful check must record only final post-reconciliation upload outputs.
+ * Effect journals and direct admission receipts have separate contracts. */
+function checkQualificationUploads(workflows) {
+  const lane = "${{ matrix.os }}-${{ matrix.node }}";
+  for (const [file, jobName, roles] of [
+    ["ci", "acceptance", ["ci-proof"]],
+    ["main-qualification", "host", ["ci-host-${{ matrix.os }}"]],
+    ["qualification", "producer", ["qualified-producer"]],
+    ["qualification", "qualification", ["ci-lane-" + lane, "consumer-" + lane]],
+    ["release-qualification", "resolve", ["qualified-producer"]],
+    ["release-qualification", "security", ["release-security"]],
+    ["release-registry", "registry", ["registry-" + lane]],
+    ["release-registry", "security", ["public-security"]],
+    ["release-registry", "qualified", ["public-registry"]],
+  ]) {
+    const path = ".github/workflows/" + file + ".yml";
+    const { steps } = workflows.get("./" + path).jobs[jobName];
+    const uploads = steps.filter(
+      (step) =>
+        step.uses === "./.github/actions/upload-evidence" ||
+        step.uses?.startsWith("actions/upload-artifact@"),
+    );
+    const message = path + "/" + jobName + ": invalid upload acknowledgement";
+    assert.equal(uploads.length, roles.length, message);
+    for (const [i, upload] of uploads.entries()) {
+      const notice = steps[steps.indexOf(upload) + 1];
+      assert.ok(
+        upload.id &&
+          !upload["continue-on-error"] &&
+          !notice?.["continue-on-error"],
+        message,
+      );
+      assert.equal(
+        notice?.run,
+        "node scripts/artifact-upload-binding.js",
+        message,
+      );
+      assert.equal(
+        notice.if,
+        `steps.${upload.id}.outcome == 'success'`,
+        message,
+      );
+      assert.deepEqual(
+        notice.env,
+        {
+          PRODUCER_CHECK_RUN_ID: "${{ job.check_run_id }}",
+          PRODUCER_WORKFLOW: path,
+          PRODUCER_ARTIFACT_ROLE: roles[i],
+          PRODUCER_ARTIFACT_ID: `\${{ steps.${upload.id}.outputs.artifact-id }}`,
+          PRODUCER_ARTIFACT_DIGEST: `\${{ steps.${upload.id}.outputs.artifact-digest }}`,
+        },
+        message,
+      );
+    }
+  }
+  for (const [file, jobName, producer] of [
+    ["qualification", "qualification", "product"],
+    [
+      "release-qualification",
+      "security",
+      "${{ needs.resolve.outputs.reused == 'true' && 'resolve' || 'product' }}",
+    ],
+  ]) {
+    const { steps } = workflows.get("./.github/workflows/" + file + ".yml")
+      .jobs[jobName];
+    const downloads = steps.filter(
+      (step) => step.uses === "./.github/actions/download-evidence",
+    );
+    assert.equal(downloads.length, 1, "Missing producer transfer");
+    assert.equal(
+      downloads[0].env?.QUALIFICATION_PRODUCER,
+      producer,
+      "Missing producer acknowledgement selection",
+    );
+  }
+  for (const [file, jobs] of [
+    ["ci", ["acceptance"]],
+    ["main-qualification", ["observe"]],
+    ["qualification", ["qualification"]],
+    ["release-qualification", ["resolve", "security"]],
+    ["release-registry", ["qualified"]],
+    ["candidate-retention", ["retain"]],
+  ]) {
+    const workflow = workflows.get("./.github/workflows/" + file + ".yml");
+    for (const name of jobs)
+      assert.equal(
+        (workflow.jobs[name].permissions ?? workflow.permissions).checks,
+        "read",
+        file + "/" + name + " needs checks: read",
+      );
+  }
+}
+
 /** Check every local caller before expensive hosted fan-out, including dormant release paths. */
 export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   const actionVersions = readActionCatalog(root).actions;
@@ -501,7 +594,9 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
       {
         contents: "read",
         actions: "read",
-        ...(phase === "promote" ? { "security-events": "read" } : {}),
+        ...(phase === "promote"
+          ? { "security-events": "read" }
+          : { checks: "read" }),
       },
       `${path}: read-only release admission reserves draft visibility for the GitHub writer`,
     );
@@ -878,6 +973,8 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
       }
     }
   }
+  // Resolve the underlying action and its setup before checking its receipt.
+  checkQualificationUploads(workflows);
   assert.ok(callers > 0);
   return {
     workflows: workflows.size,

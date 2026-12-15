@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Purpose-specific transport bounds follow OwlAPI's payload/collection policy.
 export const artifactLimits = Object.freeze({
+  acknowledgementPages: 10,
+  acknowledgementPageSize: 100,
+  attempts: 8,
+  matrixRuntimes: 9,
   proofBytes: 2 * 1024 * 1024,
   payloadBytes: 512 * 1024 * 1024,
   envelopeBytes: 1024 * 1024,

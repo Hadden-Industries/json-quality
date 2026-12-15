@@ -40,11 +40,21 @@ jobs:
         shell: bash
         run: node scripts/ci-host.js "$HOST_PATH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: probe
         with:
           path: ${{ runner.temp }}/ci-host-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}.json
           archive: false
           if-no-files-found: error
           retention-days: 1
+      - name: Acknowledge the original ci upload
+        if: steps.probe.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/main-qualification.yml
+          PRODUCER_ARTIFACT_ROLE: ci-host-${{ matrix.os }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.probe.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.probe.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   observe:
     name: Main / reuse decision
     if: always() && github.event_name == 'push'
@@ -54,6 +64,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,6 +82,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
       security-events: write
   installed-only:

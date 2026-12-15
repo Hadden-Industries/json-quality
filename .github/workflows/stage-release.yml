@@ -60,6 +60,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       artifact-id: ${{ steps.admitted.outputs.artifact-id }}
       artifact-digest: ${{ steps.admitted.outputs.artifact-digest }}

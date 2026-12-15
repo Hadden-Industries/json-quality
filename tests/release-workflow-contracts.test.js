@@ -114,6 +114,29 @@ test("producer graph installation cannot be explicitly disabled or softened", ()
   }
 });
 
+test("qualification uploads bind each digest to the matching output and original check", () => {
+  const path = ".github/workflows/qualification.yml";
+  const document = read(path);
+  const lane = document.jobs.qualification;
+  const notice = lane.steps.find((step) =>
+    step.env?.PRODUCER_ARTIFACT_ROLE?.startsWith("ci-lane-"),
+  );
+  assert.ok(notice, "Missing lane upload notice");
+  notice.env.PRODUCER_ARTIFACT_DIGEST =
+    "${{ steps.consumer.outputs.artifact-digest }}";
+  assert.throws(
+    () => checkWorkflows({ overrides: { [path]: stringify(document) } }),
+    /upload acknowledgement/u,
+  );
+  const ci = ".github/workflows/ci.yml";
+  const workflow = read(ci);
+  delete workflow.jobs.acceptance.permissions.checks;
+  assert.throws(
+    () => checkWorkflows({ overrides: { [ci]: stringify(workflow) } }),
+    /checks: read/u,
+  );
+});
+
 test("writer evidence loss and disabled completion cannot leave a green operation", () => {
   for (const [workflow, name] of [
     ["stage-release.yml", "stage"],

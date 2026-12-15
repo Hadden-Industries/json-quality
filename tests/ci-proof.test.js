@@ -1,10 +1,14 @@
-import { qualifiedCiFixture as fixture } from "./ci-proof-fixture.js";
+import {
+  fixtureCheck,
+  qualifiedCiFixture as fixture,
+} from "./ci-proof-fixture.js";
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { downloadEvidence } from "../scripts/download-evidence.js";
 import { createHash } from "node:crypto";
 import {
   observeQualification,
@@ -27,6 +31,85 @@ import { budgets } from "../scripts/qualification-budgets.js";
 import { nextPatchVersion } from "./node-matrix-fixture.js";
 
 const noWait = async () => {};
+test("a copied success cannot conceal an intervening failed lane execution", async () => {
+  const f = fixture(3);
+  const read = async (path) => {
+    const value = await f.read(path);
+    if (path.includes("/attempts/2/jobs?")) {
+      const job = value.jobs.find((j) =>
+        j.name.startsWith("Product / Qualify "),
+      );
+      job.runner_id += 70;
+      job.conclusion = "failure";
+    }
+    return value;
+  };
+  await assert.rejects(createReceipt({ ...f, read }), /superseded/u);
+});
+test("the installed lane rejects a different producer ID before transfer", async () => {
+  for (const [path, name, event] of [
+    ["ci", "Product / Reference producer", "pull_request"],
+    [
+      "main-qualification",
+      "Explicit FULL / Product / Reference producer",
+      "workflow_dispatch",
+    ],
+    [
+      "release-qualification",
+      "product / Reference producer",
+      "workflow_dispatch",
+    ],
+    ["release-qualification", "resolve", "workflow_dispatch"],
+  ]) {
+    const fixtureWorld = fixture(2);
+    const { run, read } = fixtureWorld;
+    run.path = ".github/workflows/" + path + ".yml";
+    run.event = event;
+    const requests = [];
+    const transfer = (id) =>
+      downloadEvidence({
+        id,
+        runId: 71,
+        runAttempt: 2,
+        repositoryId: 11,
+        headSha: run.head_sha,
+        producer: name === "resolve" ? "resolve" : "product",
+        now: () => fixtureWorld.now,
+        read: async (route) => {
+          requests.push(route);
+          if (route.endsWith("/zip")) throw new Error("Reached exact transfer");
+          const response = await read(route);
+          if (route.includes("/jobs?")) {
+            const jobs = response.jobs.map((job) =>
+              job.name === "Product / Reference producer"
+                ? { ...job, name }
+                : job,
+            );
+            return { jobs, total_count: jobs.length };
+          }
+          if (route.includes("/annotations?") && name === "resolve")
+            response[0].path = run.path;
+          return response;
+        },
+      });
+    await assert.rejects(transfer(501), /producer output/u);
+    assert.ok(!requests.some((route) => route.endsWith("/zip")));
+    await assert.rejects(transfer(502), /Reached exact transfer/u);
+    assert.equal(requests.at(-1), "/actions/artifacts/502/zip");
+  }
+});
+test("a later same-name upload cannot replace the original accepted proof", async () => {
+  const f = fixture(2);
+  const decoy = { ...f.artifact, id: 400, digest: "sha256:" + "b".repeat(64) };
+  const read = async (path) =>
+    path.includes("/artifacts?")
+      ? { total_count: 2, artifacts: [decoy, f.artifact] }
+      : f.read(path);
+  const selected = await selectProof({ ctx: f.main, now: f.now, read });
+  assert.equal(selected.artifact.id, 501);
+  assert.equal(selected.artifact.binding.role, "ci-proof");
+  assert.equal(selected.artifact.binding.attempt, 2);
+});
 const linuxRunner = ubuntuRunner();
 const currentImage = `ubuntu${ubuntuRunnerPattern.exec(linuxRunner)[1]}`;
 const otherRunner =
@@ -89,6 +172,7 @@ async function observation(f, probeAttempts = [f.main.runAttempt]) {
       id,
       name,
       expired: false,
+      expires_at: f.artifact.expires_at,
       digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
       size_in_bytes: bytes.length,
       workflow_run,
@@ -120,14 +204,63 @@ async function observation(f, probeAttempts = [f.main.runAttempt]) {
       ),
     ),
   );
+  const run = {
+    ...f.run,
+    id: 72,
+    path: ".github/workflows/main-qualification.yml",
+    event: "push",
+    head_sha: f.main.sha,
+    run_attempt: f.main.runAttempt,
+  };
+  const jobs = f.hosts.map(({ lane }, i) => ({
+    ...f.jobs[i],
+    id: i + 400,
+    run_id: 72,
+    run_attempt: run.run_attempt,
+    head_sha: run.head_sha,
+    name: "Observe " + lane,
+    check_run_url: `https://api.github.com/repos/${f.main.repository}/check-runs/${400 + i}`,
+  }));
   return {
     ctx: f.main,
     now: () => f.now,
     resolveMatrix: async () => f.matrix,
     read: async (path) => {
       if (bodies.has(path)) return bodies.get(path);
-      if (path === "/actions/runs/72/artifacts?per_page=100")
-        return { total_count: hosts.length, artifacts: hosts };
+      if (path === "/actions/runs/72") return run;
+      if (
+        path.includes("/actions/runs/72/attempts/") &&
+        path.includes("/jobs?")
+      ) {
+        const attempt = Number(path.split("/")[5]);
+        return {
+          total_count: jobs.length,
+          jobs: jobs.map((job) => ({
+            ...job,
+            run_attempt: attempt,
+            runner_id: job.runner_id + attempt * 100,
+          })),
+        };
+      }
+      const index = jobs.findIndex(
+        (job) =>
+          path === "/check-runs/" + job.id ||
+          path.startsWith("/check-runs/" + job.id + "/"),
+      );
+      if (index !== -1) {
+        const lane = f.hosts[index].lane;
+        const artifact = hosts.find(
+          (a) => a.name === `ci-host-${lane}-72-${run.run_attempt}.json`,
+        );
+        return fixtureCheck(
+          run,
+          jobs[index],
+          path.includes("/annotations?"),
+          artifact ? [["ci-host-" + lane, run.path, artifact]] : [],
+        );
+      }
+      const host = hosts.find((h) => path === "/actions/artifacts/" + h.id);
+      if (host) return host;
       return f.read(path);
     },
   };
@@ -176,11 +309,7 @@ test("an observer rerun uses its complete current probes alongside retained olde
     ...current,
     read: async (path, options) => {
       const value = await current.read(path, options);
-      if (path !== "/actions/runs/72/artifacts?per_page=100") return value;
-      const artifacts = value.artifacts.filter(
-        (artifact) => artifact.name !== `ci-host-${f.hosts[0].lane}-72-2.json`,
-      );
-      return { artifacts, total_count: artifacts.length };
+      return path.startsWith("/check-runs/400/annotations?") ? [] : value;
     },
   };
   assert.equal((await observeQualification(incomplete)).mode, "FULL_REQUIRED");
@@ -750,4 +879,20 @@ test("expired or conflicted compact proof and a changed source attempt remain un
   const other = await proof(g);
   g.run.run_attempt = 2;
   await assert.rejects(verifyProof(other));
+});
+test("acceptance requires the original lane notices even on a copied successful job", async () => {
+  const f = fixture(2);
+  const input = {
+    ...f,
+    read: async (path) => {
+      const value = await f.read(path);
+      if (
+        path.includes("/annotations?") &&
+        value.some((n) => JSON.parse(n.message).role.startsWith("ci-lane-"))
+      )
+        return [];
+      return value;
+    },
+  };
+  await assert.rejects(createReceipt(input), /annotation roster/u);
 });

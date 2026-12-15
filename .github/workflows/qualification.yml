@@ -73,10 +73,23 @@ jobs:
           name: "qualified-producer-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/json-quality-archive"
           retention-days: "${{ (inputs.release-mode || inputs.emit-proof) && 90 || 1 }}"
+      - name: Acknowledge the original qualified upload
+        if: steps.archive.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_ARTIFACT_ROLE: qualified-producer
+          PRODUCER_ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
 
   qualification:
     name: Qualify ${{ matrix.os }} / Node ${{ matrix.node }}
     needs: producer
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -95,6 +108,8 @@ jobs:
           npm run export:producer-node-and-npm-paths
           npm run install:consumer-npm -- "${{ runner.temp }}/consumer-npm"
       - uses: ./.github/actions/download-evidence
+        env:
+          QUALIFICATION_PRODUCER: product
         timeout-minutes: 15
         with:
           artifact-id: ${{ needs.producer.outputs.archive-id }}
@@ -133,17 +148,37 @@ jobs:
         if: inputs.emit-proof
         timeout-minutes: 5
         uses: ./.github/actions/upload-evidence
+        id: laneUpload
         with:
           mode: upload
           path: ${{ steps.receipt.outputs.path }}
           retention-days: 1
+      - name: Acknowledge the original ci upload
+        if: steps.laneUpload.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_ARTIFACT_ROLE: ci-lane-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.laneUpload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.laneUpload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
       - uses: ./.github/actions/upload-evidence
+        id: consumer
         timeout-minutes: 5
         if: (inputs.release-mode || inputs.emit-proof) && success()
         with:
           name: "consumer-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/release-lane"
           retention-days: 90
+      - name: Acknowledge the original consumer upload
+        if: steps.consumer.outcome == 'success'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_ARTIFACT_ROLE: consumer-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.consumer.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.consumer.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
 
   complete:
     name: Complete runtime qualification

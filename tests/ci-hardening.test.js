@@ -402,9 +402,9 @@ test("partial reruns authenticate original executions despite mutable attempt an
   const latest = { ...job, id: 99, run_attempt: 2 };
   assert.equal(sameJobExecution(job, latest), true);
   const run = { id: 7, run_attempt: 2, head_sha: job.head_sha };
-  await verifyProducingAttempt(latest, 1, run, async () => ({
+  await verifyProducingAttempt(latest, 1, run, async (path) => ({
     total_count: 1,
-    jobs: [job],
+    jobs: [path.includes("/attempts/2/") ? latest : job],
   }));
   await assert.rejects(
     verifyProducingAttempt(latest, 2, run, async (path) => ({

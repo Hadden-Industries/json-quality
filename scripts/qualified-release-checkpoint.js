@@ -16,6 +16,7 @@ import {
   lanes,
 } from "./release-contract.js";
 import { verifyQualifiedTarget } from "./qualified-release-contract.js";
+import { verifyRegistryBinding } from "./registry-binding.js";
 import { verifyLane, verifySecurity } from "./release-evidence.js";
 import {
   api,
@@ -81,6 +82,67 @@ export function collectQualifiedTarget(
     return { record, signatureDueBy: null };
   }
 }
+/** Reopen the exact acknowledged ID, never a later same-name recovery.
+ * Earlier multi-package targets predate these authenticated upload bindings.
+ */
+export function reopenRegistryArtifact(
+  observed,
+  context,
+  release,
+  jobName,
+  role,
+  scratch,
+  {
+    read = api,
+    observe = provider,
+    acquire = download,
+    cache = new Map(),
+  } = {},
+) {
+  cache.set(observed.run.run_attempt, observed);
+  const attempt = producingAttempt(observed, jobName, observe, cache);
+  const name = role + "-" + attempt;
+  const args = [context.registry.run, attempt, name, scratch];
+  if (release.schemaVersion < 5) return acquire(...args);
+  const originals = context.artifacts.filter(
+    (item) => item.run === observed.run.id && item.binding?.role === role,
+  );
+  assert.equal(
+    originals.length,
+    1,
+    "Missing or duplicate original registry binding",
+  );
+  const [original] = originals;
+  const previous = cache.get(attempt);
+  const job = previous.jobs.jobs.find((entry) => entry.name === jobName);
+  verifyRegistryBinding(original, job, previous.run);
+  const metadata = read("actions/artifacts/" + original.id);
+  assert.equal(metadata.id, original.id);
+  assert.equal(metadata.name, original.name);
+  assert.equal(metadata.size_in_bytes, original.binding.size);
+  assert.equal(metadata.digest, original.digest);
+  assert.equal(
+    metadata.workflow_run.repository_id,
+    original.binding.repositoryId,
+  );
+  assert.equal(
+    metadata.workflow_run.head_repository_id,
+    original.binding.headRepositoryId,
+  );
+  const acquired = acquire(...args, {
+    observed: previous,
+    listedArtifacts: [metadata],
+    api: read,
+  });
+  const identity = { ...acquired.identity, binding: original.binding };
+  assert.deepEqual(
+    identity,
+    original,
+    "Registry artifact differs from original binding",
+  );
+  return { ...acquired, identity };
+}
+
 function collectOriginalQualifiedTarget(directory, scratch) {
   const release = verifyManifest(
       readJson(join(directory, "release-manifest.json")),
@@ -113,16 +175,16 @@ function collectOriginalQualifiedTarget(directory, scratch) {
   const observed = provider(context.registry.run, context.registry.attempt);
   verifyRun(observed, "registry", context.registry.controller, release.matrix);
   const artifacts = [];
+  const cache = new Map();
   for (const lane of lanes(release.matrix)) {
-    const original = producingAttempt(
+    const acquired = reopenRegistryArtifact(
       observed,
+      context,
+      release,
       `registry (${lane.os}, ${lane.node})`,
-    );
-    const acquired = download(
-      context.registry.run,
-      original,
-      `registry-${lane.os}-${lane.node}-${original}`,
+      `registry-${lane.os}-${lane.node}`,
       scratch,
+      { cache },
     );
     verifyLane(acquired.directory, release, lane, "public registry", {
       historical: true,
@@ -138,12 +200,14 @@ function collectOriginalQualifiedTarget(directory, scratch) {
       );
     artifacts.push(acquired.identity);
   }
-  const securityAttempt = producingAttempt(observed, "security");
-  const security = download(
-    context.registry.run,
-    securityAttempt,
-    `public-security-${securityAttempt}`,
+  const security = reopenRegistryArtifact(
+    observed,
+    context,
+    release,
+    "security",
+    "public-security",
     scratch,
+    { cache },
   );
   assert.deepEqual(
     regularBytes(join(directory, "public-security.json")),
@@ -167,7 +231,7 @@ function collectOriginalQualifiedTarget(directory, scratch) {
     if (attempt !== Number(context.registry.attempt))
       providers.push({
         phase: "registry-attempt",
-        provider: provider(context.registry.run, attempt),
+        provider: cache.get(attempt),
       });
   for (const [phase, origin] of [
     ["qualification", context.qualification],

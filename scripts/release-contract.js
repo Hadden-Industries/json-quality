@@ -10,6 +10,7 @@ import { createReadStream, existsSync } from "node:fs";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { join, posix } from "node:path";
+import { artifactLimits } from "./artifact-policy.js";
 import { npmCli } from "./qualification-process.js";
 import { verifyPromotion } from "./release-promotion-evidence.js";
 import {
@@ -310,7 +311,10 @@ export function publicationOrigin(publication, subject) {
 export function validateFrozenMatrix(matrix, policy) {
   assert.deepEqual([...matrix.os].sort(), [...policy.platforms].sort());
   assert.equal(new Set(matrix.node).size, matrix.node.length);
-  assert.ok(matrix.node.length <= 9 && matrix.node.includes(policy.reference));
+  assert.ok(
+    matrix.node.length <= artifactLimits.matrixRuntimes &&
+      matrix.node.includes(policy.reference),
+  );
   const semver = createRequire(npmCli())("semver");
   assert.ok([1, 2].includes(policy.schemaVersion));
   const minimums =

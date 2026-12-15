@@ -10,8 +10,10 @@ import {
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { createRepositoryReader } from "./github-evidence.js";
+import { originalAttemptReader } from "./github-job-execution.js";
+import { createQualificationReader } from "./github-evidence.js";
 import {
+  compactLaneBytes,
   createReceipt,
   selectProof,
   verifyProof,
@@ -23,7 +25,10 @@ import {
 import { resolveQualificationMatrix, nodeSupport } from "./node-matrix.js";
 import { hostIdentity } from "./ci-host.js";
 import { budgets } from "./qualification-process.js";
-import { artifactLimits } from "./artifact-policy.js";
+import {
+  acknowledgedArtifactReader,
+  readRawProof,
+} from "./artifact-upload-binding.js";
 import {
   parsePolicyInputInventory,
   policyInputInventoryPath,
@@ -117,8 +122,6 @@ function context() {
     snapshot: gitSnapshot(),
   };
 }
-const hash = (bytes) =>
-  `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 export function publishCiResult(values, summary, environment = process.env) {
   const entries = Object.entries(values).map(([key, value]) => {
     assert.match(key, /^[A-Za-z_][A-Za-z0-9_-]*$/u);
@@ -132,61 +135,11 @@ export function publishCiResult(values, summary, environment = process.env) {
     appendFileSync(environment.GITHUB_STEP_SUMMARY, summary + "\n");
 }
 function reader() {
-  const request = createRepositoryReader({
-    repository,
-    token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
-  });
-  const historical = new Map();
-  return (path, options) => {
-    if (!/\/attempts\/\d+\/jobs\?/u.test(path)) return request(path, options);
-    if (options?.refresh) historical.delete(path);
-    if (!historical.has(path)) historical.set(path, request(path, options));
-    return historical.get(path);
-  };
-}
-async function artifacts(read, runId, repositoryId) {
-  const inventory = await read(`/actions/runs/${runId}/artifacts?per_page=100`);
-  assert.equal(inventory.total_count, inventory.artifacts.length);
-  assert.ok(inventory.total_count < 100);
-  for (const value of inventory.artifacts) {
-    assert.equal(value.workflow_run.id, runId);
-    assert.equal(value.workflow_run.repository_id, repositoryId);
-  }
-  return inventory.artifacts;
-}
-export async function readRawProof(
-  artifact,
-  read,
-  { originalBytes = false } = {},
-) {
-  assert.equal(artifact.expired, false);
-  assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
-  assert.ok(
-    artifact.size_in_bytes > 0 &&
-      artifact.size_in_bytes <= artifactLimits.proofBytes,
+  return createQualificationReader(
+    process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
   );
-  const bytes = await read(`/actions/artifacts/${artifact.id}/zip`, {
-    raw: true,
-    maximumBytes: artifactLimits.proofBytes,
-  });
-  assert.equal(bytes.length, artifact.size_in_bytes);
-  assert.equal(hash(bytes), artifact.digest, "Artifact digest mismatch");
-  const receipt = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-  );
-  return originalBytes ? { receipt, bytes } : receipt;
 }
-function newestRecords(records, key) {
-  const groups = new Map();
-  for (const value of records) {
-    const name = key(value);
-    const prior = groups.get(name);
-    if (!prior || value.runAttempt > prior.runAttempt) groups.set(name, value);
-    else if (value.runAttempt === prior.runAttempt)
-      assert.deepEqual(value, prior, "Conflicting compact receipts");
-  }
-  return [...groups.values()];
-}
+
 export async function observeQualification({
   ctx,
   read,
@@ -196,18 +149,37 @@ export async function observeQualification({
 }) {
   let result, summary;
   try {
+    read = originalAttemptReader(read);
     const selection = await selectProof({ ctx, read, now: now() });
     const receipt = await readRawProof(selection.artifact, read);
     const matrix = await resolveMatrix();
     matrixLanes(matrix);
-    const inventory = await artifacts(read, ctx.runId, ctx.repositoryId);
+    const run = await read(`/actions/runs/${ctx.runId}`);
+    assert.equal(run.id, ctx.runId);
+    assert.equal(run.event, "push");
+    assert.equal(run.path, ".github/workflows/main-qualification.yml");
+    assert.equal(run.run_attempt, ctx.runAttempt);
+    assert.equal(run.repository.id, ctx.repositoryId);
+    assert.equal(run.head_repository.id, ctx.repositoryId);
+    assert.equal(run.head_sha, ctx.sha);
+    const { byName } = await read(
+      `/actions/runs/${run.id}/attempts/${ctx.runAttempt}/jobs?per_page=100`,
+    );
+    const acknowledge = acknowledgedArtifactReader(read, run, { now });
     const hosts = [];
     const suffix = `-${ctx.runId}-${ctx.runAttempt}.json`;
-    for (const artifact of inventory.filter(
-      ({ name }) => name.startsWith("ci-host-") && name.endsWith(suffix),
-    )) {
+    for (const os of matrix.os) {
+      const job = byName.get("Observe " + os);
+      assert.equal(job?.conclusion, "success");
+      const artifact = await acknowledge({
+        execution: { job, runAttempt: ctx.runAttempt },
+        role: "ci-host-" + os,
+        workflow: run.path,
+        name: `ci-host-${os}${suffix}`,
+      });
       const host = await readRawProof(artifact, read);
       assert.equal(artifact.name, `ci-host-${host.lane}${suffix}`);
+      assert.equal(host.schemaVersion, 1);
       assert.equal(host.runId, ctx.runId);
       assert.equal(host.runAttempt, ctx.runAttempt);
       assert.equal(host.repositoryId, ctx.repositoryId);
@@ -319,7 +291,7 @@ async function main(mode) {
       directory,
       `ci-lane-${record.lane.os}-${record.lane.node}-${ctx.runId}-${ctx.runAttempt}.json`,
     );
-    writeFileSync(path, JSON.stringify(record) + "\n", { flag: "wx" });
+    writeFileSync(path, compactLaneBytes(record), { flag: "wx" });
     publishCiResult(
       { path },
       "Packed consumer receipt recorded after all lane assertions.",
@@ -338,21 +310,9 @@ async function main(mode) {
       return;
     }
     const matrix = JSON.parse(process.env.CI_MATRIX);
-    const inventory = await artifacts(read, ctx.runId, ctx.repositoryId);
-    const records = [];
-    for (const artifact of inventory.filter((value) =>
-      /^ci-lane-[a-z0-9.-]+-\d+-\d+(?:-recovery-[23])?\.json$/u.test(
-        value.name,
-      ),
-    ))
-      records.push(await readRawProof(artifact, read));
     const receipt = await createReceipt({
       ctx,
       matrix,
-      records: newestRecords(
-        records,
-        (value) => `${value.lane?.os}/${value.lane?.node}`,
-      ),
       needs: JSON.parse(process.env.NEEDS_JSON),
       read,
     });

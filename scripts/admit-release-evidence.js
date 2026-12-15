@@ -5,6 +5,7 @@ import { mkdirSync, appendFileSync, readdirSync, copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { manualControl } from "./release-contract.js";
+import { producedArtifacts } from "./release-job-artifacts.js";
 import { artifactUnavailable, download } from "./release-provider.js";
 import {
   acquireStagePredecessor,
@@ -29,7 +30,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(scratch, { recursive: true });
   mkdirSync(output);
   if (phase === "stage")
-    assembleQualification(
+    await assembleQualification(
       process.env.QUALIFICATION_RUN,
       process.env.QUALIFICATION_ATTEMPT,
       output,
@@ -67,25 +68,35 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     let artifact;
     try {
-      artifact =
-        phase === "registry"
-          ? acquireStagePredecessor(
-              {
+      if (phase === "archive") {
+        const { acquire, recheck } = await producedArtifacts(
+          run,
+          attempt,
+          "release-registry.yml",
+        );
+        artifact = await acquire("qualified", "public-registry", scratch);
+        assert.equal(artifact.identity.attempt, Number(attempt));
+        await recheck();
+      } else
+        artifact =
+          phase === "registry"
+            ? acquireStagePredecessor(
+                {
+                  run,
+                  attempt,
+                  stagePhase: "package",
+                  manifestSha256: process.env.MANIFEST_SHA,
+                  reviewSha256: process.env.REVIEW_SHA,
+                },
+                scratch,
+                selectedStageCheckpoint(output, process.env),
+              )
+            : download(
                 run,
                 attempt,
-                stagePhase: "package",
-                manifestSha256: process.env.MANIFEST_SHA,
-                reviewSha256: process.env.REVIEW_SHA,
-              },
-              scratch,
-              selectedStageCheckpoint(output, process.env),
-            )
-          : download(
-              run,
-              attempt,
-              `${priorPhase === "registry" ? "public" : "effect"}-${priorPhase}${original?.service ? `-${original.service}` : ""}-${attempt}`,
-              scratch,
-            );
+                `${priorPhase === "registry" ? "public" : "effect"}-${priorPhase}${original?.service ? `-${original.service}` : ""}-${attempt}`,
+                scratch,
+              );
     } catch (error) {
       if (
         phase !== "promote" ||

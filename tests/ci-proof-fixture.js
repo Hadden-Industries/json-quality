@@ -87,10 +87,14 @@ function performanceFixture(
     })),
   };
 }
-export function qualifiedCiFixture(attempt = 1, fork = false) {
+export function qualifiedCiFixture(
+  attempt = 1,
+  fork = false,
+  matrix = nodeMatrixFixture(),
+) {
   const now = Date.parse("2026-10-27T12:00:00Z"),
     repo = { id: 11, full_name: repository, default_branch: "main" };
-  const matrix = nodeMatrixFixture();
+
   const policyControls = Object.fromEntries(
     [policyInputInventoryPath, "schemas/contract-cohort.json"].map((path) => [
       path,
@@ -145,6 +149,7 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
   const run = {
     id: 71,
     run_attempt: attempt,
+    check_suite_id: 43,
     repository: repo,
     head_repository: pr.head.repo,
     event: "pull_request",
@@ -157,6 +162,7 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
   };
   const original = jobNames(matrix).map((name, index) => ({
     id: index + 1,
+    check_run_url: `https://api.github.com/repos/${repository}/check-runs/${index + 1}`,
     name,
     run_id: 71,
     run_attempt: 1,
@@ -170,10 +176,15 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
   const jobs = original.map((value) => ({
     ...value,
     id: value.id + 100,
+    check_run_url: `https://api.github.com/repos/${repository}/check-runs/${value.id + 100}`,
+    ...(attempt > 1 && value.name === "CI / acceptance"
+      ? { runner_id: 200 }
+      : {}),
     run_attempt: attempt,
   }));
   const artifact = {
     id: 501,
+    size_in_bytes: 100,
     name: `ci-proof-71-${attempt}.json`,
     digest: "sha256:" + "a".repeat(64),
     expired: false,
@@ -322,22 +333,87 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
       repository: repo,
     },
   };
+  const qualification = ".github/workflows/qualification.yml";
+  const consumers = records.map(({ lane: { os, node } }, i) => ({
+    ...artifact,
+    id: 600 + i,
+    name: `consumer-${os}-${node}-1${i === 0 ? "-recovery-2" : ""}`,
+    digest: "sha256:" + "b".repeat(64),
+  }));
+  function laneProof(i) {
+    // json-identity-contract: bytes; owner: Actions artifact fixture; reason: SHA-256 covers uploaded file including newline.
+    const bytes = Buffer.from(JSON.stringify(records[i]) + "\n");
+    const { os, node } = records[i].lane;
+    return {
+      bytes,
+      metadata: {
+        ...artifact,
+        id: 700 + i,
+        name: `ci-lane-${os}-${node}-71-1.json`,
+        size_in_bytes: bytes.length,
+        digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
+      },
+    };
+  }
   const read = async (path) => {
+    const attemptPath = /^\/actions\/runs\/71\/attempts\/(\d+)$/u.exec(path);
+    if (attemptPath) return { ...run, run_attempt: Number(attemptPath[1]) };
+    const proofPath = /^\/actions\/artifacts\/(7\d\d)(\/zip)?$/u.exec(path);
+    if (proofPath) {
+      const { metadata, bytes } = laneProof(Number(proofPath[1]) - 700);
+      return proofPath[2] ? bytes : metadata;
+    }
+    const consumer = consumers.find(
+      (c) => path === "/actions/artifacts/" + c.id,
+    );
+    if (consumer) return consumer;
     if (path === `/commits/${main.sha}/pulls?per_page=100`) return [pr];
     if (path === "/pulls/17") return pr;
     if (path.startsWith("/actions/workflows/ci.yml/runs?"))
       return { total_count: 1, workflow_runs: [run] };
     if (path === "/actions/runs/71/artifacts?per_page=100")
       return { total_count: 1, artifacts: [artifact] };
+    const check = /^\/check-runs\/(\d+)(\/annotations\?.*)?$/u.exec(path);
+    if (check) {
+      const current = [...original, ...jobs].find(
+        (job) => job.id === Number(check[1]),
+      );
+      if (!current) throw new Error("Missing check");
+      const i = records.findIndex(
+        ({ lane }) =>
+          current.name === `Product / Qualify ${lane.os} / Node ${lane.node}`,
+      );
+      const uploads = [];
+      if (i >= 0) {
+        const { os, node } = records[i].lane;
+        uploads.push(
+          [`ci-lane-${os}-${node}`, qualification, laneProof(i).metadata],
+          [`consumer-${os}-${node}`, qualification, consumers[i]],
+        );
+      } else if (current.name === "Product / Reference producer")
+        uploads.push(["qualified-producer", qualification, transport]);
+      else if (current.name === "CI / acceptance")
+        uploads.push(["ci-proof", workflow, artifact]);
+      return fixtureCheck(run, current, Boolean(check[2]), uploads);
+    }
     if (path === "/actions/artifacts/501") return artifact;
     if (path === "/actions/artifacts/502")
-      return { ...transport, expired: false };
+      return { ...transport, expired: false, expires_at: artifact.expires_at };
     if (path === "/actions/runs/71/jobs?filter=latest&per_page=100")
       return { total_count: jobs.length, jobs };
     if (path === "/actions/runs/71/attempts/1/jobs?per_page=100")
       return { total_count: original.length, jobs: original };
     if (path === `/actions/runs/71/attempts/${attempt}/jobs?per_page=100`)
       return { total_count: jobs.length, jobs };
+    const middle = /^\/actions\/runs\/71\/attempts\/(\d+)\/jobs\?/u.exec(path);
+    if (middle && Number(middle[1]) < attempt)
+      return {
+        total_count: original.length,
+        jobs: original.map((job) => ({
+          ...job,
+          run_attempt: Number(middle[1]),
+        })),
+      };
     if (path === "/actions/runs/71") return run;
     if (path === `/git/commits/${snapshot.commit}`)
       return {
@@ -357,6 +433,7 @@ export function qualifiedCiFixture(attempt = 1, fork = false) {
     jobs,
     artifact,
     hosts,
+    consumers,
     records,
     needs,
     read,
@@ -463,4 +540,34 @@ function withStandaloneReceipt(consumer, layout, nativeSourceInputsSha256) {
       nativeSourceInputsSha256[consumer.nativeComponent.platform],
     ),
   };
+}
+
+/** Actions-shaped check and annotation responses, independent of the notice encoder. */
+export function fixtureCheck(run, job, annotations, uploads) {
+  if (!annotations)
+    return {
+      id: job.id,
+      app: { id: 15368 },
+      check_suite: { id: run.check_suite_id },
+      head_sha: run.head_sha,
+      details_url: `https://github.com/${repository}/actions/runs/${run.id}/job/${job.id}`,
+      status: "completed",
+      conclusion: "success",
+      output: { annotations_count: uploads.length },
+    };
+  return uploads.map(([role, path, artifact]) => ({
+    title: "json-quality-native-artifact-v1",
+    annotation_level: "notice",
+    path,
+    start_line: 1,
+    end_line: 1,
+    message: JSON.stringify({
+      artifactDigest: artifact.digest,
+      artifactId: artifact.id,
+      attempt: job.run_attempt,
+      checkRunId: job.id,
+      role,
+      runId: run.id,
+    }),
+  }));
 }
