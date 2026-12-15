@@ -116,6 +116,8 @@ const { NativeSession } = await import(
   pathToFileURL(join(subject, "src/native-session.js"))
 );
 const nativeObserver = observeNativeWork(NativeSession, watched);
+const eventModule = pathToFileURL(join(subject, "src/events.js"));
+let validateEvent;
 try {
   const { runJsonQualityCli } = await import(
     pathToFileURL(join(subject, "src/cli.js"))
@@ -150,11 +152,16 @@ try {
     const candidateSlots = new Uint8Array(targets.length);
     const protocol = {
       first: null,
-      openingRoot: null,
+      opening: null,
+      schemaValid: true,
       executionTerminal: null,
+      preflight: null,
       valid: true,
     };
-    let sourceOpen;
+    const originals = createHash("sha256");
+    const candidates = createHash("sha256");
+    let sourceOpen,
+      candidatesStarted = false;
     const nativeWork = nativeObserver.start();
     const eventsDigest = createHash("sha256");
     let last,
@@ -176,13 +183,29 @@ try {
         const event = JSON.parse(carry.slice(0, line));
         carry = carry.slice(line + 1);
         // Keep only small witness projections, even for large full checks.
+        protocol.schemaValid &&= validateEvent(event);
         protocol.first ??= event.type;
         if (event.type === "execution" || event.type === "selection")
-          protocol.openingRoot = event.root;
-        if (event.type === "execution-terminal")
+          protocol.opening = event;
+        if (event.type === "write-preflight") {
+          protocol.valid &&= candidateSlots.every(Boolean);
+          protocol.preflight = event;
+        }
+        if (event.type === "execution-terminal") {
+          protocol.valid &&= !candidatesStarted;
           protocol.executionTerminal = event;
+        }
+        if (event.type === "written" || event.type === "format-preview-change")
+          protocol.valid &&= protocol.preflight !== null;
+        if (event.type === "normalization-preview-change")
+          protocol.valid &&= candidatesStarted && protocol.preflight === null;
         if (event.type === "source") {
           const candidate = event.scope === "candidate";
+          protocol.valid &&= candidate
+            ? (selected || protocol.executionTerminal !== null) &&
+              protocol.preflight === null
+            : !candidatesStarted && protocol.executionTerminal === null;
+          candidatesStarted ||= candidate;
           const slots = candidate ? candidateSlots : sourceSlots;
           let index = (candidate ? targets : originalPaths).indexOf(event.path);
           if (!selected && !candidate && index === -1) {
@@ -195,19 +218,58 @@ try {
             index < slots.length &&
             slots[index] === 0;
           if (index >= 0 && index < slots.length) slots[index] = 1;
+          protocol.valid &&=
+            (event.sha256 === undefined ||
+              event.sha256 === event.source?.sha256) &&
+            (event.byteLength === undefined ||
+              event.byteLength === event.source?.byteLength);
           sourceOpen = {
             path: event.path,
-            id: event.source?.referenceId,
+            source: event.source,
             scope: candidate ? "candidate" : "source",
+            finding: null,
           };
         } else if (event.type === "finding" || event.type === "terminal") {
           protocol.valid &&= Boolean(
-            sourceOpen?.id &&
+            sourceOpen?.source?.referenceId &&
             sourceOpen.path === event.path &&
-            sourceOpen.id === event.source?.referenceId &&
+            sourceOpen.source.referenceId === event.source?.referenceId &&
+            sourceOpen.source.sha256 === event.source?.sha256 &&
+            sourceOpen.source.byteLength === event.source?.byteLength &&
             sourceOpen.scope === event.scope,
           );
-          if (event.type === "terminal") sourceOpen = undefined;
+          if (sourceOpen && event.type === "finding") {
+            protocol.valid &&= sourceOpen.finding === null;
+            sourceOpen.finding = [
+              event.severity,
+              event.phase,
+              event.messageId,
+              event.ruleId,
+            ];
+          }
+          if (sourceOpen && event.type === "terminal") {
+            protocol.valid &&= event.sourceSha256 === sourceOpen.source?.sha256;
+            const digest =
+              sourceOpen.scope === "candidate" ? candidates : originals;
+            digest.update(
+              JSON.stringify([
+                sourceOpen.path,
+                sourceOpen.source?.byteLength,
+                sourceOpen.source?.sha256,
+                event.diagnosticsComplete,
+                event.parserComplete,
+                event.rulesComplete,
+                event.semanticRulesApplicable,
+                event.linkedExpectationsComplete ?? null,
+                event.expectedMatched,
+                event.contractSatisfied,
+                event.qualityPassed,
+                event.findingCount,
+                sourceOpen.finding,
+              ]),
+            );
+            sourceOpen = undefined;
+          }
         } else {
           protocol.valid &&= !sourceOpen;
         }
@@ -274,10 +336,31 @@ try {
     }
     const stdoutWrite = process.stdout.write;
     process.stdout.write = function (chunk, encoding, callback) {
-      consume(chunk);
-      queueMicrotask(() =>
-        (typeof encoding === "function" ? encoding : callback)?.(),
-      );
+      const delivered = typeof encoding === "function" ? encoding : callback;
+      const observe = () => {
+        try {
+          consume(chunk);
+        } catch (error) {
+          protocol.schemaValid = false;
+          delivered?.(error);
+          return;
+        }
+        delivered?.();
+      };
+      // The CLI has already loaded this validator before its first event.
+      // Resolve the cached export here and retain the original cold import cost.
+      if (validateEvent) queueMicrotask(observe);
+      else
+        import(eventModule).then(
+          ({ validateJsonQualityEvent }) => {
+            validateEvent = validateJsonQualityEvent;
+            observe();
+          },
+          (error) => {
+            protocol.schemaValid = false;
+            delivered?.(error);
+          },
+        );
       return true;
     };
     const sampler = setInterval(() => {
@@ -341,6 +424,8 @@ try {
     snapshot.externalProviderCalls = null;
     snapshot.eventParseComplete = carry.length === 0;
     protocol.valid &&= !sourceOpen;
+    protocol.originalSourceSha256 = originals.digest("hex");
+    protocol.candidateSourceSha256 = candidates.digest("hex");
     snapshot.eventProtocol = protocol;
     snapshot.eventIdMismatch = eventIdMismatch;
     snapshot.stdoutEventSha256 = eventsDigest.digest("hex");
@@ -381,6 +466,9 @@ try {
           path.startsWith("unrelated/"));
       snapshot.unrequestedFixtureOpens = opened.filter(peer).length;
       snapshot.stoppedBeforeNextCall = Boolean(
+        (targets.includes("protected.json") &&
+          (snapshot.openedTargets.includes("protected.json") ||
+            Object.hasOwn(snapshot.targetBodyReadBytes, "protected.json"))) ||
         snapshot.unrequestedFixtureOpens ||
         (!targets.includes("unrelated/invalid.json") &&
           snapshot.unrelatedSentinelBodyReadBytes !== 0) ||
@@ -396,7 +484,13 @@ try {
     mark("finished");
     snapshot.progressError = progressError ?? null;
     result.push(snapshot);
-    if (snapshot.stoppedBeforeNextCall || snapshot.progressError) break;
+    if (
+      !protocol.schemaValid ||
+      !protocol.valid ||
+      snapshot.stoppedBeforeNextCall ||
+      snapshot.progressError
+    )
+      break;
   }
 } finally {
   unsubscribe("child_process", gitObserver);

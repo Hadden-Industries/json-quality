@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import {
   makeSelectionFixture,
@@ -413,6 +413,33 @@ for (const [label, target, mutation, reason] of [
       /sentinel byte witnesses disagree/u,
     ],
   ],
+  [
+    "independent protected-target open and read witnesses",
+    "selected-protected",
+    'samples[0].openedTargets.push("protected.json"); samples[1].targetBodyReadBytes["protected.json"] = 1;',
+    [
+      /protected input was opened or read/u,
+      /protected input was opened or read/u,
+    ],
+  ],
+  [
+    "an opening with the wrong selected membership or operation",
+    "selected-check-invalid-peer",
+    'samples[0].eventProtocol.opening.selectedSourceCount = "2"; samples[1].eventProtocol.opening.operation = "normalize";',
+    [/opening event disagrees/u, /opening event disagrees/u],
+  ],
+  [
+    "a subordinate preflight with missing or wrong selection basis",
+    "repository-preview-invalid-peer",
+    'delete samples[0].eventProtocol.executionTerminal.selectionBasis; samples[1].eventProtocol.executionTerminal.selectionBasis = "all";',
+    [/repository execution evidence/u, /repository execution evidence/u],
+  ],
+  [
+    "a refusal without its message or with an incompatible success field",
+    "selected-invalid-batch",
+    "delete samples[0].final.message; samples[1].final.qualityPassed = true;",
+    [/measured subject event contract/u, /measured subject event contract/u],
+  ],
 ]) {
   test(
     "benchmark rejects " + label + " while retaining both samples",
@@ -473,6 +500,70 @@ for (const [label, target, mutation, reason] of [
     },
   );
 }
+
+test("the worker validates actual source events before projecting their completion", async (t) => {
+  const root = temporaryDirectory(t, "json-selection-raw-protocol-");
+  const preload = join(root, "events.mjs");
+  const observer = join(root, "observer.cjs");
+  const supervisor = fileURLToPath(
+    new URL("../scripts/observe-process-tree.py", import.meta.url),
+  );
+  // Mutate only the serialized CLI writes delivered to the real worker. The
+  // subject still performs its ordinary execution and output admission.
+  await writeFile(
+    preload,
+    [
+      "const stream = process.stdout;",
+      "let write = stream.write;",
+      'Object.defineProperty(stream, "write", {',
+      "  get: () => write,",
+      "  set: (handler) => {",
+      "    write = function (chunk, ...args) {",
+      "      if (Buffer.isBuffer(chunk) && chunk.at(-1) === 10) {",
+      "        const event = JSON.parse(chunk.toString());",
+      '        if (event.type === "terminal" && event.requestId.endsWith("-0-0")) event.diagnosticsComplete = false;',
+      '        if (event.type === "source" && event.requestId.endsWith("-0-1")) event.extra = true;',
+      "        return handler.call(this, Buffer.from(JSON.stringify(event) + String.fromCharCode(10)), ...args);",
+      "      }",
+      "      return handler.call(this, chunk, ...args);",
+      "    };",
+      "  },",
+      "});",
+    ].join("\n"),
+  );
+  await writeFile(
+    observer,
+    [
+      'const {spawnSync} = require("node:child_process");',
+      "const args = process.argv.slice(2);",
+      'args.splice(args.indexOf("--") + 2, 0, "--import", ' +
+        JSON.stringify(pathToFileURL(preload).href) +
+        ");",
+      'const child = spawnSync(process.env.PYTHON || "python", [' +
+        JSON.stringify(supervisor) +
+        ', ...args], {stdio:"inherit", windowsHide:true});',
+      "process.exitCode = child.status ?? 1;",
+    ].join("\n"),
+  );
+  const { child, report } = await trial(t, [
+    "--selected-only",
+    "--python",
+    process.execPath,
+    "--tree-observer",
+    observer,
+  ]);
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.stopped.case, "selected-check-invalid-peer");
+  const [cold, warm] = report.trials[0].samples;
+  assert.equal(cold.eventProtocol.schemaValid, true);
+  assert.match(
+    cold.issues.join(" "),
+    /source identities, terminal completion or findings/u,
+  );
+  assert.equal(warm.eventProtocol.schemaValid, false);
+  assert.match(warm.issues.join(" "), /measured subject event contract/u);
+  assert.ok(report.summaries.every(({ accepted }) => accepted === 0));
+});
 
 test("unchanged corpus is verified before reuse and separately from measurement", async (t) => {
   const { child, report } = await trial(t, [...tinyCorpus, "--selected-only"]);

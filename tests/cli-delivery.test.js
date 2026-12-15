@@ -941,6 +941,8 @@ test("NFC preview claims fit the candidate and identify the original escaped key
   mutate(multiple, 0, { decodedByteLength: "2" });
   const hangul = preview('"\u1100\u1161"\n');
   mutate(hangul, 0, { normalizedByteLength: "1" });
+  mutate(hangul, 0, { normalizedByteLength: "2" });
+  preview('"e\u0301\\t\\u0007\\u0000"\n');
   preview('["e\u0301\\n","o\u0308\\u0001","\\"e\u0301"]\n');
   const keys = preview('{"a~/e\u0301":1}\n');
   assert.equal(
@@ -1302,6 +1304,8 @@ test("silent selected sources reserve values before any following diagnostics", 
     ["first.json", "1\n", "1"],
     ["first.jsonl", "0\n1\n", "2"],
     ["first.jsonl", '["e\u0301"]\n0\n', "3"],
+    ["first.jsonl", '["e\u0301"]\n0\n\n', "3"],
+    ["first.jsonl", '["e\u0301"]\n\n0\n{"', "3"],
   ]) {
     writeFileSync(join(root, first), body);
     writeFileSync(join(root, "b.json"), '"e\u0301"\n');
@@ -1503,6 +1507,83 @@ test("linked value IDs and byte spans must leave room for every intervening reco
   accept(records);
   third.referenceId = third.referenceId.slice(0, -1) + "3";
   assert.throws(() => accept(records));
+});
+
+test("linked records account for observed values, array parents and preceding siblings", (t) => {
+  for (const [body, pointer, offset, id, ordinal] of [
+    ['["1\\n"]\n0\n[0,"2\\n"]\n', "/1", "13", "6", "1"],
+    ['["1\\n"]\n0\n"2\\n"\n', "", "10", "4", "0"],
+  ]) {
+    const { records, accept } = checkLinkedFixture(t, { "input.jsonl": body }, [
+      ["first.json", "input.jsonl", "/0", "1\n", "1"],
+      ["third.json", "input.jsonl", pointer, "2\n", "3"],
+    ]);
+    const [first, third] = records
+      .filter((e) => e.linkage)
+      .map((e) => e.linkage.value);
+    Object.assign(first, {
+      record: "1",
+      sourceByteOffset: "1",
+      rawByteLength: "5",
+    });
+    Object.assign(third, {
+      record: "3",
+      sourceByteOffset: offset,
+      rawByteLength: "5",
+      ordinal,
+    });
+    assert.ok(third.referenceId.endsWith(":" + id));
+    accept(records);
+    if (ordinal === "1") {
+      const copy = structuredClone(records);
+      copy.find(
+        (e) => e.linkage && e.path === "third.json",
+      ).linkage.value.sourceByteOffset = "10";
+      assert.throws(() => accept(copy));
+    }
+    third.referenceId = third.referenceId.replace(
+      /[0-9]+$/u,
+      String(Number(id) - 1),
+    );
+    assert.throws(() => accept(records));
+  }
+});
+
+test("a diagnostic leaves room for intervening roots before a later backward link", (t) => {
+  const root = temporaryRepository(t, "value-link-band-");
+  writeFileSync(join(root, "input.jsonl"), '["e\u0301"]\n0\n"2\\n"\n');
+  const entry = new URL("../src/cli.js", import.meta.url).href;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {runJsonQualityCli} from ${JSON.stringify(entry)};
+    import {createHash} from "node:crypto";
+    process.exitCode=await runJsonQualityCli(["check","--ndjson","--request-id","bind"],{logicalProviders:[{
+      definition:{id:"part",minimumDocuments:1,containerPaths:["input.jsonl"]},
+      async *inventory(){yield {path:"child.json",containerPath:"input.jsonl",pointer:"",record:"3",encoding:"utf8",byteLength:"2",
+        sha256:createHash("sha256").update("2\\n").digest("hex")};}
+    }]});
+  `,
+    ],
+    { cwd: root, windowsHide: true, encoding: "utf8", timeout: 30000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 1, child.stderr + child.stdout.slice(-600));
+  const records = child.stdout.trim().split("\n").map(JSON.parse);
+  const request = {
+    operation: "check",
+    kind: "repository",
+    hasLogicalProviders: true,
+  };
+  const value = records.find((e) => e.linkage).linkage.value;
+  assert.ok(value.referenceId.endsWith(":4"));
+  value.record = "3";
+  replay(request, records, 1);
+  value.referenceId = value.referenceId.replace(/[0-9]+$/u, "3");
+  assert.throws(() => replay(request, records, 1));
 });
 
 test("linked string positions and aliases respect JSON Lines delimiters", (t) => {

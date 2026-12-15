@@ -564,6 +564,7 @@ export function commandEvidence(
           candidateSize: BigInt(event.source.byteLength),
           minimumSize: BigInt(event.sourceByteLength),
           normalizedBytes: 0n,
+          escapeBudget: 0n,
           nfcCount: prior?.nfcCount ?? 0n,
           spans: prior?.spans,
           observedSpans: 0n,
@@ -620,6 +621,7 @@ export function commandEvidence(
       sawBodyEvidence: false,
       blankRecords: 0n,
       byteRejectedRecords: 0n,
+      syntaxWithoutValue: 0n,
       emptyLines: false,
       lastRecord: 0n,
       recordsClosed: false,
@@ -675,9 +677,9 @@ export function commandEvidence(
       if (owner.firstValue !== undefined && owner.firstValue <= last) invalid();
       // Even if no value event was projected, parsing allocated at least
       // one root for every successful document or record.
-      if (owner.parsed) {
+      if (owner.reservedRoots) {
         const preceding = last;
-        const records = BigInt(owner.recordCount ?? 1);
+        const records = BigInt(owner.reservedRoots);
         if (owner.minRootBase !== undefined && owner.minRootBase < preceding)
           invalid();
         last = (owner.maxRootBase ?? preceding) + records;
@@ -689,7 +691,9 @@ export function commandEvidence(
           owner.tokens.sort((/** @type {*} */ a, /** @type {*} */ b) =>
             a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
           );
-          let end = -1n,
+          let cursor = 0,
+            end = -1n,
+            previousSuffix = 0n,
             low = 1n,
             high = records,
             previousId = 0n;
@@ -698,26 +702,61 @@ export function commandEvidence(
             // physical bytes. Every intervening record needs a root ID,
             // one value byte and LF. Even neighbors require a separator.
             if (token.low > low) low = token.low;
-            const minimum = 2n * (low - 1n) + token.prefix;
-            const start = BigInt(
-              token.sourceByteOffset ?? (end >= minimum ? end + 1n : minimum),
-            );
-            if (start <= end || start < minimum) invalid();
-            const byId = token.id - preceding - token.siblings;
-            let upper = token.high < byId ? token.high : byId;
-            if (previousId) {
-              const distance = BigInt(token.id) - previousId;
-              if (upper > high + distance) upper = high + distance;
-              if (token.sourceByteOffset !== undefined) {
-                const byGap = high + (start - end + 1n) / 2n;
-                if (upper > byGap) upper = byGap;
+            const siblings = BigInt(token.siblings),
+              prefix = BigInt(token.prefix);
+            const byId = BigInt(token.id) - preceding - siblings;
+            let upper = token.high < byId ? BigInt(token.high) : byId;
+            // Merge record evidence from forward diagnostics and later
+            // provider links. Token IDs increase in physical record order.
+            const ranges = owner.recordRanges;
+            if (ranges) {
+              while (cursor < ranges.length && ranges[cursor].max < token.id)
+                cursor++;
+              const prior = ranges[cursor - 1],
+                next = ranges[cursor];
+              if (prior) {
+                if (prior.record > low) low = prior.record;
+                const extra = BigInt(token.id) - prior.max - siblings;
+                const limit = prior.record + (extra > 0n ? extra : 0n);
+                if (limit < upper) upper = limit;
               }
+              if (next) {
+                if (next.record < upper) upper = next.record;
+                const skip = BigInt(next.min) - token.id;
+                const least = next.record - (skip > 0n ? skip : 0n);
+                if (least > low) low = least;
+              }
+            }
+            let minimum = 2n * (low - 1n) + prefix;
+            if (previousId) {
+              // A new record cannot borrow the previous record's container
+              // or siblings. Include its own prefix and the previous suffix.
+              const distance = BigInt(token.id) - previousId - siblings;
+              const limit = high + (distance > 0n ? distance : 0n);
+              if (upper > limit) upper = limit;
+              const gap =
+                low > high
+                  ? 2n * (low - high) - 1n + previousSuffix + prefix
+                  : 1n;
+              if (end + gap > minimum) minimum = end + gap;
+            }
+            const start = BigInt(token.sourceByteOffset ?? minimum);
+            if (start < minimum) invalid();
+            if (previousId && token.sourceByteOffset !== undefined) {
+              const spare = start - end + 1n - previousSuffix - prefix;
+              const limit = high + (spare > 0n ? spare / 2n : 0n);
+              if (upper > limit) upper = limit;
             }
             if (upper < low) invalid();
             previousId = token.id;
             high = upper;
             end = start + token.span;
-            if (end > BigInt(owner.length)) invalid();
+            previousSuffix = token.suffix;
+            if (
+              end + previousSuffix + 2n * (records - high) >
+              BigInt(owner.length)
+            )
+              invalid();
             const following = previousId + records - high;
             if (following > last) last = following;
           }
@@ -756,11 +795,23 @@ export function commandEvidence(
         const id = valueNumber(reference);
         observeValue(source, id);
         if (event.record !== undefined) {
-          const record = BigInt(event.record),
-            base = id - record;
+          const record = BigInt(event.record);
+          const base =
+            id -
+            record +
+            source.blankRecords +
+            source.byteRejectedRecords +
+            source.syntaxWithoutValue;
           if (source.valueRecord !== record) {
             source.valueRecord = record;
             source.previousRootBase = source.maxRootBase ?? source.valueFloor;
+            if (linkedInputs)
+              (source.recordRanges ??= []).push({ record, min: id, max: id });
+          }
+          if (source.recordRanges) {
+            const range = source.recordRanges.at(-1);
+            if (id < range.min) range.min = id;
+            if (id > range.max) range.max = id;
           }
           if (base < source.previousRootBase) source.rootConflict = true;
           if (source.minRootBase === undefined || base < source.minRootBase)
@@ -943,6 +994,7 @@ export function commandEvidence(
       bound.sourceByteOffset ?? 2n * (position - 1n) + prefix,
     );
     bound.prefix = prefix;
+    bound.suffix = suffix;
     bound.span = raw;
     bound.siblings = ordinal === 0n ? 0n : ordinal + 1n;
     bound.low =
@@ -1081,15 +1133,20 @@ export function commandEvidence(
         : null;
       if (event.expectedMatched !== expectedMatch) invalid();
     }
-    if (event.parserComplete) {
-      if (source.rootConflict) invalid();
-      // id - record is the smallest allocation base compatible with all
-      // remaining parsed roots, including records that emitted no values.
-      const minimum =
-        (source.maxRootBase ?? source.valueFloor) +
-        BigInt(event.recordCount ?? 1);
-      if (minimum > highestValue) highestValue = minimum;
-    }
+    // A failed peer record does not undo the roots of successful records.
+    // A syntactically rejected record with a projected value also consumed
+    // an ID, even when it did not reach a complete parse.
+    const reservedRoots = source.lines
+      ? BigInt(event.recordCount ?? 0) -
+        source.blankRecords -
+        source.byteRejectedRecords -
+        source.syntaxWithoutValue
+      : event.parserComplete
+        ? 1n
+        : 0n;
+    if (source.rootConflict || reservedRoots < 0n) invalid();
+    const minimum = (source.maxRootBase ?? source.valueFloor) + reservedRoots;
+    if (minimum > highestValue) highestValue = minimum;
     const assessment = repair ? assessmentDigest(source, event) : undefined;
     if (repair || providers) {
       if (
@@ -1151,6 +1208,8 @@ export function commandEvidence(
           if (!prior.satisfied) outstandingContracts--;
           prior.replacement = {
             reference,
+            reservedRoots,
+            recordRanges: source.recordRanges,
             minRootBase: source.minRootBase,
             maxRootBase: source.maxRootBase,
             valueFloor: source.valueFloor,
@@ -1185,6 +1244,8 @@ export function commandEvidence(
           // without retaining the writer's mutable replacement information.
           assessments.set(key, true);
           linkedInputs?.set(reference, {
+            reservedRoots,
+            recordRanges: source.recordRanges,
             minRootBase: source.minRootBase,
             maxRootBase: source.maxRootBase,
             valueFloor: source.valueFloor,
@@ -1198,6 +1259,8 @@ export function commandEvidence(
         } else {
           const entry = {
             kind: source.physical ? "physical" : parent ? "logical" : "native",
+            reservedRoots,
+            recordRanges: source.recordRanges,
             minRootBase: source.minRootBase,
             maxRootBase: source.maxRootBase,
             valueFloor: source.valueFloor,
@@ -1412,6 +1475,16 @@ export function commandEvidence(
           invalid();
         verifyEventValues(event);
         observeFraming(source, event, invalid);
+        if (
+          source.lines &&
+          event.type === "finding" &&
+          event.phase === "syntax"
+        ) {
+          const rejected = BigInt(event.record);
+          if (source.syntaxRecord === rejected) invalid();
+          source.syntaxRecord = rejected;
+          if (source.valueRecord !== rejected) source.syntaxWithoutValue++;
+        }
         if (event.type === "finding") {
           if (source.mismatch) invalid();
           source.findings++;
@@ -1666,9 +1739,15 @@ export function commandEvidence(
         const role =
           linkedInputs &&
           (event.type !== "finding" || nonStringDiagnostic(event));
+        const range =
+          linkedInputs &&
+          event.record !== undefined &&
+          (event.type === "value" || (event.value && event.value !== "0")) &&
+          source?.valueRecord !== BigInt(event.record);
         // A formatting candidate can repeat the original collision roles.
         return (
           tokenReservation(source, event) +
+          (range ? (repair ? 1024n : 512n) : 0n) +
           (role ? (repair ? 1024n : 512n) : 0n)
         );
       }

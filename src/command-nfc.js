@@ -141,6 +141,9 @@ export function observeNfcChange(
   // adds two quotes and zero, one or five escape bytes per decoded byte.
   candidate.minimumSize += normalized + 2n - raw;
   candidate.normalizedBytes += normalized;
+  // NFC cannot introduce a quote, backslash or control. Mandatory escaping
+  // in the replacement was already necessary in the original spelling.
+  candidate.escapeBudget += raw - 2n - decoded;
   candidate.spanEnd = offset + raw;
   candidate.previousLine = line;
   candidate.previousColumn = endColumn;
@@ -152,5 +155,9 @@ export function observeNfcChange(
  * to find the minimum number of escaped bytes needed by the whole candidate. */
 export function possibleNfcSize(/** @type {*} */ candidate) {
   const extra = BigInt(candidate.candidateSize) - BigInt(candidate.minimumSize);
-  return extra >= 0n && extra / 5n + (extra % 5n) <= candidate.normalizedBytes;
+  return (
+    extra >= 0n &&
+    extra <= candidate.escapeBudget &&
+    extra / 5n + (extra % 5n) <= candidate.normalizedBytes
+  );
 }

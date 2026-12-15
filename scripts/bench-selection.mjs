@@ -18,7 +18,7 @@ import {
 } from "node:fs/promises";
 import { cpus, release, totalmem } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
   fixtureEnvironment,
@@ -388,7 +388,7 @@ const report = {
   },
   boundaries: {
     timing:
-      "Instrumented public CLI call. New Node process on the first observation, warm JS imports on the second. Filesystem caches are uncontrolled. Real subprocess launch and fixture creation excluded from commandMs.",
+      "Instrumented public CLI call with subject-specific serialized event validation. New Node process on the first observation, warm JS imports on the second. Filesystem caches are uncontrolled. Real subprocess launch and fixture creation excluded from commandMs.",
     bytes:
       "Descriptor read counts exclude other route bytes. Open and traversal witness covers instrumented Node APIs, not native syscalls. Git bytes cover observed streamed output only.",
     storage:
@@ -404,6 +404,7 @@ const report = {
   trials: [],
   progressPath,
 };
+const eventValidators = new Map();
 for (const [variant, source] of variants) {
   report.subjects[variant] = await subjectIdentity(source);
   const cohort = JSON.parse(
@@ -414,6 +415,10 @@ for (const [variant, source] of variants) {
       cohort.eventSchemaVersion > 0,
   );
   report.subjects[variant].eventSchemaVersion = cohort.eventSchemaVersion;
+  const { validateJsonQualityEvent } = await import(
+    pathToFileURL(join(source, "src/events.js"))
+  );
+  eventValidators.set(variant, validateJsonQualityEvent);
 }
 
 function invocation(spec, variant, root, id) {
@@ -572,6 +577,15 @@ function fixtureProtocol(spec, manifest, targets) {
 function fixtureReads(sample, spec, manifest, targets, issues) {
   const repository = spec.scope === "repository";
   const captured = spec.exit === 2 ? [] : targets;
+  if (
+    spec.exit === 2 &&
+    targets.some(
+      (path) =>
+        sample.openedTargets.includes(path) ||
+        Object.hasOwn(sample.targetBodyReadBytes, path),
+    )
+  )
+    issues.push("protected input was opened or read before refusal");
   const localBodies = repository
     ? manifest.manifest.filter(({ path }) => !path.startsWith("unrelated/"))
     : manifest.manifest.filter(
@@ -673,6 +687,183 @@ function fixtureNative(sample, spec, manifest, targets, protocol, issues) {
     );
 }
 
+function basisMatches(event, operation, variant) {
+  return (
+    event.selectionBasis ===
+    (operation !== "check" && variant === "candidate" ? "named" : undefined)
+  );
+}
+
+function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
+  const repository = spec.scope === "repository";
+  const originals = manifest.manifest
+    .filter(
+      ({ path }) => spec.exit !== 2 && (repository || targets.includes(path)),
+    )
+    .sort((left, right) =>
+      left.path < right.path ? -1 : Number(left.path > right.path),
+    );
+  const checked = createHash("sha256");
+  for (const { path, sha256, bytes } of originals) {
+    const badSyntax = spec.adverse && path === sentinelName;
+    let finding = null;
+    if (badSyntax) finding = ["error", "syntax", "syntax", null];
+    else if (spec.changed && targets.includes(path))
+      finding =
+        spec.operation === "normalize"
+          ? ["error", "lint", "unnormalized", "json-quality/nfc-strings"]
+          : ["error", "presentation", "format-contract", null];
+    checked.update(
+      // json-identity-contract: ordered-tuple; owner: selection benchmark; reason: Fixed source identity and terminal evidence fields match the worker's streamed tuple.
+      JSON.stringify([
+        path,
+        String(bytes),
+        sha256,
+        true,
+        !badSyntax,
+        true,
+        !badSyntax,
+        repository ? false : null,
+        path === protectedName ? true : null,
+        !finding,
+        !finding,
+        finding ? "1" : "0",
+        finding,
+      ]),
+    );
+  }
+  const transformed = createHash("sha256");
+  for (const path of candidateCount ? [...targets].sort() : []) {
+    const { candidate } = manifest.selected.find(
+      (member) => member.path === path,
+    );
+    transformed.update(
+      // json-identity-contract: ordered-tuple; owner: selection benchmark; reason: Fixed candidate identity and terminal evidence fields match the worker's streamed tuple.
+      JSON.stringify([
+        path,
+        String(candidate.bytes),
+        candidate.sha256,
+        true,
+        true,
+        true,
+        true,
+        null,
+        null,
+        true,
+        true,
+        "0",
+        null,
+      ]),
+    );
+  }
+  return {
+    originals: checked.digest("hex"),
+    candidates: transformed.digest("hex"),
+  };
+}
+
+function fixtureEvents(
+  sample,
+  spec,
+  manifest,
+  call,
+  root,
+  variant,
+  operation,
+  protocol,
+  issues,
+) {
+  const witness = sample.eventProtocol;
+  const validateEvent = eventValidators.get(variant);
+  const correlated = (event) =>
+    validateEvent(event) &&
+    event.requestId === call?.id &&
+    event.schemaVersion === report.subjects[variant].eventSchemaVersion;
+  if (witness?.schemaValid !== true || !correlated(sample.final))
+    issues.push("output does not satisfy the measured subject event contract");
+  if (witness?.valid !== true || witness.first !== protocol.opening)
+    issues.push("invalid event sequence witness");
+  const repository = spec.scope === "repository";
+  const earlyRefusal = spec.exit === 2;
+  const opening = witness?.opening;
+  const targets = spec.targets ?? ["a.json"];
+  const scopeMatches = (scope) =>
+    scope?.kind === (repository ? "repository" : "selected-files") &&
+    scope.policy === "repository" &&
+    scope.completeRepositoryCheck === (repository && spec.check === true);
+  if (
+    !earlyRefusal &&
+    (!correlated(opening) ||
+      opening.type !== protocol.opening ||
+      opening.root !== root ||
+      opening.configurationOrigin?.kind !== "repository-file" ||
+      opening.configurationOrigin.path !== ".json-quality.json" ||
+      opening.configurationBytesSha256 !== manifest.policy.sha256 ||
+      opening.configurationByteLength !== String(manifest.policy.bytes) ||
+      !scopeMatches(opening.operationScope) ||
+      opening.operation !== (variant === "candidate" ? operation : undefined) ||
+      !basisMatches(opening, operation, variant) ||
+      (!repository &&
+        (opening.inputKind !== "physical" ||
+          opening.selectedSourceCount !== String(targets.length))))
+  )
+    issues.push(
+      "opening event disagrees with the fixture root, scope or target membership",
+    );
+  if (earlyRefusal && opening !== null)
+    issues.push("protected refusal opened a command scope before admission");
+  if (sample.final?.root !== undefined && sample.final.root !== root)
+    issues.push("event root disagrees with the measured fixture");
+  if (repository) {
+    const terminal = witness?.executionTerminal;
+    if (
+      !correlated(terminal) ||
+      !repositoryVerdict(
+        terminal,
+        manifest,
+        operation,
+        variant,
+        root,
+        !spec.adverse && !spec.changed,
+      ) ||
+      (spec.check && !isDeepStrictEqual(terminal, sample.final))
+    )
+      issues.push("incomplete or uncorrelated repository execution evidence");
+  } else if (witness?.executionTerminal !== null)
+    issues.push("selected route produced repository execution evidence");
+  const digests = fixtureSourceDigests(
+    spec,
+    manifest,
+    targets,
+    protocol.candidateCount,
+  );
+  if (
+    witness?.originalSourceSha256 !== digests.originals ||
+    witness?.candidateSourceSha256 !== digests.candidates
+  )
+    issues.push(
+      "source identities, terminal completion or findings disagree with the fixture",
+    );
+  const preflight = witness?.preflight;
+  if (!spec.check && !spec.refusal) {
+    if (
+      !correlated(preflight) ||
+      preflight.type !== "write-preflight" ||
+      preflight.operation !== operation ||
+      !basisMatches(preflight, operation, variant) ||
+      ((variant === "candidate" || preflight.operationScope !== undefined) &&
+        !scopeMatches(preflight.operationScope)) ||
+      preflight.preflightComplete !== true ||
+      preflight.selectedPathCount !== String(targets.length) ||
+      preflight.changedPathCount !== String(spec.changed ? targets.length : 0)
+    )
+      issues.push(
+        "write preflight disagrees with the requested operation or fixture counts",
+      );
+  } else if (preflight !== null)
+    issues.push("verdict contains unexpected write preflight evidence");
+}
+
 function repositoryVerdict(final, manifest, operation, variant, root, passed) {
   return (
     final?.type === "execution-terminal" &&
@@ -680,6 +871,7 @@ function repositoryVerdict(final, manifest, operation, variant, root, passed) {
     final.operationScope?.kind === "repository" &&
     final.operationScope.policy === "repository" &&
     final.operationScope.completeRepositoryCheck === (operation === "check") &&
+    basisMatches(final, operation, variant) &&
     (final.operation === operation ||
       (variant === "baseline" && final.operation === undefined)) &&
     final.code === undefined &&
@@ -725,38 +917,23 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
     issues.push("invalid output request identity or framing");
   const protocol = fixtureProtocol(spec, manifest, targets);
   fixtureNative(sample, spec, manifest, targets, protocol, issues);
-  const witness = sample.eventProtocol;
   if (
     !isDeepStrictEqual(sample.eventCounts, protocol.eventCounts) ||
     sample.candidateCount !== protocol.candidateCount ||
     sample.final?.type !== protocol.finalType
   )
     issues.push("event inventory disagrees with the fixture protocol");
-  if (witness?.valid !== true || witness.first !== protocol.opening)
-    issues.push("invalid event sequence witness");
-  if (
-    witness?.openingRoot !== (expectedExit === 2 ? null : root) ||
-    (sample.final?.root !== undefined && sample.final.root !== root)
-  )
-    issues.push("event root disagrees with the measured fixture");
-  if (spec.scope === "repository") {
-    const terminal = witness?.executionTerminal;
-    if (
-      terminal?.requestId !== call?.id ||
-      terminal?.schemaVersion !== report.subjects[variant].eventSchemaVersion ||
-      !repositoryVerdict(
-        terminal,
-        manifest,
-        operation,
-        variant,
-        root,
-        !spec.adverse && !spec.changed,
-      )
-    )
-      issues.push("incomplete or uncorrelated repository execution evidence");
-  } else if (witness?.executionTerminal !== null) {
-    issues.push("selected route produced repository execution evidence");
-  }
+  fixtureEvents(
+    sample,
+    spec,
+    manifest,
+    call,
+    root,
+    variant,
+    operation,
+    protocol,
+    issues,
+  );
   fixtureReads(sample, spec, manifest, targets, issues);
   if (sample.workerStarts > 0)
     issues.push("observer cannot see worker isolate file access");
@@ -770,10 +947,7 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
         (spec.scope === "selected" ? "selected-files" : "repository") ||
       scope.policy !== "repository" ||
       scope.completeRepositoryCheck !== false ||
-      (variant === "candidate"
-        ? sample.final.selectionBasis !== "named"
-        : sample.final.selectionBasis !== undefined &&
-          sample.final.selectionBasis !== "named")
+      !basisMatches(sample.final, operation, variant)
     )
       issues.push("wrong transform operation or scope");
   }
@@ -788,6 +962,7 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
       (sample.final?.complete !== true ||
         sample.final.preflightComplete !== false ||
         sample.final.sourceObservationsComplete !== true ||
+        sample.final.message !== spec.refusal ||
         sample.final.selectedPathCount !== undefined ||
         sample.final.changedPathCount !== undefined)
     )
