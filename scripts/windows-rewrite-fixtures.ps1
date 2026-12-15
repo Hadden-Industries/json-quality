@@ -23,7 +23,7 @@ function Get-RuleBytes([RawAcl] $Rules) {
     return [Convert]::ToBase64String($bytes)
 }
 
-$rows = foreach ($case in 'ordinary', 'owner', 'protected', 'private', 'reapplied', 'private-reapplied') {
+function Measure-RewriteFixture([string] $case) {
     $file = [IO.FileInfo]::new((Join-Path $PWD.Path "$case/source.json"))
     if ($case -eq 'reapplied') {
         [IO.File]::Open($file.FullName, 'CreateNew').Dispose()
@@ -73,15 +73,20 @@ $rows = foreach ($case in 'ordinary', 'owner', 'protected', 'private', 'reapplie
             $rules[0].AccessControlType -eq 'Allow' -and $rules[0].FileSystemRights -eq 'FullControl')
     }
 }
+$rows = foreach ($case in 'ordinary', 'owner', 'protected', 'private', 'reapplied', 'private-reapplied') {
+    try {
+        Measure-RewriteFixture $case
+    } catch {
+        # A host may permit normal creation but refuse explicit ownership.
+        [ordered]@{ name = $case; outcome = 'incomplete' }
+    }
+}
 # Account names, SIDs, ACL entries, paths and volume identifiers stay private.
 [ordered]@{
     ntfs = $volume.FileSystemType -eq 'NTFS'
     administrator = [WindowsPrincipal]::new($identity).IsInRole($admins)
     defaultOwnerIsUser = $identity.Owner.Equals($user)
     defaultOwnerIsAdmins = $identity.Owner.Equals($admins)
-    tempMatchesTmp = $env:TEMP -eq $env:TMP
-    runnerTemp = $env:TEMP -eq $env:RUNNER_TEMP
-    profileTemp = $env:TEMP -eq (Join-Path $env:LOCALAPPDATA 'Temp')
-    sameDriveAsCheckout = [IO.Path]::GetPathRoot($PWD.Path) -eq [IO.Path]::GetPathRoot($PSScriptRoot)
+    sameVolumeAsCheckout = $volume.UniqueId -eq (Get-Volume -FilePath $PSScriptRoot -ErrorAction Stop).UniqueId
     files = $rows
 } | ConvertTo-Json -Compress

@@ -74,6 +74,40 @@ function command(file, args, cwd) {
   });
 }
 
+/** Compare the actual scratch parent, including aliases expanded by Windows.
+ * The PowerShell helper owns creation of the experimental files. */
+export function observeFixtures(directory, env = process.env) {
+  const actual = realpathSync.native(dirname(directory));
+  const matches = (path) => {
+    if (!path) return false;
+    try {
+      return realpathSync.native(path) === actual;
+    } catch {
+      return false;
+    }
+  };
+  const observed = JSON.parse(
+    command(
+      "pwsh.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        fileURLToPath(
+          new URL("./windows-rewrite-fixtures.ps1", import.meta.url),
+        ),
+      ],
+      directory,
+    ),
+  );
+  return {
+    ...observed,
+    tempMatchesTmp: matches(env.TMP),
+    runnerTemp: matches(env.RUNNER_TEMP),
+    profileTemp: matches(env.LOCALAPPDATA && join(env.LOCALAPPDATA, "Temp")),
+  };
+}
+
 async function diagnose(directory) {
   const {
     ARCHIVE_DIRECTORY: archives,
@@ -149,20 +183,7 @@ async function diagnose(directory) {
   writeFileSync(join(directory, "ordinary", "source.json"), "{}\n", {
     flag: "wx",
   });
-  const observation = JSON.parse(
-    command(
-      "pwsh.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        fileURLToPath(
-          new URL("./windows-rewrite-fixtures.ps1", import.meta.url),
-        ),
-      ],
-      directory,
-    ),
-  );
+  const observation = observeFixtures(directory);
   console.log(
     "Rewrite environment " +
       JSON.stringify({
@@ -177,30 +198,31 @@ async function diagnose(directory) {
           "tempMatchesTmp",
           "runnerTemp",
           "profileTemp",
-          "sameDriveAsCheckout",
+          "sameVolumeAsCheckout",
         ]),
       }),
   );
   for (const [index, name] of cases.entries()) {
-    assert.equal(observation.files[index].name, name);
-    const root = join(directory, name);
-    const metadata = flags(observation.files[index], [
-      "userOwned",
-      "adminOwned",
-      "protected",
-      "inherited",
-      "userOnly",
-      "autoBefore",
-      "autoAfter",
-      "sameOwner",
-      "sameGroup",
-      "sameRules",
-      "sameProtection",
-    ]);
-    writeFileSync(join(root, "source.json"), '{"x":1.00e+2,"label":"café"}', {
-      flag: "r+",
-    });
+    let metadata = {};
     try {
+      assert.equal(observation.files[index].name, name);
+      const root = join(directory, name);
+      metadata = flags(observation.files[index], [
+        "userOwned",
+        "adminOwned",
+        "protected",
+        "inherited",
+        "userOnly",
+        "autoBefore",
+        "autoAfter",
+        "sameOwner",
+        "sameGroup",
+        "sameRules",
+        "sameProtection",
+      ]);
+      writeFileSync(join(root, "source.json"), '{"x":1.00e+2,"label":"café"}', {
+        flag: "r+",
+      });
       const result = diagnosticResult(
         JSON.parse(command(process.execPath, [probe, root], consumer)),
       );

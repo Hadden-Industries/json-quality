@@ -23,7 +23,47 @@ import {
 } from "../scripts/release-qualification-contract.js";
 import { laneInput } from "./ci-proof-fixture.js";
 import { rewriteReason } from "../scripts/rewrite-diagnostic.mjs";
-import { diagnosticResult } from "../scripts/diagnose-windows-rewrite.js";
+import {
+  diagnosticResult,
+  observeFixtures,
+} from "../scripts/diagnose-windows-rewrite.js";
+
+test(
+  "Windows fixture failures are isolated and temp aliases identify one location",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const directory = temporaryDirectory(t, "json-quality-rewrite-");
+    for (const name of [
+      "ordinary",
+      "owner",
+      "protected",
+      "private",
+      "reapplied",
+      "private-reapplied",
+    ])
+      mkdirSync(join(directory, name));
+    writeFileSync(join(directory, "ordinary", "source.json"), "{}\n");
+    // CreateNew must refuse this one case without disturbing its neighbours.
+    const existing = join(directory, "owner", "source.json");
+    writeFileSync(existing, "unchanged");
+    const physical = realpathSync.native(dirname(directory));
+    const result = observeFixtures(directory, {
+      TMP: shortDirectoryPath(physical),
+      RUNNER_TEMP: physical,
+      LOCALAPPDATA: directory,
+    });
+    assert.equal(result.tempMatchesTmp, true);
+    assert.equal(result.runnerTemp, true);
+    assert.equal(result.profileTemp, false);
+    assert.equal(result.files.length, 6);
+    assert.equal(result.files[0].name, "ordinary");
+    assert.equal(typeof result.files[0].userOwned, "boolean");
+    assert.deepEqual(result.files[1], { name: "owner", outcome: "incomplete" });
+    assert.equal(result.files[5].name, "private-reapplied");
+    assert.equal(result.files[5].userOnly, true);
+    assert.equal(readFileSync(existing, "utf8"), "unchanged");
+  },
+);
 
 test("the Windows comparison reports only verified outcomes and fixed exception categories", () => {
   const failure = {
