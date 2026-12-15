@@ -54,15 +54,37 @@ export function validateLanePerformance(
 
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const milliseconds = (value) => Number.isFinite(value) && value >= 0;
+const emptySha256 =
+  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const gitCommands = new Map([
+  ["git-root", ["rev-parse", "--show-prefix", "--is-inside-work-tree"]],
+  ["git-census", ["ls-files", "--stage", "-z"]],
+  [
+    "git-ignore",
+    [
+      "check-ignore",
+      "--stdin",
+      "-z",
+      "--no-index",
+      "--verbose",
+      "--non-matching",
+    ],
+  ],
+]);
 
 // The measured worktree and the separate CI Git snapshot must cover the same
 // inventory. Each side obtains the paths and bytes from its own authority.
+// The runtime verifies the physical artifacts against the component manifests.
 export const performancePaths = Object.freeze([
   "src",
   "schemas",
   "package.json",
   "package-lock.json",
+  "assets/default-json-quality-policy.json",
+  "assets/json-quality-policy-inputs.json",
   "assets/native-packages.json",
+  "native/prebuilt/linux-x64/component.json",
+  "native/prebuilt/win32-x64/component.json",
   "scripts/bench-orchestration.js",
   "scripts/performance-probe.js",
   "scripts/observe-process-tree.py",
@@ -115,8 +137,16 @@ export function validateProcessDomain(
     platform === "win32" ? "peak-committed-bytes" : "sampled-sum-rss-bytes",
     "Process-domain metric",
   );
+  assert.equal(tree.sampleIntervalMs, 10, "Process-domain sampling interval");
+  assert.equal(
+    tree.processCountMeaning,
+    platform === "win32"
+      ? "total processes including gated worker"
+      : "sampled PID/start-time identities including gated worker; short processes may be missed",
+    "Process-domain process count meaning",
+  );
   assert.ok(
-    Number.isFinite(tree.peakBytes) && tree.peakBytes > 0,
+    count(tree.peakBytes) && tree.peakBytes > 0,
     "Process-domain peak bytes",
   );
   assert.ok(
@@ -154,12 +184,16 @@ function validateSample(sample, workload) {
     );
 
   assert.ok(Array.isArray(children), "Missing performance child observations");
-  const counts = { "git-ignore": 0, "git-census": 0, other: 0 };
-  // The predecessor's formatter also observed its separate debug check.
-  if (Object.hasOwn(sample.counts, "prettier-debug"))
-    counts["prettier-debug"] = 0;
+  const counts = { "git-root": 0, "git-ignore": 0, "git-census": 0, other: 0 };
   for (const child of children) {
-    assert.ok(Object.hasOwn(counts, child.role), "Performance child role");
+    const expected = gitCommands.get(child.role);
+    assert.ok(expected, "Performance child role");
+    assert.deepEqual(
+      child.command,
+      ["git", "-C", "<fixture>", ...expected],
+      "Performance Git command",
+    );
+    assert.equal(child.signal, null, "Performance child signal");
     assert.ok(
       milliseconds(child.startMs) &&
         milliseconds(child.durationMs) &&
@@ -215,8 +249,10 @@ function validateSample(sample, workload) {
   assert.ok(
     Object.values(census).every(
       (phase) =>
-        phase.firstMs >= census.execution.firstMs &&
-        phase.lastMs <= census["execution-terminal"].lastMs,
+        (phase === census.execution ||
+          phase.firstMs >= census.execution.lastMs) &&
+        (phase === census["execution-terminal"] ||
+          phase.lastMs <= census["execution-terminal"].firstMs),
     ) &&
       census.source.firstMs <= census.terminal.firstMs &&
       census.source.lastMs <= census.terminal.lastMs,
@@ -234,25 +270,42 @@ function validateSample(sample, workload) {
     pruned,
     "Performance census directory exclusions",
   );
-  if (sample.census !== undefined)
-    assert.deepEqual(
-      sample.census,
-      {
-        inventoryMemberCount: String(members),
-        excludedSourceCount: String(excluded),
-        prunedDirectoryCount: String(pruned),
-      },
-      "Performance census outcome",
-    );
+  const { requestId, originalPhysicalSha256, candidatePhysicalSha256 } = sample;
+  assert.match(
+    requestId,
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u,
+    "Performance request",
+  );
+  assert.match(originalPhysicalSha256, /^[a-f0-9]{64}$/u);
+  assert.match(candidatePhysicalSha256, /^[a-f0-9]{64}$/u);
+  const session = { schemaVersion: 7, requestId };
+  const scope = { kind: "repository", policy: "repository" };
+  const clean = workload.changed === 0;
+  assert.deepEqual(
+    sample.census,
+    {
+      ...session,
+      type: "execution-terminal",
+      operation: "check",
+      operationScope: { ...scope, completeRepositoryCheck: true },
+      inventoryComplete: true,
+      linkedExpectationsComplete: true,
+      sourceObservationsComplete: true,
+      diagnosticsComplete: true,
+      domainComplete: false,
+      qualityPassed: clean,
+      contractSatisfied: clean,
+      inventoryMemberCount: String(members),
+      excludedSourceCount: String(excluded),
+      prunedDirectoryCount: String(pruned),
+    },
+    "Performance census outcome",
+  );
   if (check) {
-    assert.deepEqual(
-      terminal,
-      {
-        type: "execution-terminal",
-        inventoryMemberCount: String(members),
-      },
-      "Performance check outcome",
-    );
+    assert.ok(clean, "Performance check must pass");
+    assert.equal(sample.preflight, undefined);
+    assert.equal(candidatePhysicalSha256, emptySha256);
+    assert.deepEqual(terminal, sample.census, "Performance check outcome");
     return;
   }
   assert.equal(
@@ -266,7 +319,7 @@ function validateSample(sample, workload) {
     "Performance rewrite closure",
   );
   assert.ok(
-    phases.rewrite.source?.count >= members &&
+    phases.rewrite.source?.count === members &&
       phases.rewrite.terminal?.count === phases.rewrite.source.count,
     "Performance rewrite source outcomes",
   );
@@ -279,7 +332,8 @@ function validateSample(sample, workload) {
     Object.values(phases.rewrite).every(
       (phase) =>
         phase.firstMs >= census["execution-terminal"].lastMs &&
-        phase.lastMs <= phases.rewrite["write-terminal"].lastMs,
+        (phase === phases.rewrite["write-terminal"] ||
+          phase.lastMs <= phases.rewrite["write-terminal"].firstMs),
     ) &&
       phases.rewrite.source.firstMs <= phases.rewrite.terminal.firstMs &&
       phases.rewrite.source.lastMs <= phases.rewrite.terminal.lastMs &&
@@ -287,16 +341,50 @@ function validateSample(sample, workload) {
         phases.rewrite["write-preflight"].firstMs &&
       (!phases.rewrite.written ||
         phases.rewrite.written.firstMs >=
-          phases.rewrite["write-preflight"].firstMs),
+          phases.rewrite["write-preflight"].lastMs),
     "Performance rewrite phase order",
+  );
+  const subject = {
+    ...session,
+    operation: "format",
+    selectionBasis: "all",
+    operationScope: { ...scope, completeRepositoryCheck: false },
+    selectedPathCount: String(members),
+    changedPathCount: String(workload.changed),
+    skippedPathCounts: {
+      protected: "0",
+      preserved: "0",
+      stream: "0",
+      nonphysical: "0",
+      ignored: "0",
+    },
+    preflightComplete: true,
+  };
+  assert.deepEqual(
+    sample.preflight,
+    {
+      ...subject,
+      type: "write-preflight",
+      checkedPhysicalSha256: originalPhysicalSha256,
+      selectedPhysicalSha256: originalPhysicalSha256,
+    },
+    "Performance rewrite preflight outcome",
+  );
+  assert.equal(
+    originalPhysicalSha256 === candidatePhysicalSha256,
+    clean,
+    "Performance candidate identities",
   );
   assert.deepEqual(
     terminal,
     {
+      ...subject,
       type: "write-terminal",
       complete: true,
-      selectedPathCount: String(members),
-      changedPathCount: String(workload.changed),
+      qualityPassed: true,
+      findingCount: "0",
+      writesComplete: true,
+      sourceObservationsComplete: true,
       writtenPathCount: String(workload.changed),
     },
     "Performance format outcome",
@@ -314,6 +402,7 @@ export function validatePerformance(report, { source, node, os, operation }) {
   assert.equal(report.environment.node, `v${node}`);
   const platform = os.startsWith("windows") ? "win32" : "linux";
   assert.equal(report.environment.platform, platform);
+  assert.equal(report.environment.arch, "x64", "Performance architecture");
   assert.ok(operation === "check" || operation === "format");
   assert.equal(report.workload.operation, operation);
   assert.ok(
@@ -332,10 +421,20 @@ export function validatePerformance(report, { source, node, os, operation }) {
   assert.match(report.identities[0].sourceSha256, /^[a-f0-9]{64}$/u);
   assert.equal(report.samples.length, report.workload.repetitions);
   assert.equal(report.observations.length, report.workload.repetitions + 1);
+  const requests = new Set();
   for (const [index, sample] of report.samples.entries()) {
     assert.equal(sample.variant, "candidate");
     assert.ok(Number.isFinite(sample.wallMs) && sample.wallMs > 0);
     assert.equal(sample.repetition, index);
+    assert.deepEqual(
+      sample.runtime,
+      {
+        node: report.environment.node,
+        platform,
+        arch: report.environment.arch,
+      },
+      "Performance worker runtime",
+    );
     assert.deepEqual(sample.identity, report.identities[0].nativeIdentity);
     assert.deepEqual(
       sample.tree,
@@ -346,6 +445,8 @@ export function validatePerformance(report, { source, node, os, operation }) {
       ),
     );
     validateSample(sample, report.workload);
+    assert.ok(!requests.has(sample.requestId), "Reused performance trial");
+    requests.add(sample.requestId);
   }
   for (const [index, tree] of report.observations.entries()) {
     assert.equal(tree.variant, "candidate");
@@ -420,15 +521,34 @@ export function validateQualificationPerformance(report, context) {
   // Each inventory reads the Git root and index. No-op formatting checks
   // permissions in two batches, once on either side of the final rescan.
   const scan = [
-    ["other", 0],
+    ["git-root", 0],
     ["git-census", 0],
   ];
   const guard = [...scan, ["git-ignore", 1]];
   const children = [...scan, ...scan];
   if (operation === "format") children.push(...guard, ...scan, ...guard);
+  // The fixed warmup runs the identical command. Its raw supervisor record
+  // survives even though the timing summary excludes the warmup.
+  validateProcessDomain(
+    report.observations[0],
+    report.environment.platform,
+    undefined,
+    children.length,
+  );
+  // Ordered physicalIdentity frames for the two checked-in workflow recipes,
+  // computed from the policy and each known JSON filename and byte sequence.
+  const subject =
+    operation === "check"
+      ? "a8123f2420ee0684ebf5d6fbdc6d59da91c8ffbdf624b27aa6c37871455ffabe"
+      : "788c1ae613df698c043551065a19a1182fb4f24e9f98ae6b7e51dbe68f5934c9";
   for (const sample of report.samples) {
     assert.ok(sample.census, "Missing qualification census");
     validateNoOpSample(sample, report.workload);
+    assert.equal(
+      sample.originalPhysicalSha256,
+      subject,
+      "Qualification physical inputs differ from the fixture",
+    );
     assert.deepEqual(
       sample.children.map(({ role, code }) => [role, code]),
       children,
@@ -445,11 +565,6 @@ export function validateQualificationPerformance(report, context) {
         Object.keys(rewrite).sort(),
         ["source", "terminal", "write-preflight", "write-terminal"],
         "Unexpected qualification rewrite event",
-      );
-      assert.equal(
-        rewrite.source.count,
-        expected.files + 1,
-        "Unexpected qualification rewrite membership",
       );
     }
   }

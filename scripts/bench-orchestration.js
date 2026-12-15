@@ -306,7 +306,7 @@ try {
       }
       const identity = identities.find((entry) => entry.variant === variant),
         counts = Object.fromEntries(
-          ["git-ignore", "git-census", "other"].map((role) => [
+          ["git-root", "git-ignore", "git-census", "other"].map((role) => [
             role,
             result.children.filter((entry) => entry.role === role).length,
           ]),

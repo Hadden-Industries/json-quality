@@ -34,8 +34,31 @@ async function observe(t, fault) {
       '  tree.failures=[{phase:"scratch",type:"RuntimeError",message:"stage cleanup failed"}];',
       "  break;",
       'case "domain-elapsed": delete tree.elapsedMs; break;',
+      'case "domain-zero": tree.elapsedMs=0; break;',
+      'case "domain-exceeds-wall": tree.elapsedMs=1e9; break;',
+      'case "command-exceeds-domain":',
+      'case "commands-exceed-domain": {',
+      '  const lines=tree.stdout.split("\\n");',
+      "  const index=lines.findIndex((line)=>line.startsWith(marker));",
+      "  const samples=JSON.parse(lines[index].slice(marker.length));",
+      "  if (" +
+        JSON.stringify(fault) +
+        ' === "command-exceeds-domain") samples[0].commandMs=tree.elapsedMs+1;',
+      "  else for (const sample of samples) sample.commandMs=tree.elapsedMs*0.75;",
+      "  lines[index]=marker+JSON.stringify(samples);",
+      '  tree.stdout=lines.join("\\n");',
+      "  break;",
+      "}",
+      'case "surplus-lf": tree.stdout+="\\n"; break;',
+      'case "surplus-record": tree.stdout+="{}\\n"; break;',
+      'case "missing-final-lf": tree.stdout=tree.stdout.slice(0,-1); break;',
+      'case "wrong-sample-interval": tree.sampleIntervalMs=-10; break;',
+      'case "wrong-count-meaning": tree.processCountMeaning="unknown process accounting"; break;',
       'case "joined":',
       '  if(tree.stdout.includes("selected-protected")) tree.stdout=tree.stdout.replace("\\n"+marker,marker);',
+      "  break;",
+      'case "joined-inherited-pair":',
+      '  if(tree.stdout.includes("selected-protected")) tree.stdout=tree.stdout.replace("\\n", "");',
       "  break;",
       'case "marker-in-json":',
       '  tree.stdout=JSON.stringify({type:"failure",message:marker+"[]"})+"\\n";',
@@ -100,13 +123,33 @@ test("a quiescent genuine supervisor and the authored data root earn timing cred
   assert.ok(report.summaries.every((row) => row.accepted === row.observed));
   const tree = report.trials[0].processDomain;
   assert.ok(Number.isFinite(tree.elapsedMs) && tree.elapsedMs >= 0);
+  assert.equal(tree.sampleIntervalMs, 10);
   const windows = {
     ...tree,
     platform: "win32",
     method: "windows-job",
     metric: "peak-committed-bytes",
     processCount: 2,
+    processCountMeaning: "total processes including gated worker",
   };
+  const linux = {
+    ...tree,
+    platform: "linux",
+    method: "linux-process-group",
+    metric: "sampled-sum-rss-bytes",
+    processCount: 1,
+    processCountMeaning:
+      "sampled PID/start-time identities including gated worker; short processes may be missed",
+  };
+  validateProcessDomain(linux, "linux");
+  assert.throws(
+    () =>
+      validateProcessDomain(
+        { ...linux, processCountMeaning: windows.processCountMeaning },
+        "linux",
+      ),
+    /Process-domain/iu,
+  );
   validateProcessDomain(windows, "win32");
   assert.throws(
     () => validateProcessDomain({ ...windows, processCount: 1 }, "win32"),
@@ -128,6 +171,10 @@ test("a quiescent genuine supervisor and the authored data root earn timing cred
     ["elapsedMs", null],
     ["elapsedMs", -1],
     ["elapsedMs", Infinity],
+    ["sampleIntervalMs", undefined],
+    ["sampleIntervalMs", -10],
+    ["processCountMeaning", undefined],
+    ["processCountMeaning", "unknown process accounting"],
     ["error", "observer error"],
     ["error", null],
     ["cleanupError", "cleanup error"],
@@ -147,6 +194,11 @@ test("a quiescent genuine supervisor and the authored data root earn timing cred
   }
   for (const trial of report.trials) {
     assert.equal(trial.dataRootVerification.status, "passed");
+    assert.ok(
+      trial.samples.reduce((sum, sample) => sum + sample.commandMs, 0) <=
+        trial.processDomain.elapsedMs &&
+        trial.processDomain.elapsedMs <= trial.wallMs,
+    );
     const observed = new Map(trial.dataRootVerification.observed);
     assert.equal(observed.get("unrelated"), "directory");
     assert.equal(
@@ -169,6 +221,27 @@ test("a contradictory process-domain receipt retains timings without credit", as
 for (const [fault, issue] of [
   ["domain-failure", /Process-domain failure evidence/u],
   ["domain-elapsed", /Process-domain elapsed time/u],
+  ["wrong-sample-interval", /Process-domain.*sampl/iu],
+  ["wrong-count-meaning", /Process-domain.*count/iu],
+  [
+    "domain-zero",
+    /Selection timing exceeds the enclosing process observation/u,
+  ],
+  [
+    "domain-exceeds-wall",
+    /Selection timing exceeds the enclosing process observation/u,
+  ],
+  [
+    "command-exceeds-domain",
+    /Selection timing exceeds the enclosing process observation/u,
+  ],
+  [
+    "commands-exceed-domain",
+    /Selection timing exceeds the enclosing process observation/u,
+  ],
+  ["surplus-lf", /Unexpected output after the worker report/u],
+  ["surplus-record", /Unexpected output after the worker report/u],
+  ["missing-final-lf", /Incomplete worker report line/u],
 ]) {
   test(
     fault + " keeps both raw timings from a rejected process-domain receipt",
@@ -179,20 +252,36 @@ for (const [fault, issue] of [
       if (fault === "domain-failure") {
         assert.match(last.processDomain.cleanupError, /stage cleanup failed/u);
         assert.equal(last.processDomain.failures[0].phase, "scratch");
-      } else assert.ok(!Object.hasOwn(last.processDomain, "elapsedMs"));
+      } else if (fault === "domain-elapsed") {
+        assert.ok(!Object.hasOwn(last.processDomain, "elapsedMs"));
+      } else if (fault === "commands-exceed-domain") {
+        const durations = last.samples.map((sample) => sample.commandMs);
+        const { elapsedMs } = last.processDomain;
+        assert.ok(durations.every((duration) => duration <= elapsedMs));
+        assert.ok(durations[0] + durations[1] > elapsedMs);
+      }
       assert.match(last.issues.join(" "), issue);
       assertAdverseSamples(report, last, 2);
     },
   );
 }
 
-test("a missing inherited LF withholds credit but preserves both worker timings", async (t) => {
-  const { child, report, last } = await observe(t, "joined");
-  assert.equal(child.status, 1, child.stderr);
-  assert.equal(last.case, "selected-protected");
-  assert.match(last.issues.join(" "), /Missing LF after inherited failure/u);
-  assertAdverseSamples(report, last, 2);
-});
+for (const [fault, issue] of [
+  ["joined", /Missing LF after inherited failure/u],
+  ["joined-inherited-pair", /JSON/u],
+]) {
+  test(
+    fault +
+      " inherited framing withholds credit but preserves both worker timings",
+    async (t) => {
+      const { child, report, last } = await observe(t, fault);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(last.case, "selected-protected");
+      assert.match(last.issues.join(" "), issue);
+      assertAdverseSamples(report, last, 2);
+    },
+  );
+}
 
 test("a worker marker inside inherited JSON does not introduce observations", async (t) => {
   const { child, report, last } = await observe(t, "marker-in-json");

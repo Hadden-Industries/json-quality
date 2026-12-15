@@ -47,21 +47,26 @@ function performanceFixture(
   const format = operation === "format";
   const files = format ? 50 : 30;
   const members = files + 1;
-  const roles = ["other", "git-census", "other", "git-census"];
-  if (format)
-    roles.push(
-      "other",
-      "git-census",
-      "git-ignore",
-      "other",
-      "git-census",
-      "other",
-      "git-census",
-      "git-ignore",
-    );
+  const scan = ["git-root", "git-census"];
+  const roles = [...scan, ...scan];
+  if (format) roles.push(...scan, "git-ignore", ...scan, ...scan, "git-ignore");
+  const commands = {
+    "git-root": ["rev-parse", "--show-prefix", "--is-inside-work-tree"],
+    "git-census": ["ls-files", "--stage", "-z"],
+    "git-ignore": [
+      "check-ignore",
+      "--stdin",
+      "-z",
+      "--no-index",
+      "--verbose",
+      "--non-matching",
+    ],
+  };
   const children = roles.map((role, index) => ({
     role,
-    startMs: 1 + index,
+    command: ["git", "-C", "<fixture>", ...commands[role]],
+    signal: null,
+    startMs: [2, 3, 26, 27, 31, 32, 33, 40, 41, 47.5, 48.5, 49.5][index],
     durationMs: 0.5,
     code: role === "git-ignore" ? 1 : 0,
   }));
@@ -83,6 +88,10 @@ function performanceFixture(
     metric: windows ? "peak-committed-bytes" : "sampled-sum-rss-bytes",
     peakBytes: 1024,
     samples: 2,
+    sampleIntervalMs: 10,
+    processCountMeaning: windows
+      ? "total processes including gated worker"
+      : "sampled PID/start-time identities including gated worker; short processes may be missed",
     processCount: 2 + children.length,
   };
   const phase = (count, firstMs, lastMs = firstMs) => ({
@@ -91,9 +100,93 @@ function performanceFixture(
     lastMs,
   });
   const census = {
+    type: "execution-terminal",
+    operation: "check",
+    operationScope: {
+      kind: "repository",
+      policy: "repository",
+      completeRepositoryCheck: true,
+    },
+    inventoryComplete: true,
+    linkedExpectationsComplete: true,
+    sourceObservationsComplete: true,
+    diagnosticsComplete: true,
+    domainComplete: false,
+    qualityPassed: true,
+    contractSatisfied: true,
     inventoryMemberCount: String(members),
     excludedSourceCount: "0",
     prunedDirectoryCount: "0",
+  };
+  const originalPhysicalSha256 = format
+    ? "788c1ae613df698c043551065a19a1182fb4f24e9f98ae6b7e51dbe68f5934c9"
+    : "a8123f2420ee0684ebf5d6fbdc6d59da91c8ffbdf624b27aa6c37871455ffabe";
+  const subject = {
+    operation: "format",
+    selectionBasis: "all",
+    operationScope: {
+      kind: "repository",
+      policy: "repository",
+      completeRepositoryCheck: false,
+    },
+    selectedPathCount: String(members),
+    changedPathCount: "0",
+    skippedPathCounts: {
+      protected: "0",
+      preserved: "0",
+      stream: "0",
+      nonphysical: "0",
+      ignored: "0",
+    },
+    preflightComplete: true,
+  };
+  const outcomes = (repetition) => {
+    const seed = createHash("sha256")
+      .update([source, node, os, operation, repetition].join("/"))
+      .digest("hex");
+    const requestId = [
+      seed.slice(0, 8),
+      seed.slice(8, 12),
+      seed.slice(12, 16),
+      seed.slice(16, 20),
+      seed.slice(20, 32),
+    ].join("-");
+    const session = {
+      requestId,
+      schemaVersion: contractCohort.eventSchemaVersion,
+    };
+    return {
+      requestId,
+      originalPhysicalSha256,
+      candidatePhysicalSha256: format
+        ? originalPhysicalSha256
+        : createHash("sha256").digest("hex"),
+      census: { ...session, ...structuredClone(census) },
+      ...(format
+        ? {
+            preflight: {
+              ...session,
+              ...structuredClone(subject),
+              type: "write-preflight",
+              checkedPhysicalSha256: originalPhysicalSha256,
+              selectedPhysicalSha256: originalPhysicalSha256,
+            },
+          }
+        : {}),
+      terminal: format
+        ? {
+            ...session,
+            ...structuredClone(subject),
+            type: "write-terminal",
+            writtenPathCount: "0",
+            qualityPassed: true,
+            findingCount: "0",
+            writesComplete: true,
+            sourceObservationsComplete: true,
+            complete: true,
+          }
+        : { ...session, ...structuredClone(census) },
+    };
   };
   const phases = {
     census: {
@@ -116,7 +209,7 @@ function performanceFixture(
   return {
     schemaVersion: 2,
     status: "passed",
-    environment: { node: `v${node}`, platform: tree.platform },
+    environment: { node: `v${node}`, platform: tree.platform, arch: "x64" },
     workload: {
       operation,
       files,
@@ -148,31 +241,20 @@ function performanceFixture(
       variant: "candidate",
       repetition,
       wallMs: 150,
+      runtime: { node: `v${node}`, platform: tree.platform, arch: "x64" },
       durationMs: 80,
       children: structuredClone(children),
       counts: {
+        "git-root": format ? 5 : 2,
         "git-ignore": format ? 2 : 0,
         "git-census": format ? 5 : 2,
-        other: format ? 5 : 2,
+        other: 0,
       },
       phases: structuredClone(phases),
-      census: { ...census },
+      ...outcomes(repetition),
       peak: { rss: 1024, heapUsed: 512, external: 0, arrayBuffers: 0 },
       managedPeakBytes: "0",
       scratchPeakBytes: "0",
-      terminal:
-        operation === "format"
-          ? {
-              type: "write-terminal",
-              complete: true,
-              selectedPathCount: String(members),
-              changedPathCount: "0",
-              writtenPathCount: "0",
-            }
-          : {
-              type: "execution-terminal",
-              inventoryMemberCount: String(members),
-            },
       identity: { coreSourceInputsSha256, ...structuredClone(versions) },
       tree: { ...tree },
     })),

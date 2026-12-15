@@ -1217,6 +1217,43 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
       const phases = record.performance.check.samples[0].phases.census;
       phases.finding = structuredClone(phases.source);
     },
+    (record) => {
+      record.performance.check.environment.arch = "arm64";
+    },
+    (record) => {
+      record.performance.format.samples[0].runtime.node = "v20.0.0";
+    },
+    (record) => {
+      record.performance.check.samples[0].children[0].command = [
+        "node",
+        "--version",
+      ];
+    },
+    (record) => {
+      record.performance.format.samples[0].terminal.operation = "normalize";
+    },
+    (record) => {
+      record.performance.format.samples[0].terminal.selectedPathCount = "1";
+    },
+    (record) => {
+      const sample = record.performance.format.samples[0];
+      const digest = "0".repeat(64);
+      sample.originalPhysicalSha256 = digest;
+      sample.candidatePhysicalSha256 = digest;
+      sample.preflight.checkedPhysicalSha256 = digest;
+      sample.preflight.selectedPhysicalSha256 = digest;
+    },
+    (record) => {
+      record.performance.format.samples[0].phases.rewrite[
+        "write-terminal"
+      ].firstMs = 31;
+    },
+    (record) => {
+      record.performance.check.samples[0].phases.census.execution.lastMs = 17;
+    },
+    (record) => {
+      record.performance.check.observations[0].sampleIntervalMs = -10;
+    },
   ];
   for (const mutate of mutations) {
     const f = fixture();
@@ -1226,6 +1263,19 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
     mutate(current.receipt.lanes[0]);
     await assert.rejects(verifyProof(current));
   }
+  const understateWarmup = (lanes) => {
+    const lane = lanes.find((item) => item.lane.os.startsWith("windows"));
+    lane.performance.format.observations[0].processCount = 2;
+  };
+  const warmup = fixture();
+  understateWarmup(warmup.records);
+  await assert.rejects(
+    createReceipt({ ...warmup, sleep: noWait }),
+    /process count/u,
+  );
+  const reused = await proof(fixture());
+  understateWarmup(reused.receipt.lanes);
+  await assert.rejects(verifyProof(reused), /process count/u);
   const obsolete = await proof(fixture());
   obsolete.receipt.schemaVersion = 1;
   await assert.rejects(verifyProof(obsolete), /Obsolete aggregate/u);

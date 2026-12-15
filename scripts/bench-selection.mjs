@@ -475,6 +475,7 @@ function invocation(spec, variant, root, id) {
 const record = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
+const milliseconds = (value) => Number.isFinite(value) && value >= 0;
 const decimal = (value) =>
   typeof value === "string" && /^(0|[1-9][0-9]*)$/u.test(value);
 const counts = (value) => record(value) && Object.values(value).every(count);
@@ -1340,8 +1341,7 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
   const operation = spec.check ? "check" : (spec.operation ?? "format");
   if (!record(sample) || !observationCounters(sample, spec))
     return ["invalid observation counter or measurement shape"];
-  if (!Number.isFinite(sample.commandMs) || sample.commandMs < 0)
-    issues.push("Invalid command duration");
+  if (!milliseconds(sample.commandMs)) issues.push("Invalid command duration");
   if (sample.exit !== expectedExit)
     issues.push("expected exit " + expectedExit + ", observed " + sample.exit);
   if (sample.scratchSettled !== true || sample.scratchSampleError !== null)
@@ -1793,10 +1793,23 @@ async function runCase(variant, source, spec, repetition) {
     );
     validateProcessDomain(tree, process.platform, stderr, observedChildStarts);
     assert.equal(child.status, 0, child.stderr);
+    // The calls run serially inside the worker. Valid durations provide a
+    // lower bound even when a sibling timing is missing or malformed.
+    const serializedCommandMs = measured.reduce(
+      (total, sample) =>
+        total + (milliseconds(sample?.commandMs) ? sample.commandMs : 0),
+      0,
+    );
+    assert.ok(
+      milliseconds(run.wallMs) &&
+        serializedCommandMs <= tree.elapsedMs &&
+        tree.elapsedMs <= run.wallMs,
+      "Selection timing exceeds the enclosing process observation",
+    );
     assert.equal(offset, 0, "Missing LF after inherited failure");
     assert.ok(outputText.endsWith("\n"), "Incomplete worker report line");
     assert.ok(
-      !lines.slice(boundary + 1).some(Boolean),
+      lines.length === boundary + 2 && lines[boundary + 1] === "",
       "Unexpected output after the worker report",
     );
     const inherited = new Map();

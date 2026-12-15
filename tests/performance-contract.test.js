@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
+  performancePaths,
   validatePerformance,
   validateProcessDomain,
 } from "../scripts/performance-contract.js";
@@ -14,6 +15,16 @@ import { temporaryDirectory } from "./temporary-directory.js";
 const controller = fileURLToPath(
   new URL("../scripts/bench-orchestration.js", import.meta.url),
 );
+
+test("committed and measured workload inputs include policy and native authorities", () => {
+  for (const path of [
+    "assets/default-json-quality-policy.json",
+    "assets/json-quality-policy-inputs.json",
+    "native/prebuilt/linux-x64/component.json",
+    "native/prebuilt/win32-x64/component.json",
+  ])
+    assert.ok(performancePaths.includes(path), path);
+});
 
 for (const operation of ["check", "format"]) {
   test(
@@ -51,6 +62,31 @@ for (const operation of ["check", "format"]) {
       validatePerformance(report, context);
       const sample = report.samples[0];
       const variants = [
+        [
+          (item) => {
+            item.children[0].command[2] = "another-root";
+          },
+          /Performance Git command/u,
+        ],
+        [
+          (item) => {
+            item.children[0].signal = "SIGTERM";
+          },
+          /Performance child signal/u,
+        ],
+        [
+          (item) => {
+            item.phases.census["execution-terminal"].firstMs =
+              item.phases.census.source.firstMs;
+          },
+          /Performance census phase order/u,
+        ],
+        [
+          (item) => {
+            item.census.sourceObservationsComplete = false;
+          },
+          /Performance census outcome/u,
+        ],
         [
           (item) => {
             item.durationMs = -1;
@@ -97,6 +133,31 @@ for (const operation of ["check", "format"]) {
       ];
       if (operation === "format") {
         variants.push(
+          [
+            (item) => {
+              item.preflight.selectionBasis = "named";
+            },
+            /Performance rewrite preflight outcome/u,
+          ],
+          [
+            (item) => {
+              item.terminal.operation = "normalize";
+            },
+            /Performance format outcome/u,
+          ],
+          [
+            (item) => {
+              item.terminal.changedPathCount = "0";
+            },
+            /Performance format outcome/u,
+          ],
+          [
+            (item) => {
+              item.phases.rewrite["write-terminal"].firstMs =
+                item.phases.rewrite.source.firstMs;
+            },
+            /Performance rewrite phase order/u,
+          ],
           [
             (item) => {
               delete item.phases.rewrite["write-preflight"];
@@ -148,6 +209,8 @@ for (const operation of ["check", "format"]) {
           platform: "linux",
           method: "linux-process-group",
           metric: "sampled-sum-rss-bytes",
+          processCountMeaning:
+            "sampled PID/start-time identities including gated worker; short processes may be missed",
           processCount: 1,
         },
         "linux",

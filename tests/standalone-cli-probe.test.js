@@ -2,13 +2,7 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -101,7 +95,15 @@ function prepareNpmBin({ root, packageRoot }) {
       join(bin, "json-quality.cmd"),
       `@echo off\r\nnode "${entry}" %*\r\n`,
     );
-  } else symlinkSync(entry, join(bin, "json-quality"));
+  } else {
+    // The checkout entry is a Node input file, not an executable npm bin.
+    const quotedEntry = "'" + entry.replaceAll("'", "'\\''") + "'";
+    writeFileSync(
+      join(bin, "json-quality"),
+      `#!/bin/sh\nexec node ${quotedEntry} "$@"\n`,
+      { flag: "wx", mode: 0o755 },
+    );
+  }
 }
 
 test("the standalone installer probe refuses a sibling stage left by a successful child", async (t) => {

@@ -280,7 +280,7 @@ test("mixed repetitions retain rejected timings without including them in the su
       "const index = lines.findIndex(line => line.startsWith(marker));",
       "const samples = JSON.parse(lines[index].slice(marker.length));",
       'const repetition = Number(samples[0].id.split("-").at(-2));',
-      "for (const sample of samples) sample.commandMs = [20, 10, 1000][repetition];",
+      "for (const sample of samples) sample.commandMs = [20, 10, Math.min(1000, tree.elapsedMs / 3)][repetition];",
       "lines[index] = marker + JSON.stringify(samples);",
       'tree.stdout = lines.join("\\n");',
       'if (repetition === 2) fs.appendFileSync(__filename, "\\n");',
@@ -307,12 +307,13 @@ test("mixed repetitions retain rejected timings without including them in the su
   );
   const mixed = report.trials.filter((trial) => trial.case === name);
   assert.match(mixed[2].issues[0], /Measurement inputs changed/u);
+  const rejectedMs = Math.min(1000, mixed[2].processDomain.elapsedMs / 3);
   assert.deepEqual(
     mixed.map((trial) => trial.samples.map((sample) => sample.commandMs)),
     [
       [20, 20],
       [10, 10],
-      [1000, 1000],
+      [rejectedMs, rejectedMs],
     ],
   );
   const summaries = report.summaries.filter((summary) => summary.case === name);
