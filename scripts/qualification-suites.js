@@ -68,13 +68,18 @@ export function runQualificationSuite(
   const started = performance.now();
   let status = "failed";
   try {
-    native(process.execPath, ["--test", "--test-concurrency=1", ...files], {
-      cwd,
-      env,
-      timeout: budgets.suite,
-      phase: suite + "-source-suite",
-      logFailureOutput: false,
-    });
+    // Older Node versions default to TAP in CI. Keep failing tests in the retained tail.
+    native(
+      process.execPath,
+      ["--test", "--test-reporter=spec", "--test-concurrency=1", ...files],
+      {
+        cwd,
+        env,
+        timeout: budgets.suite,
+        phase: suite + "-source-suite",
+        logFailureOutput: false,
+      },
+    );
     status = "passed";
   } catch (error) {
     const output =
