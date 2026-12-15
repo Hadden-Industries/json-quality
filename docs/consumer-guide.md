@@ -262,12 +262,14 @@ Existing semantic hashing/canonicalization protocols must not be replaced by for
 
 ### Preview and apply a repository rewrite
 
-[![Guarded rewrite flow with refusal before writes and confirmed or uncertain partial completion after writes begin.](diagrams/guarded-rewrite.svg)](diagrams/guarded-rewrite.svg)
+[![Preflight checks the selection. A failure during staging, rechecking, replacement or verification stops the batch.](diagrams/guarded-rewrite.svg)](diagrams/guarded-rewrite.svg)
 
-Preflight the complete selection before writing, then stage, recheck, replace and verify each file.
+Preflight the complete selection before writing.
+For each eligible file with changes, stage the new bytes, recheck the original, replace it and verify the result.
 Preflight refusal changes nothing.
-A later failure stops the batch and reports confirmed writes and any uncertain path; confirmed writes are not rolled back.
-The policy is replaced last.
+A later failure stops the batch and reports confirmed writes and any uncertain path.
+Completed writes remain in place.
+If the policy changes, the writer replaces it last.
 Open the diagram for a full-size view.
 
 For repository effects, consume the retained `session.check()` to completion, then iterate `session.rewrite("format", { files })` or `session.rewrite("normalize", { files })`.

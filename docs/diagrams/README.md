@@ -21,11 +21,17 @@ Markdown embeds link to the full-size SVG for zooming and include short alternat
 The adjacent prose provides the complete essential explanation without requiring the image.
 Keep that explanation consistent with the SVG's title and description.
 
-Guides use relative Markdown image paths, so GitHub resolves images within the selected branch or tag and installed documentation resolves the packaged files.
-The npm package page displays the root README and links to these guides; it does not host the package's documentation tree as a website.
-The README's visual-guide links use explicit GitHub URLs pinned to the package version, projected from the existing release template variable.
-They do not depend on npm rewriting relative URLs and resolve when the corresponding release tag is available.
-Only the six SVG exports ship in the package; the authoring HTML and this maintenance guide remain in the repository.
+## Where readers find the diagrams
+
+The npm package includes the root README.
+Its links point to the guides on GitHub at the matching release tag.
+Each guide uses relative image paths so the diagram and text come from the same revision.
+The HTML sources, SVG exports and this maintenance guide stay in the repository.
+
+Keep release diagrams independent of version numbers.
+Document any release-specific prerequisites in the [release runbook](../release-operations.md#rehearse-restoration-before-staging).
+Check labels and branches against the implementation when a workflow changes.
+The export check verifies that the SVG matches the HTML, but it cannot verify the workflow itself.
 
 ## Figure ownership
 

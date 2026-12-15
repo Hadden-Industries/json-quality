@@ -7,12 +7,12 @@ If an effect may already have reached npm or GitHub, start with [failure and rec
 The release writer stages one npm archive for owner review.
 Each embedded component needs its own authenticated production record.
 
-[![Release handoffs from restoration rehearsal through staged inspection, owner approval and independent archive verification.](diagrams/release-handoffs.svg)](diagrams/release-handoffs.svg)
+[![The owner approves npm publication before public install tests and accepts their results before GitHub archival.](diagrams/release-handoffs.svg)](diagrams/release-handoffs.svg)
 
 Reuse qualified archives and [rehearse restoration](#rehearse-restoration-before-staging) on both hosts when the release requires a rehearsal.
 Have the owner review identities and receipts, sign the tag and choose the npm channel.
 Approve the exact single stage before the public Windows and Ubuntu consumer jobs run.
-Verify the public family, archive the immutable release and confirm availability against the reviewed channel decision.
+After the owner accepts the public install results, archive the immutable release and confirm availability against the reviewed channel decision.
 Direct `latest` publication does not require a later pilot-to-latest promotion.
 Open the diagram for a full-size view.
 

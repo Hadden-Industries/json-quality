@@ -68,14 +68,15 @@
               Reconcile before continuing a release
             </title>
             <desc id="release-recovery-desc">
-              Stop the writer and inspect the original journal and provider
-              state. A missing receipt or 404 cannot rule out a write. Preserve
-              unresolved evidence. For a successful archive writer with delayed
-              visibility, run the read-only observer against the original run
-              and attempt. Reconcile a failed writer before any further effect.
-              A restore needs a separate owner decision. Guard the original
-              companion labels when returning to 1.0.2 and require fresh
-              approval to promote 2.0.0 again.
+              Stop the failed writer and check its journal against the
+              provider’s records. A missing receipt or a 404 response cannot
+              rule out a write. Keep unresolved operations blocked and retain
+              the evidence. Reconcile the original outcome before authorizing
+              any remaining writes. If a successful archive is slow to appear,
+              run the read-only observer against the original run and attempt.
+              Restoration requires a separate owner decision. When restoring a
+              legacy package family, guard its original companion labels. Obtain
+              fresh approval before promoting again.
             </desc>
             <defs>
               <marker
@@ -234,8 +235,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="288.0" dy="0">Original effect</tspan>
-                <tspan x="288.0" dy="30">is settled?</tspan>
+                <tspan x="288.0" dy="0">Is the outcome</tspan>
+                <tspan x="288.0" dy="30">known?</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -326,8 +327,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="288.0" dy="0">Guard previous results</tspan>
-                <tspan x="288.0" dy="30">run only approved steps</tspan>
+                <tspan x="288.0" dy="0">Verify prior results</tspan>
+                <tspan x="288.0" dy="30">Run approved steps only</tspan>
               </text>
             </g>
             <text
@@ -345,13 +346,15 @@
           </svg>
         </div>
         <figcaption>
-          Stop the writer and inspect the original journal and provider state. A
-          missing receipt or 404 cannot rule out a write. Preserve unresolved
-          evidence. For a successful archive writer with delayed visibility, run
-          the read-only observer against the original run and attempt. Reconcile
-          a failed writer before any further effect. A restore needs a separate
-          owner decision. Guard the original companion labels when returning to
-          1.0.2 and require fresh approval to promote 2.0.0 again.
+          Stop the failed writer and check its journal against the provider’s
+          records. A missing receipt or a 404 response cannot rule out a write.
+          Keep unresolved operations blocked and retain the evidence. Reconcile
+          the original outcome before authorizing any remaining writes. If a
+          successful archive is slow to appear, run the read-only observer
+          against the original run and attempt. Restoration requires a separate
+          owner decision. When restoring a legacy package family, guard its
+          original companion labels. Obtain fresh approval before promoting
+          again.
         </figcaption>
       </figure>
     </main>

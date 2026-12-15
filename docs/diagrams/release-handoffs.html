@@ -68,14 +68,15 @@
               Release automation and owner handoffs
             </title>
             <desc id="release-handoffs-desc">
-              Reuse qualified 2.0.0 bytes or explicitly request fresh
-              qualification. Rehearse restoration to 1.0.2 and return on Windows
-              and Linux. The owner reviews both receipts, signs the tag and
-              selects the npm channel. Stage one package. The owner downloads
-              and compares the staged bytes before approving that item with npm
-              2FA. Verify public installs on both platforms. After owner
-              acceptance, archive on GitHub and independently confirm
-              immutability, assets and defaults.
+              Reuse qualified bytes or explicitly request fresh qualification.
+              When the release requires a restore rehearsal, verify the round
+              trip on both supported platforms. The owner reviews the evidence,
+              signs the tag and chooses the npm channel. Automation stages one
+              npm archive. The owner compares the staged bytes and approves
+              publication with npm two-factor authentication. After publication,
+              test public installs on both platforms. The owner accepts the
+              results for GitHub archival. Archive the release, then
+              independently verify immutability, assets and defaults.
             </desc>
             <defs>
               <marker
@@ -193,8 +194,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="256.0" dy="0">Qualify 2.0.0 and</tspan>
-                <tspan x="256.0" dy="30">rehearse 1.0.2 restore</tspan>
+                <tspan x="256.0" dy="0">Qualify the package</tspan>
+                <tspan x="256.0" dy="30">Rehearse if required</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -216,7 +217,7 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Review receipts, sign tag</tspan>
+                <tspan x="704.0" dy="0">Review proof, sign tag</tspan>
                 <tspan x="704.0" dy="30">and choose npm channel</tspan>
               </text>
             </g>
@@ -262,7 +263,7 @@
                 fill="#1d2733"
               >
                 <tspan x="704.0" dy="0">Compare staged bytes</tspan>
-                <tspan x="704.0" dy="30">and approve with 2FA</tspan>
+                <tspan x="704.0" dy="30">Publish with npm 2FA</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -307,8 +308,8 @@
                 font-size="24"
                 fill="#1d2733"
               >
-                <tspan x="704.0" dy="0">Accept verified results</tspan>
-                <tspan x="704.0" dy="30">for publication</tspan>
+                <tspan x="704.0" dy="0">Accept test results</tspan>
+                <tspan x="704.0" dy="30">for GitHub archival</tspan>
               </text>
             </g>
             <g data-node="true">
@@ -362,13 +363,15 @@
           </svg>
         </div>
         <figcaption>
-          Reuse qualified 2.0.0 bytes or explicitly request fresh qualification.
-          Rehearse restoration to 1.0.2 and return on Windows and Linux. The
-          owner reviews both receipts, signs the tag and selects the npm
-          channel. Stage one package. The owner downloads and compares the
-          staged bytes before approving that item with npm 2FA. Verify public
-          installs on both platforms. After owner acceptance, archive on GitHub
-          and independently confirm immutability, assets and defaults.
+          Reuse qualified bytes or explicitly request fresh qualification. When
+          the release requires a restore rehearsal, verify the round trip on
+          both supported platforms. The owner reviews the evidence, signs the
+          tag and chooses the npm channel. Automation stages one npm archive.
+          The owner compares the staged bytes and approves publication with npm
+          two-factor authentication. After publication, test public installs on
+          both platforms. The owner accepts the results for GitHub archival.
+          Archive the release, then independently verify immutability, assets
+          and defaults.
         </figcaption>
       </figure>
     </main>
