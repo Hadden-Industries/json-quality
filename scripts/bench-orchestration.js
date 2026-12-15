@@ -3,12 +3,24 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import {
+  lstat,
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  writeFile,
+  rm,
+} from "node:fs/promises";
 import { cpus, freemem, totalmem, tmpdir, release } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { supervisorReceipt } from "./performance-domain.js";
+import {
+  supervisorNeverStarted,
+  supervisorReceipt,
+  validateProcessDomain,
+} from "./performance-domain.js";
 import currentCohort from "../schemas/contract-cohort.json" with { type: "json" };
 import {
   controllerFields,
@@ -82,7 +94,8 @@ if (
   );
 if (values.workload === "normalize" && files === 0)
   throw new TypeError("Normalization benchmark requires a physical file.");
-const scratch = await mkdtemp(join(tmpdir(), "json-quality-benchmark-")),
+const scratchParent = resolve(tmpdir()),
+  scratch = await mkdtemp(join(scratchParent, "json-quality-benchmark-")),
   root = join(scratch, "fixture"),
   document = (index, dirty) =>
     dirty ? `{"value":${index}}` : `{\n  "value": ${index}\n}\n`,
@@ -101,7 +114,8 @@ const scratch = await mkdtemp(join(tmpdir(), "json-quality-benchmark-")),
     repetitions,
     warmups: 1,
   };
-let environment;
+let environment, failure, cleanupError, summaries;
+let safeToRemove = true;
 const reportContext = () => ({
   schemaVersion: 2,
   workload,
@@ -303,6 +317,7 @@ try {
       const identity = identities.find((entry) => entry.variant === variant);
       const current =
         identity.eventSchemaVersion === currentCohort.eventSchemaVersion;
+      safeToRemove = false;
       const before = performance.now(),
         child = spawnSync(
           process.env.PYTHON ?? "python",
@@ -331,6 +346,7 @@ try {
           },
         );
       const wallMs = performance.now() - before;
+      safeToRemove = supervisorNeverStarted(child);
       const {
         tree,
         workloadOutput,
@@ -380,6 +396,23 @@ try {
           !controllerFields.some((field) => Object.hasOwn(observation, field)),
           "Benchmark supervisor supplied controller metadata",
         );
+        assert.ok(
+          Array.isArray(result.children),
+          "Missing benchmark child observations",
+        );
+        // A bad SDK outcome cannot earn timing credit, but a coherent
+        // process receipt can still establish that the fixture is idle.
+        validateProcessDomain(
+          tree,
+          process.platform,
+          stderr,
+          result.children.length,
+        );
+        assert.ok(
+          tree.elapsedMs <= wallMs,
+          "Performance supervisor exceeds wall time",
+        );
+        safeToRemove = true;
         if (current) {
           assert.ok(
             !controllerFields.some((field) => Object.hasOwn(result, field)),
@@ -395,10 +428,6 @@ try {
             "Benchmark request ID differs from the planned trial",
           );
         }
-        assert.ok(
-          Array.isArray(result.children),
-          "Missing benchmark child observations",
-        );
         const counts = Object.fromEntries(
           ["git-root", "git-ignore", "git-census", "other"].map((role) => [
             role,
@@ -475,7 +504,7 @@ try {
       }
     }
   }
-  const summaries = Object.fromEntries(
+  summaries = Object.fromEntries(
     variants.map(([variant]) => {
       const timings = samples
         .filter((sample) => sample.variant === variant)
@@ -492,49 +521,70 @@ try {
       ];
     }),
   );
-  const report = {
-    ...reportContext(),
-    status: "passed",
-    summaries,
-    timingGate: "diagnostic-only; no calibrated platform budget accepted",
-  };
   for (const [variant, source] of variants)
     if (
       (await sourceIdentity(source)).sourceSha256 !==
       identities.find((entry) => entry.variant === variant).sourceSha256
     )
       throw new Error("Benchmark source changed during sampling.");
-  if (values.output)
-    await writeFile(
-      resolve(values.output),
-      JSON.stringify(report, null, 2) + "\n",
-    );
-  process.stdout.write(
-    JSON.stringify({
-      workload: report.workload,
-      summaries,
-      counts: variants.map(([variant]) => ({
-        variant,
-        firstSample: samples.find((sample) => sample.variant === variant)
-          .counts,
-      })),
-    }) + "\n",
-  );
 } catch (error) {
-  if (values.output)
-    await writeFile(
-      resolve(values.output),
-      JSON.stringify(
-        {
-          ...reportContext(),
-          status: "failed",
-          error: String(error.stack ?? error),
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-  throw error;
+  failure = error instanceof Error ? error : new Error(String(error));
 } finally {
-  await rm(scratch, { recursive: true, force: true });
+  if (safeToRemove) {
+    try {
+      const verified = await realpath(scratch);
+      assert.equal(
+        verified,
+        join(await realpath(scratchParent), basename(scratch)),
+      );
+      assert.ok(
+        (await lstat(scratch)).isDirectory(),
+        "Benchmark scratch directory changed",
+      );
+      await rm(scratch, { recursive: true, force: true });
+    } catch (error) {
+      safeToRemove = false;
+      cleanupError =
+        "Benchmark fixture cleanup failed: " +
+        (error?.message ?? String(error));
+      failure ??= new Error(cleanupError);
+    }
+  }
 }
+
+// Do not publish a passing summary while cleanup can still fail.
+const report = {
+  ...reportContext(),
+  ...(failure
+    ? {
+        status: "failed",
+        error: String(failure.stack ?? failure),
+        ...(safeToRemove ? {} : { retainedScratch: scratch }),
+        ...(cleanupError ? { cleanupError } : {}),
+      }
+    : {
+        status: "passed",
+        summaries,
+        timingGate: "diagnostic-only; no calibrated platform budget accepted",
+      }),
+};
+if (report.retainedScratch)
+  process.stderr.write(
+    "Benchmark fixture retained at " + report.retainedScratch + "\n",
+  );
+if (values.output)
+  await writeFile(
+    resolve(values.output),
+    JSON.stringify(report, null, 2) + "\n",
+  );
+if (failure) throw failure;
+process.stdout.write(
+  JSON.stringify({
+    workload,
+    summaries,
+    counts: identities.map(({ variant }) => ({
+      variant,
+      firstSample: samples.find((sample) => sample.variant === variant).counts,
+    })),
+  }) + "\n",
+);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,6 +17,8 @@ async function observe(t, fault) {
   const observer = join(root, "observer.cjs");
   const output = join(root, "report.json");
   const attestation = join(root, "before-mutation.json");
+  const storageObservation = join(root, "final-storage-observation.json");
+  const sharedCleanup = join(root, "shared-cleanup-attempt.txt");
   const preload = join(root, "supervisor-result.mjs");
   const supervisor = join(project, "scripts/observe-process-tree.py");
   await writeFile(
@@ -108,20 +111,56 @@ async function observe(t, fault) {
       'process.stdout.write(JSON.stringify(tree)+"\\n");',
     ].join("\n"),
   );
-  const outerFault = fault.startsWith("outer-");
-  if (outerFault)
+  const intercept =
+    fault.startsWith("outer-") ||
+    fault.startsWith("storage-") ||
+    fault === "shared-cleanup";
+  if (intercept)
     await writeFile(
       preload,
       [
         'import processes from "node:child_process";',
+        'import { existsSync, writeFileSync } from "node:fs";',
+        'import files from "node:fs/promises";',
         'import { syncBuiltinESMExports } from "node:module";',
         "const spawn = processes.spawnSync;",
+        "let fixture;",
+        ...(fault.startsWith("storage-")
+          ? [
+              "const statfs = files.statfs;",
+              "files.statfs = async function (path, ...args) {",
+              "  if (fixture && path === " + JSON.stringify(root) + ") {",
+              "    writeFileSync(" +
+                JSON.stringify(storageObservation) +
+                ", JSON.stringify({ fixture, exists: existsSync(fixture) }));",
+              '    throw Object.assign(new Error("Injected final statfs failure"), {code:"EIO"});',
+              "  }",
+              "  return statfs.call(this, path, ...args);",
+              "};",
+            ]
+          : []),
+        ...(fault === "shared-cleanup"
+          ? [
+              'import { basename, dirname } from "node:path";',
+              "const rm = files.rm;",
+              "files.rm = async function (path, ...args) {",
+              "  if (dirname(path) === " +
+                JSON.stringify(root) +
+                ' && basename(path).startsWith("json-selection-corpus-")) {',
+              "    writeFileSync(" + JSON.stringify(sharedCleanup) + ", path);",
+              '    throw Object.assign(new Error("Injected shared corpus removal failure"), {code:"EIO"});',
+              "  }",
+              "  return rm.call(this, path, ...args);",
+              "};",
+            ]
+          : []),
         "processes.spawnSync = function (file, argv, options) {",
         "  const result = spawn.call(this, file, argv, options);",
         "  if (argv?.[0] !== " +
           JSON.stringify(observer) +
           " || result.status !== 0) return result;",
         "  const tree = JSON.parse(result.stdout);",
+        "  fixture = options.cwd;",
         "  switch (" + JSON.stringify(fault) + ") {",
         '    case "outer-timeout":',
         '      result.error = Object.assign(new Error("selection supervisor timed out"), {code:"ETIMEDOUT", errno:-4039, syscall:"spawnSync node.exe"});',
@@ -130,6 +169,7 @@ async function observe(t, fault) {
         '      tree.stderr = "inner timeout diagnostic";',
         "      break;",
         '    case "outer-exit":',
+        '    case "storage-after-rejection":',
         "      result.status = 29;",
         '      result.stderr = "outer supervisor diagnostic\\n";',
         '      tree.stderr = "inner workload diagnostic";',
@@ -144,6 +184,12 @@ async function observe(t, fault) {
         '    case "outer-unconfirmed-cleanup":',
         "      delete tree.quiescence;",
         "      break;",
+        '    case "outer-minimal-receipt":',
+        '      result.stdout = JSON.stringify({cleanup:"passed", quiescence:"passed"}) + "\\n";',
+        "      return result;",
+        '    case "outer-contradictory-error":',
+        '      tree.error = "RuntimeError: contradictory supervisor error";',
+        "      break;",
         '    case "outer-benign-stderr":',
         '      result.stderr = "outer supervisor notice\\n";',
         "      break;",
@@ -157,7 +203,7 @@ async function observe(t, fault) {
   const child = spawnSync(
     process.execPath,
     [
-      ...(outerFault ? ["--import", pathToFileURL(preload).href] : []),
+      ...(intercept ? ["--import", pathToFileURL(preload).href] : []),
       join(project, "scripts/bench-selection.mjs"),
       "--candidate",
       project,
@@ -171,6 +217,9 @@ async function observe(t, fault) {
       observer,
       "--selected-only",
       ...(fault === "stage" ? ["--mode", "writes"] : []),
+      ...(fault === "shared-cleanup"
+        ? ["--unrelated-bytes", "192", "--unrelated-files", "3"]
+        : []),
     ],
     { encoding: "utf8", timeout: 360000, windowsHide: true },
   );
@@ -187,23 +236,42 @@ async function observe(t, fault) {
         trial.processDomain.cleanup === "passed",
     );
   const last = report.trials.at(-1);
-  if (!settled && last?.retainedScratch) {
+  if (!settled && last) {
     // The test wrapper can attest to the real, successful cleanup before
     // the injected fault. Only then may the test dispose of its own root.
-    assert.equal(dirname(last.retainedScratch), root);
-    assert.equal(await realpath(last.retainedScratch), last.retainedScratch);
     const genuine = JSON.parse(await readFile(attestation, "utf8"));
-    assert.equal(
-      genuine.fixture,
-      await realpath(join(last.retainedScratch, "data")),
+    const scope = dirname(genuine.fixture);
+    assert.equal(dirname(scope), root);
+    assert.equal(genuine.fixture, join(scope, "data"));
+    if (last.retainedScratch) {
+      assert.equal(last.retainedScratch, scope);
+      assert.equal(await realpath(scope), scope);
+      assert.equal(await realpath(genuine.fixture), genuine.fixture);
+    } else await assert.rejects(realpath(scope), { code: "ENOENT" });
+    const marker = "@@selection-report@@";
+    const tagged = genuine.tree.stdout
+      .split("\n")
+      .find((line) => line.startsWith(marker));
+    assert.ok(tagged);
+    const measured = JSON.parse(tagged.slice(marker.length));
+    assert.ok(Array.isArray(measured) && measured.length);
+    validateProcessDomain(
+      genuine.tree,
+      process.platform,
+      undefined,
+      measured.reduce((sum, sample) => sum + sample.childStarts, 0),
     );
-    validateProcessDomain(genuine.tree, process.platform);
     assert.ok(
       report.trials.slice(0, -1).every((trial) => !trial.retainedScratch),
     );
+    if (fault === "shared-cleanup") {
+      const shared = await readFile(sharedCleanup, "utf8");
+      assert.equal(dirname(shared), root);
+      assert.equal(await realpath(shared), shared);
+    }
     settled = true;
   }
-  return { child, report, last };
+  return { child, report, last, storageObservation, sharedCleanup };
 }
 
 function assertAdverseSamples(report, trial, expected) {
@@ -357,6 +425,123 @@ test("outer stderr alone does not disqualify an otherwise valid worker report", 
       (trial) => trial.observerSignal === null && !trial.retainedScratch,
     ),
   );
+});
+
+test("bare cleanup flags cannot authorize deleting a benchmark fixture", async (t) => {
+  const { child, report, last } = await observe(t, "outer-minimal-receipt");
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.trials.length, 1);
+  assert.equal(last.observerExit, 0);
+  assert.equal(last.observerSignal, null);
+  assert.deepEqual(last.processDomain, {
+    cleanup: "passed",
+    quiescence: "passed",
+  });
+  assert.deepEqual(
+    JSON.parse(last.supervisorOutput.stdout),
+    last.processDomain,
+  );
+  assertAdverseSamples(report, last, 0);
+  await assertRetainedFixture(last);
+});
+
+test("an explicit supervisor error vetoes apparently successful cleanup flags", async (t) => {
+  const { child, report, last } = await observe(t, "outer-contradictory-error");
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.trials.length, 1);
+  assert.equal(last.processDomain.status, "passed");
+  assert.equal(last.processDomain.cleanup, "passed");
+  assert.equal(last.processDomain.quiescence, "passed");
+  assert.match(last.processDomain.error, /contradictory supervisor error/u);
+  assert.match(last.issues.join("\n"), /Process-domain failure evidence/u);
+  assertAdverseSamples(report, last, 2);
+  await assertRetainedFixture(last);
+});
+
+test("a failed final storage observation withholds credit from a valid trial and retains the receipt", async (t) => {
+  const { child, report, last, storageObservation } = await observe(
+    t,
+    "storage-after-valid",
+  );
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.trials.length, 1);
+  assert.match(
+    last.issues.join("\n"),
+    /storage observation.*Injected final statfs failure/isu,
+  );
+  assert.equal(report.stopped?.case, last.case);
+  assert.ok(last.samples.every((sample) => sample.issues.length === 0));
+  assertAdverseSamples(report, last, 2);
+  assert.equal(last.processDomain.status, "passed");
+  assert.equal(last.supervisorOutput.status, 0);
+  assert.equal(
+    last.workloadOutput.stdout,
+    JSON.parse(last.supervisorOutput.stdout).stdout,
+  );
+  assert.equal(last.retainedScratch, undefined);
+  assert.equal(
+    JSON.parse(await readFile(storageObservation, "utf8")).exists,
+    false,
+  );
+});
+
+test("a failed final storage observation preserves an already rejected supervisor and its diagnostics", async (t) => {
+  const { child, report, last, storageObservation } = await observe(
+    t,
+    "storage-after-rejection",
+  );
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.trials.length, 1);
+  assert.match(
+    last.issues.join("\n"),
+    /exit 29.*outer supervisor diagnostic/isu,
+  );
+  assert.match(
+    last.issues.join("\n"),
+    /storage observation.*Injected final statfs failure/isu,
+  );
+  assert.equal(report.stopped?.case, last.case);
+  assertAdverseSamples(report, last, 2);
+  assert.equal(last.supervisorOutput.status, 29);
+  assert.equal(last.supervisorOutput.stderr, "outer supervisor diagnostic\n");
+  assert.equal(last.workloadOutput.stderr, "inner workload diagnostic");
+  assert.equal(
+    last.workloadOutput.stdout,
+    JSON.parse(last.supervisorOutput.stdout).stdout,
+  );
+  await assertRetainedFixture(last);
+  const storage = JSON.parse(await readFile(storageObservation, "utf8"));
+  assert.deepEqual(storage, {
+    fixture: join(last.retainedScratch, "data"),
+    exists: true,
+  });
+});
+
+test("failed shared corpus disposal preserves its bytes and withholds all timing credit", async (t) => {
+  const { child, report, sharedCleanup } = await observe(t, "shared-cleanup");
+  assert.equal(child.status, 1, child.stderr);
+  assert.match(
+    report.failure,
+    /Shared corpus cleanup failed.*Injected shared corpus removal failure/isu,
+  );
+  const scope = await readFile(sharedCleanup, "utf8");
+  assert.equal(report.sharedCorpus.retainedScratch, scope);
+  assert.equal(await realpath(scope), scope);
+  const { manifest } = report.sharedCorpus;
+  assert.equal(manifest.length, 3);
+  for (const { path, sha256, bytes } of manifest) {
+    const body = await readFile(
+      join(scope, "raw", path.slice("unrelated/".length)),
+    );
+    assert.equal(body.length, bytes);
+    assert.equal(createHash("sha256").update(body).digest("hex"), sha256);
+  }
+  assert.ok(report.trials.length > 1);
+  for (const trial of report.trials) {
+    assert.deepEqual(trial.issues, []);
+    assert.equal(trial.corpusVerification.status, "passed");
+    assertAdverseSamples(report, trial, 2);
+  }
 });
 
 test("a quiescent genuine supervisor and the authored data root earn timing credit", async (t) => {

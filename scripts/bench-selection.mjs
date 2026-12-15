@@ -21,6 +21,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
+  supervisorNeverStarted,
   supervisorReceipt,
   validateProcessDomain,
 } from "./performance-domain.js";
@@ -1803,11 +1804,11 @@ async function runCase(variant, source, spec, repetition) {
     run.wallMs = performance.now() - began;
     run.observerExit = child.status;
     run.observerSignal = child.signal;
+    safeToRemove = supervisorNeverStarted(child);
     receipt = supervisorReceipt(child);
     const { tree, workloadOutput, failure } = receipt;
     if (!tree) throw failure;
     run.processDomain = tree;
-    safeToRemove = receipt.cleanupConfirmed;
     const { stdout: outputText, stderr } = workloadOutput;
     let recovered, lines;
     try {
@@ -1834,13 +1835,6 @@ async function runCase(variant, source, spec, repetition) {
     }));
     if (failure) throw failure;
     assert.equal(typeof stderr, "string", "Missing selection workload stderr");
-    if (safeToRemove) {
-      try {
-        run.dataRootVerification = await verifyDataRoot(root, manifest);
-      } catch (error) {
-        run.dataRootVerification = { status: "failed", error: error.message };
-      }
-    }
     const observedChildStarts = measured.reduce(
       (total, sample) =>
         total + (count(sample?.childStarts) ? sample.childStarts : NaN),
@@ -1860,6 +1854,14 @@ async function runCase(variant, source, spec, repetition) {
         tree.elapsedMs <= run.wallMs,
       "Selection timing exceeds the enclosing process observation",
     );
+    // Neither two success strings nor a parsed worker array authorize
+    // disposal. The outer process and its full domain receipt must agree.
+    safeToRemove = true;
+    try {
+      run.dataRootVerification = await verifyDataRoot(root, manifest);
+    } catch (error) {
+      run.dataRootVerification = { status: "failed", error: error.message };
+    }
     assert.equal(offset, 0, "Missing LF after inherited failure");
     assert.ok(outputText.endsWith("\n"), "Incomplete worker report line");
     assert.ok(
@@ -2008,10 +2010,25 @@ async function runCase(variant, source, spec, repetition) {
       run.issues.push("Fixture cleanup failed: " + error.message);
       run.retainedScratch = scope;
     }
-    const parentSpace = await statfs(scratchParent, { bigint: true });
-    run.freeBytesAfterCleanup = String(parentSpace.bavail * parentSpace.bsize);
-    if (BigInt(run.freeBytesAfterCleanup) < BigInt(options.scratchReserveBytes))
-      run.issues.push("Insufficient reserve after cleanup");
+    try {
+      const { bavail, bsize } = await statfs(scratchParent, { bigint: true });
+      assert.ok(
+        typeof bavail === "bigint" &&
+          bavail >= 0n &&
+          typeof bsize === "bigint" &&
+          bsize > 0n,
+        "Invalid free-space counters",
+      );
+      const available = bavail * bsize;
+      run.freeBytesAfterCleanup = String(available);
+      if (available < BigInt(options.scratchReserveBytes))
+        run.issues.push("Insufficient reserve after cleanup");
+    } catch (error) {
+      run.issues.push(
+        "Final storage observation failed: " +
+          (error?.message ?? String(error)),
+      );
+    }
     if (receipt && (!clean || run.issues.length)) {
       run.supervisorOutput = receipt.supervisorOutput;
       if (receipt.workloadOutput) run.workloadOutput = receipt.workloadOutput;
@@ -2062,7 +2079,12 @@ try {
     try {
       await removeOwnedScope(shared.scope);
     } catch (error) {
-      report.failure ??= "Shared corpus cleanup failed: " + error.message;
+      const reason =
+        "Shared corpus cleanup failed: " + (error?.message ?? String(error));
+      report.sharedCorpus ??= {};
+      report.sharedCorpus.retainedScratch = shared.scope;
+      report.sharedCorpus.cleanupError = reason;
+      report.failure ??= reason;
     }
   }
   report.summaries = Object.values(
@@ -2073,7 +2095,10 @@ try {
           case: trial.case,
           temperature: sample.temperature,
           commandMs: sample.commandMs,
-          passed: trial.issues.length === 0 && sample.issues.length === 0,
+          passed:
+            !report.failure &&
+            trial.issues.length === 0 &&
+            sample.issues.length === 0,
         })),
       ),
       (sample) =>

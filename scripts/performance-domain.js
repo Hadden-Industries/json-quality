@@ -4,6 +4,18 @@ import assert from "node:assert/strict";
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const milliseconds = (value) => Number.isFinite(value) && value >= 0;
 
+/** Only a failed launch with no process or output can skip quiescence. */
+export function supervisorNeverStarted(child) {
+  return (
+    child.pid === 0 &&
+    child.status === null &&
+    child.signal === null &&
+    child.stdout == null &&
+    child.stderr == null &&
+    ["ENOENT", "EACCES", "ENOEXEC"].includes(child.error?.code)
+  );
+}
+
 /** Separate the supervisor process from its report of the nested workload.
  * A failed outer process can still return useful measurements. Neither
  * receiver may grant credit until it has recovered and checked both layers.
@@ -55,12 +67,6 @@ export function supervisorReceipt(child) {
       workloadOutput: { stdout: stdout ?? null, stderr: stderr ?? null },
       tree,
       failure,
-      cleanupConfirmed:
-        !failure &&
-        tree.cleanup === "passed" &&
-        tree.quiescence === "passed" &&
-        !Object.hasOwn(tree, "cleanupError") &&
-        !Object.hasOwn(tree, "failures"),
     };
   } catch (error) {
     return {
@@ -72,7 +78,6 @@ export function supervisorReceipt(child) {
             .filter(Boolean)
             .join(": "),
         ),
-      cleanupConfirmed: false,
     };
   }
 }

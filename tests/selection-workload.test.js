@@ -2,10 +2,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import { validateProcessDomain } from "../scripts/performance-contract.js";
 import {
   makeSelectionFixture,
   requiredStorage,
@@ -122,6 +130,33 @@ test("inherited failure correlation rejects credit but retains both measured sam
     assert.equal(row.accepted, 0);
     assert.deepEqual(timingRange(row), [null, null, null]);
   }
+});
+
+test("a missing supervisor executable leaves no launched domain to retire", async (t) => {
+  const missing = join(
+    temporaryDirectory(t, "selection-missing-tool-"),
+    "absent-python",
+  );
+  const { root, child, report, releaseStub } = await trial(t, [
+    "--python",
+    missing,
+    "--selected-only",
+  ]);
+  assert.equal(child.status, 1);
+  assert.equal(report.trials.length, 1);
+  const [failed] = report.trials;
+  assert.equal(failed.supervisorOutput.error.code, "ENOENT");
+  assert.equal(failed.observerExit, null);
+  assert.equal(failed.observerSignal, null);
+  assert.equal(failed.processDomain, undefined);
+  assert.equal(failed.retainedScratch, undefined);
+  assert.equal(
+    (await readdir(root)).some((path) =>
+      path.startsWith("json-selection-benchmark-"),
+    ),
+    false,
+  );
+  releaseStub();
 });
 
 test("a failed supervisor cannot authorize deletion of an unconfirmed process domain", async (t) => {
@@ -608,6 +643,7 @@ for (const [label, target, mutation, reason, mode, domainIssue] of [
         temporaryDirectory(t, "json-selection-invalid-evidence-"),
         "evidence.cjs",
       );
+      const attestation = join(dirname(observer), "before-mutation.json");
       const supervisor = fileURLToPath(
         new URL("../scripts/observe-process-tree.py", import.meta.url),
       );
@@ -625,17 +661,22 @@ for (const [label, target, mutation, reason, mode, domainIssue] of [
           'const lines = tree.stdout.split("\\n");',
           "const index = lines.findIndex(line => line.startsWith(marker));",
           "const samples = JSON.parse(lines[index].slice(marker.length));",
-          "if (samples[0].id.includes(" +
-            JSON.stringify(target) +
-            ")) { " +
-            mutation +
-            " }",
+          "if (samples[0].id.includes(" + JSON.stringify(target) + ")) {",
+          ...(domainIssue
+            ? [
+                'require("node:fs").writeFileSync(' +
+                  JSON.stringify(attestation) +
+                  ", JSON.stringify({ fixture: process.cwd(), tree }));",
+              ]
+            : []),
+          mutation,
+          "}",
           "lines[index] = marker + JSON.stringify(samples);",
           'tree.stdout = lines.join("\\n");',
           'process.stdout.write(JSON.stringify(tree) + "\\n");',
         ].join("\n"),
       );
-      const { child, report } = await trial(t, [
+      const { root, child, report, releaseStub } = await trial(t, [
         ...(target.startsWith("selected") ? ["--selected-only"] : []),
         ...(mode ? ["--mode", mode] : []),
         "--python",
@@ -650,6 +691,29 @@ for (const [label, target, mutation, reason, mode, domainIssue] of [
       assert.equal(trialResult.processDomain.quiescence, "passed");
       assert.equal(trialResult.samples.length, reason.length);
       if (domainIssue) {
+        const genuine = JSON.parse(await readFile(attestation, "utf8"));
+        const scope = dirname(genuine.fixture);
+        assert.equal(dirname(scope), root);
+        assert.equal(genuine.fixture, join(scope, "data"));
+        validateProcessDomain(
+          genuine.tree,
+          process.platform,
+          undefined,
+          trialResult.samples.reduce(
+            (sum, sample) => sum + sample.childStarts,
+            0,
+          ),
+        );
+        assert.ok(
+          report.trials.slice(0, -1).every((item) => !item.retainedScratch),
+        );
+        if (trialResult.retainedScratch) {
+          assert.equal(await realpath(scope), scope);
+          assert.equal(await realpath(genuine.fixture), genuine.fixture);
+        } else await assert.rejects(realpath(scope), { code: "ENOENT" });
+        releaseStub();
+        assert.equal(trialResult.retainedScratch, scope);
+        assert.equal(trialResult.dataRootVerification.status, "unobserved");
         assert.match(trialResult.issues.join(" "), domainIssue);
         assert.equal(trialResult.processDomain.processCount, 2);
         assert.ok(trialResult.samples.every((sample) => sample.git.length > 0));
