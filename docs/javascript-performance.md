@@ -118,7 +118,7 @@ node scripts/bench-orchestration.js --workload check --files 30 --records 50000 
 ```
 
 Compare formatting, streaming, policy resolution, the identity rule and fresh CLI processes with a second source tree.
-For versions with embedded components and no required npm dependencies, the baseline can be a plain directory extracted from a Git archive.
+For a baseline extracted from a Git archive, run `node scripts/restore-native.js` in the complete extracted source tree before measuring a revision that stores its components outside Git.
 Include `src`, `schemas`, `assets`, `native/prebuilt`, `package.json` and `package-lock.json`.
 Run the driver from the candidate's development environment.
 

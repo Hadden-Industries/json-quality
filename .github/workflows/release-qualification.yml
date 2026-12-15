@@ -40,6 +40,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
+      - name: Restore both verified native components for source checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/restore-native.js
       - name: Authenticate native origins before fresh qualification
         if: inputs.force-fresh
         env:

@@ -144,6 +144,7 @@
     "qualify:package": "node scripts/qualify-package.js",
     "test:native": "node --test --test-concurrency=1 tests/native/*.test.mjs",
     "build:native": "node scripts/build-native.js",
+    "restore:native": "node scripts/restore-native.js",
     "stage:native": "python native/stage.py",
     "check:workflow-contracts": "node scripts/check-workflows.js",
     "check:json:ndjson": "node src/cli.js check --root . --ndjson",

@@ -4,17 +4,21 @@
  */
 import {
   repository as releaseRepository,
+  packageName,
   isEmbeddedRelease,
   hasPairedOrigins,
 } from "./release-identity.js";
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  listEvidenceFiles,
+  readJson,
   sha256,
   regularBytes,
   recoveryArtifactNames,
 } from "./release-records.js";
+import { assertRegularDirectory } from "../src/paths.js";
 import { assertComponentManifest } from "../src/native-component.js";
 import {
   nativeArtifactNames,
@@ -310,6 +314,75 @@ export function verifyNativeOriginPair(platforms) {
       2,
       "Duplicate native production identity",
     );
+}
+
+/** Check the selected pair against this checkout before any download or use. */
+export function verifyNativeSourcePair(root, origins) {
+  assert.ok(
+    !existsSync(join(root, "native/production-origins.incomplete.json")),
+    "Incomplete native adoption",
+  );
+  assert.equal(origins.schemaVersion, 2);
+  assert.equal(origins.repository, releaseRepository);
+  verifyNativeOriginPair(origins.platforms);
+  const inputs = nativeSourceInputs(root);
+  const digest = nativeSourceDigest(inputs);
+  for (const origin of Object.values(origins.platforms))
+    assert.equal(
+      origin.sourceInputsSha256,
+      digest,
+      "Native producer inputs changed",
+    );
+  return inputs;
+}
+
+/** Bind a restored cache or private packaging stage to the source-controlled pair.
+ * The release freezer independently authenticates the original producer uploads.
+ */
+export function verifyStagedNativePair(
+  root,
+  origins = readJson(join(root, "native/production-origins.json")),
+  payloadRoot = root,
+) {
+  const inputs = verifyNativeSourcePair(root, origins);
+  const dependencies = readJson(join(root, "native/dependencies.json"));
+  for (const [platform, spec] of Object.entries(nativePlatforms)) {
+    const origin = origins.platforms[platform];
+    const directory = assertRegularDirectory(payloadRoot, spec.directory);
+    const members = listEvidenceFiles(directory);
+    assert.deepEqual(
+      members.map(({ name }) => name).sort(),
+      Object.keys(origin.files).sort(),
+      platform + " staged native inventory changed",
+    );
+    const contents = new Map();
+    const files = members.map(({ name, path }) => {
+      const info = lstatSync(path);
+      assert.equal(info.nlink, 1, "Linked native package member");
+      if (
+        process.platform !== "win32" &&
+        platform === "linux-x64" &&
+        name === spec.executable
+      )
+        assert.ok(info.mode & 0o111, "Linux native host must be executable");
+      const bytes = regularBytes(path);
+      if (name.endsWith(".json")) contents.set(name, bytes);
+      return { path: name, size: bytes.length, sha256: sha256(bytes) };
+    });
+    reconcileNativeDistribution(
+      {
+        platform,
+        directory: spec.directory,
+        package: packageName,
+        archive: { sha256: origin.binding.artifactDigest.slice(7) },
+      },
+      { files, contents },
+      inputs,
+      dependencies,
+      { origin, files: origin.files },
+    );
+  }
+  return origins;
 }
 
 /** Live intake and publication require both originals. Archived verification is time-independent. */

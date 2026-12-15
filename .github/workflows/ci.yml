@@ -36,6 +36,10 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           node --input-type=module -e 'import assert from "node:assert/strict"; import {execFileSync} from "node:child_process"; const e=process.env; assert.ok(e.EVENT==="pull_request" && ["opened","reopened","synchronize","ready_for_review"].includes(e.ACTION) && e.DRAFT==="false" || e.EVENT==="workflow_dispatch" && e.REF==="refs/heads/main"); assert.equal(execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),e.EXPECTED_SHA);'
+      - name: Restore both verified native components for source checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/restore-native.js
       - name: Authenticate native origins before PR proof fan-out
         if: github.event_name == 'pull_request'
         env:

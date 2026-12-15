@@ -21,8 +21,8 @@ test("committed and measured workload inputs include policy and native authoriti
   for (const path of [
     "assets/default-json-quality-policy.json",
     "assets/json-quality-policy-inputs.json",
-    "native/prebuilt/linux-x64/component.json",
-    "native/prebuilt/win32-x64/component.json",
+    "native/production-origins.json",
+    "native/dependencies.json",
   ])
     assert.ok(performancePaths.includes(path), path);
 });

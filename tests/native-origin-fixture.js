@@ -55,13 +55,13 @@ export function fixtureOrigin(
   };
 }
 
-// Reviewed producer fixtures from 4df3fae5. A changed candidate must never
+// Reviewed producer fixtures from 52a9b345. A changed candidate must never
 // silently redefine the file roster of the simulated original jobs.
 const originals = {
   "linux-x64":
-    "d484233c20d05ebf66547bf6dc67dcd5755c297dc020569844131f0f79286d58",
+    "4465c968363ff0386c88e6437313541833068f4585cf1249931c9b66acf464c0",
   "win32-x64":
-    "46c70f0ceb86ffecbf326de55ec6edf6918347f409ba4ecf695094851da4c695",
+    "a5ba0787af154ea22f1a088b8a4fe84017591dc2d683894bfc156cf9309cd94e",
 };
 export function verifyOriginal(directory, platform) {
   const raw = readFileSync(join(directory, "build-evidence.json"));

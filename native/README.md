@@ -6,6 +6,25 @@ One npm archive contains both payloads.
 The runtime verifies the matching component on first use.
 See the [native protocol](../docs/native-protocol.md) to call the executable from another host and the [design checkpoint](../docs/plans/2026-10-23-oversized-json-design-checkpoint.md) for its design history.
 
+## Restore a source checkout
+
+From the repository root, run `npm run restore:native` with the project's Node.js and Python versions.
+This explicit development step also works as `node scripts/restore-native.js` before installing npm dependencies.
+It verifies both platforms against `native/production-origins.json`, including the current build inputs, file membership, hashes and notices.
+An intact local pair is reusable offline.
+
+The command looks for the immutable GitHub Release matching `package.json` and extracts the native files from its self-contained npm archive.
+Before publication it uses the two original GitHub Actions artifacts pinned in the origin record.
+Supply `GH_TOKEN` or `GITHUB_TOKEN` to that process with Actions read access.
+For example, with an authenticated GitHub CLI in a POSIX shell, run `GH_TOKEN="$(gh auth token)" node scripts/restore-native.js`.
+If the uploads have expired, use a published version containing the exact pinned pair with `npm run restore:native -- --release 2.0.0`, or arrange fresh production and adoption.
+The command rejects a published archive that fails verification.
+
+After changing revisions or interrupting a restore, review any stale files before running `npm run restore:native -- --replace`.
+Use the same flag with `--release` to request a specific archive over an existing cache.
+Replacement preserves unknown files and stops if they conflict with the expected inventory.
+Keep local experiments outside the ignored `native/prebuilt/` cache.
+
 ## Reuse the maintained producer
 
 Use the same entry point on Windows and Linux, with an existing external owned workspace:
@@ -25,7 +44,7 @@ The Windows producer uses its installed MSVC/Windows SDK through CMake; Linux us
 Use `--archive` when you already have a pinned archive.
 
 ```sh
-npm run build:native -- --workspace /absolute/owned/native-workspace --archive boost=/cache/boost_1_92_0.tar.gz
+npm run build:native -- --workspace /absolute/owned/native-workspace --archive boost=/cache/boost_1_93_0.tar.gz
 ```
 
 `--archive NAME=PATH` reuses only bytes matching the committed archive digest.
@@ -51,11 +70,10 @@ Linux production also retains a separate symbol artifact for the engine and both
 
 ### Stage and qualify the outputs
 
-Download both platform payloads by their immutable artifact IDs from the same successful producer run.
-Verify the recorded source commit, platform and source-input identity, then stage each exact absolute artifact directory through `native/stage.py`.
-Staging independently checks the current producer/control inputs and copied member digests; it publishes `component.json` last and reports qualification as pending.
-
-Commit the resulting verified platform asset changes as a new candidate before packing: the packer requires clean committed source and consumes `native/prebuilt`, not the workflow's remote artifacts.
+Follow the [production adoption procedure](../docs/release-operations.md#prepare-the-native-payloads) to select a new pair from one designated successful run.
+Review and commit its origin record and the matching fixture digests.
+Git ignores the local component trees under `native/prebuilt/`.
+The packer requires clean committed source and verifies its private copy of both trees against the selected origins.
 The release qualification workflow does not automatically adopt a separate native build's outputs.
 Qualify the resulting frozen two-platform archive in the required Windows/Linux runtime lanes and root/isolated layouts, following [release operations](../docs/release-operations.md).
 

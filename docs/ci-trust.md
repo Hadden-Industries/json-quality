@@ -11,7 +11,9 @@ The source checks run the same drift validation as `node scripts/project-action-
 
 ## Check immutable Git inputs
 
-Pin the [reusable qualification workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/json-quality.yml) to a reviewed full producer commit.
+Pin the [reusable qualification workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/json-quality.yml) to the reviewed full producer commit of a published release.
+The workflow restores the verified native components from the public GitHub Release before checking out the trusted and candidate repositories.
+That step uses the producer's pinned Python runtime and requires no caller credentials.
 With the binary available locally, supply absolute repository paths and the two full commit IDs.
 This example uses POSIX shell continuation.
 
@@ -105,12 +107,15 @@ An explicit main dispatch has its own concurrency group.
 The source/base head must match the checked-out integration and frozen matrix.
 Required `CI / acceptance` admits product/native/dependency/CodeQL results and every packed-consumer receipt; skipped, incomplete, foreign or failed mandatory jobs remain blocking.
 
+Jobs that run source checks, source tests or packaging restore the native components into their own checkout using the committed origin records.
+Before publication, those jobs use a step-scoped read-only token to retrieve the designated producer artifacts.
+The native build jobs compile directly from the pinned sources.
 The reference producer runs producer-only tests once.
 Each runtime lane runs the runtime-sensitive tests and checks both root and isolated installations from the same two-platform archive.
 Unclassified additions to either test directory run in the runtime matrix.
 Reference-runtime API/type/tooling checks run in both layouts; minimum-runtime lanes retain native engine checks without producer-only tooling.
 Each standalone probe runs the installed CLI with Git absent from its search path and observes the actual input root, loaded component and file effects.
-CI compares the entry, component manifest and native source identity with the committed tree.
+CI compares the entry, component manifest and native source identity with the committed source and origin digests.
 Both layout reports must also match the expected policy fingerprint for a data root without a local configuration.
 CI derives that fingerprint from committed resolver inputs and the release reader derives it from frozen archive members.
 Each current layout report carries the exact policy inventory and cohort descriptor bytes.

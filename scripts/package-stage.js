@@ -12,8 +12,9 @@ import {
 import { join, resolve } from "node:path";
 import { distribution, nativePlatforms } from "../src/native-packages.js";
 import { DEFAULT_PACKAGE_VERIFICATION_LIMITS as bounds } from "../src/package-payload.js";
-import { isPathContained } from "../src/paths.js";
+import { assertRegularDirectory, isPathContained } from "../src/paths.js";
 import { projectPolicyInputs } from "./project-policy-inputs.js";
+import { verifyStagedNativePair } from "./release-distribution.js";
 
 export function stageCore(root, destination) {
   const metadata = JSON.parse(readFileSync(join(root, "package.json")));
@@ -34,6 +35,8 @@ export function stageCore(root, destination) {
       );
     }
   }
+  for (const { directory } of Object.values(nativePlatforms))
+    assertRegularDirectory(root, directory);
   for (const path of metadata.files) inspect(join(root, path));
   mkdirSync(destination);
   for (const path of metadata.files)
@@ -44,6 +47,9 @@ export function stageCore(root, destination) {
       force: false,
       errorOnExist: true,
     });
+  // Ignored payloads can change independently of Git's clean source tree.
+  // Validate the actual private copy that npm will consume.
+  verifyStagedNativePair(root, undefined, destination);
   const published = { ...metadata };
   delete published.scripts;
   assert.equal(published.optionalDependencies, undefined);

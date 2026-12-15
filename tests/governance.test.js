@@ -100,6 +100,32 @@ test("native admission blocks proof fan-out without making reuse or manual produ
   }
 });
 
+test("native restoration is a blocking prerequisite in every source and packing checkout", () => {
+  for (const [file, job] of [
+    ["ci", "policy"],
+    ["release-qualification", "resolve"],
+    ["qualification", "producer"],
+    ["qualification", "qualification"],
+    ["installed-qualification", "producer"],
+  ]) {
+    const path = ".github/workflows/" + file + ".yml";
+    const workflow = parse(
+      readFileSync(new URL("../" + path, import.meta.url), "utf8"),
+    );
+    const steps = workflow.jobs[job].steps;
+    const restore = steps.find(
+      (step) => step.run === "node scripts/restore-native.js",
+    );
+    const check = () =>
+      checkWorkflows({ overrides: { [path]: stringify(workflow) } });
+    restore.if = false;
+    assert.throws(check, /native restoration/u);
+    delete restore.if;
+    steps.push(...steps.splice(steps.indexOf(restore), 1));
+    assert.throws(check, /native restoration/u);
+  }
+});
+
 test("manual native production rejects a focused profile before checkout or build", () => {
   const load = (name) =>
     parse(
@@ -346,6 +372,18 @@ test("shared qualification rejects caller execution and changes to its immutable
       },
     ],
     [
+      "caller-controlled native restore",
+      (data) => {
+        data.jobs.qualify.steps[7]["working-directory"] = "candidate";
+      },
+    ],
+    [
+      "caller credentials in the public native restore",
+      (data) => {
+        data.jobs.qualify.steps[7].env = { GH_TOKEN: "${{ github.token }}" };
+      },
+    ],
+    [
       "additional caller command",
       (data) => {
         data.jobs.qualify.steps.push({ run: "npm --prefix candidate ci" });
@@ -448,7 +486,7 @@ test("shared qualification rejects caller execution and changes to its immutable
     ],
   ];
   for (const kind of ["trusted", "candidate"]) {
-    const checkoutIndex = kind === "trusted" ? 6 : 7;
+    const checkoutIndex = kind === "trusted" ? 8 : 9;
     for (const [key, value] of [
       ["repository", "${{ job.workflow_repository }}"],
       ["ref", "main"],

@@ -42,6 +42,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
+      - name: Restore both verified native components for tests and packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/restore-native.js
       - id: policy
         name: Freeze minimum, current and reference lanes
         env:
@@ -106,6 +110,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
+      - name: Restore verified native components for source and performance tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/restore-native.js
       - name: Retain the producer toolchain and provision the native consumer npm
         shell: bash
         env:

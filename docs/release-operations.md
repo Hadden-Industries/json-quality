@@ -111,8 +111,13 @@ node scripts/native-origins.js check
 The first command replaces the two known component trees under `native/prebuilt` and publishes `native/production-origins.json` last.
 For explicitly approved production without tests, use `build-only` instead of `full` in the adoption command.
 That scope supplies no test or sanitizer credit.
-Check the reported original attempts, digests and actual expiry before committing the pair with its origin file.
+Check the reported original attempts, digests and actual expiry before committing the origin file.
 Independently review changed build records before updating the two pinned producer digests in `tests/native-origin-fixture.js`.
+Commit those fixture updates with the origin file and keep the generated component trees out of Git.
+Fresh checkouts run `npm run restore:native` to reconstruct both ignored trees from the pinned Actions artifacts before publication.
+The immutable GitHub Release retains both trees inside the published npm archive, including their notices and build evidence.
+Published checkouts can restore from that archive after Actions retention expires.
+Restoring files grants no new release qualification or extension of the original upload lifetime.
 The package freezer reopens the original payloads and requires an exact match to the archive.
 
 If interrupted with `native/production-origins.incomplete.json` present, preserve the marker and repeat adoption with the same verified inputs.

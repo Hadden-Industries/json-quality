@@ -92,9 +92,10 @@ function repositoryReader({
   maximumDownloadBytes = artifactLimits.collectionBytes,
   maximumRequests = 64,
   revalidateInventories = false,
+  publicReleases = false,
 } = {}) {
   assert.match(repository, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u);
-  assert.ok(token, "Read-only GitHub token unavailable");
+  assert.ok(token || publicReleases, "Read-only GitHub token unavailable");
   assert.ok(Number.isSafeInteger(maximumRequests) && maximumRequests > 0);
   assert.ok([budgets.read, budgets.collection].includes(budgetMs));
   assert.ok(
@@ -126,6 +127,12 @@ function repositoryReader({
       "Invalid repository evidence path",
     );
     assert.ok(!path.includes("..") && !path.includes("//"));
+    const releaseAsset = raw && /^\/releases\/assets\/[1-9]\d*$/u.test(path);
+    if (!token)
+      assert.ok(
+        releaseAsset || (!raw && path.startsWith("/releases/tags/")),
+        "Reading unpublished native artifacts requires a GitHub token with Actions read access",
+      );
     // A retention decision always makes a fresh request. Only an explicit
     // 304 permits re-parsing the original bytes for this exact list page.
     const inventory =
@@ -149,8 +156,8 @@ function repositoryReader({
             cache: "no-store",
             signal: AbortSignal.timeout(remaining),
             headers: {
-              Accept: accept,
-              Authorization: `Bearer ${token}`,
+              Accept: releaseAsset ? "application/octet-stream" : accept,
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
               "X-GitHub-Api-Version": "2026-03-10",
               ...(prior ? { "If-None-Match": prior.etag } : {}),
             },
@@ -174,8 +181,10 @@ function repositoryReader({
               !location.username &&
               !location.password &&
               !location.hash &&
-              (location.hostname.endsWith(".blob.core.windows.net") ||
-                location.hostname.endsWith(".actions.githubusercontent.com")),
+              (releaseAsset
+                ? location.host === "release-assets.githubusercontent.com"
+                : location.hostname.endsWith(".blob.core.windows.net") ||
+                  location.hostname.endsWith(".actions.githubusercontent.com")),
             "Unexpected artifact storage origin",
           );
           await response.body?.cancel();

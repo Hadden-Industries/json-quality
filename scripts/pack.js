@@ -95,10 +95,17 @@ export function packCandidate(destination) {
   const sourceCommit = git(["rev-parse", "HEAD"]);
   const sourceTree = git(["rev-parse", "HEAD^{tree}"]);
   const stage = mkdtempSync(join(tmpdir(), "json-quality-core-"));
-  let packed;
+  let packed, components;
   try {
     const core = join(stage, "core");
     stageCore(root, core);
+    components = Object.entries(nativePlatforms).map(([platform, spec]) => ({
+      platform,
+      directory: spec.directory,
+      manifestSha256: hash(
+        readFileSync(join(core, spec.directory, "component.json")),
+      ),
+    }));
     packed = runNpmPack(core, { npm, destination });
   } finally {
     rmSync(stage, { recursive: true, force: true });
@@ -145,13 +152,7 @@ export function packCandidate(destination) {
     lockSha256: hash(readFileSync(resolve(root, "package-lock.json"))),
     dependencies: manifest.dependencies ?? {},
     sizes: verifyPackageSize(bytes.length, packed.files, packed.unpackedSize),
-    components: Object.entries(nativePlatforms).map(([platform, spec]) => ({
-      platform,
-      directory: spec.directory,
-      manifestSha256: hash(
-        readFileSync(join(root, spec.directory, "component.json")),
-      ),
-    })),
+    components,
     files: packed.files.map(({ path, size, mode }) => ({ path, size, mode })),
   };
   if (

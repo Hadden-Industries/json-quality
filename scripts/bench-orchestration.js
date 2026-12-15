@@ -25,6 +25,8 @@ import {
   controllerFields,
   expectedIgnoreStarts,
   hashPerformanceInput,
+  hashPerformanceManifests,
+  legacyPerformancePaths,
   performancePaths,
   validateNoOpSample,
   validateOrchestrationDomain,
@@ -35,7 +37,11 @@ import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
 import { assertComponentManifest } from "../src/native-component.js";
 import { resolveNativeComponent } from "../src/native-packages.js";
-import { readPackageMetadata } from "../src/package-payload.js";
+import {
+  readPackageMetadata,
+  readPackageMetadataBytes,
+} from "../src/package-payload.js";
+import { assertRegularSource } from "../src/paths.js";
 import { DEFAULT_JSON_TRANSFORM_LIMITS } from "../src/transform-capabilities.js";
 
 const project = dirname(dirname(fileURLToPath(import.meta.url))),
@@ -136,6 +142,12 @@ const git = (...args) =>
     env: gitReadEnvironment(),
   });
 async function sourceIdentity(source) {
+  const legacy =
+    execFileSync(
+      "git",
+      ["-C", source, "ls-files", "--cached", "--", "native/prebuilt"],
+      { windowsHide: true, env: gitReadEnvironment() },
+    ).length > 0;
   const paths = execFileSync(
     "git",
     [
@@ -147,7 +159,7 @@ async function sourceIdentity(source) {
       "--others",
       "--exclude-standard",
       "--",
-      ...performancePaths,
+      ...(legacy ? legacyPerformancePaths : performancePaths),
     ],
     { encoding: "utf8", windowsHide: true, env: gitReadEnvironment() },
   )
@@ -161,6 +173,23 @@ async function sourceIdentity(source) {
     const bytes = await readFile(join(source, path));
     if (path === "schemas/contract-cohort.json") cohort = JSON.parse(bytes);
     hashPerformanceInput(hash, path, bytes);
+  }
+  if (!legacy) {
+    const manifests = {};
+    for (const platform of ["linux-x64", "win32-x64"]) {
+      try {
+        const path = assertRegularSource(
+          source,
+          "native/prebuilt/" + platform + "/component.json",
+        );
+        manifests[platform] = createHash("sha256")
+          .update(await readPackageMetadataBytes(path))
+          .digest("hex");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    hashPerformanceManifests(hash, manifests);
   }
   const { eventSchemaVersion } = cohort ?? {};
   if (eventSchemaVersion === currentCohort.eventSchemaVersion)

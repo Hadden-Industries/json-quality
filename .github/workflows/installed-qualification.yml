@@ -35,6 +35,10 @@ jobs:
           assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), process.env.EXPECTED_SHA);
           JS
       - uses: ./.github/actions/setup-producer
+      - name: Restore both verified native components for packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/restore-native.js
       - id: policy
         name: Freeze every supported installed runtime lane
         env:

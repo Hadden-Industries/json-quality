@@ -19,6 +19,7 @@ import {
 } from "../scripts/release-contract.js";
 import { temporaryDirectory } from "./temporary-directory.js";
 import { stageCore } from "../scripts/package-stage.js";
+import { verifyStagedNativePair } from "../scripts/release-distribution.js";
 import { producerToolchain } from "../scripts/qualification-process.js";
 
 test("producer tooling requires a complete absolute pair and leaves consumer npm independent", () => {
@@ -252,5 +253,20 @@ test("producer staging publishes both embedded components without changing devel
   assert.equal(
     report.files.filter(({ path }) => path.endsWith(".node")).length,
     2,
+  );
+  const member = join(
+    destination,
+    "native/prebuilt/win32-x64/json-quality.node",
+  );
+  assert.ok(verifyStagedNativePair(root, undefined, destination));
+  writeFileSync(member, "different local build");
+  assert.throws(
+    () => verifyStagedNativePair(root, undefined, destination),
+    /Packed native member differs/u,
+  );
+  writeFileSync(member + ".bak", "unexpected");
+  assert.throws(
+    () => verifyStagedNativePair(root, undefined, destination),
+    /staged native inventory changed/u,
   );
 });

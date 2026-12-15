@@ -127,6 +127,9 @@ Concurrent hostile mutation beyond the declared observation model is outside the
 Missing or mismatched payloads fail; runtime compilation/download and environment-selected binaries are absent.
 The component/build manifests bind dependency versions, source/control identities, toolchain and artifact hashes.
 `native/build.py` admits pinned producer inputs; `native/stage.py` verifies the exact closed payload before explicit staging.
+Git retains the source and `native/production-origins.json`, which pins both production uploads and every component file.
+For development, `scripts/restore-native.js` restores the ignored trees from the immutable GitHub Release package or the original prerelease Actions uploads.
+The packer verifies the copied trees against those pins before npm creates the self-contained archive.
 Consumers need neither a compiler nor global ICU.
 
 `installation.js` and `package-payload.js` retain exact selector, lock, npm-cache/SRI and installed-member verification.

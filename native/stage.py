@@ -306,47 +306,65 @@ def pair_expiry_guard(platforms):
     return require_live
 
 
-def stage_pair(request, replace):
+def stage_pair(request, replace, *, restore=False):
     """The reviewed Node adapter authenticates origins. Bind the last copy to its hashes."""
-    if not replace:
+    if not restore and not replace:
         raise ValueError("Pair adoption requires explicit --replace")
     with staging_lock():
-        _adopt_locked_pair(request)
+        _adopt_locked_pair(request, restore=restore, replace=replace)
 
 
-def _adopt_locked_pair(request):
-    """The caller holds the lock through preflight, both readbacks and the origin rename."""
+def _adopt_locked_pair(request, *, restore, replace):
+    """Keep the lock through preflight, both readbacks and any origin update."""
     origins = request["origins"]
     platforms = ("win32-x64", "linux-x64")
     if origins["schemaVersion"] != 2 or set(origins["platforms"]) != set(platforms):
         raise ValueError("Expected exactly two original components")
-    require_live = pair_expiry_guard(origins["platforms"])
-    require_live()
-    trees = {}
+    target = build.ROOT / "production-origins.json"
+    marker = build.ROOT / "production-origins.incomplete.json"
+    if restore:
+        # A published archive outlives Actions retention. Restore may only
+        # reproduce the exact pair already pinned by this checkout.
+        def guard():
+            regular(target)
+            if json.loads(target.read_bytes()) != origins:
+                raise ValueError("Native restoration pins changed")
+            if marker.exists() or marker.is_symlink():
+                raise ValueError("Incomplete native adoption")
+    else:
+        guard = pair_expiry_guard(origins["platforms"])
+    guard()
+    verified = {}
     for platform in platforms:
         actual, members, _, _ = inspect(Path(request["sources"][platform]))
         hashes = {name: digest for name, (_, digest) in members.items()}
         if actual != platform or hashes != origins["platforms"][platform]["files"]:
             raise ValueError("Original production inventory changed")
-        trees[platform] = (prepare(platform, members, replace=True), members)
-    target = build.ROOT / "production-origins.json"
-    marker = build.ROOT / "production-origins.incomplete.json"
+        verified[platform] = members
+    trees = {
+        platform: (prepare(platform, members, replace=replace), members)
+        for platform, members in verified.items()
+    }
     if target.exists() or target.is_symlink():
         regular(target)
-    require_live()
-    begin_pair(marker, origins)
+    guard()
+    if not restore:
+        begin_pair(marker, origins)
     for manifests in (False, True):
         for destination, members in trees.values():
-            publish(destination, members, manifests, check_expiry=require_live)
+            publish(destination, members, manifests, check_expiry=guard)
     for platform, (destination, _) in trees.items():
         actual, members, _, _ = inspect(destination)
         hashes = {name: digest for name, (_, digest) in members.items()}
         if actual != platform or hashes != origins["platforms"][platform]["files"]:
             raise ValueError("Incomplete staged pair")
+    if restore:
+        guard()
+        return
     regular(marker)
     if json.loads(marker.read_text(encoding="utf-8")) != origins:
         raise ValueError("Pending native origins changed")
-    require_live()
+    guard()
     marker.replace(target)
     print(json.dumps({"state": "staged", "platforms": platforms}))
 
@@ -356,13 +374,18 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--artifacts", type=Path)
     source.add_argument("--pair", type=Path)
+    source.add_argument("--restore-pair", type=Path)
     parser.add_argument("--replace", action="store_true")
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
-    if args.pair:
+    if args.pair or args.restore_pair:
         if args.verify_only:
             parser.error("--pair is an explicit adoption operation")
-        return stage_pair(json.loads(args.pair.read_text(encoding="utf-8")), args.replace)
+        return stage_pair(
+            json.loads((args.pair or args.restore_pair).read_bytes()),
+            args.replace,
+            restore=args.restore_pair is not None,
+        )
     platform, members, expected, total = inspect(args.artifacts)
     if args.verify_only:
         print(json.dumps({name: digest for name, (_, digest) in members.items()}))

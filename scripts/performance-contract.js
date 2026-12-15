@@ -104,8 +104,8 @@ export const performancePaths = Object.freeze([
   "assets/default-json-quality-policy.json",
   "assets/json-quality-policy-inputs.json",
   "assets/native-packages.json",
-  "native/prebuilt/linux-x64/component.json",
-  "native/prebuilt/win32-x64/component.json",
+  "native/production-origins.json",
+  "native/dependencies.json",
   "scripts/bench-orchestration.js",
   "scripts/performance-children.js",
   "scripts/performance-domain.js",
@@ -116,6 +116,14 @@ export const performancePaths = Object.freeze([
   "scripts/performance-contract.js",
 ]);
 
+// Earlier receipts hashed the two checked-in manifests directly. Keep their
+// original path set and digest when comparing an archived checkout.
+export const legacyPerformancePaths = Object.freeze([
+  ...performancePaths.filter((path) => !path.startsWith("native/")),
+  "native/prebuilt/linux-x64/component.json",
+  "native/prebuilt/win32-x64/component.json",
+]);
+
 export function hashPerformanceInput(hash, path, bytes) {
   hash
     .update(path)
@@ -123,6 +131,18 @@ export function hashPerformanceInput(hash, path, bytes) {
     .update(String(bytes.length))
     .update("\0")
     .update(bytes);
+}
+
+/** CI supplies committed digests. Measurements supply the observed component
+ * digests, including explicitly missing platforms on single-host build jobs.
+ */
+export function hashPerformanceManifests(hash, manifests) {
+  for (const platform of ["linux-x64", "win32-x64"])
+    hashPerformanceInput(
+      hash,
+      "native/prebuilt/" + platform + "/component.json",
+      manifests[platform] ?? "missing",
+    );
 }
 
 function serialMembers({ source, terminal }) {

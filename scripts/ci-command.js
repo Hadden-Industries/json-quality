@@ -34,6 +34,8 @@ import {
   readRawProof,
 } from "./artifact-upload-binding.js";
 import {
+  hashPerformanceManifests,
+  legacyPerformancePaths,
   performancePaths,
   hashPerformanceInput,
 } from "./performance-contract.js";
@@ -49,10 +51,11 @@ import {
 
 import { readConsumerProof } from "./consumer-proof.js";
 import { regularBytes, save, sha256 } from "./release-records.js";
+import { verifyNativeOriginPair } from "./release-distribution.js";
 
 // Read the committed benchmark inputs in one batch, independent of the
 // measured worktree. Only Git object IDs are sent to the line-based reader.
-function performanceSnapshot(directory, inventory) {
+function performanceSnapshot(directory, inventory, nativeManifestSha256) {
   const entries = inventory
     .split("\0")
     .filter(Boolean)
@@ -86,6 +89,8 @@ function performanceSnapshot(directory, inventory) {
     offset++;
   }
   assert.equal(offset, objects.length);
+  if (nativeManifestSha256)
+    hashPerformanceManifests(hash, nativeManifestSha256);
   return hash.digest("hex");
 }
 
@@ -110,19 +115,42 @@ export function gitSnapshot(directory = process.cwd()) {
   const nativeManifestSha256 = {};
   const nativeSourceInputsSha256 = {};
   const nativeRuntimeVersions = {};
+  const legacy = Boolean(git("ls-tree", commit, "--", "native/prebuilt"));
+  const origins = legacy
+    ? null
+    : JSON.parse(blob("native/production-origins.json"));
+  if (!legacy) {
+    assert.equal(origins.schemaVersion, 2);
+    assert.equal(origins.repository, repository);
+    verifyNativeOriginPair(origins.platforms);
+  }
+  const dependencies = legacy
+    ? null
+    : JSON.parse(blob("native/dependencies.json"));
   for (const platform of ["win32-x64", "linux-x64"]) {
-    const bytes = blob(`native/prebuilt/${platform}/component.json`);
-    const manifest = JSON.parse(bytes);
-    assert.equal(manifest.platform, platform);
-    assert.match(manifest.sourceInputsSha256, /^[a-f0-9]{64}$/u);
-    nativeManifestSha256[platform] = digest(bytes);
-    nativeSourceInputsSha256[platform] = manifest.sourceInputsSha256;
+    let components = dependencies;
+    if (legacy) {
+      const bytes = blob(`native/prebuilt/${platform}/component.json`);
+      const manifest = JSON.parse(bytes);
+      assert.equal(manifest.platform, platform);
+      assert.match(manifest.sourceInputsSha256, /^[a-f0-9]{64}$/u);
+      nativeManifestSha256[platform] = digest(bytes);
+      nativeSourceInputsSha256[platform] = manifest.sourceInputsSha256;
+      components = {
+        ...manifest.components,
+        nodeApiVersion: manifest.nodeApiVersion,
+      };
+    } else {
+      const origin = origins.platforms[platform];
+      nativeManifestSha256[platform] = origin.files["component.json"];
+      nativeSourceInputsSha256[platform] = origin.sourceInputsSha256;
+    }
     nativeRuntimeVersions[platform] = {
-      nodeApiVersion: manifest.nodeApiVersion,
+      nodeApiVersion: components.nodeApiVersion,
       components: {
-        icu: manifest.components.icuVersion,
-        unicode: manifest.components.unicodeVersion,
-        sqlite: manifest.components.sqliteVersion,
+        icu: components.icuVersion,
+        unicode: components.unicodeVersion,
+        sqlite: components.sqliteVersion,
       },
     };
   }
@@ -165,7 +193,15 @@ export function gitSnapshot(directory = process.cwd()) {
     cliEntrySha256: digest(blob("src/cli.js")),
     performanceSourceSha256: performanceSnapshot(
       directory,
-      git("ls-tree", "-r", "-z", commit, "--", ...performancePaths),
+      git(
+        "ls-tree",
+        "-r",
+        "-z",
+        commit,
+        "--",
+        ...(legacy ? legacyPerformancePaths : performancePaths),
+      ),
+      legacy ? null : nativeManifestSha256,
     ),
     gitQualificationEntrySha256: digest(blob("src/qualification-cli.js")),
     nativeManifestSha256,

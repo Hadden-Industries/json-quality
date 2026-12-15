@@ -14,8 +14,14 @@ The policy's compatibility floor, maintained LTS families and explicit advance l
 
 ```sh
 npm ci --ignore-scripts
+npm run restore:native
 npm run test:contracts-and-identity
 ```
+
+Source checkouts need Python and both native components for tests and packaging.
+For an unpublished version, supply a process-scoped `GH_TOKEN` with read access to the repository's Actions artifacts.
+The [native setup guide](native/README.md#restore-a-source-checkout) covers public releases, offline reuse and stale files.
+The published npm package already includes both components.
 
 Markdown tooling is the root `@hadden-industries/markdown-quality` development dependency, installed by the same `npm ci --ignore-scripts` command.
 Follow the [Markdown tooling guide](docs/markdown-quality.md); do not add it to the product's runtime dependencies.

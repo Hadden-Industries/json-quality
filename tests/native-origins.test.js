@@ -183,6 +183,34 @@ stage.stage_pair(request, True)
   return { directory, sources, origins, run, pair, interrupt };
 }
 
+test("archive restoration survives upload expiry and cannot change the selected origins", (t) => {
+  const { directory, sources, origins, run } = stageFixture(t);
+  const target = join(directory, "native/production-origins.json");
+  const file = join(directory, "native/prebuilt/win32-x64/component.json");
+  for (const origin of Object.values(origins.platforms))
+    origin.expiresAt = "2020-01-01T00:00:00Z";
+  writeFileSync(target, JSON.stringify(origins));
+  const pins = readFileSync(target);
+  const restore = () => {
+    writeFileSync(
+      join(directory, "restore.json"),
+      JSON.stringify({ sources, origins }),
+    );
+    return run("--restore-pair", "restore.json", "--replace");
+  };
+  const original = readFileSync(file);
+  writeFileSync(file, "stale");
+  const selected = origins.platforms["linux-x64"];
+  selected.expiresAt = "2099-01-01T00:00:00Z";
+  assert.match(restore().stderr, /restoration pins changed/u);
+  assert.equal(readFileSync(file, "utf8"), "stale");
+  selected.expiresAt = "2020-01-01T00:00:00Z";
+  const result = restore();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readFileSync(file), original);
+  assert.deepEqual(readFileSync(target), pins);
+});
+
 test("locked pair intake refuses either unavailable expiry before writing any payload", (t) => {
   const { directory, origins, pair } = stageFixture(t);
   const marker = join(directory, "native/production-origins.incomplete.json");

@@ -20,11 +20,14 @@ export function installedFootprint(root) {
 }
 
 /** Release budgets apply to the entire two-platform package in decimal bytes. */
+export const maximumCompressedBytes = 10_000_000;
+export const maximumUnpackedBytes = 20_000_000;
+
 export function verifyPackageSize(compressedBytes, files, declaredBytes) {
   assert.ok(
     Number.isSafeInteger(compressedBytes) &&
       compressedBytes > 0 &&
-      compressedBytes <= 10_000_000,
+      compressedBytes <= maximumCompressedBytes,
     "Invalid compressed package length or compressed size exceeds 10 MB",
   );
   let unpackedBytes = 0;
@@ -32,7 +35,7 @@ export function verifyPackageSize(compressedBytes, files, declaredBytes) {
     assert.ok(Number.isSafeInteger(size) && size >= 0, "Invalid member size");
     unpackedBytes += size;
     assert.ok(
-      unpackedBytes <= 20_000_000,
+      unpackedBytes <= maximumUnpackedBytes,
       "Package unpacked size exceeds 20 MB",
     );
   }

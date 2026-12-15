@@ -114,6 +114,7 @@ const transferBudgets = new Map([
   ["./.github/actions/upload-writer-evidence", budgets.uploadStep],
   ["./.github/actions/download-evidence", budgets.collection],
 ]);
+const restoreNative = "node scripts/restore-native.js";
 const producerNpmSelection = `npm exec --global --call 'node scripts/qualification-process.js producer-npm'
 npm_prefix="$(npm prefix --global)"
 if [[ "$RUNNER_OS" == "Windows" ]]; then
@@ -234,6 +235,11 @@ git config --global core.autocrlf false`;
       run: "npm run install:producer-dependencies",
       "working-directory": "producer",
     },
+    {
+      action: "actions/setup-python",
+      with: { "python-version-file": "producer/.python-version" },
+    },
+    { run: restoreNative, "working-directory": "producer" },
     { action: "actions/checkout", with: checkout("trusted") },
     { action: "actions/checkout", with: checkout("candidate") },
     {
@@ -620,6 +626,43 @@ export function checkWorkflows({
     producer: workflows.get("./.github/workflows/native-producer.yml"),
     wrapper: workflows.get("./.github/workflows/native.yml"),
   });
+  // Every job starts from a separate checkout. The native producer builds
+  // from source and installed-only consumers execute the transported package.
+  for (const [file, name, consumer] of [
+    ["ci", "policy", "node scripts/native-origins.js check"],
+    [
+      "release-qualification",
+      "resolve",
+      "node scripts/native-origins.js check",
+    ],
+    ["qualification", "producer", "npm run test:producer"],
+    ["qualification", "qualification", "node scripts/qualify-runtime.js"],
+    ["installed-qualification", "producer", "npm run pack:package-family"],
+  ]) {
+    const workflow = workflows.get(`./.github/workflows/${file}.yml`);
+    const job = workflow.jobs[name];
+    const permissions = job.permissions ?? workflow.permissions;
+    const steps = job.steps;
+    const setup = steps.findIndex(
+      (step) => step.uses === "./.github/actions/setup-producer",
+    );
+    const restores = steps.filter((step) => step.run === restoreNative);
+    const [restore] = restores;
+    const index = steps.indexOf(restore);
+    assert.ok(
+      restores.length === 1 &&
+        setup >= 0 &&
+        setup < index &&
+        index < steps.findIndex((step) => step.run?.startsWith(consumer)) &&
+        !Object.hasOwn(restore, "if") &&
+        !restore["continue-on-error"] &&
+        !restore["working-directory"] &&
+        restore.env?.GH_TOKEN === "${{ github.token }}" &&
+        permissions?.contents === "read" &&
+        permissions.actions === "read",
+      `${file}/${name}: verified native restoration must follow dependency setup and precede checkout use`,
+    );
+  }
   for (const [workflow, job, condition] of [
     ["ci", "policy", "github.event_name == 'pull_request'"],
     ["release-qualification", "resolve", "inputs.force-fresh"],
