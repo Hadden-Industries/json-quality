@@ -8,20 +8,23 @@ import { dirname, join } from "node:path";
 /** Request the filesystem's short spelling when Windows provides one. */
 export function shortDirectoryPath(directory) {
   if (process.platform !== "win32") return directory;
-  return execFileSync(
+  // An 8.3 alias may be unavailable. Carry the original UTF-16 code units
+  // over ASCII so redirected Windows PowerShell code pages cannot alter them.
+  const encoded = execFileSync(
     "powershell.exe",
     [
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:PROBE_PATH).ShortPath",
+      "[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:PROBE_PATH).ShortPath))",
     ],
     {
-      encoding: "utf8",
+      encoding: "ascii",
       env: { ...process.env, PROBE_PATH: directory },
       windowsHide: true,
     },
   ).trim();
+  return Buffer.from(encoded, "base64").toString("utf16le");
 }
 
 /** Allocate a test-owned directory and clean only its unchanged contained path. */

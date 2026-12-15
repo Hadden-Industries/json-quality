@@ -23,7 +23,9 @@ test("the installed launcher distinguishes an actual npm mismatch without exposi
   const root = temporaryDirectory(t, "private-layout-input-");
   // Windows may supply an 8.3 temp path while the native loader observes
   // its long spelling. Exercise the real transport allocation before npm.
-  const temporary = shortDirectoryPath(root);
+  const parent = join(root, "É");
+  mkdirSync(parent);
+  const temporary = shortDirectoryPath(parent);
   const source = execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
     windowsHide: true,
@@ -89,7 +91,7 @@ test("the installed launcher distinguishes an actual npm mismatch without exposi
   assert.notEqual(direct.status, 0);
   assert.match(direct.stderr, /retained disposable inputs/u);
   const retained = /retained disposable inputs at (.+)/u.exec(direct.stderr)[1];
-  assert.equal(dirname(retained), realpathSync.native(root));
+  assert.equal(dirname(retained), realpathSync.native(parent));
   assert.equal(retained, realpathSync.native(retained));
   assert.match(
     direct.stderr,
