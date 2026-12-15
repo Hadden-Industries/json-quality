@@ -22,7 +22,9 @@
         3,
         4,
         5,
-        6
+        6,
+        7,
+        8
       ]
     },
     "distribution": {
@@ -318,7 +320,9 @@
               3,
               4,
               5,
-              6
+              6,
+              7,
+              8
             ]
           }
         }
@@ -340,7 +344,8 @@
           "schemaVersion": {
             "enum": [
               4,
-              6
+              6,
+              8
             ]
           }
         }
@@ -372,7 +377,9 @@
           "schemaVersion": {
             "enum": [
               5,
-              6
+              6,
+              7,
+              8
             ]
           }
         }
@@ -416,6 +423,61 @@
                 "type": "array",
                 "minItems": 3,
                 "maxItems": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schemaVersion": {
+            "enum": [
+              7,
+              8
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "distribution": {
+            "type": "object",
+            "properties": {
+              "native": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "origin"
+                  ],
+                  "properties": {
+                    "origin": {
+                      "type": "object",
+                      "required": [
+                        "schemaVersion",
+                        "binding",
+                        "sourceInputsSha256",
+                        "files"
+                      ],
+                      "properties": {
+                        "schemaVersion": {
+                          "const": 2
+                        },
+                        "binding": {
+                          "type": "object"
+                        },
+                        "sourceInputsSha256": {
+                          "$ref": "#/$defs/sha"
+                        },
+                        "files": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           }

@@ -103,7 +103,7 @@ export function reopenRegistryArtifact(
   const attempt = producingAttempt(observed, jobName, observe, cache);
   const name = role + "-" + attempt;
   const args = [context.registry.run, attempt, name, scratch];
-  if (release.schemaVersion < 5) return acquire(...args);
+  if (release.schemaVersion < 7) return acquire(...args);
   const originals = context.artifacts.filter(
     (item) => item.run === observed.run.id && item.binding?.role === role,
   );

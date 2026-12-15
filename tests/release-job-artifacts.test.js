@@ -150,7 +150,7 @@ test("checkpoint acquisition retains the original registry check and exact ID th
     reopenRegistryArtifact(
       observed,
       { registry: { run: "71" }, artifacts: [identity] },
-      { schemaVersion: 5 },
+      { schemaVersion: 7 },
       name,
       role,
       "scratch",

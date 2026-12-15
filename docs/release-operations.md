@@ -40,8 +40,10 @@ Record the installed footprint separately from release admission.
 
 The `--archive` and `--provenance` inputs identify one frozen archive and two embedded component records.
 Pack on the Ubuntu producer and check the nested Linux executable mode in the actual tar and scripts-disabled install.
-Schemas 5 and 6 bind fresh and promoted releases to the same archive.
+Manifest schemas 7 and 8 bind fresh and promoted releases to the same archive and both authenticated native origins.
 Keep historical schemas 2–4 and their original three-package checks for recovery.
+Schemas 5 and 6 describe earlier embedded archives and remain available for historical inspection only.
+The release-capable CI receipt has its own schema version 5.
 
 ### Select the candidate
 
@@ -230,7 +232,7 @@ Dispatch passes the SHA-256 of the exact decision bytes.
 A newer controller requires explicit `controllerSource` and `controlDeltaSha256` in the review decision.
 The native Git diff of `scripts`, `.github`, `assets`, `schemas`, `package.json` and `package-lock.json`, between the authorized landed release commit and controller, must match.
 Original tarball/source qualification and publisher provenance retain their original identities.
-Promoted manifest schema 4 retains the original build commit and binds the landed commit, original CI run/attempt/PR, complete tree/parents and original manifest/proof digests separately.
+Promoted manifest schema 8 retains the original build commit and binds the landed commit, original CI run/attempt/PR, complete tree/parents and original manifest/proof digests separately.
 The signed version tag and corresponding-source archive use the landed commit; tarball names, native production subjects and original provenance stay unchanged.
 
 ### Preflight the complete dispatch

@@ -5,6 +5,13 @@ import { nativePlatforms } from "../src/native-packages.js";
 export const repository = "Hadden-Industries/json-quality";
 export const repositoryUrl = `https://github.com/${repository}`;
 export const packageName = "@hadden-industries/json-quality";
+/** Version the native proof independently from the single-package layout and CI receipts. */
+export const currentManifest = Object.freeze({ fresh: 7, promoted: 8 });
+export const hasPairedOrigins = (release) =>
+  release.schemaVersion === currentManifest.fresh ||
+  release.schemaVersion === currentManifest.promoted;
+export const isEmbeddedRelease = (release) =>
+  [5, 6].includes(release.schemaVersion) || hasPairedOrigins(release);
 export const releasePackageNames = Object.freeze([packageName]);
 
 /** Original publication identities are admitted only by historical readers. */

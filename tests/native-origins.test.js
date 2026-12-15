@@ -6,8 +6,10 @@ import { spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -141,15 +143,180 @@ function stageFixture(t) {
       ["native/stage.py", ...args],
       { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 30000 },
     );
-  const pair = (...args) => {
+  const request = () => {
     writeFileSync(
       join(directory, "request.json"),
       JSON.stringify({ sources, origins }),
     );
+  };
+  const pair = (...args) => {
+    request();
     return run("--pair", "request.json", ...args);
   };
-  return { directory, sources, origins, run, pair };
+  // Inject filesystem failures in a disposable Python child while exercising
+  // the actual pair owner, including its preflight and cleanup paths.
+  const interrupt = (fault) => {
+    request();
+    return spawnSync(
+      process.platform === "win32" ? "python" : "python3",
+      [
+        "-B",
+        "-c",
+        `
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0,str(Path("native").resolve()))
+import stage
+request=json.loads(Path("request.json").read_text())
+marker=Path("native/production-origins.incomplete.json").resolve()
+${fault}
+stage.stage_pair(request, True)
+`,
+      ],
+      { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 30000 },
+    );
+  };
+  return { directory, sources, origins, run, pair, interrupt };
 }
+
+test("native staging rejects an extra notice even when both producer inventories agree", (t) => {
+  const { sources, run } = stageFixture(t);
+  const source = sources["win32-x64"];
+  const inventory = join(source, "notice-inventory.json");
+  const build = join(source, "build-evidence.json");
+  const notices = JSON.parse(readFileSync(inventory)),
+    evidence = JSON.parse(readFileSync(build));
+  const additional = Buffer.from("not part of any admitted dependency");
+  const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  writeFileSync(join(source, "notices/extra.txt"), additional);
+  notices.originalFiles.push({
+    path: "extra.txt",
+    sha256: sha(additional),
+    bytes: additional.length,
+  });
+  writeFileSync(inventory, JSON.stringify(notices));
+  evidence.artifactFiles["notice-inventory.json"] = sha(
+    readFileSync(inventory),
+  );
+  evidence.artifactFiles["notices/extra.txt"] = sha(additional);
+  writeFileSync(build, JSON.stringify(evidence));
+  const result = run("--artifacts", source, "--verify-only");
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unexpected producer notice inventory/u);
+});
+
+for (const platform of platforms)
+  test(
+    "a directory at an expected " +
+      platform +
+      " target prevents either tree changing",
+    (t) => {
+      const { directory, pair } = stageFixture(t);
+      const target = join(
+        directory,
+        "native/prebuilt",
+        platform,
+        "json-quality.node",
+      );
+      renameSync(target, join(directory, "original.node"));
+      mkdirSync(target);
+      const sentinel = join(
+        directory,
+        "native/prebuilt/win32-x64/THIRD-PARTY-NOTICES.txt",
+      );
+      writeFileSync(sentinel, "old payload");
+      const result = pair("--replace");
+      assert.ifError(result.error);
+      assert.notEqual(result.status, 0);
+      assert.ok(
+        readFileSync(sentinel, "utf8") === "old payload",
+        "First payload changed before preflight completed",
+      );
+      assert.equal(
+        existsSync(
+          join(directory, "native/production-origins.incomplete.json"),
+        ),
+        false,
+      );
+      assert.deepEqual(readdirSync(target), []);
+    },
+  );
+
+test("a failed pending marker write leaves no partial adoption and the same verified inputs retry cleanly", (t) => {
+  const { directory, pair, interrupt } = stageFixture(t);
+  const before = readdirSync(join(directory, "native")).sort();
+  const result = interrupt(`
+original_open=Path.open
+def failing_open(self,mode="r",*args,**kwargs):
+    output=original_open(self,mode,*args,**kwargs)
+    if "x" in mode:
+        write=output.write
+        def partial(data):
+            write(data[:4])
+            output.flush()
+            raise OSError("fixture: partial marker write")
+        output.write=partial
+    return output
+Path.open=failing_open
+`);
+  assert.ifError(result.error);
+  assert.match(result.stderr, /fixture: partial marker write/u);
+  assert.deepEqual(readdirSync(join(directory, "native")).sort(), before);
+  const retried = pair("--replace");
+  assert.equal(retried.status, 0, retried.stderr);
+});
+
+test("a conflicting marker arriving during publication is preserved before any payload copy", (t) => {
+  const { directory, interrupt } = stageFixture(t);
+  const sentinel = join(
+    directory,
+    "native/prebuilt/win32-x64/THIRD-PARTY-NOTICES.txt",
+  );
+  writeFileSync(sentinel, "prior");
+  const result = interrupt(`
+flush=os.fsync
+def concurrent_marker(fd):
+    flush(fd)
+    marker.write_text("other operation")
+os.fsync=concurrent_marker
+`);
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  assert.equal(
+    readFileSync(
+      join(directory, "native/production-origins.incomplete.json"),
+      "utf8",
+    ),
+    "other operation",
+  );
+  assert.equal(readFileSync(sentinel, "utf8"), "prior");
+  assert.ok(
+    !readdirSync(join(directory, "native")).some((name) =>
+      name.startsWith(".native-pair-"),
+    ),
+  );
+});
+
+test("an interruption at the first copy leaves a complete restartable marker", (t) => {
+  const { directory, origins, interrupt, pair } = stageFixture(t);
+  const target = join(directory, "native/production-origins.json");
+  const marker = join(directory, "native/production-origins.incomplete.json");
+  const old = readFileSync(target);
+  const result = interrupt(`
+def stop_before_copy(*args):
+    raise KeyboardInterrupt("fixture: stop before copy")
+stage.shutil.copyfile=stop_before_copy
+`);
+  assert.ifError(result.error);
+  assert.match(result.stderr, /fixture: stop before copy/u);
+  assert.deepEqual(readFileSync(target), old);
+  assert.deepEqual(JSON.parse(readFileSync(marker)), origins);
+  const retry = pair("--replace");
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(target)), origins);
+  assert.equal(existsSync(marker), false);
+});
 
 test("staging refuses even a self-enrolled unexpected producer member", (t) => {
   const { sources, run } = stageFixture(t);

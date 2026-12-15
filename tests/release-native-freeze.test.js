@@ -14,7 +14,9 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { npmCli } from "../scripts/qualification-process.js";
+import { verifyManifest } from "../scripts/release-contract.js";
 import { nativeProvider, verifyOriginal } from "./native-origin-fixture.js";
 import { stageCore } from "../scripts/package-stage.js";
 import { runNpmPack } from "../scripts/pack.js";
@@ -226,7 +228,31 @@ test("package freeze requires both original engines, source inputs and exact bui
   const { bundle } = bundleReleaseAssets(directory, manifest, scratch, digest);
   const frozen = readFileSync(join(bundle, "release-manifest.json"));
   assert.equal(sha(frozen), digest);
-  await replayNativeArchive(bundle, JSON.parse(frozen));
+  // Replay must use the archived producer's inputs even after the local
+  // checkout has changed. Agreement between the two manifest claims alone
+  // does not establish that either one describes the archived build.
+  process.chdir(changed);
+  try {
+    await replayNativeArchive(bundle, JSON.parse(frozen));
+    const historical = JSON.parse(frozen);
+    historical.schemaVersion = 5;
+    for (const record of historical.distribution.native)
+      record.origin = { artifactDigest: record.origin.binding.artifactDigest };
+    await replayNativeArchive(bundle, historical);
+    const substituted = JSON.parse(frozen);
+    for (const record of substituted.distribution.native) {
+      const wrong = "f".repeat(64);
+      assert.notEqual(record.sourceInputsSha256, wrong);
+      record.sourceInputsSha256 = wrong;
+      record.origin.sourceInputsSha256 = wrong;
+    }
+    await assert.rejects(
+      replayNativeArchive(bundle, substituted),
+      /Archived native source digest differs/u,
+    );
+  } finally {
+    process.chdir(previous);
+  }
   const changedManifest = JSON.parse(frozen);
   changedManifest.distribution.native[0].origin.files["json-quality.node"] =
     "f".repeat(64);
@@ -236,6 +262,45 @@ test("package freeze requires both original engines, source inputs and exact bui
   );
   const payload = join(bundle, manifest.archive.filename);
   const data = readFileSync(payload);
+  // Keep the embedded summary fields untouched. Reindex an equal-length
+  // change inside the second producer's input map so only recomputation
+  // from that archived map can distinguish the substituted build.
+  const repacked = JSON.parse(frozen);
+  const windows = repacked.distribution.native.find(
+    (record) => record.platform === "win32-x64",
+  );
+  const member = windows.directory + "/build-evidence.json";
+  const originalBuild = readFileSync(join(root, member));
+  assert.equal(sha(originalBuild), windows.buildEvidenceSha256);
+  const tar = gunzipSync(data);
+  const offset = tar.indexOf(originalBuild);
+  assert.ok(offset > 0);
+  const archived = tar.subarray(offset, offset + originalBuild.length);
+  const input = JSON.parse(archived).sourceInputs["native/build.py"];
+  const position = archived.indexOf(input);
+  assert.ok(position > 0);
+  archived.write(input[0] === "0" ? "1" : "0", position, "ascii");
+  assert.notEqual(JSON.parse(archived).sourceInputs["native/build.py"], input);
+  const bytes = gzipSync(tar);
+  Object.assign(repacked.archive, {
+    size: bytes.length,
+    sha256: sha(bytes),
+    integrity: "sha512-" + createHash("sha512").update(bytes).digest("base64"),
+  });
+  const { subjects, native } = repacked.distribution;
+  for (const record of [...subjects, ...native])
+    record.archiveSha256 = repacked.archive.sha256;
+  for (const files of [repacked.archive.files, subjects[0].files])
+    files.find((entry) => entry.path === member).sha256 = sha(archived);
+  windows.buildEvidenceSha256 = sha(archived);
+  windows.origin.files["build-evidence.json"] = sha(archived);
+  verifyManifest(repacked, { historical: true });
+  const altered = temporaryDirectory(t, "offline-native-inputs-");
+  writeFileSync(join(altered, repacked.archive.filename), bytes);
+  await assert.rejects(
+    replayNativeArchive(altered, repacked),
+    /Archived native source digest differs.*win32-x64/u,
+  );
   data[17] ^= 1;
   writeFileSync(payload, data);
   await assert.rejects(

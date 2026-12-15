@@ -41,6 +41,7 @@ import { native, npmCommand } from "./qualification-process.js";
 import { releaseCommit } from "./release-promotion-evidence.js";
 import { verifyNativeAssets } from "./release-asset-verification.js";
 import { verifyReleaseAttestation } from "./release-attestation-readiness.js";
+import { hasPairedOrigins } from "./release-identity.js";
 import { bundleReleaseAssets, verifyDraftAssets } from "./release-assets.js";
 export { verifyDraftAssets } from "./release-assets.js";
 import { recordNoRequest, journalEffect } from "./release-records.js";
@@ -149,10 +150,7 @@ export function stage(directory, scratch, env = process.env) {
   );
   const phase = env.STAGE_PHASE;
   assert.equal(phase, "package", "Only one unified package may be staged");
-  assert.ok(
-    [5, 6].includes(release.schemaVersion),
-    "Legacy releases are read-only",
-  );
+  assert.ok(hasPairedOrigins(release), "Legacy releases are read-only");
   assert.equal(context.nativeStage, undefined);
   assert.equal(context.continuationReviewSha256, undefined);
   assert.equal(context.packageOrigins, undefined);

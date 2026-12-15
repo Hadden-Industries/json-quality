@@ -20,6 +20,7 @@ import { nativeStepNames } from "./native-workflow-contract.js";
 import { repository, packageName } from "./release-identity.js";
 import { readJson, regularBytes, save, sha256 } from "./release-records.js";
 import {
+  nativeSourceDigest,
   nativeSourceInputs,
   nativeUploadNames,
   reconcileNativeDistribution,
@@ -35,16 +36,6 @@ import {
 const wrapper = ".github/workflows/native.yml";
 const producer = ".github/workflows/native-producer.yml";
 const platforms = Object.keys(nativePlatforms);
-const stage = (args) =>
-  native(
-    process.platform === "win32" ? "python" : "python3",
-    [
-      "-B",
-      fileURLToPath(new URL("../native/stage.py", import.meta.url)),
-      ...args,
-    ],
-    { phase: "native-production-intake", timeout: budgets.check },
-  );
 
 function verifyRun(run, selection) {
   assert.equal(run.id, selection.runId);
@@ -64,7 +55,14 @@ function verifyRun(run, selection) {
 }
 
 /** Verify the unfiltered directory with staging before interpreting any producer-supplied paths. */
-function inspectPayload(directory, platform, inputs, dependencies, metadata) {
+function inspectPayload(
+  directory,
+  platform,
+  inputs,
+  dependencies,
+  metadata,
+  stage,
+) {
   const build = readJson(join(directory, "build-evidence.json"));
   assert.equal(build.platform, platform);
   const spec = nativePlatforms[platform];
@@ -115,12 +113,38 @@ export async function acquireNativeProduction({
   selection,
   read,
   mode,
-  now = Date.now,
+  now = () => Math.floor(performance.timeOrigin + performance.now()),
 }) {
+  // Provider expiry uses epoch milliseconds. Anchor elapsed time to the same
+  // monotonic clock for setup, both platforms, extraction and final adoption.
+  const deadline = now() + budgets.collection;
+  const remaining = () => {
+    const ms = Math.floor(deadline - now());
+    assert.ok(ms > 0, "Native collection deadline exceeded");
+    return ms;
+  };
+  const stage = (args) => {
+    const result = native(
+      process.platform === "win32" ? "python" : "python3",
+      [
+        "-B",
+        fileURLToPath(new URL("../native/stage.py", import.meta.url)),
+        ...args,
+      ],
+      {
+        phase: "native-production-intake",
+        timeout: Math.min(budgets.check, remaining()),
+      },
+    );
+    remaining();
+    return result;
+  };
   assert.ok(["check", "freeze", "adopt"].includes(mode));
   const inputs = nativeSourceInputs(process.cwd());
+  remaining();
   const dependencies = readJson("native/dependencies.json");
-  const sourceInputsSha256 = sha256(Buffer.from(JSON.stringify(inputs)));
+  const sourceInputsSha256 = nativeSourceDigest(inputs);
+  remaining();
   if (mode !== "adopt") {
     assert.ok(
       !existsSync("native/production-origins.incomplete.json"),
@@ -172,16 +196,21 @@ export async function acquireNativeProduction({
     assert.ok(Number.isSafeInteger(value) && value > 0);
   assert.match(controller, /^[a-f0-9]{40}$/u);
   assert.ok(["full", "build-only"].includes(scope));
-  const deadline = now() + budgets.collection;
-  read = originalAttemptReader(
+  const request =
     read ??
-      createRepositoryReader({
-        repository,
-        token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
-        budgetMs: budgets.collection,
-        deadline,
-      }),
-  );
+    createRepositoryReader({
+      repository,
+      token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
+      budgetMs: budgets.collection,
+      deadline,
+      now,
+    });
+  read = originalAttemptReader(async (path, options) => {
+    remaining();
+    const result = await request(path, options);
+    remaining();
+    return result;
+  });
   const attemptPath = `/actions/runs/${runId}/attempts/${selectedAttempt}`;
   const run = await read(attemptPath);
   verifyRun(run, selection);
@@ -224,6 +253,7 @@ export async function acquireNativeProduction({
         true,
       );
       const execution = await originalExecution(job, run, read);
+      remaining();
       for (const [name, active] of [
         [nativeStepNames.full, scope === "full"],
         [nativeStepNames.buildOnly, scope === "build-only"],
@@ -253,6 +283,7 @@ export async function acquireNativeProduction({
           execution.runAttempt,
         ),
       });
+      remaining();
       const metadata = {
         schemaVersion: 2,
         binding: artifact.binding,
@@ -276,6 +307,7 @@ export async function acquireNativeProduction({
         continue;
       }
       const destination = (sources[platform] = join(scratch, platform));
+      remaining();
       await downloadEvidence({
         id: artifact.id,
         destination,
@@ -291,13 +323,16 @@ export async function acquireNativeProduction({
             ? nativePlatforms[platform].executable
             : undefined,
       });
+      remaining();
       const origin = inspectPayload(
         destination,
         platform,
         inputs,
         dependencies,
         metadata,
+        stage,
       );
+      remaining();
       if (mode === "freeze")
         assert.deepEqual(
           origin,
@@ -307,15 +342,17 @@ export async function acquireNativeProduction({
       result.platforms[platform] = origin;
     }
     verifyNativeOriginPair(result.platforms);
+    remaining();
     if (mode === "adopt") {
-      const request = join(scratch, "adoption.json");
-      save(request, { sources, origins: result });
-      stage(["--pair", request, "--replace"]);
+      const adoption = join(scratch, "adoption.json");
+      save(adoption, { sources, origins: result });
+      stage(["--pair", adoption, "--replace"]);
     }
-    return result;
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
+  remaining();
+  return result;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

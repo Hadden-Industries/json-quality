@@ -18,7 +18,7 @@ jobs:
   component:
     name: Native / ${{ matrix.platform }}
     env:
-      DESIGNATED_PRODUCTION: ${{ github.repository == 'Hadden-Industries/json-quality' && github.event_name == 'workflow_dispatch' && github.workflow_ref == format('{0}/.github/workflows/native.yml@{1}', github.repository, github.ref) && github.event.inputs.production == 'true' && inputs.verification_profile == 'full' }}
+      DESIGNATED_PRODUCTION: ${{ github.repository == 'Hadden-Industries/json-quality' && github.event_name == 'workflow_dispatch' && github.workflow_ref == format('{0}/.github/workflows/native.yml@{1}', github.repository, github.ref) && github.event.inputs.production == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -45,6 +45,10 @@ jobs:
           [[ "$PRODUCER_REPOSITORY" == "Hadden-Industries/json-quality" && "$CALLER_REPOSITORY" == "$PRODUCER_REPOSITORY" ]]
           [[ "$PRODUCER_SHA" =~ ^[a-f0-9]{40}$ && "$CALLER_SHA" == "$PRODUCER_SHA" ]]
           case "$VERIFICATION_PROFILE" in full|cli-community|resource-controls) ;; *) echo 'Unknown verification profile' >&2; exit 2;; esac
+          if [[ "$DESIGNATED_PRODUCTION" == "true" && "$VERIFICATION_PROFILE" != "full" ]]; then
+            echo 'Designated native production requires the full profile' >&2
+            exit 2
+          fi
           [[ "$RUN_CHECKS" == "true" || "$RUN_CHECKS" == "false" ]]
           [[ "$RUN_CHECKS" == "true" || "$VERIFICATION_PROFILE" == "full" ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

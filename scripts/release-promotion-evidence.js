@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Preserve the tested build while binding promotion to its equal-tree landed merge. */
-import { repository as releaseRepository } from "./release-identity.js";
+import {
+  currentManifest,
+  repository as releaseRepository,
+} from "./release-identity.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,7 +16,7 @@ export function releaseCommit(release) {
 }
 
 export function verifyPromotion(release) {
-  if (![4, 6].includes(release.schemaVersion)) {
+  if (![4, 6, currentManifest.promoted].includes(release.schemaVersion)) {
     assert.equal(release.promotion, undefined);
     return;
   }
@@ -40,7 +43,7 @@ export function verifyBuildEvidence(
   { read = readFileSync } = {},
 ) {
   verifyPromotion(release);
-  assert.ok([4, 6].includes(release.schemaVersion));
+  assert.ok([4, 6, currentManifest.promoted].includes(release.schemaVersion));
   const p = release.promotion;
   const manifest = read(join(directory, "build-manifest.json"));
   const proof = read(join(directory, "build-qualification.json"));
@@ -61,7 +64,7 @@ export function verifyBuildEvidence(
   const receipt = JSON.parse(proof);
   assert.equal(
     receipt.schemaVersion,
-    original.schemaVersion,
+    original.schemaVersion === 3 ? 3 : 5,
     "Release-capable original proof required",
   );
   assert.equal(receipt.mode, "FULL");

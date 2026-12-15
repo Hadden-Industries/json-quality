@@ -10,9 +10,12 @@ same bounded input verification. No unknown members are removed or overwritten.
 import argparse
 import hashlib
 import json
+import os
+import re
 import shutil
 import stat
 import sys
+import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -42,6 +45,29 @@ def directory(path):
             raise ValueError("Redirected package asset directory")
     else:
         path.mkdir()
+
+
+def notice_members(platform):
+    """Derive the closed notice roster for the pinned archives from build.POLICY.
+
+    The producer selects archive members before collect_notices runs. These
+    pins emit only root notices, plus the generated SQLite dedication. The
+    headers' nested LICENSE selector emits nothing; nodeLicense supplies it
+    separately. A new nested notice requires reviewing that dependency pin.
+    """
+    expected = {"sqlite-dedication.txt": None}
+    for name, spec in build.POLICY["sources"].items():
+        if spec.get("platform", platform) != platform:
+            continue
+        single = spec["format"] == "file"
+        selected = [spec["filename"]] if single else spec["include"]
+        for path in selected:
+            if "/" not in path and re.match(
+                r"(?i)^(licen[sc]e|copying|copyright|notice|authors)([.\-_]|$)",
+                path,
+            ):
+                expected[name + "/" + path] = spec["sha256"] if single else None
+    return expected
 
 
 def inspect(artifacts):
@@ -97,20 +123,26 @@ def inspect(artifacts):
     if set(members) != set(evidence["artifactFiles"]) | {"build-evidence.json"}:
         raise ValueError("Incomplete producer artifact census")
     notices = json.loads((source / "notice-inventory.json").read_text(encoding="utf-8"))
+    expected_notices = notice_members(platform)
+    if notices["schemaVersion"] != 1 or sorted(
+        notice["path"] for notice in notices["originalFiles"]
+    ) != sorted(expected_notices):
+        raise ValueError("Unexpected producer notice inventory")
     expected_members = {
         "component.json", "build-evidence.json", "notice-inventory.json",
         "THIRD-PARTY-NOTICES.txt", *manifest["artifacts"],
-        *("notices/" + item["path"] for item in notices["originalFiles"]),
+        *("notices/" + path for path in expected_notices),
     }
-    if not notices["originalFiles"] or len(expected_members) != (
-        4 + len(manifest["artifacts"]) + len(notices["originalFiles"])
-    ):
-        raise ValueError("Missing or repeated producer notice")
     if set(members) != expected_members:
         raise ValueError("Unexpected producer member")
     for notice in notices["originalFiles"]:
         path, digest = members["notices/" + notice["path"]]
-        if digest != notice["sha256"] or regular(path).st_size != notice["bytes"]:
+        pinned = expected_notices[notice["path"]]
+        if (
+            digest != notice["sha256"]
+            or (pinned is not None and digest != pinned)
+            or not regular(path).st_size == notice["bytes"] <= 1048576
+        ):
             raise ValueError("Original notice identity differs")
     # Windows loses POSIX execute bits on extraction. The ZIP reader checks
     # the original mode there and the Linux packer verifies it again.
@@ -141,8 +173,12 @@ def prepare(platform, members, replace):
             raise ValueError(
                 "Unknown existing package asset; preserved without modification"
             )
-        else:
-            regular(path)
+    # Check the actual target names too. A directory can occupy a file slot,
+    # including via a different spelling on a case-insensitive filesystem.
+    for name in members:
+        target = destination / name
+        if target.exists() or target.is_symlink():
+            regular(target)
     return destination
 
 
@@ -166,6 +202,34 @@ def publish(destination, members, manifests):
             raise ValueError("Package asset readback mismatch")
 
 
+def begin_pair(marker, origins):
+    """Resume the same pair or publish a complete marker without replacing a rival."""
+    if marker.exists() or marker.is_symlink():
+        regular(marker)
+        if json.loads(marker.read_text(encoding="utf-8")) != origins:
+            raise ValueError("Preserved a different incomplete native update")
+        return
+    data = (json.dumps(origins, indent=2) + "\n").encode("utf-8")
+    # Serialize beside the target so publication stays on one filesystem.
+    # The private directory owns cleanup even on a short write or interrupt.
+    with tempfile.TemporaryDirectory(dir=marker.parent, prefix=".native-pair-") as work:
+        pending = Path(work) / marker.name
+        with pending.open("xb") as output:
+            if output.write(data) != len(data):
+                raise OSError("Incomplete native marker write")
+            output.flush()
+            os.fsync(output.fileno())
+        if pending.read_bytes() != data:
+            raise ValueError("Native marker readback mismatch")
+        # Windows rename is exclusive. POSIX rename would replace a marker
+        # created after the preflight, so publish with an exclusive hard link.
+        if os.name == "nt":
+            pending.rename(marker)
+        else:
+            marker.hardlink_to(pending)
+    regular(marker)
+
+
 def stage_pair(request, replace):
     """The reviewed Node adapter authenticates origins. Bind the last copy to its hashes."""
     if not replace:
@@ -185,13 +249,7 @@ def stage_pair(request, replace):
     marker = build.ROOT / "production-origins.incomplete.json"
     if target.exists() or target.is_symlink():
         regular(target)
-    if marker.exists():
-        regular(marker)
-        if json.loads(marker.read_text(encoding="utf-8")) != origins:
-            raise ValueError("Preserved a different incomplete native update")
-    else:
-        with marker.open("x", encoding="utf-8", newline="\n") as output:
-            output.write(json.dumps(origins, indent=2) + "\n")
+    begin_pair(marker, origins)
     for manifests in (False, True):
         for destination, members in trees.values():
             publish(destination, members, manifests)

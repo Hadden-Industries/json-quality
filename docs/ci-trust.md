@@ -172,7 +172,7 @@ Missing, expired, conflicted or changed proof yields `FULL_REQUIRED`; no full su
 The owner explicitly dispatches **Main qualification** on `main` for fresh `FULL` assurance.
 That dispatch cannot create PR acceptance or a reusable PR proof.
 Release qualification defaults to promoting the original PR archives after validating the complete tree, ordered parents and ordinary merged PR association.
-The schema-4 promoted manifest separates build, landed release and controller identities and retains the original manifest, proof and producer lock bytes.
+The schema-8 promoted manifest separates build, landed release and controller identities and retains the original manifest, proof and producer lock bytes.
 Missing or incompatible evidence stops; only an explicit `force-fresh: true` request launches full release qualification.
 Read-only admission never executes downloaded candidate code or gains publication credentials.
 

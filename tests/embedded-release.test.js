@@ -9,9 +9,31 @@ import {
 import { verifyStageFamily } from "../scripts/release-evidence.js";
 import { familyOrder } from "../scripts/promotion-family.js";
 
+test("the earlier embedded origin format is inspection-only", (t) => {
+  for (const promoted of [false, true]) {
+    const { release } = writerWorld(t, "stage", { promoted });
+    const legacy = structuredClone(release);
+    legacy.schemaVersion = promoted ? 6 : 5;
+    for (const member of legacy.distribution.native)
+      member.origin = { artifactDigest: member.origin.binding.artifactDigest };
+    assert.equal(verifyManifest(legacy, { historical: true }), legacy);
+    assert.throws(() => verifyManifest(legacy), /historical embedded/u);
+    const changed = structuredClone(legacy);
+    changed.distribution.native[0].origin.artifactDigest = "invalid";
+    assert.throws(() => verifyManifest(changed, { historical: true }));
+    assert.equal(release.schemaVersion, promoted ? 8 : 7);
+    assert.throws(() =>
+      verifyManifest(
+        { ...legacy, schemaVersion: release.schemaVersion },
+        { historical: true },
+      ),
+    );
+  }
+});
+
 test("one npm subject binds both independently produced platform trees", (t) => {
   const { release } = writerWorld(t, "stage");
-  assert.equal(verifyManifest(release).schemaVersion, 5);
+  assert.equal(verifyManifest(release).schemaVersion, 7);
   assert.equal(releasePackages(release).length, 1);
   assert.equal(release.distribution.subjects.length, 1);
   assert.equal(release.distribution.native.length, 2);

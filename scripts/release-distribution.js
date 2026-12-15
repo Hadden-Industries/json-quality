@@ -2,7 +2,11 @@
 /** Reconcile distributed native payloads and rights with their original production.
  * GitHub authenticates the producer; member digests establish reuse of those bytes.
  */
-import { repository as releaseRepository } from "./release-identity.js";
+import {
+  repository as releaseRepository,
+  isEmbeddedRelease,
+  hasPairedOrigins,
+} from "./release-identity.js";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -44,6 +48,21 @@ export function nativeSourceInputs(root) {
   );
 }
 
+/** Hash the producer's canonical, sorted path-to-digest input map for freeze and replay. */
+export function nativeSourceDigest(sourceInputs) {
+  return sha256(
+    Buffer.from(
+      JSON.stringify(
+        Object.fromEntries(
+          Object.keys(sourceInputs)
+            .sort()
+            .map((path) => [path, sourceInputs[path]]),
+        ),
+      ),
+    ),
+  );
+}
+
 /** Scope a previously validated archive to one fixed component prefix. */
 export function nativeInventory(inventory, platform) {
   const prefix = nativePlatforms[platform].directory + "/";
@@ -81,17 +100,7 @@ export function reconcileNativeDistribution(
     sourceInputs,
     "Native producer input manifest differs from candidate inputs",
   );
-  const digest = sha256(
-    Buffer.from(
-      JSON.stringify(
-        Object.fromEntries(
-          Object.keys(sourceInputs)
-            .sort()
-            .map((path) => [path, sourceInputs[path]]),
-        ),
-      ),
-    ),
-  );
+  const digest = nativeSourceDigest(sourceInputs);
   assert.equal(build.sourceInputsSha256, digest);
   assert.equal(component.sourceInputsSha256, digest);
   assert.deepEqual(
@@ -152,8 +161,34 @@ export function reconcileNativeDistribution(
     assert.equal(files.get(path)?.size, expected.bytes);
   }
   assert.equal(notices.schemaVersion, 1);
-  assert.ok(notices.originalFiles.length > 0);
+  // These are the reviewed top-level notices in the selected dependencies.
+  // The SQLite source dedication is generated separately by collect_notices.
+  const expectedNotices = ["sqlite-dedication.txt"];
+  for (const [key, dependency] of selected) {
+    const candidates =
+      dependency.format === "file" ? [dependency.filename] : dependency.include;
+    for (const path of candidates)
+      if (
+        !path.includes("/") &&
+        /^(?:licen[sc]e|copying|copyright|notice|authors)(?:[._-]|$)/iu.test(
+          path,
+        )
+      )
+        expectedNotices.push(key + "/" + path);
+  }
+  assert.deepEqual(
+    notices.originalFiles.map((entry) => entry.path).sort(),
+    expectedNotices.sort(),
+    "Native notice roster differs from selected dependencies",
+  );
   for (const notice of notices.originalFiles) {
+    assert.ok(
+      Number.isSafeInteger(notice.bytes) &&
+        notice.bytes > 0 &&
+        notice.bytes <= 1048576,
+    );
+    if (notice.path === "nodeLicense/LICENSE")
+      assert.equal(notice.sha256, dependencies.sources.nodeLicense.sha256);
     assert.equal(
       files.get(`notices/${notice.path}`)?.sha256,
       notice.sha256,
@@ -280,14 +315,15 @@ export function verifyNativeOriginPair(platforms) {
 /** Manifest consumers bind inventory subjects to the exact frozen archive census. */
 export function verifyDistributionInventory(release) {
   const distribution = release.distribution;
-  const embedded = release.schemaVersion === 5 || release.schemaVersion === 6;
+  const embedded = isEmbeddedRelease(release);
   assert.equal(distribution?.schemaVersion, embedded ? 2 : 1);
-  if (embedded) {
+  if (hasPairedOrigins(release))
     verifyNativeOriginPair(
       Object.fromEntries(
         distribution.native.map(({ platform, origin }) => [platform, origin]),
       ),
     );
+  if (embedded) {
     assert.deepEqual(release.platformArchives, []);
     assert.deepEqual(
       distribution.native.map((record) => record.platform).sort(),
@@ -384,7 +420,7 @@ export function verifyDistributionInventory(release) {
     for (const notice of record.notices)
       assert.equal(notice.sha256, files.get(`notices/${notice.path}`)?.sha256);
     assert.ok(record.components.length > 0 && record.notices.length > 0);
-    if (embedded) {
+    if (hasPairedOrigins(release)) {
       assert.equal(record.origin.sourceInputsSha256, record.sourceInputsSha256);
       assert.deepEqual(
         record.origin.files,

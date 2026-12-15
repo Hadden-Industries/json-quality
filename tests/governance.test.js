@@ -34,6 +34,7 @@ import { checkNativeWorkflowContract } from "../scripts/native-workflow-contract
 import { budgets } from "../scripts/qualification-budgets.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 test("complete workflow contracts cover every local action and transfer caller", () => {
   const summary = checkWorkflows();
@@ -99,6 +100,74 @@ test("native admission blocks proof fan-out without making reuse or manual produ
   }
 });
 
+test("manual native production rejects a focused profile before checkout or build", () => {
+  const load = (name) =>
+    parse(
+      readFileSync(
+        new URL("../.github/workflows/" + name + ".yml", import.meta.url),
+        "utf8",
+      ),
+    );
+  const producer = load("native-producer");
+  checkNativeWorkflowContract({ producer, wrapper: load("native") });
+  const { steps } = producer.jobs.component;
+  const [gate] = steps;
+  assert.ok(steps.findIndex((step) => step.id === "build") > 0);
+  let bash = "bash";
+  if (process.platform === "win32") {
+    const git = spawnSync("git", ["--exec-path"], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 10000,
+    });
+    assert.equal(git.status, 0);
+    bash = resolve(git.stdout.trim(), "../../../bin/bash.exe");
+  }
+  for (const [production, profile, checks, status] of [
+    ["true", "full", "true", 0],
+    ["true", "full", "false", 0],
+    ["true", "cli-community", "true", 2],
+    ["true", "resource-controls", "true", 2],
+    ["true", "cli-community", "false", 2],
+    ["true", "resource-controls", "false", 2],
+    ["false", "cli-community", "true", 0],
+    ["false", "resource-controls", "true", 0],
+  ]) {
+    const result = spawnSync(
+      bash,
+      ["--noprofile", "--norc", "-eo", "pipefail", "-c", gate.run],
+      {
+        env: {
+          ...process.env,
+          BASH_ENV: "",
+          PRODUCER_REPOSITORY: governance.repository,
+          CALLER_REPOSITORY: governance.repository,
+          PRODUCER_SHA: "a".repeat(40),
+          CALLER_SHA: "a".repeat(40),
+          DESIGNATED_PRODUCTION: production,
+          VERIFICATION_PROFILE: profile,
+          RUN_CHECKS: checks,
+        },
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 10000,
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(
+      result.status,
+      status,
+      production + " / " + profile + " / " + checks,
+    );
+    if (status !== 0)
+      assert.match(result.stderr, /production requires the full profile/u);
+  }
+  assert.doesNotMatch(
+    producer.jobs.component.env.DESIGNATED_PRODUCTION,
+    /verification_profile/u,
+  );
+});
+
 test("native workflow keeps source-bound production and focused checks distinct from full qualification", () => {
   const load = (name) =>
     parse(
@@ -122,6 +191,13 @@ test("native workflow keeps source-bound production and focused checks distinct 
   const retention = upload(producer, "payload").with["retention-days"];
   assert.match(retention, /&& 90 \|\| 30/u);
   for (const mutate of [
+    ({ producer }) => {
+      producer.jobs.component.env.DESIGNATED_PRODUCTION =
+        producer.jobs.component.env.DESIGNATED_PRODUCTION.replace(
+          " }}",
+          " && inputs.verification_profile == 'full' }}",
+        );
+    },
     ({ producer }) => {
       producer.jobs.component.steps.find(
         (step) => step.run === "npm run test:native",

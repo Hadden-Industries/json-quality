@@ -26,6 +26,8 @@ import {
   effectJournal,
 } from "./release-contract.js";
 import { acquireArchiveEvidence } from "./release-assets.js";
+import { nativeInventory, nativeSourceDigest } from "./release-distribution.js";
+import { hasPairedOrigins } from "./release-identity.js";
 import { verifyQualifiedTarget } from "./qualified-release-contract.js";
 import { sealBundle } from "./release-records.js";
 import { originalAvailabilityEffect } from "./release-availability-contract.js";
@@ -38,7 +40,8 @@ export async function replayNativeArchive(directory, release) {
   verifyManifest(release, { historical: true });
   const path = join(directory, release.archive.filename);
   verifyArchive(releaseArtifactBytes(path), release.archive);
-  const { files, embeddedExecutableMode } = await archiveInventory(path);
+  const inventory = await archiveInventory(path);
+  const { files, embeddedExecutableMode } = inventory;
   assertNativeExecutableModes([
     { path: "json-quality-native", mode: embeddedExecutableMode },
   ]);
@@ -47,6 +50,24 @@ export async function replayNativeArchive(directory, release) {
     release.archive.files,
     "Archived member census differs from authenticated native observations",
   );
+  for (const record of release.distribution.native) {
+    const { contents } = nativeInventory(inventory, record.platform);
+    const build = JSON.parse(contents.get("build-evidence.json"));
+    const component = JSON.parse(contents.get("component.json"));
+    assert.equal(build.platform, record.platform);
+    assert.equal(component.platform, record.platform);
+    // Both producer summaries can agree on a substituted claim. Derive
+    // the identity from this archive's input map, never the live checkout.
+    const digest = nativeSourceDigest(build.sourceInputs);
+    const message =
+      "Archived native source digest differs for " + record.platform;
+    assert.equal(build.sourceInputsSha256, digest, message);
+    assert.equal(component.sourceInputsSha256, digest, message);
+    assert.equal(record.sourceInputsSha256, digest, message);
+    // Historical embedded releases predate source-bound producer origins.
+    if (hasPairedOrigins(release))
+      assert.equal(record.origin.sourceInputsSha256, digest, message);
+  }
 }
 
 export async function recoverArchivedAdmission(directory, env) {

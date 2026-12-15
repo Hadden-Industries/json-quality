@@ -46,7 +46,7 @@ export function checkNativeWorkflowContract({ producer, wrapper }) {
     producer.jobs.component.env,
     {
       DESIGNATED_PRODUCTION:
-        "${{ github.repository == 'Hadden-Industries/json-quality' && github.event_name == 'workflow_dispatch' && github.workflow_ref == format('{0}/.github/workflows/native.yml@{1}', github.repository, github.ref) && github.event.inputs.production == 'true' && inputs.verification_profile == 'full' }}",
+        "${{ github.repository == 'Hadden-Industries/json-quality' && github.event_name == 'workflow_dispatch' && github.workflow_ref == format('{0}/.github/workflows/native.yml@{1}', github.repository, github.ref) && github.event.inputs.production == 'true' }}",
     },
     message,
   );
@@ -116,12 +116,22 @@ export function checkNativeWorkflowContract({ producer, wrapper }) {
       },
       message,
     );
+    // Keep designation independent of the selected profile so an incompatible
+    // manual request cannot silently become an ordinary focused build.
+    const designationGuard =
+      job === producer.jobs.component
+        ? `if [[ "$DESIGNATED_PRODUCTION" == "true" && "$VERIFICATION_PROFILE" != "full" ]]; then
+  echo 'Designated native production requires the full profile' >&2
+  exit 2
+fi
+`
+        : "";
     assert.equal(
       admission.run.trim(),
       `[[ "$PRODUCER_REPOSITORY" == "${releaseRepository}" && "$CALLER_REPOSITORY" == "$PRODUCER_REPOSITORY" ]]
 [[ "$PRODUCER_SHA" =~ ^[a-f0-9]{40}$ && "$CALLER_SHA" == "$PRODUCER_SHA" ]]
 case "$VERIFICATION_PROFILE" in full|cli-community|resource-controls) ;; *) echo 'Unknown verification profile' >&2; exit 2;; esac
-[[ "$RUN_CHECKS" == "true" || "$RUN_CHECKS" == "false" ]]
+${designationGuard}[[ "$RUN_CHECKS" == "true" || "$RUN_CHECKS" == "false" ]]
 [[ "$RUN_CHECKS" == "true" || "$VERIFICATION_PROFILE" == "full" ]]`,
       message,
     );

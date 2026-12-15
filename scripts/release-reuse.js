@@ -33,6 +33,7 @@ import {
 } from "./release-contract.js";
 import { verifyLane } from "./release-qualification-contract.js";
 import { verifyBuildEvidence } from "./release-promotion-evidence.js";
+import { currentManifest } from "./release-identity.js";
 
 /** Reconstruct merge facts from native Git; provider PR association is checked separately. */
 export function mergeQualificationContext(environment, snapshot) {
@@ -79,10 +80,10 @@ export function promoteManifest({
   proofBytes,
 }) {
   const original = verifyManifest(JSON.parse(manifestBytes));
-  assert.ok([3, 5].includes(original.schemaVersion));
+  assert.equal(original.schemaVersion, currentManifest.fresh);
   assert.equal(
     receipt.schemaVersion,
-    original.schemaVersion,
+    5,
     "Original CI proof is not release-capable",
   );
   assert.equal(original.source.commit, receipt.snapshot.commit);
@@ -95,7 +96,7 @@ export function promoteManifest({
   }
   return verifyManifest({
     ...original,
-    schemaVersion: original.schemaVersion + 1,
+    schemaVersion: currentManifest.promoted,
     promotion: {
       schemaVersion: 1,
       repository,

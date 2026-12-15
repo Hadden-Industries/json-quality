@@ -222,7 +222,7 @@ export function verifyFamilyScope(family, release) {
 }
 
 export function familyOrder(family, release) {
-  if ([5, 6].includes(release.schemaVersion)) {
+  if (release.schemaVersion >= 5) {
     assert.deepEqual(release.platformArchives, []);
     assert.deepEqual(
       family.subjects.map((subject) => subject.package),

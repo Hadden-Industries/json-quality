@@ -106,6 +106,47 @@ test("real packed native payloads conserve build evidence, linked components and
     assert.ok(
       result.notices.some(({ path }) => path === "sqlite-dedication.txt"),
     );
+    const unexpected = {
+      files: structuredClone(inventory.files),
+      contents: new Map(inventory.contents),
+    };
+    const notices = JSON.parse(
+      unexpected.contents.get("notice-inventory.json"),
+    );
+    const extra = {
+      path: "extra.txt",
+      sha256: sha256(Buffer.from("extra")),
+      bytes: 5,
+    };
+    notices.originalFiles.push(extra);
+    const unrecognized = structuredClone(build);
+    unrecognized.artifactFiles["notices/extra.txt"] = extra.sha256;
+    const noticeBytes = jsonBytes(notices);
+    unrecognized.artifactFiles["notice-inventory.json"] = sha256(noticeBytes);
+    const claimed = structuredClone(original);
+    for (const [path, data] of [
+      ["notice-inventory.json", noticeBytes],
+      ["build-evidence.json", jsonBytes(unrecognized)],
+      ["notices/extra.txt", Buffer.from("extra")],
+    ]) {
+      unexpected.contents.set(path, data);
+      const file = unexpected.files.find((f) => f.path === path);
+      const meta = { path, sha256: sha256(data), size: data.length };
+      if (file) Object.assign(file, meta);
+      else unexpected.files.push(meta);
+      claimed.files[path] = meta.sha256;
+    }
+    assert.throws(
+      () =>
+        reconcileNativeDistribution(
+          subject,
+          unexpected,
+          inputs,
+          dependencies,
+          claimed,
+        ),
+      /notice roster/u,
+    );
     for (const removed of [
       "json-quality.node",
       platform === "linux-x64"

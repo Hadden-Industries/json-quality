@@ -20,7 +20,12 @@ import {
 import { verifyPackageSize } from "./package-size.js";
 import { legacyNativePackages as nativePackages } from "./release-identity.js";
 import { securityScans } from "./security-scans.js";
-import { packageName, repository } from "./release-identity.js";
+import {
+  packageName,
+  repository,
+  isEmbeddedRelease,
+  hasPairedOrigins,
+} from "./release-identity.js";
 import { verifyDistributionInventory } from "./release-distribution.js";
 import {
   verifyMatrixRunner,
@@ -173,11 +178,16 @@ export function verifyManifest(release, { historical = false } = {}) {
     validate(release),
     `Invalid release manifest: ${JSON.stringify(validate.errors)}`,
   );
+  const embedded = isEmbeddedRelease(release);
+  if (embedded && !hasPairedOrigins(release))
+    assert.ok(
+      historical,
+      "A historical embedded manifest cannot authorize current qualification",
+    );
   if (release.schemaVersion >= 3 || release.distribution)
     verifyDistributionInventory(release);
   verifyPromotion(release);
   validVersion(release.version);
-  const embedded = release.schemaVersion === 5 || release.schemaVersion === 6;
   if (embedded) {
     verifyPackageSize(release.archive.size, release.archive.files);
     assert.ok(

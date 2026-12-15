@@ -94,7 +94,7 @@ export function writerWorld(
     if (embedded) {
       // Model a new archive separately from the retained three-subject fixture.
       // Real packed-byte and independent producer checks live in recipient-inventory.
-      release.schemaVersion = 5;
+      release.schemaVersion = 7;
       release.distribution.schemaVersion = 2;
       for (const component of release.distribution.native) {
         const directory = "native/prebuilt/" + component.platform;
@@ -174,7 +174,7 @@ export function writerWorld(
         })),
       ),
     });
-    release.schemaVersion = embedded ? 6 : 4;
+    release.schemaVersion = embedded ? 8 : 4;
     release.promotion = {
       schemaVersion: 1,
       repository,

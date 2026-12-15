@@ -26,6 +26,7 @@ import {
 } from "./release-contract.js";
 import { nativePlatforms, distribution } from "../src/native-packages.js";
 import { verifyPackageSize } from "./package-size.js";
+import { currentManifest } from "./release-identity.js";
 import {
   native,
   npmCommand,
@@ -132,7 +133,7 @@ export async function freezeRelease(
     ),
     policy = JSON.parse(policyBytes);
   const release = {
-    schemaVersion: 5,
+    schemaVersion: currentManifest.fresh,
     package: provenance.name,
     version,
     source: {
