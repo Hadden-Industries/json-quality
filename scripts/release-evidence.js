@@ -1484,6 +1484,7 @@ export async function assembleQualification(
   save(join(output, "qualification-provider.json"), origin);
   const artifacts = [downloaded.identity];
   const freshOrigins = [];
+  const observedGitObjects = new Set();
   for (const lane of lanes(release.matrix)) {
     if (reused) {
       verifyLane(
@@ -1491,7 +1492,7 @@ export async function assembleQualification(
         release,
         lane,
         "transported archive",
-        { ciReceipt },
+        { ciReceipt, observedGitObjects },
       );
       continue;
     }
@@ -1502,6 +1503,7 @@ export async function assembleQualification(
       ".github/workflows/qualification.yml",
     );
     verifyLane(artifact.directory, release, lane, "transported archive", {
+      observedGitObjects,
       fresh: {
         run: Number(run),
         attempt: artifact.identity.attempt,

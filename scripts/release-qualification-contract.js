@@ -249,9 +249,9 @@ export function verifyLane(
     historical = false,
     ciReceipt,
     fresh,
+    observedGitObjects = new Set(),
   } = {},
 ) {
-  const observedGitObjects = new Set();
   const candidate =
     qualification === "transported archive" && release.schemaVersion >= 7;
   if (candidate)

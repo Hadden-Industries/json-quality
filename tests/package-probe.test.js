@@ -142,6 +142,16 @@ test("maintained consumer corpus exercises the current public cohort before tran
   const { manifest } = await installedNativeComponent();
   const options = {
     root,
+    phase: "initial",
+    context: {
+      layout: "root",
+      sourceCommit: "a".repeat(40),
+      archiveSha256: "b".repeat(64),
+      installSource: "producer-archive",
+      node: process.versions.node,
+      npm: "11.21.2",
+      platform: process.platform,
+    },
     packageRoot,
     policyBytes,
     versions: { ...cohort, policyInputsSha256: frozen.policyInputsSha256 },
@@ -168,8 +178,23 @@ test("maintained consumer corpus exercises the current public cohort before tran
   for (const [status, mutate, reason = /command evidence/u] of [
     [
       1,
+      (events) => {
+        const [policy, member] = events.filter(
+          (event) => event.type === "terminal",
+        );
+        assert.notEqual(policy.diagnosticSha256, member.diagnosticSha256);
+        [policy.diagnosticSha256, member.diagnosticSha256] = [
+          member.diagnosticSha256,
+          policy.diagnosticSha256,
+        ];
+      },
+      /different fixture source assessments/u,
+    ],
+
+    [
+      1,
       misattributeGitSyntax,
-      /Git qualification observed different source assessments/u,
+      /different fixture (source assessments|findings)/u,
     ],
     [
       0,

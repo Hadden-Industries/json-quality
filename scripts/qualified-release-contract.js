@@ -574,6 +574,7 @@ export function verifyQualifiedTarget(record, expected) {
     String(security[0].attempt),
     { historical: true },
   );
+  const observedGitObjects = new Set();
   for (const lane of lanes(release.matrix)) {
     const prefix = `public-${lane.os}-${lane.node}/`;
     if (release.schemaVersion >= 7) {
@@ -592,6 +593,7 @@ export function verifyQualifiedTarget(record, expected) {
       return bytes;
     };
     verifyLane(prefix.slice(0, -1), release, lane, "public registry", {
+      observedGitObjects,
       read: (path) => JSON.parse(virtual(path)),
       bytes: virtual,
       historical: true,

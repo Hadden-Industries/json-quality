@@ -122,7 +122,7 @@ export function publicConsumerFailure(error, probe) {
 /** Run the installed corpus within the time left after installation or replay.
  * The outer process owns the layout deadline. Direct callers retain their
  * normal diagnostics and full probe budget. */
-export function runPublicConsumer(probe, fixture, deadline) {
+export function runPublicConsumer(probe, fixture, deadline, suffix = "") {
   const bounded = deadline !== undefined;
   const timeout = bounded
     ? Math.min(budgets.suite, deadline - Date.now())
@@ -139,6 +139,7 @@ export function runPublicConsumer(probe, fixture, deadline) {
         probe,
         fixture,
         ...(bounded ? ["--trace-checks"] : []),
+        ...(suffix ? [suffix] : []),
       ],
       {
         cwd: dirname(probe),

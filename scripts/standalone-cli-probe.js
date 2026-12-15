@@ -6,6 +6,7 @@ import {
   copyFileSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   symlinkSync,
@@ -13,6 +14,7 @@ import {
 } from "node:fs";
 import { dirname, join, parse, toNamespacedPath } from "node:path";
 import { commandEvidence } from "../src/command-result.js";
+import { verifyInstalledFixtureAssessments } from "./consumer-cli-probe.js";
 import {
   dataRootOperand,
   standaloneAfter,
@@ -44,6 +46,24 @@ function assertStandaloneRoot(root) {
     );
     if (ancestor === top) break;
   }
+}
+
+function assertStandaloneFixtureInventory(dataRoot, other) {
+  const entries = readdirSync(dataRoot, { withFileTypes: true });
+  assert.deepEqual(
+    entries.map(({ name }) => name).sort(),
+    [standaloneTarget, standalonePeer].sort(),
+    "Unexpected standalone data-root inventory",
+  );
+  assert.ok(
+    entries.every((entry) => entry.isFile()),
+    "Standalone fixture inputs must remain regular files",
+  );
+  assert.deepEqual(
+    readdirSync(other),
+    [],
+    "Unexpected standalone working-directory inventory",
+  );
 }
 
 /** Observe real package bytes, subprocess routing and named write effects in disposable data roots. */
@@ -112,6 +132,7 @@ export function qualifyStandaloneCli({
     writeFileSync(join(dataRoot, standalonePeer), standaloneMalformed, {
       flag: "wx",
     });
+    assertStandaloneFixtureInventory(dataRoot, other);
     const trace = join(group, "trace.ndjson");
     const target = join(dataRoot, standaloneTarget);
     const peer = join(dataRoot, standalonePeer);
@@ -167,6 +188,7 @@ export function qualifyStandaloneCli({
       "Standalone format failed: " + result.stderr,
     );
     assert.equal(result.stderr, "");
+    assertStandaloneFixtureInventory(dataRoot, other);
     const traceRecords = parseLines(readFileSync(trace, "utf8"));
     assert.deepEqual(
       traceRecords.map((record) => record.kind),
@@ -210,6 +232,11 @@ export function qualifyStandaloneCli({
       status: result.status,
       complete: result.signal === null && result.stdout.endsWith("\n"),
     });
+    verifyInstalledFixtureAssessments(
+      events,
+      [[standaloneTarget, standaloneBefore, "presentation"]],
+      [[standaloneTarget, standaloneAfter]],
+    );
     assert.deepEqual(observed.replacements, [standaloneTarget]);
     for (const event of events) {
       assert.equal(event.schemaVersion, versions.eventSchemaVersion);

@@ -42,6 +42,8 @@ for (const [platform, engine] of [
 ])
   assert.equal(platforms[platform].engine, engine);
 assert.equal(cohort.componentSchemaVersion, 5);
+const requestSuffix =
+  process.argv[process.argv[3] === "--trace-checks" ? 4 : 3] ?? "";
 const root = process.argv[2],
   policyPath = join(root, ".json-quality.json"),
   original = readFileSync(policyPath),
@@ -161,7 +163,7 @@ async function checkRequiredAndLinkedSources() {
           "check",
           "--ndjson",
           "--request-id",
-          "packed-downgrade-" + scope,
+          "packed-downgrade-" + scope + requestSuffix,
           ...selector,
         ],
         () => {

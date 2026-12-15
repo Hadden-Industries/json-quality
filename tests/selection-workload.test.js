@@ -554,6 +554,39 @@ for (const [label, target, mutation, reason, mode] of [
       /native retained, candidate or acknowledgement identities/u,
     ],
   ],
+  [
+    "missing Git work or a failed metadata query",
+    "selected-preview-positive",
+    'samples[0].git = []; samples[1].git.find(({operation}) => operation === "ls-files").code = 128;',
+    [/Git subprocess metadata/u, /Git subprocess metadata/u],
+  ],
+  [
+    "unavailable Git stdout or stderr measurements",
+    "selected-preview-positive",
+    "samples[0].git[0].outputBytes.stdout = null; delete samples[1].git[0].outputBytes.stderr;",
+    [/Git subprocess metadata/u, /invalid observation counter/u],
+  ],
+  [
+    "a different Git root or named operand",
+    "selected-preview-positive",
+    'samples[0].git.find(({operation}) => operation === "ls-files").argv[2] += "-other"; samples[1].git.find(({operation}) => operation === "ls-files").argv.splice(-1, 1, ":(literal,icase)eligible-peer.json");',
+    [/Git subprocess metadata/u, /Git subprocess metadata/u],
+  ],
+  [
+    "a different Git executable or ignore path list",
+    "selected-preview-positive",
+    'samples[0].git[0].executable = "other-git"; samples[1].git.find(({operation}) => operation === "check-ignore").input.sha256 = "0".repeat(64);',
+    [/Git subprocess metadata/u, /Git subprocess metadata/u],
+  ],
+  [
+    "a repository scan with another process or no observed index query",
+    "full-check-positive",
+    'samples[0].otherProcessStarts = 1; samples[1].git.splice(samples[1].git.findIndex(({operation}) => operation === "ls-files"), 1);',
+    [
+      /repository route launched an unexplained subprocess/u,
+      /Git subprocess metadata/u,
+    ],
+  ],
 ]) {
   test(
     "benchmark rejects " + label + " while retaining both samples",
@@ -686,6 +719,24 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
     "",
     [/selected route launched an unexplained subprocess/u],
   ],
+  [
+    "contradictory NFC token kinds on either supplied reference",
+    "selected-nfc-preview",
+    'if (event.type === "finding") event.value.valueKind = "number";',
+    'if (event.type === "finding") event.arguments.value.reference.valueKind = "key";',
+    [
+      /source identities, terminal completion or findings/u,
+      /source identities, terminal completion or findings/u,
+    ],
+    "matched",
+  ],
+  [
+    "an actual Git EOL query reading the unrequested peer",
+    "selected-preview-positive",
+    'if (event.type === "selection") { execFile("git", ["-C", process.cwd(), "ls-files", "--others", "--eol", "--", "unrelated/invalid.json"], (error, output) => { if (error || !output.includes("unrelated/invalid.json")) throw new Error("Git EOL control failed"); handler.call(this, chunk, ...args); }); return true; }',
+    "",
+    [/Git subprocess metadata/u, /^$/u],
+  ],
 ]) {
   test(
     "the worker rejects " + label + " in actual serialized events",
@@ -701,7 +752,7 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
       await writeFile(
         preload,
         [
-          'import { spawnSync } from "node:child_process";',
+          'import { execFile, spawnSync } from "node:child_process";',
           "const stream = process.stdout;",
           "let write = stream.write;",
           "let original;",
@@ -755,6 +806,13 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
       assert.equal(report.stopped.case, target);
       const samples = report.trials.at(-1).samples;
       assert.equal(samples.length, expected.length);
+      const eol =
+        label === "an actual Git EOL query reading the unrequested peer";
+      if (eol) {
+        assert.equal(samples[0].otherProcessStarts, 0);
+        assert.equal(samples[0].unrelatedSentinelBodyReadBytes, 0);
+        assert.ok(samples[0].git.some((child) => child.argv.includes("--eol")));
+      }
       if (label === "unrelated reads from an unobserved child process") {
         assert.equal(samples[0].otherProcessStarts, 1);
         assert.equal(samples[0].failureDeliveryStarts, 0);
@@ -766,7 +824,10 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
       assert.ok(
         report.summaries
           .filter((summary) => summary.case === target)
-          .every(({ accepted }) => accepted === 0),
+          .every(
+            ({ temperature, accepted }) =>
+              accepted === (eol && temperature === "warm-process" ? 1 : 0),
+          ),
       );
     },
   );

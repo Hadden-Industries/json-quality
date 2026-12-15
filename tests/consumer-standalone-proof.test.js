@@ -23,7 +23,7 @@ import {
   verifyLane,
   verifyReport,
 } from "../scripts/release-qualification-contract.js";
-import { laneInput } from "./ci-proof-fixture.js";
+import { consumerProofFixture, laneInput } from "./ci-proof-fixture.js";
 import { rewriteReason } from "../scripts/rewrite-diagnostic.mjs";
 import {
   diagnosticResult,
@@ -1258,8 +1258,186 @@ test("the immutable Git receiver rejects substituted controls at both admission 
     await assert.rejects(receive());
   }
   record.consumers.root.immutableGit = genuine;
-  record.consumers.isolated.immutableGit.runs = structuredClone(genuine.runs);
+  record.consumers.isolated.immutableGit = installedGitFixture(
+    record.consumers.isolated,
+    "isolated",
+    undefined,
+    undefined,
+    { layout: "root" },
+  );
   await assert.rejects(receive(), /Repeated installed Git fixture/u);
+});
+
+test("immutable Git observations cannot move between installation contexts or phases", async () => {
+  const { fixture, record, reports, root, release } = laneInput();
+  const context = {
+    source: fixture.ctx.sha,
+    ...record.lane,
+    npm: root.npm,
+    defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+    policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
+    policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
+    gitQualificationEntrySha256:
+      fixture.ctx.snapshot.gitQualificationEntrySha256,
+  };
+  const receive = () =>
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    });
+  const check = (report) =>
+    verifyReport(report, release, record.lane, "transported archive", "root");
+  check(root);
+  assert.equal((await receive()).mode, "FULL");
+  const original = root.immutableGit.runs;
+  const other = record.consumers.isolated.immutableGit.runs;
+  const runtime = fixture.records.find(
+    (r) => r.lane.os === record.lane.os && r.lane.node !== record.lane.node,
+  );
+  for (const replacement of [
+    other,
+    runtime.consumers.root.immutableGit.runs,
+    original.map((r, i) => ({ ...r, observations: other[i].observations })),
+    original.map((r, i) => ({
+      ...r,
+      observations: runtime.consumers.root.immutableGit.runs[i].observations,
+    })),
+    original.map((r, i) => ({
+      ...r,
+      observations: original[1 - i].observations,
+    })),
+  ]) {
+    const report = structuredClone(root);
+    report.immutableGit.runs = replacement;
+    assert.throws(() => check(report));
+    assert.throws(() =>
+      compactConsumers(
+        reports.map((item) => (item === root ? report : item)),
+        context,
+      ),
+    );
+    const prior = record.consumers.root.immutableGit;
+    record.consumers.root.immutableGit = report.immutableGit;
+    await assert.rejects(receive());
+    record.consumers.root.immutableGit = prior;
+  }
+  record.consumers.root.immutableGit.runs = other;
+  record.consumers.isolated.immutableGit.runs = original;
+  await assert.rejects(receive());
+});
+
+test("release and CI matrices reject an earlier runtime fixture even under fresh request IDs", async () => {
+  const { fixture, record, release } = laneInput();
+  const next = fixture.records.find(
+    (r) => r.lane.os === record.lane.os && r.lane.node !== record.lane.node,
+  );
+  const lock = Buffer.from("{}\n");
+  function admit(item, observedGitObjects) {
+    const reports = {};
+    for (const [layout, consumer] of Object.entries(item.consumers)) {
+      reports[layout + "-result.json"] = {
+        ...consumer,
+        layout,
+        status: "passed",
+        nativeToolchain: { npm: consumer.npm },
+      };
+      reports[layout + "-audit.json"] = {
+        auditReportVersion: 2,
+        vulnerabilities: {},
+        metadata: { vulnerabilities: { total: 0 } },
+      };
+      reports[layout + "-inventory.json"] = {
+        layout,
+        node: item.lane.node,
+        lockSha256: createHash("sha256").update(lock).digest("hex"),
+      };
+      reports[layout + "-locations.json"] = [{}];
+      reports[layout + ".cdx.json"] = { bomFormat: "CycloneDX" };
+    }
+    const fresh = { manifestSha256: "a".repeat(64), run: 1, attempt: 1 };
+    reports["fresh-lane.json"] = {
+      schemaVersion: 1,
+      ...fresh,
+      source: release.source.commit,
+      lane: item.lane,
+      consumers: item.consumers,
+      consumerProof: consumerProofFixture(item),
+    };
+    for (const [operation, report] of Object.entries(item.performance))
+      reports[`perf-${operation}.json`] = report;
+    verifyLane("", release, item.lane, "transported archive", {
+      fresh,
+      observedGitObjects,
+      read: (path) => reports[path],
+      bytes: (path) =>
+        path.endsWith("-lock.json")
+          ? lock
+          : Buffer.from(JSON.stringify(reports[path], null, 2) + "\n"),
+    });
+  }
+  const positive = new Set();
+  admit(record, positive);
+  admit(next, positive);
+  assert.equal(positive.size, 24);
+  for (const [layout, consumer] of Object.entries(next.consumers)) {
+    consumer.immutableGit = installedGitFixture(
+      consumer,
+      layout,
+      undefined,
+      undefined,
+      { node: record.lane.node },
+    );
+  }
+  admit(next, new Set());
+  const repeated = new Set();
+  admit(record, repeated);
+  assert.throws(() => admit(next, repeated), /Repeated installed Git fixture/u);
+  await assert.rejects(
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    }),
+    /Repeated installed Git fixture/u,
+  );
+});
+
+test("CI performance versions must match the committed platform manifest", async () => {
+  const { fixture, record } = laneInput();
+  const receive = () =>
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    });
+  assert.equal((await receive()).mode, "FULL");
+  for (const field of ["icu", "unicode", "sqlite", "nodeApiVersion"]) {
+    const prior = structuredClone(record.performance);
+    for (const performance of Object.values(record.performance)) {
+      for (const identity of [
+        performance.identities[0].nativeIdentity,
+        ...performance.samples.map((s) => s.identity),
+      ]) {
+        if (field === "nodeApiVersion") identity.nodeApiVersion = 1;
+        else (identity.components ??= {})[field] = "1.0";
+      }
+    }
+    await assert.rejects(receive(), /versions differ from committed/u);
+    record.performance = prior;
+  }
 });
 
 test("the complete standalone route survives compaction and both acceptance boundaries", async () => {

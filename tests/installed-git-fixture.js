@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Synthetic lane evidence only. No commit, install or qualification is run here.
 import { createHash } from "node:crypto";
+import { encodeNativeControl } from "../src/native-control.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
 import {
   policyInputsDigest,
@@ -79,6 +80,7 @@ export function installedGitFixture(
   layout,
   entrySha256 = "6".repeat(64),
   resolver = policyResolverFingerprint(),
+  objectSource = undefined,
 ) {
   const {
     sourceCommit,
@@ -93,7 +95,26 @@ export function installedGitFixture(
     consumer.minimalCli;
   const { coreSourceInputsSha256 } = consumer.standaloneCli;
   function run(phase) {
-    const seed = [layout, node, platform, sourceCommit, phase].join("/");
+    const runId = hash(
+      encodeNativeControl([
+        "installed-qualification-v1",
+        sourceCommit,
+        archiveSha256,
+        installSource,
+        layout,
+        platform,
+        node,
+        npm,
+        phase,
+      ]),
+    );
+    const seed = [
+      objectSource?.layout ?? layout,
+      objectSource?.node ?? node,
+      platform,
+      sourceCommit,
+      phase,
+    ].join("/");
     const oid = (role) => hash(seed + "/" + role).slice(0, 40);
     const trusted = oid("trusted");
     const parts = {
@@ -111,7 +132,9 @@ export function installedGitFixture(
     const policyInputsSha256 = policyInputsDigest(cohortVersion, parts);
     const observations = [0, 1].map((exitCode) => {
       const candidate = oid(String(exitCode));
-      const requestId = "packed-qualification-" + exitCode;
+      const requestId =
+        "packed-qualification-" +
+        hash(encodeNativeControl([runId, exitCode, trusted, candidate]));
       const qualification = {
         trustedCommitId: trusted,
         candidateCommitId: candidate,
@@ -188,7 +211,7 @@ export function installedGitFixture(
       };
     });
     const downgrades = ["selected", "raw"].map((key) => ({
-      requestId: "packed-downgrade-" + key,
+      requestId: "packed-downgrade-" + key + "-" + runId,
       type: "failure",
       operation: "check",
       code: "trusted-scope-required",

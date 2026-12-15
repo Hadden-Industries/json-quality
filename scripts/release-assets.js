@@ -240,6 +240,7 @@ function verifyArchivedCandidates(directory, release, manifestSha256) {
       roster.length,
       "Incomplete original consumer upload roster",
     );
+  const observedGitObjects = new Set();
   for (const lane of roster) {
     let fresh;
     if (!ciReceipt) {
@@ -270,7 +271,7 @@ function verifyArchivedCandidates(directory, release, manifestSha256) {
       join(directory, `candidate-${lane.os}-${lane.node}`),
       release,
       lane,
-      { ciReceipt, fresh },
+      { ciReceipt, fresh, observedGitObjects },
     );
   }
 }

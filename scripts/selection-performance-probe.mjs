@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One public CLI invocation per observation, optionally repeated in this process.
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import { ChildProcess, spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -27,7 +26,7 @@ if (withoutGit === "true") {
   if (gitProbe.error?.code !== "ENOENT")
     throw new Error("Git is available in the standalone child's search path");
 }
-let current;
+let current, directChildren;
 const relativeName = (path) =>
   relative(root, String(path)).replaceAll("\\", "/");
 function fixturePath(path) {
@@ -69,40 +68,77 @@ fs.open = async function (path, ...args) {
 syncBuiltinESMExports();
 
 const gitProgram = (name = "") => /^git(?:\.exe)?$/iu.test(basename(name));
-const gitObserver = ({ process: child }) => {
-  const owner = current;
-  if (!owner) return;
-  child.once("spawn", () => {
-    if (!gitProgram(child.spawnfile)) return;
-    const entry = {
-      operation:
-        child.spawnargs.find((arg) =>
-          ["ls-files", "check-ignore", "rev-parse", "status"].includes(arg),
-        ) ?? "other",
-      outputBytes: { stdout: 0, stderr: 0 },
-      code: null,
-    };
-    owner.git.push(entry);
-    for (const channel of ["stdout", "stderr"]) {
-      const pipe = child[channel];
-      if (!pipe) {
-        entry.outputBytes[channel] = null;
-        continue;
-      }
-      const emit = pipe.emit;
-      pipe.emit = function (event, ...args) {
-        // Observing emit avoids switching the product pipe to flowing mode.
-        if (event === "data")
-          entry.outputBytes[channel] += Buffer.byteLength(args[0]);
-        return emit.call(this, event, ...args);
+// Observe launch options before the caller can send the metadata path list.
+const searchPath = Object.entries(process.env).find(([name]) =>
+  process.platform === "win32" ? /^path$/iu.test(name) : name === "PATH",
+)?.[1];
+const launch = ChildProcess.prototype.spawn;
+ChildProcess.prototype.spawn = function (options) {
+  const started = launch.call(this, options);
+  if (!current) return started;
+  directChildren.add(this);
+  if (!gitProgram(this.spawnfile)) return started;
+  const search = options.envPairs?.filter((item) =>
+    process.platform === "win32"
+      ? /^path=/iu.test(item)
+      : item.startsWith("PATH="),
+  );
+  const child = this;
+  const entry = {
+    executable: child.spawnfile,
+    argv: [...child.spawnargs],
+    cwd: options.cwd,
+    operation: child.spawnargs[3],
+    searchPathMatched:
+      searchPath === undefined
+        ? search?.length === 0
+        : search?.length === 1 && search[0].slice(5) === searchPath,
+    input: child.stdin ? { bytes: 0, sha256: null } : null,
+    outputBytes: { stdout: 0, stderr: 0 },
+    code: null,
+  };
+  current.git.push(entry);
+  const inputDigest = entry.input ? createHash("sha256") : null;
+  if (inputDigest) {
+    for (const method of ["write", "end"]) {
+      const transfer = child.stdin[method];
+      child.stdin[method] = function (...args) {
+        const [chunk, encoding] = args;
+        if (typeof chunk === "string" || ArrayBuffer.isView(chunk)) {
+          const bytes =
+            typeof chunk === "string"
+              ? Buffer.from(
+                  chunk,
+                  typeof encoding === "string" ? encoding : undefined,
+                )
+              : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+          entry.input.bytes += bytes.length;
+          inputDigest.update(bytes);
+        }
+        return transfer.apply(this, args);
       };
     }
-    child.once("close", (code) => {
-      entry.code = code;
-    });
+  }
+  for (const channel of ["stdout", "stderr"]) {
+    const pipe = child[channel];
+    if (!pipe) {
+      entry.outputBytes[channel] = null;
+      continue;
+    }
+    const emit = pipe.emit;
+    pipe.emit = function (event, ...args) {
+      // Observe bytes without switching a product pipe to flowing mode.
+      if (event === "data")
+        entry.outputBytes[channel] += Buffer.byteLength(args[0]);
+      return emit.call(this, event, ...args);
+    };
+  }
+  child.once("close", (code) => {
+    entry.code = code;
+    if (inputDigest) entry.input.sha256 = inputDigest.digest("hex");
   });
+  return started;
 };
-subscribe("child_process", gitObserver);
 const result = [];
 const watched = new Set(["a.json", "eligible-peer.json"]);
 const repositoryPaths = [
@@ -159,6 +195,7 @@ try {
       sampleScratchPeakBytes: 0,
     };
     current = snapshot;
+    directChildren = new Set();
     const originalPaths = selected ? targets : repositoryPaths;
     const sourceSlots = new Uint8Array(
       originalPaths.length + (selected ? 0 : unrelatedFiles),
@@ -314,6 +351,10 @@ try {
                 ? null
                 : event.arguments?.value?.reference?.referenceId ===
                   event.value.referenceId,
+              [
+                event.value?.valueKind,
+                event.arguments?.value?.reference?.valueKind,
+              ].every((kind) => kind === undefined || kind === "string"),
             ];
           }
           if (sourceOpen && event.type === "terminal") {
@@ -524,10 +565,13 @@ try {
     );
     snapshot.replacements = observation.replacements;
     snapshot.workerStarts = observation.workers;
-    snapshot.otherProcessStarts =
-      observation.processes.length - snapshot.git.length;
-    snapshot.failureDeliveryStarts =
-      observation.processes.filter(isFailureDelivery).length;
+    // The test hooks also include synchronous child calls. A directly
+    // launched ChildProcess need not pass through the diagnostics publisher.
+    const children = [
+      ...new Set([...observation.processes, ...directChildren]),
+    ];
+    snapshot.otherProcessStarts = children.length - snapshot.git.length;
+    snapshot.failureDeliveryStarts = children.filter(isFailureDelivery).length;
     if (selected) {
       const peer = (path) =>
         path !== ".json-quality.json" &&
@@ -568,7 +612,7 @@ try {
       break;
   }
 } finally {
-  unsubscribe("child_process", gitObserver);
+  ChildProcess.prototype.spawn = launch;
   nativeObserver.restore();
   restoreSelectionHooks();
 }

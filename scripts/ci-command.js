@@ -66,6 +66,7 @@ export function gitSnapshot(directory = process.cwd()) {
   const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
   const nativeManifestSha256 = {};
   const nativeSourceInputsSha256 = {};
+  const nativeRuntimeVersions = {};
   for (const platform of ["win32-x64", "linux-x64"]) {
     const bytes = blob(`native/prebuilt/${platform}/component.json`);
     const manifest = JSON.parse(bytes);
@@ -73,6 +74,14 @@ export function gitSnapshot(directory = process.cwd()) {
     assert.match(manifest.sourceInputsSha256, /^[a-f0-9]{64}$/u);
     nativeManifestSha256[platform] = digest(bytes);
     nativeSourceInputsSha256[platform] = manifest.sourceInputsSha256;
+    nativeRuntimeVersions[platform] = {
+      nodeApiVersion: manifest.nodeApiVersion,
+      components: {
+        icu: manifest.components.icuVersion,
+        unicode: manifest.components.unicodeVersion,
+        sqlite: manifest.components.sqliteVersion,
+      },
+    };
   }
   const headers = git("cat-file", "commit", commit)
     .split("\n\n")[0]
@@ -114,6 +123,7 @@ export function gitSnapshot(directory = process.cwd()) {
     gitQualificationEntrySha256: digest(blob("src/qualification-cli.js")),
     nativeManifestSha256,
     nativeSourceInputsSha256,
+    nativeRuntimeVersions,
   };
 }
 function context() {

@@ -29,6 +29,11 @@ async function observe(t, fault) {
       'const marker="@@selection-report@@";',
       "switch (" + JSON.stringify(fault) + ") {",
       'case "domain": tree.exitCode=2; tree.cancelled=true; tree.processCount=0; break;',
+      'case "domain-failure":',
+      '  tree.cleanupError="RuntimeError: stage cleanup failed";',
+      '  tree.failures=[{phase:"scratch",type:"RuntimeError",message:"stage cleanup failed"}];',
+      "  break;",
+      'case "domain-elapsed": delete tree.elapsedMs; break;',
       'case "joined":',
       '  if(tree.stdout.includes("selected-protected")) tree.stdout=tree.stdout.replace("\\n"+marker,marker);',
       "  break;",
@@ -94,6 +99,7 @@ test("a quiescent genuine supervisor and the authored data root earn timing cred
   assert.equal(child.status, 0, child.stderr + JSON.stringify(report.stopped));
   assert.ok(report.summaries.every((row) => row.accepted === row.observed));
   const tree = report.trials[0].processDomain;
+  assert.ok(Number.isFinite(tree.elapsedMs) && tree.elapsedMs >= 0);
   for (const [field, value] of [
     ["exitCode", 2],
     ["timedOut", true],
@@ -101,6 +107,19 @@ test("a quiescent genuine supervisor and the authored data root earn timing cred
     ["peakBytes", 0],
     ["samples", undefined],
     ["processCount", 0],
+    ["elapsedMs", undefined],
+    ["elapsedMs", null],
+    ["elapsedMs", -1],
+    ["elapsedMs", Infinity],
+    ["error", "observer error"],
+    ["error", null],
+    ["cleanupError", "cleanup error"],
+    ["cleanupError", null],
+    [
+      "failures",
+      [{ phase: "observe", type: "RuntimeError", message: "observer error" }],
+    ],
+    ["failures", []],
   ]) {
     assert.throws(
       () =>
@@ -129,6 +148,26 @@ test("a contradictory process-domain receipt retains timings without credit", as
   assert.match(last.issues.join(" "), /process-domain exit/i);
   assertAdverseSamples(report, last, 2);
 });
+
+for (const [fault, issue] of [
+  ["domain-failure", /Process-domain failure evidence/u],
+  ["domain-elapsed", /Process-domain elapsed time/u],
+]) {
+  test(
+    fault + " keeps both raw timings from a rejected process-domain receipt",
+    async (t) => {
+      const { child, report, last } = await observe(t, fault);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(last.processDomain.status, "passed");
+      if (fault === "domain-failure") {
+        assert.match(last.processDomain.cleanupError, /stage cleanup failed/u);
+        assert.equal(last.processDomain.failures[0].phase, "scratch");
+      } else assert.ok(!Object.hasOwn(last.processDomain, "elapsedMs"));
+      assert.match(last.issues.join(" "), issue);
+      assertAdverseSamples(report, last, 2);
+    },
+  );
+}
 
 test("a missing inherited LF withholds credit but preserves both worker timings", async (t) => {
   const { child, report, last } = await observe(t, "joined");

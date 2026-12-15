@@ -45,6 +45,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     "release-registry.yml",
     { active: true },
   );
+  const observedGitObjects = new Set();
   for (const lane of lanes(release.matrix)) {
     const {
       directory: from,
@@ -55,7 +56,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       `registry-${lane.os}-${lane.node}`,
       scratch,
     );
-    verifyLane(from, release, lane, "public registry");
+    verifyLane(from, release, lane, "public registry", { observedGitObjects });
     if (release.schemaVersion >= 7) {
       const publication = JSON.parse(
         regularBytes(join(from, "publication.json")),

@@ -27,6 +27,7 @@ import {
 } from "./qualify-installed.js";
 import { qualifyPublicApi } from "./qualify-api.js";
 import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
+import { installedRunId } from "./installed-git-identity.js";
 import {
   archivePolicyControls,
   readFrozenInstalledPolicy,
@@ -317,27 +318,47 @@ try {
   const qualificationEntrySha256 = coreFiles.find(
     ({ path }) => path === "src/qualification-cli.js",
   )?.sha256;
+  const gitContext = {
+    layout: values.layout,
+    sourceCommit: provenance.sourceCommit,
+    archiveSha256: provenance.sha256,
+    installSource: values.registry ? "registry" : "producer-archive",
+    node: process.versions.node,
+    npm: npmVersion,
+    platform: process.platform,
+  };
   const checkPublicConsumer = (phase, probePhase, refusalsPhase) => {
     failureCode = installedFailureCodes[probePhase];
+    const suffix = "-" + installedRunId(gitContext, phase);
     const output = runPublicConsumer(
       probe,
       fixture,
       values["layout-failure-codes"]
         ? Number(values["probe-deadline"] ?? Date.now() + budgets.suite)
         : undefined,
+      suffix,
     );
     failureCode = installedFailureCodes[refusalsPhase];
-    const downgrades = verifyInstalledDowngradeRefusals(output);
-    const observations = qualifyInstalledGit({
-      root: fixture,
-      packageRoot: coreRoot,
-      policyBytes: fixturePolicy,
-      versions,
-      coreSourceInputsSha256: direct.sourceInputsSha256,
-      defaultPolicySha256: frozenDefaultPolicyDigest(coreFiles),
-      entrySha256: qualificationEntrySha256,
-    });
-    return { phase, downgrades, observations };
+    const downgrades = verifyInstalledDowngradeRefusals(output, suffix);
+    failureCode = installedFailureCodes[probePhase];
+    try {
+      const observations = qualifyInstalledGit({
+        root: fixture,
+        phase,
+        context: gitContext,
+        packageRoot: coreRoot,
+        policyBytes: fixturePolicy,
+        versions,
+        coreSourceInputsSha256: direct.sourceInputsSha256,
+        defaultPolicySha256: frozenDefaultPolicyDigest(coreFiles),
+        entrySha256: qualificationEntrySha256,
+      });
+      return { phase, downgrades, observations };
+    } catch (error) {
+      if (values["layout-failure-codes"])
+        process.stdout.write("immutable-git process-error");
+      throw error;
+    }
   };
   const initialGit = checkPublicConsumer(
     "initial",
@@ -492,13 +513,7 @@ try {
   };
   report.immutableGit = {
     schemaVersion: 1,
-    layout: report.layout,
-    sourceCommit: report.sourceCommit,
-    archiveSha256: report.archiveSha256,
-    installSource: report.installSource,
-    node: report.node,
-    npm: report.npm,
-    platform: report.platform,
+    ...gitContext,
     nativeComponent,
     cohortVersion: versions.cohortVersion,
     eventSchemaVersion: versions.eventSchemaVersion,

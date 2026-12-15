@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { verifyInstalledGitResult } from "./consumer-cli-probe.js";
+import { gitRequestId, installedRunId } from "./installed-git-identity.js";
 
 const policyBytes = Buffer.from(`{
   "schemaVersion": 4,
@@ -32,11 +33,11 @@ const policyBlob = createHash("sha1")
 const inputs = [Buffer.from('{\n  "value": 1.00\n}\n'), Buffer.from("{")];
 const root = "<fixture>";
 
-function verifyDowngrades(records) {
+function verifyDowngrades(records, runId) {
   assert.deepEqual(
     records,
     ["selected", "raw"].map((kind) => ({
-      requestId: "packed-downgrade-" + kind,
+      requestId: "packed-downgrade-" + kind + "-" + runId,
       type: "failure",
       operation: "check",
       code: "trusted-scope-required",
@@ -101,7 +102,7 @@ export function validateInstalledGit(
   );
   for (const [index, run] of proof.runs.entries()) {
     assert.equal(run.phase, ["initial", "offline"][index]);
-    verifyDowngrades(run.downgrades);
+    verifyDowngrades(run.downgrades, installedRunId(identity, run.phase));
     assert.equal(
       run.observations?.length,
       inputs.length,
@@ -119,7 +120,13 @@ export function validateInstalledGit(
       assert.match(candidate, /^[a-f0-9]{40}$/u);
       assert.ok(!subjects.has(candidate), "Reused installed Git candidate");
       subjects.add(candidate);
-      const requestId = "packed-qualification-" + expected;
+      const requestId = gitRequestId(
+        identity,
+        run.phase,
+        expected,
+        trusted,
+        candidate,
+      );
       assert.deepEqual(argv, [
         "--trusted-root",
         root,

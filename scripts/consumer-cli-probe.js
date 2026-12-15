@@ -15,6 +15,7 @@ import { commandEvidence } from "../src/command-result.js";
 import { validateJsonQualityEvent } from "../src/events.js";
 import { policyInputsDigest } from "../src/policy-inputs.js";
 import { discoverCli } from "../src/cli-discovery.js";
+import { gitRequestId } from "./installed-git-identity.js";
 
 const name = "@hadden-industries/json-quality";
 export const MINIMAL_CLI_CASES = Object.freeze([
@@ -88,6 +89,10 @@ const checkRequests = Object.freeze({
 const compactInput = '{"label":"e\\u0301"}';
 const formattedInput = '{\n  "label": "e\\u0301"\n}\n';
 const normalizedInput = '{\n  "label": "é"\n}\n';
+const bulkProfiles = new Map([
+  [compactInput, "compact-nfc"],
+  [formattedInput, "formatted-nfc"],
+]);
 const bulkSteps = Object.freeze([
   {
     operation: "check",
@@ -261,6 +266,193 @@ const byteIdentity = ([path, bytes]) => ({
   byteLength: String(Buffer.byteLength(bytes)),
 });
 
+const presentationFinding = {
+  phase: "presentation",
+  messageId: "format-contract",
+  ruleId: null,
+  line: "1",
+  column: "1",
+  endColumn: "1",
+};
+const nfcFinding = (line, column, endColumn) => ({
+  phase: "lint",
+  messageId: "unnormalized",
+  ruleId: "json-quality/nfc-strings",
+  line,
+  column,
+  endColumn,
+});
+const fixtureFindings = {
+  clean: [],
+  presentation: [presentationFinding],
+  "compact-nfc": [presentationFinding, nfcFinding("1", "10", "19")],
+  "formatted-nfc": [nfcFinding("2", "12", "21")],
+  syntax: [
+    {
+      phase: "syntax",
+      messageId: "syntax",
+      ruleId: null,
+      line: "1",
+      column: "2",
+      endColumn: "2",
+    },
+  ],
+};
+
+/** Fixed fixtures default to a clean assessment. Only fixture specifications
+ * select a finding profile, never the received source or aggregate verdict. */
+export function verifyInstalledFixtureAssessments(events, sources, candidates) {
+  const findings = events.filter((event) => event.type === "finding");
+  let nextFinding = 0;
+  const assessment = (scope, [path, , profile = "clean"]) => {
+    assert.ok(
+      Object.hasOwn(fixtureFindings, profile),
+      `Unknown fixture assessment for ${path}`,
+    );
+    const expected = fixtureFindings[profile];
+    const parsed = profile !== "syntax";
+    const clean = expected.length === 0;
+    const nativeLines = expected.map(
+      ({ phase, messageId, ruleId, line, column, endColumn }) => {
+        const observed = findings[nextFinding++];
+        assert.ok(
+          observed,
+          "Installed CLI observed different fixture findings",
+        );
+        const {
+          path: observedPath,
+          scope: observedScope,
+          severity,
+          phase: observedPhase,
+          messageId: observedMessage,
+          ruleId: observedRule,
+          line: observedLine,
+          column: observedColumn,
+          endLine,
+          endColumn: observedEndColumn,
+          record,
+        } = observed;
+        assert.deepEqual(
+          [
+            observedPath,
+            observedScope ?? "source",
+            severity,
+            observedPhase,
+            observedMessage,
+            observedRule,
+            observedLine,
+            observedColumn,
+            endLine,
+            observedEndColumn,
+            record,
+          ],
+          [
+            path,
+            scope,
+            "error",
+            phase,
+            messageId,
+            ruleId,
+            line,
+            column,
+            line,
+            endColumn,
+            undefined,
+          ],
+          "Installed CLI observed different fixture findings",
+        );
+        let value = "0";
+        let args = {};
+        if (phase === "lint") {
+          const argument = observed.arguments?.value;
+          const reference = observed.value;
+          const id = /:value:([1-9][0-9]*)$/u.exec(reference?.referenceId);
+          assert.ok(
+            id &&
+              reference.kind === "value" &&
+              (reference.valueKind === undefined ||
+                reference.valueKind === "string") &&
+              argument?.representation === "decoded-utf8" &&
+              argument.reference?.kind === "value" &&
+              argument.reference.referenceId === reference.referenceId &&
+              (argument.reference.valueKind === undefined ||
+                argument.reference.valueKind === "string"),
+            "Installed CLI observed different fixture findings",
+          );
+          assert.deepEqual(Object.keys(observed.arguments), ["value"]);
+          assert.deepEqual(Object.keys(argument).sort(), [
+            "reference",
+            "representation",
+          ]);
+          value = id[1];
+          args = { value: { id: value, representation: "decoded-utf8" } };
+        } else {
+          assert.equal(observed.value, null);
+          assert.deepEqual(observed.arguments, {});
+        }
+        // SourceOutcome hashes the ordered native record before projection.
+        // The numeric value ID is the only transient field in these findings.
+        return (
+          JSON.stringify({
+            type: "finding",
+            severity: "error",
+            value,
+            phase,
+            messageId,
+            line,
+            column,
+            endLine: line,
+            endColumn,
+            arguments: args,
+            ruleId,
+          }) + "\n"
+        );
+      },
+    );
+    return {
+      path,
+      scope,
+      parserComplete: parsed,
+      rulesComplete: true,
+      semanticRulesApplicable: parsed,
+      presentationSelected: true,
+      presentationChecked: parsed,
+      diagnosticsComplete: true,
+      domainAdmission: "unassessed",
+      qualityPassed: clean,
+      expectedMatched: null,
+      contractSatisfied: clean,
+      formatEligible: clean || profile === "formatted-nfc",
+      normalizeEligible: clean || profile === "presentation",
+      findingCount: String(expected.length),
+      diagnosticSha256: digest(nativeLines.join("")),
+    };
+  };
+  const expected = [
+    ...sources.map((source) => assessment("source", source)),
+    ...candidates.map((candidate) => assessment("candidate", candidate)),
+  ];
+  assert.equal(
+    nextFinding,
+    findings.length,
+    "Installed CLI observed different fixture findings",
+  );
+  assert.deepEqual(
+    events
+      .filter((event) => event.type === "terminal")
+      .map((event) =>
+        Object.fromEntries(
+          Object.keys(expected[0]).map((key) => [
+            key,
+            key === "scope" ? (event.scope ?? "source") : event[key],
+          ]),
+        ),
+      ),
+    expected,
+    "Installed CLI observed different fixture source assessments",
+  );
+}
+
 /** Validate a complete installed stream against the known fixture, never against its self-report. */
 export function readInstalledCliEvidence(
   result,
@@ -379,6 +571,7 @@ export function readInstalledCliEvidence(
     candidates.map(byteIdentity),
     "Installed CLI selected different candidates",
   );
+  verifyInstalledFixtureAssessments(events, sources, candidates);
   assert.deepEqual(
     events
       .filter((event) => event.type === "written")
@@ -407,7 +600,7 @@ export function assertInstalledPolicyDigest(
 }
 
 /** The packed SDK emits only the two trusted-adapter downgrades on stdout. */
-export function verifyInstalledDowngradeRefusals(stdout) {
+export function verifyInstalledDowngradeRefusals(stdout, suffix = "") {
   assert.ok(
     stdout.endsWith("\n"),
     "Installed downgrade evidence is missing its final line ending",
@@ -435,7 +628,7 @@ export function verifyInstalledDowngradeRefusals(stdout) {
     observations,
     [
       {
-        requestId: "packed-downgrade-selected",
+        requestId: "packed-downgrade-selected" + suffix,
         type: "failure",
         operation: "check",
         code: "trusted-scope-required",
@@ -446,7 +639,7 @@ export function verifyInstalledDowngradeRefusals(stdout) {
         },
       },
       {
-        requestId: "packed-downgrade-raw",
+        requestId: "packed-downgrade-raw" + suffix,
         type: "failure",
         operation: "check",
         code: "trusted-scope-required",
@@ -464,25 +657,6 @@ export function verifyInstalledDowngradeRefusals(stdout) {
 
 const gitPolicyPath = ".json-quality.json";
 const gitValuePath = "consumer-qualification-value.json";
-
-const gitSourceAssessment = (path, passed) => ({
-  path,
-  scope: "source",
-  parserComplete: passed,
-  rulesComplete: true,
-  semanticRulesApplicable: passed,
-  presentationSelected: true,
-  presentationChecked: passed,
-  diagnosticsComplete: true,
-  domainAdmission: "unassessed",
-  qualityPassed: passed,
-  expectedMatched: null,
-  contractSatisfied: passed,
-  formatEligible: passed,
-  normalizeEligible: passed,
-  findingCount: passed ? "0" : "1",
-  linkedExpectationsComplete: false,
-});
 
 /** Verify the two independently known Git inputs before retaining any report events. */
 export function verifyInstalledGitResult(
@@ -516,7 +690,7 @@ export function verifyInstalledGitResult(
       coreSourceInputsSha256,
       sources: [
         [gitPolicyPath, policyBytes],
-        [gitValuePath, input],
+        [gitValuePath, input, passed ? "clean" : "syntax"],
       ],
       terminal: {
         type: "execution-terminal",
@@ -562,79 +736,17 @@ export function verifyInstalledGitResult(
     versions.policyInputsSha256,
     "Installed Git qualification observed a different frozen policy resolver",
   );
-  const assessments = [
-    gitSourceAssessment(gitPolicyPath, true),
-    gitSourceAssessment(gitValuePath, passed),
-  ];
-  assert.deepEqual(
-    events
-      .filter((event) => event.type === "terminal")
-      .map((event) =>
-        Object.fromEntries(
-          Object.keys(assessments[0]).map((key) => [key, event[key]]),
-        ),
-      ),
-    assessments,
-    "Installed Git qualification observed different source assessments",
-  );
-  assert.deepEqual(
-    events
-      .filter((event) => event.type === "finding")
-      .map(
-        ({
-          path,
-          scope,
-          severity,
-          phase,
-          messageId,
-          line,
-          column,
-          endLine,
-          endColumn,
-          ruleId,
-          value,
-          arguments: args,
-        }) => ({
-          path,
-          scope,
-          severity,
-          phase,
-          messageId,
-          line,
-          column,
-          endLine,
-          endColumn,
-          ruleId,
-          value,
-          arguments: args,
-        }),
-      ),
-    passed
-      ? []
-      : [
-          {
-            path: gitValuePath,
-            scope: "source",
-            severity: "error",
-            phase: "syntax",
-            messageId: "syntax",
-            line: "1",
-            column: "2",
-            endLine: "1",
-            endColumn: "2",
-            ruleId: null,
-            value: null,
-            arguments: {},
-          },
-        ],
-    "Installed Git qualification observed different syntax attribution",
-  );
+  for (const event of events)
+    if (event.type === "terminal")
+      assert.equal(event.linkedExpectationsComplete, false);
   return events;
 }
 
 /** Exercise the real installed qualifier with independent detached fixture objects. */
 export function qualifyInstalledGit({
   root,
+  context,
+  phase,
   packageRoot,
   policyBytes,
   versions,
@@ -719,7 +831,7 @@ export function qualifyInstalledGit({
       [candidate, good, 0],
       [broken, bad, 1],
     ]) {
-      const requestId = "packed-qualification-" + expected;
+      const requestId = gitRequestId(context, phase, expected, trusted, oid);
       const argv = [
         "--trusted-root",
         root,
@@ -894,7 +1006,7 @@ export function qualifyMinimalCli({
   const prepare = (text) => writeFileSync(authored, text);
   const observedRoot = realpathSync(root);
   const repositorySources = (text) => [
-    ["authored.json", text],
+    ["authored.json", text, bulkProfiles.get(text)],
     ["package-lock.json", lockBytes],
     ["package.json", metadataBytes],
   ];
@@ -995,7 +1107,7 @@ export function qualifyMinimalCli({
         files: ["authored.json"],
       },
       {
-        sources: [["authored.json", previewInput]],
+        sources: [["authored.json", previewInput, "presentation"]],
         candidates: [["authored.json", '{\n  "n": 1.00\n}\n']],
         terminal: {
           type: "format-preview-terminal",
@@ -1223,7 +1335,7 @@ export function qualifyMinimalCli({
           terminal,
           candidates: writes
             ? [
-                ["authored.json", output],
+                ["authored.json", output, bulkProfiles.get(output)],
                 ["package.json", metadataBytes],
               ]
             : [],

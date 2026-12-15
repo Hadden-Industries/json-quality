@@ -145,6 +145,7 @@ export async function qualifyReleaseAssurance(
       const manifestSha256 = sha256(
         regularBytes(join(directory, "release-manifest.json")),
       );
+      const observedGitObjects = new Set();
       for (const lane of lanes(release.matrix)) {
         const artifact = await acquire(
           `product / Qualify ${lane.os} / Node ${lane.node}`,
@@ -154,6 +155,7 @@ export async function qualifyReleaseAssurance(
         );
         if (release.schemaVersion >= 7)
           verifyCandidateReports(artifact.directory, release, lane, {
+            observedGitObjects,
             fresh: {
               run: Number(environment.GITHUB_RUN_ID),
               attempt: artifact.identity.attempt,

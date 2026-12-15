@@ -220,6 +220,7 @@ function collectOriginalQualifiedTarget(
   verifyRun(observed, "registry", context.registry.controller, release.matrix);
   const artifacts = [];
   const cache = new Map();
+  const observedGitObjects = new Set();
   for (const lane of lanes(release.matrix)) {
     const acquired = reopenRegistryArtifact(
       observed,
@@ -232,6 +233,7 @@ function collectOriginalQualifiedTarget(
     );
     verifyLane(acquired.directory, release, lane, "public registry", {
       historical: true,
+      observedGitObjects,
     });
     const archived = join(directory, `public-${lane.os}-${lane.node}`);
     for (const name of readdirSync(archived).filter((name) =>
@@ -507,6 +509,7 @@ export function captureQualifiedTarget(
 
 export function materializeQualifiedTarget(record, expected, directory) {
   const verified = verifyQualifiedTarget(record, expected);
+  const observedGitObjects = new Set();
   for (const [name, bytes] of verified.files) {
     const path = join(directory, name);
     mkdirSync(dirname(path), { recursive: true });
@@ -518,7 +521,7 @@ export function materializeQualifiedTarget(record, expected, directory) {
       verified.release,
       lane,
       "public registry",
-      { historical: true },
+      { historical: true, observedGitObjects },
     );
   const security = record.qualification.artifacts.find((artifact) =>
     artifact.name.startsWith("public-security-"),

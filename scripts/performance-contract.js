@@ -57,6 +57,16 @@ export function validateProcessDomain(tree, platform, stderr) {
   assert.equal(tree.exitCode, 0, "Process-domain exit code");
   assert.equal(tree.timedOut, false, "Process-domain timeout");
   assert.equal(tree.cancelled, false, "Process-domain cancellation");
+  assert.ok(
+    !["error", "cleanupError", "failures"].some((key) =>
+      Object.hasOwn(tree, key),
+    ),
+    "Process-domain failure evidence",
+  );
+  assert.ok(
+    Number.isFinite(tree.elapsedMs) && tree.elapsedMs >= 0,
+    "Process-domain elapsed time",
+  );
   assert.equal(tree.units, "bytes", "Process-domain units");
   assert.equal(tree.driverIncluded, true, "Process-domain driver");
   assert.equal(tree.controllerIncluded, false, "Process-domain controller");

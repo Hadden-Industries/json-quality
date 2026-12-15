@@ -93,6 +93,13 @@ function context(ctx) {
       ctx.snapshot.nativeSourceInputsSha256?.[platform],
       /^[a-f0-9]{64}$/u,
     );
+    const runtime = ctx.snapshot.nativeRuntimeVersions?.[platform];
+    assert.ok(
+      positive(runtime?.nodeApiVersion),
+      "Missing committed native Node-API version",
+    );
+    for (const component of ["icu", "unicode", "sqlite"])
+      assert.match(runtime.components?.[component], /^[0-9]+(?:\.[0-9]+)+$/u);
   }
   assert.ok(
     Array.isArray(ctx.snapshot.parents) && ctx.snapshot.parents.every(sha),
@@ -287,6 +294,14 @@ function lanes(records, ctx, matrix) {
       ...lane,
       sourceInputsSha256,
     });
+    assert.deepEqual(
+      record.performance.check.identities[0].nativeIdentity,
+      {
+        coreSourceInputsSha256: sourceInputsSha256,
+        ...ctx.snapshot.nativeRuntimeVersions[platform],
+      },
+      "Performance versions differ from committed component",
+    );
     assert.ok(
       positive(record.transport.id) && positive(record.transport.size_in_bytes),
     );

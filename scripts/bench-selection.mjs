@@ -550,6 +550,83 @@ function observationCounters(sample, spec) {
 
 // Derive the expected projection from the generated scene, never from a
 // reported count. These cases are all physical JSON with fixed findings.
+function expectedGit(spec, variant, targets, root) {
+  if (
+    spec.standalone ||
+    spec.exit === 2 ||
+    (spec.scope === "selected" && spec.check)
+  )
+    return [];
+
+  const git = (operation, flags, input, stdout, code = 0) => ({
+    executable: "git",
+    argv: ["git", "-C", root, operation, ...flags],
+    cwd: root,
+    operation,
+    searchPathMatched: true,
+    input: input === null ? null : identify(Buffer.from(input)),
+    outputBytes: { stdout, stderr: 0 },
+    code,
+  });
+  const rootCheck = git(
+    "rev-parse",
+    ["--show-prefix", "--is-inside-work-tree"],
+    "",
+    6,
+  );
+  const ignore = (paths) =>
+    git(
+      "check-ignore",
+      ["--stdin", "-z", "--no-index", "--verbose", "--non-matching"],
+      paths.join("\0") + "\0",
+      paths.reduce((total, path) => total + Buffer.byteLength(path) + 4, 0),
+      1,
+    );
+
+  if (spec.scope === "selected") {
+    const namedList = git(
+      "ls-files",
+      [
+        "--cached",
+        "--others",
+        "--stage",
+        "--full-name",
+        "-z",
+        "--",
+        ...targets.map((path) => ":(literal,icase)" + path),
+      ],
+      "",
+      Buffer.byteLength(targets.join("\0") + "\0"),
+    );
+    const authority = [rootCheck, namedList];
+    const guard = (paths) => [...authority, ignore(paths)];
+    const all = guard(targets);
+    if (spec.refusal) return [...all, ...all];
+    if (!spec.write || !spec.changed)
+      return [...all, ...all, ...authority, ...all];
+    // Two named writes recheck the still-unwritten suffix before staging and
+    // again before replacing; membership checks continue to cover the batch.
+    const laterWrites = targets
+      .slice(1)
+      .flatMap((path) => [...guard([path]), ...guard([path])]);
+    return [...all, ...all, ...all, ...all, ...all, ...laterWrites, ...all];
+  }
+
+  const index = git("ls-files", ["--stage", "-z"], null, 0);
+  const legacy = variant === "baseline";
+  const scan = legacy ? [index] : [rootCheck, index];
+  const guard = [...scan, ignore(targets)];
+  if (spec.check) return [...scan, ...scan];
+  if (spec.refusal)
+    return legacy
+      ? [...scan, ...scan, ...guard]
+      : [...scan, ...scan, ...guard, ...guard];
+  if (!spec.write) return [...scan, ...scan, ...guard, ...scan, ...guard];
+  return legacy
+    ? [...scan, ...scan, ...guard, ...scan, ...guard, ...scan]
+    : [...scan, ...scan, ...guard, ...guard, ...guard, ...guard, ...guard];
+}
+
 function fixtureProtocol(spec, manifest, targets) {
   const repository = spec.scope === "repository";
   const protectedInput = spec.exit === 2;
@@ -778,6 +855,7 @@ function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
         null,
         null,
         null,
+        true,
       ];
     else if (spec.changed && targets.includes(path)) {
       if (spec.operation === "normalize") {
@@ -800,6 +878,7 @@ function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
           "decoded-utf8",
           "value",
           true,
+          true,
         ];
       } else {
         finding = [
@@ -814,6 +893,7 @@ function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
           null,
           null,
           null,
+          true,
         ];
       }
     }
@@ -1305,6 +1385,17 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
         "protected input did not produce the expected preflight failure",
       );
   }
+  if (!isDeepStrictEqual(sample.git, expectedGit(spec, variant, targets, root)))
+    issues.push(
+      "Git subprocess metadata, exits or pipe measurements disagree with the fixture",
+    );
+  const expectedFailureDeliveries =
+    spec.exit === 2 && sample.eventProtocol?.commandValid === null ? 1 : 0;
+  if (
+    sample.otherProcessStarts !== sample.failureDeliveryStarts ||
+    sample.failureDeliveryStarts !== expectedFailureDeliveries
+  )
+    issues.push(spec.scope + " route launched an unexplained subprocess");
   if (spec.scope === "selected") {
     const peers = [
       ...sample.openedTargets,
@@ -1326,17 +1417,6 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
       issues.push(
         "selected route opened unrelated data or traversed the data tree",
       );
-    const expectedFailureDeliveries =
-      spec.exit === 2 && sample.eventProtocol?.commandValid === null ? 1 : 0;
-    if (
-      sample.otherProcessStarts !== sample.failureDeliveryStarts ||
-      sample.failureDeliveryStarts !== expectedFailureDeliveries ||
-      sample.git.some(
-        ({ operation }) =>
-          !["rev-parse", "ls-files", "check-ignore"].includes(operation),
-      )
-    )
-      issues.push("selected route launched an unexplained subprocess");
     if (
       spec.standalone &&
       (sample.gitUnavailable !== true ||

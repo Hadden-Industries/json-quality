@@ -40,6 +40,7 @@ function performanceFixture(
   os,
   operation,
   coreSourceInputsSha256,
+  versions,
 ) {
   const windows = os.startsWith("windows");
   const tree = {
@@ -51,6 +52,7 @@ function performanceFixture(
     exitCode: 0,
     timedOut: false,
     cancelled: false,
+    elapsedMs: 120,
     units: "bytes",
     driverIncluded: true,
     controllerIncluded: false,
@@ -80,13 +82,16 @@ function performanceFixture(
         variant: "candidate",
         head: source,
         sourceSha256: "e".repeat(64),
-        nativeIdentity: { coreSourceInputsSha256 },
+        nativeIdentity: {
+          coreSourceInputsSha256,
+          ...structuredClone(versions),
+        },
       },
     ],
     samples: Array.from({ length: 5 }, (_, repetition) => ({
       variant: "candidate",
       repetition,
-      identity: { coreSourceInputsSha256 },
+      identity: { coreSourceInputsSha256, ...structuredClone(versions) },
       census: {
         inventoryMemberCount: operation === "check" ? "31" : "51",
         excludedSourceCount: "0",
@@ -221,6 +226,29 @@ export function qualifiedCiFixture(
     ),
     cliEntrySha256: "7".repeat(64),
     gitQualificationEntrySha256: "6".repeat(64),
+    nativeRuntimeVersions: Object.fromEntries(
+      ["linux-x64", "win32-x64"].map((platform) => {
+        const { nodeApiVersion, components } = JSON.parse(
+          readFileSync(
+            new URL(
+              "../native/prebuilt/" + platform + "/component.json",
+              import.meta.url,
+            ),
+          ),
+        );
+        return [
+          platform,
+          {
+            nodeApiVersion,
+            components: {
+              icu: components.icuVersion,
+              unicode: components.unicodeVersion,
+              sqlite: components.sqliteVersion,
+            },
+          },
+        ];
+      }),
+    ),
     nativeManifestSha256: {
       "linux-x64": "d".repeat(64),
       "win32-x64": "d".repeat(64),
@@ -347,6 +375,9 @@ export function qualifiedCiFixture(
             os,
             operation,
             snapshot.nativeSourceInputsSha256[
+              os.startsWith("windows") ? "win32-x64" : "linux-x64"
+            ],
+            snapshot.nativeRuntimeVersions[
               os.startsWith("windows") ? "win32-x64" : "linux-x64"
             ],
           ),

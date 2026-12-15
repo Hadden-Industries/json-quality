@@ -409,8 +409,8 @@ test("installed bulk proof binds the actual candidate, written bytes and named o
     versions: installedVersions,
     coreSourceInputsSha256,
     defaultPolicySha256: absencePolicy.defaultPolicySha256,
-    sources: [[path, before]],
-    candidates: [[path, formatted]],
+    sources: [[path, before, "compact-nfc"]],
+    candidates: [[path, formatted, "formatted-nfc"]],
     writes: [[path, formatted]],
     terminal: {
       type: "write-terminal",
@@ -503,7 +503,7 @@ test("installed named preview uses the same frozen policy and full candidate evi
         coreSourceInputsSha256,
         nativeVersions: manifest.components,
         defaultPolicySha256: absencePolicy.defaultPolicySha256,
-        sources: [[path, before]],
+        sources: [[path, before, "presentation"]],
         candidates: [[path, after]],
         terminal: {
           type: "format-preview-terminal",
@@ -534,6 +534,99 @@ test("installed named preview uses the same frozen policy and full candidate evi
   }
 
   assert.equal(readFileSync(join(root, path), "utf8"), before);
+});
+
+test("installed bulk check binds the observed NFC finding to its actual fixture member", async (t) => {
+  const { manifest } = await installedNativeComponent();
+  const root = temporaryRepository(t, "json-installed-bulk-findings-");
+  const original = '{\n  "label": "e\\u0301"\n}\n';
+  const metadata = '{\n  "label": "an ordinary clean metadata string"\n}\n';
+  writeFileSync(join(root, "authored.json"), original);
+  writeFileSync(join(root, "package.json"), metadata);
+  const request = {
+    operation: "check",
+    requestId: "fixture-bulk-findings",
+    kind: "repository",
+    policy: "repository",
+    root: realpathSync(root),
+  };
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+      "check",
+      "--all",
+      "--ndjson",
+      "--request-id",
+      request.requestId,
+    ],
+    { cwd: root, encoding: "utf8", windowsHide: true, timeout: 10000 },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  const evidence = {
+    versions: installedVersions,
+    coreSourceInputsSha256: manifest.sourceInputsSha256,
+    defaultPolicySha256: absencePolicy.defaultPolicySha256,
+    sources: [
+      ["authored.json", original, "formatted-nfc"],
+      ["package.json", metadata],
+    ],
+    terminal: {
+      type: "execution-terminal",
+      qualityPassed: false,
+      contractSatisfied: false,
+    },
+  };
+  const read = (observed) =>
+    readInstalledCliEvidence(observed, request, evidence);
+  read(result);
+  const events = result.stdout
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const [authored, clean] = events.filter((event) => event.type === "terminal");
+  const findingIndex = events.findIndex((event) => event.type === "finding");
+  assert.equal(events[findingIndex].path, "authored.json");
+  assert.equal(authored.findingCount, "1");
+  assert.equal(clean.findingCount, "0");
+  const [finding] = events.splice(findingIndex, 1);
+  const referenceId = finding.value.referenceId.replace(/:\d+$/u, ":100");
+  finding.value.referenceId = referenceId;
+  finding.arguments.value.reference.referenceId = referenceId;
+  events.splice(events.indexOf(clean), 0, {
+    ...finding,
+    path: clean.path,
+    source: clean.source,
+  });
+  for (const field of [
+    "qualityPassed",
+    "contractSatisfied",
+    "formatEligible",
+    "normalizeEligible",
+    "findingCount",
+    "diagnosticSha256",
+  ])
+    [authored[field], clean[field]] = [clean[field], authored[field]];
+  const replay = (mutator) => ({
+    ...result,
+    stdout: mutator.map((event) => JSON.stringify(event)).join("\n") + "\n",
+  });
+  assert.throws(
+    () => read(replay(events)),
+    /different fixture (source assessments|findings)/u,
+  );
+  const invalidLocation = result.stdout
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  Object.assign(
+    invalidLocation.find((event) => event.type === "finding"),
+    { line: "1", endLine: "1" },
+  );
+  assert.throws(
+    () => read(replay(invalidLocation)),
+    /different fixture findings/u,
+  );
 });
 
 test("native npm binds its dependency-only generated lock and installed bytes to frozen packages", async (t) => {
