@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   copyFileSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -153,7 +154,7 @@ test("archived admission reopens complete fresh reports before returning a subse
       sha256(readFileSync(join(lane, name))),
     ]),
   );
-  write("fresh-lane.json", {
+  const receipt = {
     schemaVersion: 1,
     source: release.source.commit,
     lane: record.lane,
@@ -162,17 +163,53 @@ test("archived admission reopens complete fresh reports before returning a subse
     attempt: 1,
     consumers: record.consumers,
     consumerProof: { schemaVersion: 1, sha256: hashes },
-  });
-  writeFileSync(
-    join(input, "context.json"),
-    JSON.stringify({
-      qualification: { run: "71", attempt: "2" },
-      consumerEvidence: {
-        schemaVersion: 1,
-        fresh: [{ lane: record.lane, attempt: 1 }],
-      },
-    }),
-  );
+  };
+  // The successful second attempt retained the first job's reconciled upload.
+  const role = `consumer-${os}-${node}`;
+  const identity = {
+    run: 71,
+    attempt: 1,
+    id: 501,
+    name: role + "-1-recovery-2",
+    digest: "sha256:" + "d".repeat(64),
+  };
+  const original = {
+    ...identity,
+    binding: {
+      schemaVersion: 1,
+      role,
+      repository: "Hadden-Industries/json-quality",
+      repositoryId: 11,
+      headRepositoryId: 11,
+      headSha: release.source.commit,
+      workflow: ".github/workflows/qualification.yml",
+      runWorkflow: ".github/workflows/release-qualification.yml",
+      runId: 71,
+      attempt: 1,
+      jobId: 52,
+      jobName: `product / Qualify ${os} / Node ${node}`,
+      checkRunId: 66,
+      checkSuiteId: 70,
+      artifactId: identity.id,
+      artifactDigest: identity.digest,
+      name: identity.name,
+      size: 1024,
+    },
+  };
+  const retain = (attempt, artifacts = [original]) => {
+    write("fresh-lane.json", { ...receipt, attempt });
+    writeFileSync(
+      join(input, "context.json"),
+      JSON.stringify({
+        qualification: { run: "71", attempt: "2" },
+        consumerEvidence: {
+          schemaVersion: 1,
+          fresh: [{ lane: record.lane, attempt }],
+        },
+        artifacts,
+      }),
+    );
+  };
   const replay = (name, packingRelease = release) => {
     const scratch = join(root, name);
     mkdirSync(scratch);
@@ -200,7 +237,36 @@ test("archived admission reopens complete fresh reports before returning a subse
       },
     );
   };
+  retain(1, [
+    { ...original, run: 70, binding: { ...original.binding, runId: 70 } },
+    original,
+    { run: 72, name: "public-security-1" },
+  ]);
   replay("valid");
+  // Both the receipt and its redundant index can agree on the wrong attempt.
+  // Rebuild the ZIP and both inventories so only the retained binding differs.
+  retain(2);
+  assert.throws(() => replay("relabelled"), /original consumer upload/u);
+  for (const [name, artifacts] of [
+    ["missing", [identity]],
+    ["duplicate", [original, structuredClone(original)]],
+    ["foreign-run", [{ ...original, run: 72 }]],
+    ["changed-attempt", [{ ...original, attempt: 2 }]],
+    [
+      "foreign-check",
+      [{ ...original, binding: { ...original.binding, runId: 72 } }],
+    ],
+    [
+      "wrong-job",
+      [{ ...original, binding: { ...original.binding, jobName: "security" } }],
+    ],
+    ["changed-digest", [{ ...original, digest: "sha256:" + "c".repeat(64) }]],
+  ]) {
+    retain(1, artifacts);
+    assert.throws(() => replay(name), /original consumer upload/u, name);
+    assert.equal(existsSync(join(root, name, "output", "context.json")), false);
+  }
+  retain(1);
   assert.throws(
     () => replay("downgrade", { ...release, schemaVersion: 3 }),
     /proof inventory version/u,

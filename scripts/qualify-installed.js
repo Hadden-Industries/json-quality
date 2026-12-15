@@ -7,6 +7,27 @@ import { fileURLToPath } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { requiredLayouts } from "./consumer-layouts.js";
 
+/** Private child protocol. Only these exit codes identify a failing subphase.
+ * The launcher never interprets paths, reports, stack traces or npm output. */
+export const installedFailureCodes = Object.freeze({
+  "archive-source": 40,
+  "npm-version": 41,
+  "archive-verification": 42,
+  "recipient-install": 43,
+  "installed-payload": 44,
+  "public-api": 45,
+  "minimal-install": 46,
+  "installed-cli": 47,
+  "standalone-cli": 48,
+  "offline-reinstall": 49,
+  "recipient-evidence": 50,
+  "report-output": 51,
+  cleanup: 52,
+});
+const failures = new Map(
+  Object.entries(installedFailureCodes).map(([name, code]) => [code, name]),
+);
+
 /** Only full qualification retains machine reports. Diagnostics have no release credit. */
 export function qualifyInstalledLayouts({
   archives,
@@ -33,6 +54,7 @@ export function qualifyInstalledLayouts({
         process.execPath,
         [
           "scripts/qualify-package.js",
+          "--layout-failure-codes",
           "--archive",
           join(archives, identity.archive),
           "--provenance",
@@ -57,6 +79,12 @@ export function qualifyInstalledLayouts({
         },
       );
       status = "passed";
+    } catch (error) {
+      const reason = error.facts?.timeout
+        ? "timeout"
+        : (failures.get(error.facts?.exit) ?? "qualification-process");
+      status = "failed (" + reason + ")";
+      throw error;
     } finally {
       // The full report includes private paths. Publish only controlled status strings.
       const summary =

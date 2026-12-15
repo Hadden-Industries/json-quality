@@ -86,6 +86,15 @@ function performanceFixture(
       variant: "candidate",
       repetition,
       identity: { coreSourceInputsSha256 },
+      census: {
+        inventoryMemberCount: operation === "check" ? "31" : "51",
+        excludedSourceCount: "0",
+        prunedDirectoryCount: "0",
+      },
+      terminal:
+        operation === "check"
+          ? { type: "execution-terminal", inventoryMemberCount: "31" }
+          : { type: "write-terminal", complete: true, writtenPathCount: "0" },
       counts: { "git-ignore": 2 },
       children: [{ role: "git-ignore" }, { role: "git-ignore" }],
       wallMs: 10,

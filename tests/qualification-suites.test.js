@@ -85,6 +85,11 @@ test("qualification executes a disjoint serial inventory and defaults new files 
     parts.producer.includes("tests/release-workflow-contracts.test.js"),
   );
   assert.ok(parts.runtime.includes("tests/installation.test.js"));
+  for (const file of [
+    "tests/native-origin-deadline.test.js",
+    "tests/native-origins.test.js",
+  ])
+    assert.ok(parts.runtime.includes(file), file);
   assert.ok(parts.runtime.includes("tests/native/git-qualification.test.mjs"));
   assert.ok(
     all

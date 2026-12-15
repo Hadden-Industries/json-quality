@@ -11,8 +11,6 @@ import { native, budgets } from "./qualification-process.js";
 const producerOnly = new Set([
   "tests/affected-tests.test.js",
   "tests/architecture.test.js",
-  "tests/native-origin-deadline.test.js",
-  "tests/native-origins.test.js",
   "tests/node-support.test.js",
   "tests/pack.test.js",
   "tests/qualification-suites.test.js",

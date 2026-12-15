@@ -9,7 +9,7 @@ import { artifactLimits } from "./artifact-policy.js";
 import { evidenceIndex, gh } from "./release-provider.js";
 import { verifyCandidateReports } from "./release-qualification-contract.js";
 import { verifyBuildEvidence } from "./release-promotion-evidence.js";
-import { listEvidenceFiles } from "./release-records.js";
+import { listEvidenceFiles, recoveryArtifactNames } from "./release-records.js";
 import {
   lanes,
   jsonBytes,
@@ -128,6 +128,76 @@ export function verifyDraftAssets(expected, observed) {
   }
 }
 
+/** The selected qualification may be a partial rerun. Index each original
+ * consumer upload once, excluding the separate public registry artifacts. */
+function freshConsumerUploads(context, release) {
+  const run = Number(context.qualification.run);
+  const selected = Number(context.qualification.attempt);
+  for (const id of [run, selected])
+    assert.ok(
+      Number.isSafeInteger(id) && id > 0,
+      "Invalid archived qualification",
+    );
+  const uploads = new Map();
+  assert.ok(
+    Array.isArray(context.artifacts),
+    "Missing original consumer uploads",
+  );
+  for (const artifact of context.artifacts) {
+    const { binding } = artifact;
+    if (
+      (artifact.run !== run && binding?.runId !== run) ||
+      !binding?.role?.startsWith("consumer-")
+    )
+      continue;
+    const message = "Invalid original consumer upload for " + binding.role;
+    assert.ok(
+      !uploads.has(binding.role),
+      "Duplicate original consumer upload for " + binding.role,
+    );
+    assert.equal(binding.schemaVersion, 1, message);
+    assert.equal(binding.repository, repository, message);
+    assert.equal(binding.headRepositoryId, binding.repositoryId, message);
+    assert.equal(binding.headSha, release.source.commit, message);
+    assert.equal(
+      binding.workflow,
+      ".github/workflows/qualification.yml",
+      message,
+    );
+    assert.equal(
+      binding.runWorkflow,
+      ".github/workflows/release-qualification.yml",
+      message,
+    );
+    assert.equal(artifact.run, run, message);
+    assert.equal(binding.runId, run, message);
+    assert.equal(binding.attempt, artifact.attempt, message);
+    assert.ok(binding.attempt <= selected, message);
+    assert.equal(binding.artifactId, artifact.id, message);
+    assert.equal(binding.artifactDigest, artifact.digest, message);
+    assert.match(binding.artifactDigest, /^sha256:[a-f0-9]{64}$/u, message);
+    assert.equal(binding.name, artifact.name, message);
+    assert.ok(
+      recoveryArtifactNames(binding.role + "-" + binding.attempt).includes(
+        binding.name,
+      ),
+      message,
+    );
+    for (const id of [
+      binding.repositoryId,
+      binding.jobId,
+      binding.checkRunId,
+      binding.checkSuiteId,
+      binding.artifactId,
+      binding.size,
+      binding.attempt,
+    ])
+      assert.ok(Number.isSafeInteger(id) && id > 0, message);
+    uploads.set(binding.role, binding);
+  }
+  return uploads;
+}
+
 /** Reuse the already verified ZIP. No second report archive or live Actions access. */
 function verifyArchivedCandidates(directory, release, manifestSha256) {
   const context = readJson(join(directory, "context.json"));
@@ -138,6 +208,15 @@ function verifyArchivedCandidates(directory, release, manifestSha256) {
     : undefined;
   const roster = lanes(release.matrix);
   assert.equal(origins.fresh.length, ciReceipt ? 0 : roster.length);
+  const uploads = ciReceipt
+    ? undefined
+    : freshConsumerUploads(context, release);
+  if (uploads)
+    assert.equal(
+      uploads.size,
+      roster.length,
+      "Incomplete original consumer upload roster",
+    );
   for (const lane of roster) {
     let fresh;
     if (!ciReceipt) {
@@ -145,10 +224,22 @@ function verifyArchivedCandidates(directory, release, manifestSha256) {
         (entry) => entry.lane.os === lane.os && entry.lane.node === lane.node,
       );
       assert.equal(matches.length, 1, "Missing or duplicate archived lane");
-      assert.ok(matches[0].attempt <= Number(context.qualification.attempt));
+      const role = `consumer-${lane.os}-${lane.node}`;
+      const binding = uploads.get(role);
+      assert.ok(binding, "Missing original consumer upload for " + role);
+      assert.equal(
+        binding.jobName,
+        `product / Qualify ${lane.os} / Node ${lane.node}`,
+        "Wrong original consumer upload job",
+      );
+      assert.equal(
+        matches[0].attempt,
+        binding.attempt,
+        "Archived lane differs from its original consumer upload",
+      );
       fresh = {
-        run: Number(context.qualification.run),
-        attempt: matches[0].attempt,
+        run: binding.runId,
+        attempt: binding.attempt,
         manifestSha256,
       };
     }

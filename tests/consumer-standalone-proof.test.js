@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +13,133 @@ import {
   verifyReport,
 } from "../scripts/release-qualification-contract.js";
 import { laneInput } from "./ci-proof-fixture.js";
+
+test("the installed launcher distinguishes an actual npm mismatch without exposing retained inputs", (t) => {
+  const root = temporaryDirectory(t, "private-layout-input-");
+  const source = execFileSync("git", ["rev-parse", "HEAD"], {
+    encoding: "utf8",
+    windowsHide: true,
+  }).trim();
+  const summary = join(root, "summary");
+  writeFileSync(
+    join(root, "private.tgz.provenance.json"),
+    JSON.stringify({ archive: "absent.tgz", sourceCommit: source }),
+  );
+  // Only npm --version can run. No archive is available for installation.
+  const options = {
+    env: {
+      ...process.env,
+      TMP: root,
+      TEMP: root,
+      TMPDIR: root,
+      npm_config_cache: join(root, "cache"),
+      npm_config_offline: "true",
+      EXPECTED_SHA: source,
+      EXPECTED_NODE: process.versions.node,
+      EXPECTED_NPM: "definitely-wrong",
+      CONSUMER_NPM_PATH: process.env.npm_execpath,
+      ARCHIVE_DIRECTORY: root,
+      GITHUB_STEP_SUMMARY: summary,
+    },
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 30000,
+  };
+  const result = spawnSync(
+    process.execPath,
+    ["scripts/qualify-installed.js"],
+    options,
+  );
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  assert.equal(
+    readFileSync(summary, "utf8"),
+    "Installed-only root failed (npm-version)\n",
+  );
+  assert.doesNotMatch(
+    result.stdout + result.stderr,
+    /private-layout-input-|retained disposable inputs|definitely-wrong/u,
+  );
+  // The direct package command still reports the underlying failure and its
+  // retained input directory to the operator outside the bounded launcher.
+  const direct = spawnSync(
+    process.execPath,
+    [
+      "scripts/qualify-package.js",
+      "--archive",
+      join(root, "absent.tgz"),
+      "--provenance",
+      join(root, "private.tgz.provenance.json"),
+      "--npm",
+      options.env.CONSUMER_NPM_PATH,
+      "--expected-npm",
+      options.env.EXPECTED_NPM,
+    ],
+    options,
+  );
+  assert.ifError(direct.error);
+  assert.notEqual(direct.status, 0);
+  assert.match(direct.stderr, /retained disposable inputs/u);
+  assert.match(
+    direct.stderr,
+    /Consumer npm differs from the frozen qualification policy/u,
+  );
+});
+
+test("transported layouts expose only a fixed subphase even for noisy and unknown child failures", (t) => {
+  const cwd = temporaryDirectory(t, "private-qualification-");
+  mkdirSync(join(cwd, "scripts"));
+  const source = "a".repeat(40);
+  writeFileSync(
+    join(cwd, "sample.tgz.provenance.json"),
+    JSON.stringify({ archive: "absent.tgz", sourceCommit: source }),
+  );
+  writeFileSync(
+    join(cwd, "scripts/qualify-package.js"),
+    `
+    console.log("::warning::private-report");
+    if(process.argv[process.argv.indexOf("--layout")+1]==="isolated"){
+      console.error("::error::secret-fixture "+ "x".repeat(32000));
+      process.exitCode=Number(process.env.FAILURE_CODE);
+    }
+  `,
+  );
+  const launcher = new URL("../scripts/qualify-installed.js", import.meta.url);
+  const program = `import {qualifyInstalledLayouts} from ${JSON.stringify(launcher.href)};
+    qualifyInstalledLayouts({archives:process.cwd(),expected:process.versions.node,npm:"unavailable",expectedNpm:"1",source:"a".repeat(40),output:"reports"});`;
+  for (const [code, reason] of [
+    [43, "recipient-install"],
+    [47, "installed-cli"],
+    [1, "qualification-process"],
+  ]) {
+    const summary = join(cwd, "summary-" + code);
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", program],
+      {
+        env: {
+          ...process.env,
+          FAILURE_CODE: String(code),
+          GITHUB_STEP_SUMMARY: summary,
+        },
+        cwd,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 15000,
+      },
+    );
+    assert.ifError(result.error);
+    assert.notEqual(result.status, 0);
+    const expected =
+      "Transported root passed\nTransported isolated failed (" + reason + ")\n";
+    assert.equal(readFileSync(summary, "utf8"), expected);
+    assert.equal(result.stdout, expected);
+    assert.doesNotMatch(
+      result.stderr,
+      /::warning::|secret-fixture|private-report/u,
+    );
+  }
+});
 
 test("the admitted installed corpus includes the required selection cases independently of the producer list", () => {
   const { root } = laneInput();

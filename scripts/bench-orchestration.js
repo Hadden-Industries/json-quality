@@ -7,7 +7,10 @@ import { cpus, freemem, totalmem, tmpdir, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { expectedIgnoreStarts } from "./performance-contract.js";
+import {
+  expectedIgnoreStarts,
+  validateNoOpSample,
+} from "./performance-contract.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
 import { DEFAULT_JSON_TRANSFORM_LIMITS } from "../src/transform-capabilities.js";
@@ -329,6 +332,14 @@ try {
             (pruned ? 1 : 0))
       )
         throw new Error("Benchmark exclusion accounting differs from fixture");
+      if (
+        !changed &&
+        !records &&
+        !excluded &&
+        !pruned &&
+        ["check", "format"].includes(values.workload)
+      )
+        validateNoOpSample(result, { operation: values.workload, files });
       if (!result.identity?.coreSourceInputsSha256)
         throw new Error("Missing benchmark native identity.");
       if (

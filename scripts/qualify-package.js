@@ -20,6 +20,7 @@ import {
   qualificationEslintOverrides,
 } from "./consumer-toolchain.js";
 import { native, budgets } from "./qualification-process.js";
+import { installedFailureCodes } from "./qualify-installed.js";
 import { qualifyPublicApi } from "./qualify-api.js";
 import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
 import { validateJsonQualityEvent } from "../src/events.js";
@@ -60,6 +61,7 @@ const { values } = parseArgs({
     npm: { type: "string" },
     "expected-node": { type: "string" },
     "expected-npm": { type: "string" },
+    "layout-failure-codes": { type: "boolean", default: false },
     output: { type: "string" },
     registry: { type: "boolean", default: false },
     layout: { type: "string", default: "root" },
@@ -82,6 +84,9 @@ const npm = values.npm ?? process.env.npm_execpath;
 if (!npm) throw new Error("Run qualification through npm.");
 const toolchain = assertNativeNpmRuntime(npm);
 const directory = mkdtempSync(join(tmpdir(), "json-quality-transport-"));
+// Keep ordinary direct and registry failures unchanged. The installed-layout
+// launcher requests a bounded subphase instead of publishing private streams.
+let failureCode = installedFailureCodes["archive-source"];
 try {
   const { archive, provenance } = values.archive
     ? {
@@ -95,6 +100,7 @@ try {
   }).trim();
   if (provenance.sourceCommit !== sourceCommit && !values.registry)
     throw new Error("Transported archive belongs to another source commit.");
+  failureCode = installedFailureCodes["npm-version"];
   const npmVersion = execFileSync(process.execPath, [npm, "--version"], {
     cwd: directory,
     encoding: "utf8",
@@ -104,6 +110,7 @@ try {
     throw new Error(
       "Consumer npm differs from the frozen qualification policy.",
     );
+  failureCode = installedFailureCodes["archive-verification"];
   if (!["root", "isolated"].includes(values.layout))
     throw new Error("Unknown recipient layout");
   const consumer =
@@ -148,6 +155,7 @@ try {
     )
       throw new Error("Transported component differs from producer evidence");
   }
+  failureCode = installedFailureCodes["recipient-install"];
   mkdirSync(consumer, { recursive: true });
   mkdirSync(fixture);
   writeFileSync(
@@ -191,6 +199,7 @@ try {
       phase: `${values.layout}-recipient-install`,
     },
   );
+  failureCode = installedFailureCodes["installed-payload"];
   const coreRoot = join(
     consumer,
     "node_modules",
@@ -252,6 +261,7 @@ try {
       constants.X_OK,
     );
   }
+  failureCode = installedFailureCodes["public-api"];
   if (process.versions.node === nodeSupport.reference)
     await qualifyPublicApi({
       directory,
@@ -326,6 +336,7 @@ try {
     provenance.integrity
   )
     throw new Error("Installed archive integrity differs.");
+  failureCode = installedFailureCodes["minimal-install"];
   const minimalRoot =
     values.layout === "isolated"
       ? join(directory, "minimal-consumer", "tooling", "json")
@@ -345,6 +356,7 @@ try {
     },
     nativeComponent,
   });
+  failureCode = installedFailureCodes["installed-cli"];
   const minimalCli = qualifyMinimalCli({
     root: minimalRoot,
     npmCliPath: npm,
@@ -359,6 +371,7 @@ try {
     versions.policyInputsSha256,
     "Installed CLI policy inputs differ from frozen absence policy",
   );
+  failureCode = installedFailureCodes["standalone-cli"];
   const standaloneCli = qualifyStandaloneCli({
     root: minimalRoot,
     packageRoot: join(
@@ -388,6 +401,7 @@ try {
     },
   });
   // Replay the native lock offline before a second real public-export probe.
+  failureCode = installedFailureCodes["offline-reinstall"];
   native(
     process.execPath,
     [
@@ -409,8 +423,10 @@ try {
       phase: `${values.layout}-offline-reinstall`,
     },
   );
+  failureCode = installedFailureCodes["public-api"];
   checkPublicConsumer();
   if (values.evidence) {
+    failureCode = installedFailureCodes["recipient-evidence"];
     await recipientEvidence({
       directory: consumer,
       npm,
@@ -431,6 +447,7 @@ try {
       ],
     });
   }
+  failureCode = installedFailureCodes["report-output"];
   const report = {
     status: "passed",
     sourceCommit: provenance.sourceCommit,
@@ -459,6 +476,7 @@ try {
       flag: "wx",
     });
   process.stdout.write(JSON.stringify(report) + "\n");
+  failureCode = installedFailureCodes.cleanup;
   const resolved = realpathSync(directory);
   if (
     !resolved.startsWith(
@@ -468,8 +486,11 @@ try {
     throw new Error("Unsafe qualification cleanup path.");
   rmSync(resolved, { recursive: true });
 } catch (error) {
-  process.stderr.write(
-    `Qualification failed; retained disposable inputs at ${directory}\n`,
-  );
-  throw error;
+  if (values["layout-failure-codes"]) process.exitCode = failureCode ?? 1;
+  else {
+    process.stderr.write(
+      `Qualification failed; retained disposable inputs at ${directory}\n`,
+    );
+    throw error;
+  }
 }

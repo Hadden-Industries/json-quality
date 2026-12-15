@@ -6,6 +6,23 @@ export function expectedIgnoreStarts(files) {
   return 2 * Math.ceil((files + 1) / 256);
 }
 
+/** A clean qualification fixture contains every document and one policy file. */
+export function validateNoOpSample({ census, terminal }, { operation, files }) {
+  const expected = String(files + 1);
+  assert.equal(census.inventoryMemberCount, expected);
+  assert.equal(census.excludedSourceCount, "0");
+  assert.equal(census.prunedDirectoryCount, "0");
+  if (operation === "check") {
+    assert.equal(terminal.type, "execution-terminal");
+    assert.equal(terminal.inventoryMemberCount, expected);
+  } else {
+    assert.equal(operation, "format");
+    assert.equal(terminal.type, "write-terminal");
+    assert.equal(terminal.complete, true);
+    assert.equal(terminal.writtenPathCount, "0");
+  }
+}
+
 /** Check both measurements against one frozen component, including the measured process trees. */
 export function validateLanePerformance(
   performance,
@@ -60,6 +77,7 @@ export function validatePerformance(report, { source, node, os, operation }) {
   for (const [index, sample] of report.samples.entries()) {
     assert.equal(sample.variant, "candidate");
     assert.ok(Number.isFinite(sample.wallMs) && sample.wallMs > 0);
+    validateNoOpSample(sample, workload);
     if (operation === "format") {
       assert.equal(
         sample.counts["git-ignore"],

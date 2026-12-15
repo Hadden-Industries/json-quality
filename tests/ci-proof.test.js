@@ -1061,6 +1061,21 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
     (record) => {
       record.performance.check.observations[1].status = "failed";
     },
+    (record) => {
+      record.performance.check.samples[4].census.inventoryMemberCount = "30";
+    },
+    (record) => {
+      record.performance.check.samples[0].terminal.inventoryMemberCount = "30";
+    },
+    (record) => {
+      record.performance.format.samples[2].census.inventoryMemberCount = "50";
+    },
+    (record) => {
+      record.performance.format.samples[3].census.excludedSourceCount = "1";
+    },
+    (record) => {
+      record.performance.format.samples[4].terminal.writtenPathCount = "1";
+    },
   ];
   for (const mutate of mutations) {
     const f = fixture();
