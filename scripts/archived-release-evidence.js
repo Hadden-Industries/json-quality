@@ -57,12 +57,13 @@ function archivedControls(inventory) {
 /** Reconcile the independent producer and runtime records with the streamed
  * package members, including files that are not loaded by the current host.
  */
-function verifyArchivedComponent(record, native, controls) {
+function verifyArchivedComponent(release, record, native, controls) {
   const { files, contents } = native;
   const build = JSON.parse(contents.get("build-evidence.json"));
   const component = JSON.parse(contents.get("component.json"));
   const notices = JSON.parse(contents.get("notice-inventory.json"));
   const { platform } = record;
+  assert.equal(build.schemaVersion, 1);
   assert.equal(build.platform, platform);
   assert.equal(component.platform, platform);
   // Build evidence is the only member omitted from its own digest map.
@@ -77,7 +78,7 @@ function verifyArchivedComponent(record, native, controls) {
     "Archived native file inventory differs for " + platform,
   );
   // verifyManifest already requires the exact platform binary roster, sizes and
-  // digests. The complete census comparison below ties them to this tarball.
+  // digests. The verified member census ties them to this tarball.
   assert.deepEqual(
     component.artifacts,
     record.artifacts,
@@ -106,6 +107,9 @@ function verifyArchivedComponent(record, native, controls) {
   assert.equal(build.sourceInputsSha256, digest, message);
   assert.equal(component.sourceInputsSha256, digest, message);
   assert.equal(record.sourceInputsSha256, digest, message);
+  // Historical embedded releases predate source-bound producer origins.
+  if (hasPairedOrigins(release))
+    assert.equal(record.origin.sourceInputsSha256, digest, message);
   const controlMessage = "Archived native controls differ for " + platform;
   assert.deepEqual(component.controlSchemas, controls.schemas, controlMessage);
   assert.deepEqual(component.cohort, controls.cohort, controlMessage);
@@ -135,7 +139,12 @@ function verifyArchivedComponent(record, native, controls) {
     controls.platforms,
     controlMessage,
   );
-  return digest;
+  assert.equal(
+    component.components.nodeApiVersion,
+    component.nodeApiVersion,
+    controlMessage,
+  );
+  return component.components;
 }
 
 /** Recompute the shipped inventory from the immutable npm archive. The
@@ -157,20 +166,20 @@ export async function replayNativeArchive(directory, release) {
     "Archived member census differs from authenticated native observations",
   );
   const controls = archivedControls(inventory);
-  for (const record of release.distribution.native) {
-    const digest = verifyArchivedComponent(
+  // The two builds select different archives from one shared dependency policy.
+  const [first, second] = release.distribution.native.map((record) =>
+    verifyArchivedComponent(
+      release,
       record,
       nativeInventory(inventory, record.platform),
       controls,
-    );
-    // Historical embedded releases predate source-bound producer origins.
-    if (hasPairedOrigins(release))
-      assert.equal(
-        record.origin.sourceInputsSha256,
-        digest,
-        "Archived native source digest differs for " + record.platform,
-      );
-  }
+    ),
+  );
+  assert.deepEqual(
+    first,
+    second,
+    "Archived native component versions disagree",
+  );
 }
 
 export async function recoverArchivedAdmission(directory, env) {
