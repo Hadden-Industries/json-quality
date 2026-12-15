@@ -23,6 +23,9 @@ export function acquisitionResources(
   );
 }
 
+/** A successful exit can still yield an invalid protocol response. Let the
+ * caller summarize captured stderr before stdout validation, without logging
+ * either stream or changing the ordinary stdout return value. */
 export function native(
   executable,
   args,
@@ -30,6 +33,7 @@ export function native(
     phase = "native",
     timeout = budgets.read,
     logFailureOutput = true,
+    onSuccessStderr,
     ...options
   } = {},
 ) {
@@ -99,6 +103,7 @@ export function native(
       );
     throw error;
   }
+  onSuccessStderr?.(result.stderr);
   return result.stdout;
 }
 

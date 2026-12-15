@@ -2,6 +2,7 @@
 /** Freeze public continuation separately, retaining the original staging journal bytes. */
 import assert from "node:assert/strict";
 import {
+  projectRegistryAttempt,
   retainRegistryProof,
   verifyRegistryObservation,
 } from "./registry-proof.js";
@@ -38,7 +39,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     regularBytes(join(directory, effectJournal("stage", context.stage))),
   );
   const originalStages = originalStageJournals(directory, context);
-  const { acquire, recheck } = await producedArtifacts(
+  const { acquire, recheck, observed, earlierJobs } = await producedArtifacts(
     process.env.GITHUB_RUN_ID,
     process.env.GITHUB_RUN_ATTEMPT,
     "release-registry.yml",
@@ -81,7 +82,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     context.artifacts.push(identity);
   }
   const security = await acquire("security", "public-security", scratch);
-  await recheck();
   const originalSecurity = security.identity.attempt;
   const bytes = regularBytes(join(security.directory, "security.json"));
   verifySecurity(
@@ -93,6 +93,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   save(join(directory, "public-security.json"), bytes);
   context.artifacts.push(security.identity);
+  if (release.schemaVersion >= 7 && observed.run.run_attempt > 1)
+    context.registryHistory = (await earlierJobs()).map((jobs, i) =>
+      projectRegistryAttempt(observed.run, i + 1, jobs, context.artifacts),
+    );
+  await recheck();
   context.registry = {
     run: process.env.GITHUB_RUN_ID,
     attempt: process.env.GITHUB_RUN_ATTEMPT,

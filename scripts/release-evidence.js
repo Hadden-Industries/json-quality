@@ -80,6 +80,7 @@ import {
   producedArtifacts,
 } from "./release-job-artifacts.js";
 import { listEvidenceFiles } from "./release-records.js";
+import { verifyRegistryExecutions } from "./registry-proof.js";
 
 function copyEvidence(from, to) {
   mkdirSync(to, { recursive: true });
@@ -499,6 +500,8 @@ export function refreshAdmission(
         context.registry.controller,
         release.matrix,
       );
+      if (release.schemaVersion >= 7)
+        verifyRegistryExecutions(context, registry);
       retainProvider(directory, "registry", registry);
     }
   }

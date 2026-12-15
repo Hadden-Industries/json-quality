@@ -9,7 +9,11 @@ import {
 import { isDeepStrictEqual } from "node:util";
 import { verifyStableAssets } from "./release-asset-identity.js";
 import { requestedIntents } from "./release-records.js";
-import { verifyPublicAcceptance, registryMembers } from "./registry-proof.js";
+import {
+  verifyPublicAcceptance,
+  registryMembers,
+  projectRegistryAttempt,
+} from "./registry-proof.js";
 import { verifyRegistryBinding } from "./registry-binding.js";
 import {
   verifyLane,
@@ -399,6 +403,27 @@ export function verifyQualifiedTarget(record, expected) {
     "Missing original public qualification artifacts",
   );
   if (release.schemaVersion >= 7) {
+    const earlier = proof.providers.filter(
+      (entry) => entry.phase === "registry-attempt",
+    );
+    const seen = new Set();
+    for (const { provider } of earlier) {
+      const { run } = registry[0].provider;
+      const n = provider.run.run_attempt;
+      assert.ok(
+        Number.isSafeInteger(n) && n > 0 && n < run.run_attempt && !seen.has(n),
+      );
+      seen.add(n);
+      assert.equal(provider.run.id, run.id);
+      assert.equal(provider.run.head_sha, run.head_sha);
+      assert.equal(provider.run.path, run.path);
+      assert.equal(provider.run.repository.id, run.repository.id);
+      assert.deepEqual(
+        context.registryHistory?.[n - 1],
+        projectRegistryAttempt(run, n, provider.jobs, proof.artifacts),
+        "Changed signed registry attempt",
+      );
+    }
     const accepted = verifyArchivedDecisions(release, expected.manifestSha256, {
       context,
       files,

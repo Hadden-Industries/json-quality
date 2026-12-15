@@ -140,19 +140,22 @@ function npmEnvironment(directory) {
   return env;
 }
 
+/** Retain only the size and digest of captured bytes, including empty streams. */
+function stageStreamIdentity(value) {
+  return value == null
+    ? null
+    : {
+        bytes: Buffer.byteLength(value),
+        sha256: sha256(value),
+      };
+}
+
 /** The unified stage journal contains only the original flushed intent at
  * this boundary. Retain its identity and bounded diagnostics without copying
  * provider messages, paths, command arguments or credentials into evidence. */
-function retainStageFailure(path, journal, error, response) {
+function retainStageFailure(path, journal, error, response, successfulStderr) {
   const invalid = response !== undefined;
   const stdout = response ?? error.stdout;
-  const capture = (value) =>
-    value == null
-      ? null
-      : {
-          bytes: Buffer.byteLength(value),
-          sha256: sha256(value),
-        };
   let code = invalid ? null : error.cause?.code;
   if (!invalid && !code && stdout && Buffer.byteLength(stdout) <= 65536) {
     try {
@@ -174,8 +177,8 @@ function retainStageFailure(path, journal, error, response) {
       )
         ? code
         : null,
-    stdout: capture(stdout),
-    stderr: capture(error.stderr),
+    stdout: stageStreamIdentity(stdout),
+    stderr: invalid ? successfulStderr : stageStreamIdentity(error.stderr),
   });
   // Node's uncaught parser/validation errors may quote the raw response.
   return new Error(
@@ -309,7 +312,7 @@ export function stage(directory, scratch, env = process.env) {
           directory,
           `stage-native-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-${stages.length}.json`,
         );
-        let response, verified;
+        let response, verified, stderrIdentity;
         try {
           response = npmCommand(
             stagePublishArguments(directory, subject, review),
@@ -318,11 +321,20 @@ export function stage(directory, scratch, env = process.env) {
               phase: "npm-stage",
               logFailureOutput: false,
               encoding: null,
+              onSuccessStderr: (bytes) => {
+                stderrIdentity = stageStreamIdentity(bytes);
+              },
             },
           );
           verified = verifyStageResponse(JSON.parse(response), subject);
         } catch (error) {
-          throw retainStageFailure(path, journal, error, response);
+          throw retainStageFailure(
+            path,
+            journal,
+            error,
+            response,
+            stderrIdentity,
+          );
         }
         save(
           path,

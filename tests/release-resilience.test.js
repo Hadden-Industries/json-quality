@@ -167,7 +167,8 @@ test("private stage failures never expose provider timing labels, malformed repl
   ])
     await t.test(name, (subtest) => {
       const world = writerWorld(subtest, "stage");
-      const stderr = "npm timing PRIVATE_MARKER Completed in 123ms\n";
+      const stderr =
+        "npm timing PRIVATE_MARKER Completed in 123ms\nprivate diagnostic · λ\n";
       world.update((state) => {
         state.stagePublishResult = { status, signal: null, stdout, stderr };
       });
@@ -198,6 +199,10 @@ test("private stage failures never expose provider timing labels, malformed repl
         status === 0 ? "npm-stage-invalid-response" : "npm-stage-failed",
       );
       assert.equal(diagnostic.stdout.sha256, sha256(Buffer.from(stdout)));
+      assert.deepEqual(diagnostic.stderr, {
+        bytes: Buffer.byteLength(stderr),
+        sha256: createHash("sha256").update(stderr).digest("hex"),
+      });
       assert.equal(
         JSON.parse(
           readFileSync(join(world.directory, "stage-17-1.jsonl"), "utf8")

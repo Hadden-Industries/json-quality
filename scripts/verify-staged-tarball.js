@@ -2,7 +2,7 @@
 // Adapted from Hadden-Industries/markdown-quality v4.0.1 verify-staged-tarball.js.
 /** Owner-only local inspection. The owner selects the pending ID and downloads it once through npm. */
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   archiveInventory,
@@ -242,12 +242,27 @@ export async function inspectStagedTarball(
   return { ...expected, observed, inspectedAt };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  assert.equal(
-    process.argv.length,
-    11,
-    "Expected STAGE_DIRECTORY MANIFEST_SHA REVIEW_SHA RUN ATTEMPT STAGE_ID TAG TARBALL RECEIPT",
-  );
+/** Run directly to avoid npm echoing or logging the private command arguments. */
+async function inspectionCommand(args) {
+  if (args[0] === "--npm-cli") {
+    const cli = args[1];
+    if (!cli || !isAbsolute(cli) || /[\r\n]/u.test(cli)) {
+      console.error("Supply an absolute path to the producer npm CLI.");
+      return 2;
+    }
+    // Keep tool selection in this Node process. Do not let a retained
+    // consumer-lane environment override the explicitly selected producer.
+    process.env.npm_execpath = cli;
+    process.env.JSON_QUALITY_PRODUCER_NODE = process.execPath;
+    process.env.JSON_QUALITY_PRODUCER_NPM = cli;
+    args = args.slice(2);
+  }
+  if (args.length !== 9) {
+    console.error(
+      "Expected [--npm-cli NPM_CLI] STAGE_DIRECTORY MANIFEST_SHA REVIEW_SHA RUN ATTEMPT STAGE_ID TAG TARBALL RECEIPT",
+    );
+    return 2;
+  }
   const [
     directory,
     manifestSha256,
@@ -258,7 +273,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     tag,
     path,
     output,
-  ] = process.argv.slice(2);
+  ] = args;
   const observation = { status: "refused" };
   let receipt;
   try {
@@ -267,11 +282,25 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       { read: (name) => regularBytes(join(directory, name)), observation },
     );
   } catch {
-    // Preserve the comparison without propagating private provider errors to the console.
-    process.exitCode = 1;
+    // Only the bounded comparison may leave this process on refusal.
+  }
+  try {
+    save(output, receipt ?? observation);
+  } catch {
+    // Errors from exclusive creation include the private destination path.
+    console.error(
+      "Could not save the inspection receipt. Stop approval and choose a new private receipt path.",
+    );
+    return 2;
+  }
+  if (!receipt) {
     console.error(
       "Stage inspection refused. Preserve the original stage and reconcile the observation before approval.",
     );
+    return 1;
   }
-  save(output, receipt ?? observation);
+  return 0;
 }
+
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  process.exitCode = await inspectionCommand(process.argv.slice(2));

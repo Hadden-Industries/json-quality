@@ -192,5 +192,13 @@ export async function producedArtifacts(
         "Producing run changed during collection",
       );
   }
-  return { observed, acquire, recheck };
+  // originalExecution has already read these closed rosters. Reuse its
+  // attempt cache even when a complete rerun superseded every upload.
+  async function earlierJobs() {
+    const previous = [];
+    for (let n = 1; n < run.run_attempt; n++)
+      previous.push(await read(`${base}/attempts/${n}/jobs?per_page=100`));
+    return previous;
+  }
+  return { observed, acquire, recheck, earlierJobs };
 }

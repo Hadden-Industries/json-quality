@@ -335,7 +335,7 @@ test("refusals retain bounded compared identities without private paths or provi
   assert.equal(unavailable.observed, null);
 });
 
-test("the owner command persists a safe refusal before opening a file for the wrong stage", (t) => {
+function ownerCommand(t) {
   const { request, records } = staged(t);
   const directory = temporaryDirectory(t, "private-inspection-");
   for (const [name, data] of records)
@@ -343,21 +343,63 @@ test("the owner command persists a safe refusal before opening a file for the wr
   // Deliberately omit the downloaded file. Even an unexpected admission
   // cannot proceed from the fixture to the live registry.
   const output = join(directory, "refusal.json");
-  const result = spawnSync(
-    process.execPath,
-    [
-      "scripts/verify-staged-tarball.js",
-      directory,
-      request.manifestSha256,
-      request.reviewSha256,
-      request.run,
-      request.attempt,
-      "wrong-private-id",
-      request.tag,
-      join(directory, "private.tgz"),
-      output,
-    ],
-    { encoding: "utf8", windowsHide: true, timeout: 15000 },
+  const parameters = (destination) => [
+    directory,
+    request.manifestSha256,
+    request.reviewSha256,
+    request.run,
+    request.attempt,
+    "wrong-private-id",
+    request.tag,
+    join(directory, "private.tgz"),
+    destination,
+  ];
+  const logs = join(directory, "private logs");
+  mkdirSync(logs);
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !/^(?:npm_|JSON_QUALITY_PRODUCER_|NODE_OPTIONS|GH_TOKEN|GITHUB_TOKEN)/iu.test(
+          key,
+        ),
+    ),
+  );
+  const user = join(directory, "user.npmrc"),
+    global = join(directory, "global.npmrc");
+  for (const file of [user, global]) writeFileSync(file, "");
+  Object.assign(env, {
+    npm_config_logs_dir: logs,
+    npm_config_cache: join(directory, "cache"),
+    npm_config_userconfig: user,
+    npm_config_globalconfig: global,
+    npm_config_timing: "true",
+    npm_config_update_notifier: "false",
+    npm_config_offline: "true",
+  });
+  const launch = (args, destination, toolchain = {}) =>
+    spawnSync(process.execPath, [...args, ...parameters(destination)], {
+      env: { ...env, ...toolchain },
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 15000,
+    });
+  return { request, output, logs, launch };
+}
+
+test("the documented owner command keeps stage identifiers and paths out of output and npm logs", (t) => {
+  const { request, output, logs, launch } = ownerCommand(t);
+  const docs = readFileSync(
+    new URL("../docs/release-operations.md", import.meta.url),
+    "utf8",
+  );
+  assert.ok(
+    docs.includes(
+      'node scripts/verify-staged-tarball.js --npm-cli "NPM_CLI" "STAGE_DIRECTORY" "MANIFEST_SHA" "REVIEW_SHA" "RUN" "ATTEMPT" "STAGE_ID" "TAG" "TARBALL" "RECEIPT"',
+    ),
+  );
+  const result = launch(
+    ["scripts/verify-staged-tarball.js", "--npm-cli", npmCli()],
+    output,
   );
   assert.ifError(result.error);
   assert.equal(result.status, 1);
@@ -365,6 +407,8 @@ test("the owner command persists a safe refusal before opening a file for the wr
   const receipt = JSON.parse(bytes);
   assert.equal(receipt.status, "refused");
   assert.equal(receipt.category, "stage-selection");
+  assert.equal(result.stdout.length, 0, "The command echoed private arguments");
+  assert.deepEqual(readdirSync(logs), []);
   assert.equal(
     receipt.expected.stageIdSha256,
     hash(Buffer.from(request.stageId)),
@@ -377,6 +421,40 @@ test("the owner command persists a safe refusal before opening a file for the wr
     result.stdout + result.stderr + bytes.toString(),
     /private-inspection-|private\.tgz|wrong-private-id|fixture-private-id/u,
   );
+  // Existing npm scripts supply the same CLI through the process environment.
+  const previousOutput = output + ".previous";
+  const previous = launch(
+    ["scripts/verify-staged-tarball.js"],
+    previousOutput,
+    { npm_execpath: npmCli() },
+  );
+  assert.ifError(previous.error);
+  assert.equal(previous.status, 1);
+  assert.deepEqual(readFileSync(previousOutput), bytes);
+});
+
+test("receipt creation failure preserves an existing result and never prints the destination or a stack", (t) => {
+  const { output, launch } = ownerCommand(t);
+  const prior = Buffer.from("previous private receipt");
+  writeFileSync(output, prior);
+  for (const destination of [
+    output,
+    join(output, "..", "missing-private-directory", "receipt.json"),
+  ]) {
+    const result = launch(
+      ["scripts/verify-staged-tarball.js", "--npm-cli", npmCli()],
+      destination,
+    );
+    assert.ifError(result.error);
+    assert.doesNotMatch(result.stderr, /private-inspection-|EEXIST|ENOENT/u);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.equal(
+      result.stderr.trim(),
+      "Could not save the inspection receipt. Stop approval and choose a new private receipt path.",
+    );
+    assert.deepEqual(readFileSync(output), prior);
+  }
 });
 
 test("owner inspects the exact downloaded stage against its acknowledgement before approval", async (t) => {
@@ -475,6 +553,7 @@ for (const tag of ["pilot", "latest"])
         for (const version of release.matrix.node)
           jobs.push({
             name: `registry (${os}, ${version})`,
+            runner_id: 940 + index,
             run_id: 23,
             run_attempt: 1,
             id: 50 + index,
@@ -584,6 +663,100 @@ for (const tag of ["pilot", "latest"])
       const verify = () =>
         verifyPublicAcceptance(release, context, acceptance, read, registry);
       verify();
+      const later = structuredClone(registry);
+      later.run.run_attempt = 2;
+      const repeated = structuredClone(context);
+      repeated.registry.attempt = "2";
+      const verifyLater = () =>
+        verifyPublicAcceptance(
+          release,
+          repeated,
+          { ...acceptance, registryAttempt: "2" },
+          read,
+          later,
+        );
+      for (const job of later.jobs.jobs) {
+        job.run_attempt = 2;
+        job.id += 1000;
+        job.check_run_url += "1";
+      }
+      assert.throws(verifyLater, /earlier registry/u);
+      const { projectRegistryAttempt } =
+        await import("../scripts/registry-proof.js");
+      const prior = jobs.filter((job) =>
+        job.name.endsWith(", " + release.policy.reference + ")"),
+      );
+      const project = (records) =>
+        projectRegistryAttempt(
+          later.run,
+          1,
+          { jobs: records, total_count: records.length },
+          repeated.artifacts,
+        );
+      repeated.registryHistory = [project(prior)];
+      verifyLater();
+      const displayed = later.jobs.jobs.find(
+        (job) => job.name === prior[0].name,
+      );
+      displayed.runner_id++;
+      assert.throws(verifyLater, /original registry execution/u);
+      displayed.runner_id--;
+      displayed.completed_at = instant(7);
+      assert.throws(verifyLater, /original registry execution/u);
+      displayed.completed_at = instant(6);
+      // The first attempt's admission remains relevant even after every job reruns.
+      const early = {
+        ...prior[0],
+        id: 501,
+        name: "admit",
+        started_at: instant(2),
+        conclusion: "failure",
+      };
+      repeated.registryHistory = [project([early, ...prior])];
+      assert.throws(verifyLater, /precede/u);
+      const rebased = structuredClone(context);
+      rebased.registry.attempt = "2";
+      for (const item of rebased.artifacts.filter(
+        (artifact) => artifact.run === 23,
+      )) {
+        item.attempt = item.binding.attempt = 2;
+        item.name = item.binding.name = item.binding.role + "-2";
+        item.binding.jobId += 1000;
+        item.binding.checkRunId = item.binding.checkRunId * 10 + 1;
+      }
+      const readAgain = (name) => {
+        if (!names.includes(name)) return read(name);
+        const channel = JSON.parse(read(name));
+        return raw({
+          ...channel,
+          attempt: 2,
+          checkRunId: channel.checkRunId * 10 + 1,
+        });
+      };
+      const fullRerun = (first) => {
+        rebased.registryHistory = [
+          projectRegistryAttempt(
+            later.run,
+            1,
+            { jobs: [first], total_count: 1 },
+            rebased.artifacts,
+          ),
+        ];
+        return verifyPublicAcceptance(
+          release,
+          rebased,
+          { ...acceptance, registryAttempt: "2" },
+          readAgain,
+          later,
+        );
+      };
+      fullRerun({ ...early, started_at: instant(4) });
+      fullRerun({ ...early, conclusion: "cancelled", runner_id: 0, steps: [] });
+      assert.throws(() => fullRerun(early), /precede/u);
+      assert.throws(
+        () => fullRerun({ ...early, started_at: null }),
+        /started_at/u,
+      );
       for (const name of ["admit", "security", "qualified"]) {
         jobs.push({ name, conclusion: "success", started_at: instant(2) });
         assert.throws(verify, /precede/u);

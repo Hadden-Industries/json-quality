@@ -5,6 +5,11 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  cancelledBeforeAssignment,
+  sameJobExecution,
+} from "./github-job-execution.js";
+import { artifactLimits } from "./artifact-policy.js";
+import {
   effectJournal,
   regularBytes,
   recoveryArtifactNames,
@@ -182,6 +187,128 @@ export function retainRegistryProof(source, destination, release, lane) {
     save(join(destination, name), regularBytes(join(source, name)));
 }
 
+/** Keep one time bound for a superseded attempt and only the jobs whose
+ * uploads survive into this continuation. No steps or logs are copied. */
+export function projectRegistryAttempt(run, attempt, roster, artifacts) {
+  const { jobs, total_count } = roster;
+  assert.equal(total_count, jobs.length, "Incomplete earlier registry attempt");
+  assert.equal(new Set(jobs.map((job) => job.name)).size, jobs.length);
+  assert.equal(new Set(jobs.map((job) => job.id)).size, jobs.length);
+  const wanted = new Set(
+    artifacts
+      .filter((item) => item.run === run.id && item.attempt === attempt)
+      .map((item) => item.binding.jobName),
+  );
+  const executions = [];
+  let first = Infinity;
+  for (const job of jobs) {
+    assert.equal(job.run_id, run.id);
+    assert.equal(job.head_sha, run.head_sha);
+    assert.equal(job.run_attempt, attempt);
+    assert.equal(job.status, "completed");
+    if (job.conclusion === "skipped" || cancelledBeforeAssignment(job))
+      continue;
+    first = Math.min(first, decisionInstant(job.started_at, "started_at"));
+    if (!wanted.has(job.name)) continue;
+    assert.equal(job.conclusion, "success");
+    executions.push(
+      Object.fromEntries(
+        [
+          "name",
+          "id",
+          "run_id",
+          "run_attempt",
+          "head_sha",
+          "runner_id",
+          "started_at",
+          "completed_at",
+          "status",
+          "conclusion",
+          "check_run_url",
+        ].map((key) => [key, job[key]]),
+      ),
+    );
+  }
+  assert.equal(
+    executions.length,
+    wanted.size,
+    "Missing earlier registry producer",
+  );
+  return {
+    run: run.id,
+    controller: run.head_sha,
+    attempt,
+    firstStartedAt: Number.isFinite(first)
+      ? new Date(first).toISOString()
+      : null,
+    executions: executions.sort((a, b) => a.id - b.id),
+  };
+}
+
+/** Recheck the latest provider view at admission, then apply the inspection
+ * boundary again whenever an owner decision is consumed or replayed. */
+export function verifyRegistryExecutions(context, registry, inspectedAt) {
+  const history = context.registryHistory ?? [];
+  const { run } = registry;
+  assert.ok(run.run_attempt <= artifactLimits.attempts);
+  assert.ok(
+    Array.isArray(history) && history.length === run.run_attempt - 1,
+    "Missing earlier registry attempt history",
+  );
+  const retained = new Map();
+  for (const [index, entry] of history.entries()) {
+    assert.equal(entry.run, run.id);
+    assert.equal(entry.controller, run.head_sha);
+    assert.equal(entry.attempt, index + 1);
+    if (entry.firstStartedAt === null) assert.equal(entry.executions.length, 0);
+    else {
+      const first = decisionInstant(entry.firstStartedAt, "firstStartedAt");
+      if (inspectedAt !== undefined)
+        assert.ok(
+          inspectedAt < first,
+          "Inspection must precede every earlier registry attempt",
+        );
+    }
+    const required = context.artifacts.filter(
+      (item) => item.run === run.id && item.attempt === entry.attempt,
+    );
+    assert.equal(entry.executions.length, required.length);
+    for (const item of required) {
+      const { binding } = item;
+      const jobs = entry.executions.filter(
+        (job) => job.name === binding.jobName,
+      );
+      const current = registry.jobs.jobs.filter(
+        (job) => job.name === binding.jobName,
+      );
+      assert.equal(jobs.length, 1);
+      assert.equal(current.length, 1);
+      assert.equal(current[0].run_attempt, run.run_attempt);
+      assert.equal(current[0].status, "completed");
+      assert.equal(current[0].conclusion, "success");
+      const [original] = jobs;
+      assert.equal(original.run_attempt, entry.attempt);
+      assert.equal(original.id, binding.jobId);
+      assert.equal(original.status, "completed");
+      assert.equal(original.conclusion, "success");
+      assert.equal(
+        original.check_run_url,
+        `https://api.github.com/repos/${repository}/check-runs/${binding.checkRunId}`,
+      );
+      assert.ok(
+        Date.parse(original.started_at) >= Date.parse(entry.firstStartedAt),
+      );
+      assert.ok(
+        sameJobExecution(original, current[0]),
+        "Changed original registry execution",
+      );
+      assert.ok(!retained.has(original.name));
+      retained.set(original.name, original);
+    }
+  }
+  return retained;
+}
+
 /** The registry response, original stage, and original Actions check must describe the same public lane. */
 export function verifyRegistryObservation(
   observation,
@@ -247,13 +374,12 @@ export function verifyRegistryObservation(
   assert.equal(job.conclusion, "success");
   assert.equal(job.run_id, identity.run);
   assert.equal(job.head_sha, binding.headSha);
-  if (job.run_attempt === identity.attempt) {
-    assert.equal(job.id, binding.jobId);
-    assert.equal(
-      job.check_run_url,
-      `https://api.github.com/repos/${repository}/check-runs/${binding.checkRunId}`,
-    );
-  }
+  assert.equal(job.run_attempt, identity.attempt);
+  assert.equal(job.id, binding.jobId);
+  assert.equal(
+    job.check_run_url,
+    `https://api.github.com/repos/${repository}/check-runs/${binding.checkRunId}`,
+  );
   const time = decisionInstant(observation.observedAt, "observedAt");
   // GitHub job boundaries have second resolution. Compare at that same precision.
   assert.ok(
@@ -312,6 +438,7 @@ export function verifyPublicAcceptance(
     );
   }
   const checks = new Set();
+  const retained = verifyRegistryExecutions(context, registry, time);
   const uploads = new Set();
   const producers = new Set();
   for (const lane of lanes(release.matrix)) {
@@ -320,7 +447,9 @@ export function verifyPublicAcceptance(
       (job) => job.name === `registry (${lane.os}, ${lane.node})`,
     );
     assert.equal(jobs.length, 1, "Missing public job");
-    const job = originalJobs ? originalJobs.get(jobs[0].name) : jobs[0];
+    const job = originalJobs
+      ? originalJobs.get(jobs[0].name)
+      : (retained.get(jobs[0].name) ?? jobs[0]);
     assert.ok(job, "Missing original registry execution");
     assert.ok(
       time < Date.parse(job.started_at),

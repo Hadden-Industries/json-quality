@@ -17,6 +17,7 @@ import {
 } from "./release-contract.js";
 import { verifyQualifiedTarget } from "./qualified-release-contract.js";
 import { verifyRegistryBinding } from "./registry-binding.js";
+import { projectRegistryAttempt } from "./registry-proof.js";
 import { verifyLane, verifySecurity } from "./release-evidence.js";
 import {
   api,
@@ -230,6 +231,19 @@ function collectOriginalQualifiedTarget(directory, scratch) {
   const manifestSha256 = sha256(
     regularBytes(join(directory, "release-manifest.json")),
   );
+  if (release.schemaVersion >= 7) {
+    for (let n = 1; n < observed.run.run_attempt; n++) {
+      const prior = cache.get(n) ?? provider(observed.run.id, n);
+      assert.equal(prior.run.head_sha, observed.run.head_sha);
+      assert.equal(prior.run.path, observed.run.path);
+      assert.equal(prior.run.repository.id, observed.run.repository.id);
+      assert.deepEqual(
+        context.registryHistory?.[n - 1],
+        projectRegistryAttempt(observed.run, n, prior.jobs, artifacts),
+        "Earlier registry attempt differs from the original collection",
+      );
+    }
+  }
   for (const attempt of new Set(artifacts.map((artifact) => artifact.attempt)))
     if (attempt !== Number(context.registry.attempt))
       providers.push({

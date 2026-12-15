@@ -139,9 +139,11 @@ function registry(zip) {
 
 test("a registry checkpoint accepts a copied job only for the same original execution interval", async () => {
   const f = registry();
-  const { acquire } = await f.collect();
+  const { acquire, earlierJobs } = await f.collect();
   const { identity } = await acquire(name, role, "fixture");
   const original = f.roster.jobs[0];
+  const [roster] = await earlierJobs();
+  assert.deepEqual(roster.jobs, [original]);
   const verify = (selected) =>
     verifyRegistryBinding(identity, original, f.original, selected);
   verify(f.latest);
