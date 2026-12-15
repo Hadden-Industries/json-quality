@@ -900,10 +900,10 @@ export function verifyDispatchSize(inputs) {
   return inputBytes;
 }
 
-/** Current owner decisions identify a single instant irrespective of host timezone. */
-function decisionInstant(value) {
+/** Current owner decisions and their observations identify one instant on every host. */
+export function decisionInstant(value, field = "acceptedAt") {
   const message =
-    "acceptedAt requires a valid ISO date and time with seconds and Z or ±HH:MM";
+    field + " requires a valid ISO date and time with seconds and Z or ±HH:MM";
   assert.match(
     value,
     /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u,

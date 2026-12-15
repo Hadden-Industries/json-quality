@@ -306,7 +306,7 @@ function checkQualificationUploads(workflows) {
       [["qualified-producer", "steps.reuse.outputs.reused == 'true'"]],
     ],
     ["release-qualification", "security", [["release-security", "always()"]]],
-    ["release-registry", "registry", [["registry-" + lane, "always()"]]],
+    ["release-registry", "registry", [["registry-" + lane, "success()"]]],
     ["release-registry", "security", [["public-security", "always()"]]],
     ["release-registry", "qualified", [["public-registry", "always()"]]],
   ]) {

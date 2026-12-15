@@ -9,6 +9,8 @@ import {
 import { isDeepStrictEqual } from "node:util";
 import { verifyStableAssets } from "./release-asset-identity.js";
 import { requestedIntents } from "./release-records.js";
+import { verifyPublicAcceptance, registryMembers } from "./registry-proof.js";
+import { verifyRegistryBinding } from "./registry-binding.js";
 import {
   verifyLane,
   verifySecurity,
@@ -151,13 +153,21 @@ export function verifyQualifiedTarget(record, expected) {
     registry[0].provider.run.run_attempt,
     Number(proof.origin.attempt),
   );
-  if (release.schemaVersion >= 7)
-    verifyArchivedDecisions(release, expected.manifestSha256, {
+  if (release.schemaVersion >= 7) {
+    const accepted = verifyArchivedDecisions(release, expected.manifestSha256, {
       context,
       files,
       providers: proof.providers,
       assets: record.release.assets,
     });
+    verifyPublicAcceptance(
+      release,
+      context,
+      accepted,
+      (name) => files.get(name),
+      registry[0].provider,
+    );
+  }
   for (const [phase, origin] of [
     ["qualification", context.qualification],
     ["stage", context.nativeStage],
@@ -373,6 +383,8 @@ export function verifyQualifiedTarget(record, expected) {
     assert.equal(jobs[0].run_id, artifact.run);
     assert.equal(jobs[0].run_attempt, artifact.attempt);
     assert.equal(jobs[0].head_sha, proof.origin.controller);
+    if (release.schemaVersion >= 7)
+      verifyRegistryBinding(artifact, jobs[0], producer.run);
     const original = context.artifacts.filter(
       (value) => value.name === artifact.name,
     );
@@ -412,6 +424,16 @@ export function verifyQualifiedTarget(record, expected) {
   );
   for (const lane of lanes(release.matrix)) {
     const prefix = `public-${lane.os}-${lane.node}/`;
+    if (release.schemaVersion >= 7) {
+      assert.deepEqual(
+        [...files.keys()]
+          .filter((name) => name.startsWith(prefix))
+          .map((name) => name.slice(prefix.length))
+          .sort(),
+        registryMembers(release, lane),
+        "Archived public proof roster differs",
+      );
+    }
     const virtual = (path) => {
       const bytes = files.get(path.replaceAll("\\", "/"));
       assert.ok(bytes, `Missing retained qualification file ${path}`);
@@ -433,6 +455,8 @@ export function verifyQualifiedTarget(record, expected) {
     }
     const publication = JSON.parse(files.get(prefix + "publication.json"));
     assert.deepEqual(publication.release, release);
+    if (release.schemaVersion >= 7)
+      assert.deepEqual(publication.origins, context.packageOrigins);
     for (const layout of ["root", "isolated"]) {
       for (const name of [
         `${layout}-result.json`,

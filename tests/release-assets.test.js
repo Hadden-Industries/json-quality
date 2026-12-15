@@ -50,6 +50,9 @@ test("hundreds of retained proof members produce ten independently verifiable re
     "THIRD-PARTY-NOTICES.md",
   ];
   for (const name of direct) writeFileSync(join(input, name), name);
+  // The restricted original remains with the writer. Public custody uses
+  // only the acknowledged identity and interpreted inspection record.
+  writeFileSync(join(input, "stage-native-88-1-0.json"), "private response");
   const nested = join(input, "public-lane");
   mkdirSync(nested);
   for (let i = 0; i < 618; i++)
@@ -70,6 +73,10 @@ test("hundreds of retained proof members produce ten independently verifiable re
   assert.equal(manifest.schemaVersion, 2);
   assert.equal(manifest.manifestSha256, manifestSha);
   assert.equal(manifest.evidence.files.length, 618);
+  assert.equal(
+    readFileSync(join(input, "stage-native-88-1-0.json"), "utf8"),
+    "private response",
+  );
   for (const asset of assets) {
     const bytes = readFileSync(join(bundle, asset.name));
     assert.equal(sha256(bytes), asset.sha256);

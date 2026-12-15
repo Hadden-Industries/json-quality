@@ -322,7 +322,21 @@ If evidence upload fails after submission, reconcile the original request, stage
 Preserve the original failure and retain its provider evidence and journal.
 An unresolved result blocks any further submission.
 
-The owner uses interactive npm authentication and 2FA to inspect the exact stage, download and compare bytes/integrity, and approve that specific item.
+Before approval, keep the authenticated stage evidence and downloaded file in private, separate directories.
+Use `npm stage view STAGE_ID` and `npm stage download STAGE_ID` with the original acknowledged ID.
+Check the listed version, package and channel.
+Run this comparison from the reviewed checkout with read-only GitHub access and the producer npm toolchain.
+
+```sh
+npm run verify:staged-tarball -- STAGE_DIRECTORY MANIFEST_SHA REVIEW_SHA RUN ATTEMPT STAGE_ID TAG TARBALL RECEIPT
+```
+
+Use the original staging run and producing attempt, the extracted stage evidence directory and a new private receipt path.
+The comparison checks the review, acknowledged journal, exact archive digests, membership, Linux mode and guarded defaults.
+A nonzero exit or refusal leaves the item pending.
+Preserve the observation and reconcile the same stage before continuing.
+Only after a successful comparison should the owner approve that exact item interactively with npm and 2FA.
+Keep the successful inspection receipt for acceptance.
 Stage list, view, approval and rejection cannot be impersonated by CI's OIDC token.
 Never poll indefinitely for a person or automatically reject a staged item.
 
@@ -364,6 +378,8 @@ This pipeline uses its native package and audit records rather than introducing 
 
 After approval, dispatch `release-registry.yml` with the original staging `previous_run` and `previous_attempt`, `manifest_sha`, and `review_sha`.
 It performs fresh anonymous exact-version downloads and registry installations.
+Both reference hosts confirm the selected tag and guarded default against the original stage.
+The report transport excludes the transient public tarball.
 Both layouts on every frozen lane reuse the installed public API/CLI/plugin/schema probes, payload checks and offline reinstall.
 Modern native npm verifies signatures and provenance against the original staging workflow/controller/run/attempt while consumer behavior executes on the selected consumer runtime.
 
@@ -372,6 +388,8 @@ A distinct public reconciliation and index record closes the continuation.
 Only a later reader may admit this run as completed; a terminal job never certifies its own still-running native provider graph.
 
 Attach `release-acceptance.json` to the draft with phase `pilot`, decision names `consumer`, `pilot`, `restoration`, the original `reviewSha256`, and exact `registryRun` and `registryAttempt` strings.
+Include the successful inspection receipt object in `stagedInspection`.
+The inspected stage must match the original acknowledgement and the inspection must predate every public job and acceptance.
 Each decision retains the evidence and rationale described above.
 Consumer acceptance concerns this package's exact public pilot; there are no copied downstream repository-specific keys.
 

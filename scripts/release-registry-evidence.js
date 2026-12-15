@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Freeze public continuation separately, retaining the original staging journal bytes. */
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync } from "node:fs";
+import {
+  retainRegistryProof,
+  verifyRegistryObservation,
+} from "./registry-proof.js";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -34,7 +38,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     regularBytes(join(directory, effectJournal("stage", context.stage))),
   );
   const originalStages = originalStageJournals(directory, context);
-  const { acquire, recheck } = await producedArtifacts(
+  const { acquire, recheck, observed } = await producedArtifacts(
     process.env.GITHUB_RUN_ID,
     process.env.GITHUB_RUN_ATTEMPT,
     "release-registry.yml",
@@ -47,29 +51,32 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       scratch,
     );
     verifyLane(from, release, lane, "public registry");
+    if (release.schemaVersion >= 7) {
+      const publication = JSON.parse(
+        regularBytes(join(from, "publication.json")),
+      );
+      assert.deepEqual(
+        publication,
+        { release, origins: context.packageOrigins },
+        "Registry publication differs from the original stage",
+      );
+    }
     const to = join(directory, `public-${lane.os}-${lane.node}`);
-    mkdirSync(to);
-    const names = [
-      "root-result.json",
-      "isolated-result.json",
-      "registry-metadata.json",
-      ...release.platformArchives.map(
-        (entry) => `registry-metadata-${entry.platform}.json`,
-      ),
-      "publication.json",
-      ...["root", "isolated"].flatMap((layout) => [
-        `${layout}-recipient-package.json`,
-        `${layout}-lock.json`,
-        `${layout}-dependencies.json`,
-        `${layout}-audit.json`,
-        `${layout}-native.cdx.json`,
-        `${layout}.cdx.json`,
-        `${layout}-inventory.json`,
-        `${layout}-locations.json`,
-        `${layout}-signatures.json`,
-      ]),
-    ];
-    for (const name of names) copyFileSync(join(from, name), join(to, name), 1);
+    if (release.schemaVersion >= 7 && lane.node === release.policy.reference) {
+      const job = observed.jobs.jobs.find(
+        (job) => job.name === identity.binding.jobName,
+      );
+      verifyRegistryObservation(
+        JSON.parse(regularBytes(join(from, "registry-channel.json"))),
+        release,
+        lane,
+        JSON.parse(regularBytes(join(directory, "release-review.json"))),
+        context.packageOrigins[release.package],
+        identity,
+        job,
+      );
+    }
+    retainRegistryProof(from, to, release, lane);
     context.artifacts.push(identity);
   }
   const security = await acquire("security", "public-security", scratch);

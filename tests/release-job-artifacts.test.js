@@ -2,6 +2,12 @@
 // Original-attempt scenarios adapted from Hadden-Industries/markdown-quality v4.0.1.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { temporaryDirectory } from "./temporary-directory.js";
 import { producedArtifacts } from "../scripts/release-job-artifacts.js";
 import { producingAttempt } from "../scripts/release-provider.js";
 import { reopenRegistryArtifact } from "../scripts/qualified-release-checkpoint.js";
@@ -45,7 +51,7 @@ test("an interrupted registry upload acknowledges its one reconciled transport",
 
 // Provider responses are deliberately independent of the notice encoder. Only
 // the authenticated first check is available, never the displayed copy.
-function registry() {
+function registry(zip) {
   const f = qualifiedCiFixture(2);
   const run = {
     ...f.run,
@@ -71,7 +77,10 @@ function registry() {
     ...f.artifact,
     id: 719,
     name: role + "-1-recovery-2",
-    size_in_bytes: 103,
+    size_in_bytes: zip?.length ?? 103,
+    ...(zip
+      ? { digest: "sha256:" + createHash("sha256").update(zip).digest("hex") }
+      : {}),
   };
   const check = fixtureCheck(original, job, false, [[role, path, artifact]]);
   const notices = fixtureCheck(original, job, true, [[role, path, artifact]]);
@@ -141,8 +150,26 @@ test("registry collection resolves the original suite and holds on a subsequent 
   await assert.rejects(recheck(), /changed during collection/u);
 });
 
-test("checkpoint acquisition retains the original registry check and exact ID through a partial rerun", async () => {
-  const f = registry();
+test("checkpoint acquisition retains the original registry check and exact ID through a partial rerun", async (t) => {
+  const root = temporaryDirectory(t, "registry-checkpoint-");
+  const source = join(root, "source");
+  mkdirSync(source);
+  writeFileSync(join(source, "registry-channel.json"), "original");
+  const zipPath = join(root, "fixture.zip");
+  const packed = spawnSync(
+    process.platform === "win32" ? "python" : "python3",
+    [
+      "-B",
+      fileURLToPath(new URL("../scripts/pack-artifact.py", import.meta.url)),
+      source,
+      zipPath,
+      "1000000",
+    ],
+    { windowsHide: true, timeout: 30000 },
+  );
+  assert.equal(packed.status, 0, packed.stderr?.toString());
+  const zip = readFileSync(zipPath);
+  const f = registry(zip);
   const { acquire, observed } = await f.collect();
   const { identity } = await acquire(name, role, "fixture");
   let downloads = 0;
@@ -153,34 +180,31 @@ test("checkpoint acquisition retains the original registry check and exact ID th
       { schemaVersion },
       name,
       role,
-      "scratch",
+      temporaryDirectory(t, "observed-registry-"),
       {
         observe: () => ({ run: f.original, jobs: f.roster }),
         read: (route) => {
           assert.equal(route, "actions/artifacts/719");
           return f.artifact;
         },
-        acquire: (run, attempt, stem, root, { listedArtifacts }) => {
-          assert.deepEqual(
-            [run, attempt, stem, root, listedArtifacts],
-            ["71", 1, role + "-1", "scratch", [f.artifact]],
-          );
+        bytes: (id) => {
+          assert.equal(id, 719);
           downloads++;
-          return {
-            identity: {
-              id: 719,
-              name: f.artifact.name,
-              digest,
-              run: 71,
-              attempt: 1,
-            },
-          };
+          return zip;
         },
       },
     );
-  assert.deepEqual(reopen().identity, identity);
+  const acquired = reopen();
+  assert.deepEqual(acquired.identity, identity);
+  assert.equal(
+    readFileSync(join(acquired.directory, "registry-channel.json"), "utf8"),
+    "original",
+  );
   for (const version of [5, 6, 8])
     assert.deepEqual(reopen(version).identity, identity);
+  identity.binding.checkRunId = 44;
+  assert.throws(reopen, /check-runs/u);
+  identity.binding.checkRunId = 31;
   f.artifact.id++;
   assert.throws(reopen);
   assert.equal(downloads, 4);

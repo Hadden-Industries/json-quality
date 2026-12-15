@@ -97,6 +97,8 @@ jobs:
           package-manager-cache: false
       - name: Qualify anonymous exact-version recipients with original publisher identity
         env:
+          REGISTRY_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REGISTRY_OS: ${{ matrix.os }}
           JSON_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
           JSON_QUALITY_EXPECTED_NODE: ${{ matrix.node }}
           JSON_QUALITY_VALIDATOR_ROOT: ${{ runner.temp }}/validation-tool
@@ -105,7 +107,7 @@ jobs:
       - uses: ./.github/actions/upload-evidence
         id: registryUpload
         timeout-minutes: 5
-        if: always()
+        if: success()
         with:
           name: "registry-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}"
           path: "${{ runner.temp }}/registry"

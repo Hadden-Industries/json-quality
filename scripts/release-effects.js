@@ -23,6 +23,7 @@ import {
   releaseNpmTag,
 } from "./release-contract.js";
 import { consumeWriterAdmission } from "./release-writer-admission.js";
+import { verifyPublicAcceptance } from "./registry-proof.js";
 import {
   admittedStageOrigins,
   requireHostedStageInventory,
@@ -262,7 +263,7 @@ export function stage(directory, scratch, env = process.env) {
       () => {
         const response = npmCommand(
           stagePublishArguments(directory, subject, review),
-          { env: isolation, phase: "npm-stage" },
+          { env: isolation, phase: "npm-stage", logFailureOutput: false },
         );
         save(
           join(
@@ -278,6 +279,7 @@ export function stage(directory, scratch, env = process.env) {
         env,
         guard: {
           reviewSha256: context.continuationReviewSha256 ?? env.REVIEW_SHA,
+          npmTag: releaseNpmTag(review),
         },
         verify: (value) => verifyStageResponse(value, subject),
       },
@@ -470,17 +472,25 @@ export function archive(directory, scratch, env = process.env) {
     "Original release tag object changed",
   );
   const acceptance = decisionAsset(release, "release-acceptance.json", scratch);
+  const subject = registryDecisionSubject(directory, release, context);
   const decision = verifyDecision(
     acceptance,
     env.ACCEPTANCE_SHA,
     release,
     env.MANIFEST_SHA,
     "pilot",
-    registryDecisionSubject(directory, release, context),
+    subject,
   );
   assert.equal(decision.registryRun, context.registry.run);
   assert.equal(decision.registryAttempt, context.registry.attempt);
   assert.equal(decision.reviewSha256, env.REVIEW_SHA);
+  verifyPublicAcceptance(
+    release,
+    context,
+    decision,
+    (name) => regularBytes(join(directory, name)),
+    subject?.observed,
+  );
   const acceptancePath = join(directory, "release-acceptance.json");
   if (existsSync(acceptancePath))
     assert.equal(sha256(regularBytes(acceptancePath)), sha256(acceptance));

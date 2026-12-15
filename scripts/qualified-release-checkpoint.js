@@ -92,12 +92,7 @@ export function reopenRegistryArtifact(
   jobName,
   role,
   scratch,
-  {
-    read = api,
-    observe = provider,
-    acquire = download,
-    cache = new Map(),
-  } = {},
+  { read = api, observe = provider, bytes, cache = new Map() } = {},
 ) {
   cache.set(observed.run.run_attempt, observed);
   const attempt = producingAttempt(observed, jobName, observe, cache);
@@ -108,7 +103,7 @@ export function reopenRegistryArtifact(
   const boundRun = context.artifacts.some(
     (item) => item.run === observed.run.id && Object.hasOwn(item, "binding"),
   );
-  if (release.schemaVersion < 7 && !boundRun) return acquire(...args);
+  if (release.schemaVersion < 7 && !boundRun) return download(...args);
   const originals = context.artifacts.filter(
     (item) => item.run === observed.run.id && item.binding?.role === role,
   );
@@ -134,10 +129,11 @@ export function reopenRegistryArtifact(
     metadata.workflow_run.head_repository_id,
     original.binding.headRepositoryId,
   );
-  const acquired = acquire(...args, {
+  const acquired = download(...args, {
     observed: previous,
     listedArtifacts: [metadata],
     api: read,
+    bytes,
   });
   const identity = { ...acquired.identity, binding: original.binding };
   assert.deepEqual(
