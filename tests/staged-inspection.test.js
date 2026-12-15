@@ -387,6 +387,15 @@ function ownerCommand(t) {
 }
 
 test("the documented owner command keeps stage identifiers and paths out of output and npm logs", (t) => {
+  const { scripts } = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url)),
+  );
+  assert.ok(
+    !Object.values(scripts).some((command) =>
+      command.includes("verify-staged-tarball.js"),
+    ),
+    "An npm script would log private inspection arguments",
+  );
   const { request, output, logs, launch } = ownerCommand(t);
   const docs = readFileSync(
     new URL("../docs/release-operations.md", import.meta.url),
@@ -421,7 +430,7 @@ test("the documented owner command keeps stage identifiers and paths out of outp
     result.stdout + result.stderr + bytes.toString(),
     /private-inspection-|private\.tgz|wrong-private-id|fixture-private-id/u,
   );
-  // Existing npm scripts supply the same CLI through the process environment.
+  // Direct Node callers can also select the toolchain through the child environment.
   const previousOutput = output + ".previous";
   const previous = launch(
     ["scripts/verify-staged-tarball.js"],
