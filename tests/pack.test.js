@@ -227,6 +227,27 @@ test("producer staging publishes both embedded components without changing devel
   assert.equal(published.optionalDependencies, undefined);
   assert.ok(readdirSync(destination).includes("native"));
   const report = runNpmPack(destination, { npm: process.env.npm_execpath });
+  const paths = report.files.map(({ path }) => path);
+  assert.deepEqual(paths.filter((path) => !path.includes("/")).sort(), [
+    "LICENSE",
+    "README.md",
+    "THIRD-PARTY-NOTICES.md",
+    "package.json",
+  ]);
+  assert.deepEqual(
+    paths.filter((path) => /^(?:docs|examples)\//u.test(path)),
+    [],
+  );
+  assert.deepEqual(
+    paths.filter((path) => path.startsWith("schemas/")).sort(),
+    Object.values(published.exports)
+      .filter(
+        (target) =>
+          typeof target === "string" && target.startsWith("./schemas/"),
+      )
+      .map((target) => target.slice(2))
+      .sort(),
+  );
   assert.ok(report.unpackedSize <= 20_000_000);
   assert.equal(
     report.files.filter(({ path }) => path.endsWith(".node")).length,

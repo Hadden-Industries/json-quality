@@ -5,6 +5,8 @@ Configuration, event and native protocol versions advance as a [contract cohort]
 
 ## 2.0.0
 
+- Keep extended documentation, examples, project policies and the release manifest schema on GitHub.
+  The npm README links to the guides and changelog for the installed version.
 - Consolidate checking under `check`.
   Name files for selected checks, use `--stdin` for stream input, or use bare `check` or `check --all` for complete repository checking.
   Stdin filenames select root policy unless `--raw` is explicit.

@@ -7,13 +7,13 @@ It catches duplicate keys such as `{"a":1,"\u0061":2}` and unsafe integers such 
 Use the Node.js CLI or typed library to check files, format a document or normalize Unicode.
 
 This guide covers **JSON Quality 2.0.0**.
-Read the [release notes](CHANGELOG.md#200).
-For CLI, SDK and installation changes since 1.0.2, see the [upgrade guide](docs/migration-guide.md#from-102-to-200).
+Read the [release notes](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/CHANGELOG.md#200).
+For CLI, SDK and installation changes since 1.0.2, see the [upgrade guide](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/migration-guide.md#from-102-to-200).
 
 ## Install and first check
 
 Use Node.js on **Windows x64** or **Linux x64 with glibc**.
-[Supported Node and npm versions](docs/node-runtime-compatibility.md)
+[Supported Node and npm versions](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/node-runtime-compatibility.md)
 
 From an existing Git repository, install version 2.0.0 (contract cohort 10).
 The package includes both native components, has no required runtime npm dependencies and supports installation with `--ignore-scripts --omit=optional`.
@@ -49,7 +49,7 @@ A selected-file check covers only those files.
 For editor input that needs the root policy, use `check --stdin --stdin-filepath authored.json`.
 The virtual filename identifies the input and framing and does not open that path.
 For a raw named stream, use `check --stdin --raw --stdin-filepath authored.json`.
-The [CLI reference](docs/cli.md) covers stdin, policy selection, machine output and exit status.
+The [CLI reference](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/cli.md) covers stdin, policy selection, machine output and exit status.
 
 ### Preview and apply a repair
 
@@ -87,11 +87,11 @@ A successful repair can leave findings for the other operation.
   Detect duplicate decoded names, unsafe numbers, invalid Unicode, key hygiene and presentation problems while their source locations are still available.
 - **Read large values in parts.**
   Stream a number’s original spelling or a string’s decoded bytes.
-  A session can spill to owned temporary storage under caller-selected [resource limits](docs/resource-limits.md).
+  A session can spill to owned temporary storage under caller-selected [resource limits](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/resource-limits.md).
 - **Use the same rules locally and in CI.**
-  Check with package defaults, or add a [policy exception](docs/configuration.md#sparse-overrides) for a specific path.
+  Check with package defaults, or add a [policy exception](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/configuration.md#sparse-overrides) for a specific path.
 - **Integrate with tools.**
-  Use the same [versioned events](docs/cli.md#controls-and-streams) from the CLI or a Node.js session.
+  Use the same [versioned events](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/cli.md#controls-and-streams) from the CLI or a Node.js session.
 
 ## When another tool fits better
 
@@ -104,7 +104,7 @@ Use the owning producer for lockfile rewrites and a separate transaction mechani
 
 Checking can spill to owned temporary storage.
 Source admission, managed memory and finite writers have separate quotas.
-For large inputs, see the [defaults and overrides for each operation](docs/resource-limits.md).
+For large inputs, see the [defaults and overrides for each operation](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/resource-limits.md).
 
 ### Runtime support
 
@@ -117,7 +117,7 @@ For browser execution, macOS, ARM or Linux musl, choose tooling that supports th
 ## Defaults and exceptions
 
 The package uses built-in rules when the chosen root has no `.json-quality.json`.
-To skip a whole directory and an individual file, add [repository exclusions](docs/configuration.md#exclude-files-and-directories) to that file.
+To skip a whole directory and an individual file, add [repository exclusions](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/configuration.md#exclude-files-and-directories) to that file.
 
 ```json
 {
@@ -138,7 +138,7 @@ If a protocol requires exact decoded Unicode sequences for every source, use thi
 ```
 
 Presentation checks still apply, exact duplicate keys still fail, and an NFC collision risk produces a non-blocking event.
-Use a [path exception](docs/configuration.md#sparse-overrides) to narrow preservation to selected files. npm lockfiles keep their producer-owned write protection.
+Use a [path exception](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/configuration.md#sparse-overrides) to narrow preservation to selected files. npm lockfiles keep their producer-owned write protection.
 
 ## Output and completion
 
@@ -147,19 +147,24 @@ Request `--ndjson` for machine-readable events on stdout.
 Stdin transforms reserve stdout for the transformed bytes.
 A complete repository check ends with `execution-terminal`, a selection ends with `selection-terminal`, and a raw source ends with `terminal`.
 Require the final event, matching request ID and scope, and the expected process exit before accepting a result.
-See the [CLI exit statuses](docs/cli.md#exit-status).
+See the [CLI exit statuses](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/cli.md#exit-status).
 
 ## Library use
 
 The typed ESM API can read a number exactly as the author wrote it, including trailing zeros.
-The [consumer guide](docs/consumer-guide.md#stream-a-source-and-read-lossless-values) walks through opening a source, selecting a value and closing the session.
+The [consumer guide](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/consumer-guide.md#stream-a-source-and-read-lossless-values) walks through opening a source, selecting a value and closing the session.
 
-| Task                                                     | Entry point                                                                                   |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Check selected files under root policy                   | [`checkJsonFiles` example](docs/api.md#repository-operations)                                 |
-| Read original bytes, numbers or decoded strings          | [Source and value sessions](docs/api.md#source-and-value-sessions)                            |
-| Check a complete repository and preview or apply repairs | [Repository sessions](docs/consumer-guide.md#complete-repository-checks-and-trusted-adapters) |
-| Format or normalize text in memory                       | [Source and value writers](docs/consumer-guide.md#explicit-transformations-and-replacements)  |
+| Task                                                     | Entry point                                |
+| -------------------------------------------------------- | ------------------------------------------ |
+| Check selected files under root policy                   | [`checkJsonFiles` example][repository-api] |
+| Read original bytes, numbers or decoded strings          | [Source and value sessions][source-api]    |
+| Check a complete repository and preview or apply repairs | [Repository sessions][repository-sessions] |
+| Format or normalize text in memory                       | [Source and value writers][source-writers] |
+
+[repository-api]: https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/api.md#repository-operations
+[source-api]: https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/api.md#source-and-value-sessions
+[repository-sessions]: https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/consumer-guide.md#complete-repository-checks-and-trusted-adapters
+[source-writers]: https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/consumer-guide.md#explicit-transformations-and-replacements
 
 ## ESLint integration
 
@@ -171,11 +176,11 @@ import jsonQuality from "@hadden-industries/json-quality/eslint";
 export default [jsonQuality.configs.recommended];
 ```
 
-The [rule reference](docs/rules/no-json-stringify-identity.md) shows a reported comparison and how to choose a domain-appropriate replacement.
+The [rule reference](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/rules/no-json-stringify-identity.md) shows a reported comparison and how to choose a domain-appropriate replacement.
 
 ## Guides and development
 
-Use the [documentation index](docs/README.md) to find references and operator runbooks.
+Use the [documentation index](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/README.md) to find references and operator runbooks.
 
 For visual explanations, see:
 
@@ -183,7 +188,7 @@ For visual explanations, see:
 - [Guarded rewrites](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/consumer-guide.md#preview-and-apply-a-repository-rewrite)
 - [CI trust boundaries](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/docs/ci-trust.md#policy-and-source-boundaries)
 
-See [contributing](CONTRIBUTING.md) for development setup and PR qualification, [CI runs](https://github.com/Hadden-Industries/json-quality/actions/workflows/ci.yml) for candidate results, the [changelog](CHANGELOG.md) for release changes, and the [security policy](SECURITY.md) for private vulnerability reporting.
+See [contributing](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/CONTRIBUTING.md) for development setup and PR qualification, [CI runs](https://github.com/Hadden-Industries/json-quality/actions/workflows/ci.yml) for candidate results, the [changelog](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/CHANGELOG.md) for release changes, and the [security policy](https://github.com/Hadden-Industries/json-quality/blob/v2.0.0/SECURITY.md) for private vulnerability reporting.
 
 JSON Quality is licensed under [AGPL-3.0-only](LICENSE).
 Distributed components have their own [third-party notices](THIRD-PARTY-NOTICES.md).
