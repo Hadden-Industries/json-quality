@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -16,6 +17,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { stageCore } from "../scripts/package-stage.js";
 import { runNpmPack } from "../scripts/pack.js";
+import { npmCli } from "../scripts/qualification-process.js";
 import { freezeRelease } from "../scripts/release-prepare.js";
 import { temporaryDirectory } from "./temporary-directory.js";
 import policy from "../assets/node-support.json" with { type: "json" };
@@ -23,6 +25,27 @@ import policy from "../assets/node-support.json" with { type: "json" };
 const root = fileURLToPath(new URL("../", import.meta.url));
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const platforms = ["linux-x64", "win32-x64"];
+// Reviewed producer fixtures from 4df3fae5. A changed candidate must never
+// silently redefine the file roster of the simulated original jobs.
+const originals = {
+  "linux-x64":
+    "d484233c20d05ebf66547bf6dc67dcd5755c297dc020569844131f0f79286d58",
+  "win32-x64":
+    "46c70f0ceb86ffecbf326de55ec6edf6918347f409ba4ecf695094851da4c695",
+};
+function verifyOriginal(directory, platform) {
+  const raw = readFileSync(join(directory, "build-evidence.json"));
+  assert.equal(sha(raw), originals[platform]);
+  const build = JSON.parse(raw);
+  const files = readdirSync(directory, {
+    recursive: true,
+    withFileTypes: true,
+  }).filter((entry) => !entry.isDirectory());
+  assert.equal(files.length, Object.keys(build.artifactFiles).length + 1);
+  for (const [member, digest] of Object.entries(build.artifactFiles))
+    assert.equal(sha(readFileSync(join(directory, member))), digest, member);
+  return build;
+}
 const matrix = {
   os: policy.platforms,
   node: [policy.minimum, ...policy.compatibilityPins, policy.reference],
@@ -34,7 +57,7 @@ function candidate(t) {
   const work = temporaryDirectory(t, "json-freeze-");
   const staged = join(work, "stage");
   const { name, version } = stageCore(root, staged);
-  const npm = process.env.npm_execpath;
+  const npm = npmCli();
   const { files } = runNpmPack(staged, { npm });
   const archive = "candidate.tgz";
   const file = join(work, archive);
@@ -160,9 +183,9 @@ function observations(caseName) {
       cpSync(join(root, "native/prebuilt", platform), directory, {
         recursive: true,
       });
+      const build = verifyOriginal(directory, platform);
       if (platform === "win32-x64") {
         const evidence = join(directory, "build-evidence.json");
-        const build = JSON.parse(readFileSync(evidence));
         if (caseName === "engine") {
           const path = join(directory, "json-quality-engine.dll");
           const bytes = readFileSync(path);
@@ -172,7 +195,7 @@ function observations(caseName) {
           );
           bytes[0] ^= 1;
           writeFileSync(path, bytes);
-        } else if (caseName === "source") {
+        } else if (caseName === "producer-record") {
           build.sourceInputs["native/build.py"] = "0".repeat(64);
           writeFileSync(evidence, JSON.stringify(build));
         } else if (caseName === "two-clients") {
@@ -218,13 +241,42 @@ test("package freeze requires both original engines, source inputs and exact bui
       /Shipped bytes differ from original producer: json-quality-engine.dll/u,
     ],
     [
-      "source",
+      "producer-record",
       /Shipped bytes differ from original producer: build-evidence.json/u,
     ],
   ]) {
     const { directory, result } = freeze(observations(name));
     await assert.rejects(result, reason);
     assert.equal(existsSync(join(directory, "release-manifest.json")), false);
+  }
+  // Change only a real candidate input. Keep both pinned producer records and
+  // the packed archive unchanged, so a byte-only comparison cannot catch it.
+  const changed = temporaryDirectory(t, "json-native-source-");
+  const original = verifyOriginal(
+    join(root, "native/prebuilt/linux-x64"),
+    "linux-x64",
+  );
+  for (const name of [
+    ...Object.keys(original.sourceInputs),
+    "package-lock.json",
+  ])
+    cpSync(join(root, name), join(changed, name));
+  const script = join(changed, "native/build.py");
+  writeFileSync(script, "\n# candidate input drift\n", { flag: "a" });
+  const previous = process.cwd();
+  try {
+    process.chdir(changed);
+    const drift = freeze(observations("source"));
+    await assert.rejects(
+      drift.result,
+      /Native producer input manifest differs/u,
+    );
+    assert.equal(
+      existsSync(join(drift.directory, "release-manifest.json")),
+      false,
+    );
+  } finally {
+    process.chdir(previous);
   }
   const { directory, result } = freeze(observations("matched"));
   const manifest = await result;
