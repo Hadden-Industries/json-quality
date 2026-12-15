@@ -161,6 +161,8 @@ test("a stalled public probe reports its checkpoint before the layout deadline",
     join(cwd, "consumer-probe.mjs"),
     `
     import { writeSync } from "node:fs";
+    // The in-process CLI may be handling cancellation at the deadline.
+    process.once("SIGTERM", () => {});
     writeSync(2, "probe:linked\\n::warning::private\\n");
     setTimeout(() => process.exitCode = 1, 10000);
   `,

@@ -113,7 +113,9 @@ export function runPublicConsumer(probe, fixture, deadline) {
       ],
       {
         cwd: dirname(probe),
-        ...(bounded ? { stdio: "pipe" } : {}),
+        // The in-process CLI handles SIGTERM. Once the bounded probe has
+        // expired, waiting for that handler can consume the reporting window.
+        ...(bounded ? { stdio: "pipe", killSignal: "SIGKILL" } : {}),
         windowsHide: true,
         timeout,
         encoding: "utf8",
