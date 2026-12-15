@@ -225,7 +225,7 @@ export function acquireNativeProduction(origin, root, { provider, download }) {
   for (const name of nativeArtifactNames(nativePlatforms[build.platform]))
     assert.ok(
       Object.hasOwn(build.artifactFiles, name),
-      `Missing original native member: ${name}`,
+      `Missing original native member: ${name} (${build.platform}, source ${/^[a-f0-9]{64}$/u.test(build.sourceInputsSha256) ? build.sourceInputsSha256 : "unavailable"})`,
     );
   const files = Object.fromEntries(
     ["build-evidence.json", ...Object.keys(build.artifactFiles)].map((path) => [

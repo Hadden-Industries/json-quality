@@ -199,7 +199,12 @@ test("real packed native payloads conserve build evidence, linked components and
           provider,
           download: () => ({ ...transport, directory: obsolete }),
         }),
-      /Missing original native member: json-quality-engine/u,
+      (error) =>
+        error.message.includes(
+          "Missing original native member: json-quality-engine",
+        ) &&
+        error.message.includes(platform) &&
+        error.message.includes(build.sourceInputsSha256),
     );
     assert.throws(() =>
       acquireNativeProduction(origin, scratch, {
