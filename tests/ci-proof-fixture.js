@@ -245,6 +245,7 @@ function performanceFixture(
     workload: {
       operation,
       files,
+      maximumDocuments: format ? 4095 : 49999,
       changed: 0,
       warmups: 1,
       repetitions,

@@ -4,6 +4,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import cohort from "../schemas/contract-cohort.json" with { type: "json" };
+import {
+  assertPerformanceWorkload,
+  performanceDocument,
+  performanceDocumentPath,
+  policyText,
+} from "./performance-recipe.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
 import { assertRegularSource } from "../src/paths.js";
 import {
@@ -37,34 +43,11 @@ function assertFields(event, expected, context) {
     assert.deepEqual(event[field], value, context + " " + field);
 }
 
-function fixturePolicy(root, { excludedFiles, prunedFiles }) {
+function fixturePolicy(root, workload) {
   const bytes = readFileSync(assertRegularSource(root, policyPath));
-  const exclusions = [
-    ...(excludedFiles ? ["excluded/*.json"] : []),
-    ...(prunedFiles ? ["generated/**"] : []),
-  ];
-  const policy = {
-    schemaVersion: 4,
-    ...(exclusions.length ? { exclude: exclusions } : {}),
-    defaults: {
-      formatContract: "prettier-json",
-      normalization: "NFC",
-      allowSourceRewrites: true,
-    },
-    exceptions: [
-      {
-        paths: [".git/**"],
-        excludeUntrackedSources: true,
-        owner: "Git",
-        reason: "Metadata",
-      },
-    ],
-  };
-  // json-identity-contract: bytes; owner: Benchmark fixture; reason: Compare the exact policy spelling written by the controller.
-  const expected = JSON.stringify(policy, null, 2) + "\n";
   assert.equal(
     bytes.toString("utf8"),
-    expected,
+    policyText(workload),
     "Unexpected benchmark fixture policy",
   );
   const provenance = {
@@ -87,31 +70,13 @@ function fixturePolicy(root, { excludedFiles, prunedFiles }) {
   };
 }
 
-function formatted(index) {
-  return '{\n  "value": ' + index + "\n}\n";
-}
-
 /** Check fixture-specific facts beside the full command evidence reader. */
 export function performanceSdkFixture(root, identity, operation, workload) {
+  assertPerformanceWorkload(workload);
   const { files, changed, excludedFiles, prunedFiles, fixtureSha256 } =
     workload;
-  assert.ok(
-    ["check", "format", "format-preview", "normalize"].includes(
-      workload.operation,
-    ),
-  );
   const preview = workload.operation === "format-preview";
   assert.equal(operation, preview ? "format" : workload.operation);
-  assert.ok(
-    [files, changed, excludedFiles, prunedFiles].every(
-      (count) => Number.isSafeInteger(count) && count >= 0,
-    ) &&
-      changed <= files &&
-      excludedFiles <= 100000 &&
-      prunedFiles <= 100000 &&
-      (operation !== "normalize" || files > 0),
-    "Invalid benchmark fixture counts",
-  );
   assert.match(fixtureSha256, /^[a-f0-9]{64}$/u);
   assert.match(identity.coreSourceInputsSha256, /^[a-f0-9]{64}$/u);
   const { bytes, provenance } = fixturePolicy(root, workload);
@@ -150,9 +115,9 @@ export function performanceSdkFixture(root, identity, operation, workload) {
         sha256: provenance.configurationBytesSha256,
         dirty: false,
       };
-    const path = String(index).padStart(6, "0") + ".json";
+    const path = performanceDocumentPath(index);
     const dirty = index < changed && (!candidate || normalize);
-    const authored = dirty ? '{"value":' + index + "}" : formatted(index);
+    const authored = performanceDocument(index, dirty);
     return {
       path,
       byteLength: String(authored.length),
@@ -262,7 +227,10 @@ export function performanceSdkFixture(root, identity, operation, workload) {
           assert.equal(event.inputKind, "physical");
           assert.equal(event.scope ?? "source", "source");
           if (index >= 0)
-            corpus.update(expected.path).update("\0").update(formatted(index));
+            corpus
+              .update(expected.path)
+              .update("\0")
+              .update(performanceDocument(index));
         }
         active = { path: expected.path, stage, dirty, seen: false };
         break;

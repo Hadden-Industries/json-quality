@@ -2,16 +2,21 @@
 // One isolated synthetic workload; native diagnostic events observe real children.
 import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { observePerformanceChildren } from "./performance-children.js";
 
 // Keep cold product module loading inside the measured worker interval.
 const began = performance.now();
-const [sourceRoot, directory, operation, recipe] = process.argv.slice(2);
+const [sourceRoot, directory, operation, recipe, requestId] =
+  process.argv.slice(2);
 const workload = JSON.parse(recipe);
 assert.equal(workload.operation, operation);
+assert.match(
+  requestId,
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+);
 const root = realpathSync.native(directory);
 const children = [];
 const restore = observePerformanceChildren(root, began, children);
@@ -20,8 +25,7 @@ const { commandEvidence } = await import("../src/command-result.js");
 const { assertJsonQualityEvent } = await import("../src/events.js");
 const { physicalIdentity } = await import("../src/source-observation.js");
 
-const requestId = randomUUID(),
-  check = operation === "check",
+const check = operation === "check",
   preview = operation === "format-preview",
   requested = preview ? "format" : operation,
   selectionBasis = check

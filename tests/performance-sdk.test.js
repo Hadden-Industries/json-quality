@@ -80,6 +80,9 @@ async function observe(
   const identity = session.implementationIdentity;
   const recipe = {
     operation: workload,
+    maximumDocuments: operation === "format" ? 4095 : 49999,
+    warmups: 1,
+    repetitions: 1,
     files,
     changed: Number(dirty),
     nonJsonRecords: 1,

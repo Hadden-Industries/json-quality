@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Deterministic synthetic repositories, raw samples and structural startup gates.
+import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { cpus, freemem, totalmem, tmpdir, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual, parseArgs } from "node:util";
+import { parseArgs } from "node:util";
 import {
   expectedIgnoreStarts,
   hashPerformanceInput,
@@ -16,6 +17,9 @@ import {
 } from "./performance-contract.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { resolveExecutionResources } from "../src/execution-resources.js";
+import { assertComponentManifest } from "../src/native-component.js";
+import { resolveNativeComponent } from "../src/native-packages.js";
+import { readPackageMetadata } from "../src/package-payload.js";
 import { DEFAULT_JSON_TRANSFORM_LIMITS } from "../src/transform-capabilities.js";
 
 const project = dirname(dirname(fileURLToPath(import.meta.url))),
@@ -104,6 +108,18 @@ const reportContext = () => ({
   samples,
   observations,
 });
+const record = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const controllerFields = [
+  "variant",
+  "repetition",
+  "wallMs",
+  "counts",
+  "tree",
+  "plannedRequestId",
+  "workloadOutput",
+  "supervisorOutput",
+];
 const git = (...args) =>
   execFileSync("git", ["-C", root, ...args], {
     windowsHide: true,
@@ -241,6 +257,26 @@ try {
       variant,
       ...(await sourceIdentity(source)),
     });
+  // Pin independently from the controller. The worker still verifies and
+  // loads the native artifacts inside its own measured interval.
+  const { platform, directory } = resolveNativeComponent(project);
+  const manifest = await readPackageMetadata(
+    join(directory, "component.json"),
+    false,
+  );
+  assertComponentManifest(manifest, platform);
+  const candidateIdentity = {
+    coreSourceInputsSha256: manifest.sourceInputsSha256,
+    nodeApiVersion: manifest.nodeApiVersion,
+    components: {
+      icu: manifest.components.icuVersion,
+      unicode: manifest.components.unicodeVersion,
+      sqlite: manifest.components.sqliteVersion,
+    },
+  };
+  identities.find(({ variant }) => variant === "candidate").nativeIdentity =
+    candidateIdentity;
+  const requests = new Set();
   for (let repetition = -1; repetition < repetitions; repetition++) {
     for (const [variant, source] of repetition % 2
       ? [...variants].reverse()
@@ -250,6 +286,8 @@ try {
           join(root, String(index).padStart(6, "0") + ".json"),
           document(index, true),
         );
+      const requestId = randomUUID();
+      const candidate = variant === "candidate";
       const before = performance.now(),
         child = spawnSync(
           process.env.PYTHON ?? "python",
@@ -266,6 +304,8 @@ try {
             root,
             values.workload,
             JSON.stringify(workload),
+            // A historical probe can ignore the trailing request argument.
+            requestId,
           ],
           {
             cwd: project,
@@ -275,106 +315,162 @@ try {
             encoding: "utf8",
           },
         );
-      let tree;
+      const wallMs = performance.now() - before;
+      let attempt = { variant, repetition };
+      observations.push(attempt);
+      let workloadOutput;
       try {
-        tree = JSON.parse(child.stdout);
-      } catch {
-        throw new Error(
-          child.error?.message ??
-            `Malformed process observation: ${child.stderr}`,
+        let tree;
+        try {
+          tree = JSON.parse(child.stdout);
+          assert.ok(record(tree));
+        } catch {
+          throw new Error(
+            child.error?.message ??
+              `Malformed process observation: ${child.stderr}`,
+          );
+        }
+        const { stdout, stderr, ...observation } = tree;
+        attempt = { ...observation, variant, repetition };
+        observations[observations.length - 1] = attempt;
+        workloadOutput = { stdout: stdout ?? null, stderr: stderr ?? null };
+
+        // Retain a parsed observation even if transport or a later admission
+        // check fails. Only an entirely admitted report reaches aggregation.
+        let result, trial, parseError;
+        try {
+          assert.equal(typeof stdout, "string", "Missing workload stdout");
+          result = JSON.parse(stdout);
+          assert.ok(record(result), "Malformed workload observation");
+          trial = {
+            ...result,
+            variant,
+            repetition,
+            wallMs,
+            counts: undefined,
+            tree: observation,
+          };
+          (repetition < 0 ? warmups : samples).push(trial);
+        } catch (error) {
+          parseError = error;
+        }
+        if (
+          child.error ||
+          child.status !== 0 ||
+          tree.status !== "passed" ||
+          tree.cleanup !== "passed" ||
+          tree.quiescence !== "passed"
+        )
+          throw new Error(
+            child.error?.message ??
+              tree.error ??
+              stderr ??
+              "Process observation failed",
+          );
+        if (parseError) throw parseError;
+        assert.equal(typeof stderr, "string", "Missing workload stderr");
+        assert.ok(
+          !controllerFields.some((field) => Object.hasOwn(observation, field)),
+          "Benchmark supervisor supplied controller metadata",
         );
-      }
-      const { stdout, stderr, ...observation } = tree;
-      observations.push({ variant, repetition, ...observation });
-      if (
-        child.error ||
-        child.status !== 0 ||
-        tree.status !== "passed" ||
-        tree.cleanup !== "passed" ||
-        tree.quiescence !== "passed"
-      ) {
-        observations.at(-1).workloadOutput = { stdout, stderr };
-        throw new Error(
-          child.error?.message ??
-            tree.error ??
-            stderr ??
-            "Process observation failed",
+        if (candidate) {
+          assert.ok(
+            !controllerFields.some((field) => Object.hasOwn(result, field)),
+            "Benchmark worker supplied controller metadata",
+          );
+          assert.ok(
+            !requests.has(result.requestId),
+            "Reused performance trial",
+          );
+          assert.equal(
+            result.requestId,
+            requestId,
+            "Benchmark request ID differs from the planned trial",
+          );
+        }
+        const identity = identities.find((entry) => entry.variant === variant);
+        assert.ok(
+          Array.isArray(result.children),
+          "Missing benchmark child observations",
         );
-      }
-      let result;
-      try {
-        result = JSON.parse(stdout);
-      } catch (error) {
-        observations.at(-1).workloadOutput = { stdout, stderr };
-        throw error;
-      }
-      const identity = identities.find((entry) => entry.variant === variant),
-        counts = Object.fromEntries(
+        const counts = Object.fromEntries(
           ["git-root", "git-ignore", "git-census", "other"].map((role) => [
             role,
             result.children.filter((entry) => entry.role === role).length,
           ]),
         );
-      if (
-        (excluded || pruned) &&
-        (result.census.inventoryMemberCount !== String(files + 1) ||
-          result.census.excludedSourceCount !== String(excluded) ||
-          result.census.prunedDirectoryCount !== String(pruned ? 1 : 0) ||
-          (result.phases.census["source-excluded"]?.count ?? 0) !== excluded ||
-          (result.phases.census["directory-excluded"]?.count ?? 0) !==
-            (pruned ? 1 : 0))
-      )
-        throw new Error("Benchmark exclusion accounting differs from fixture");
-      // Older comparison probes may predate the write-selection projection.
-      // Only the candidate can produce a current qualification receipt.
-      if (
-        variant === "candidate" &&
-        !changed &&
-        !records &&
-        !excluded &&
-        !pruned &&
-        ["check", "format"].includes(values.workload)
-      )
-        validateNoOpSample(result, { operation: values.workload, files });
-      if (!result.identity?.coreSourceInputsSha256)
-        throw new Error("Missing benchmark native identity.");
-      if (
-        identity.nativeIdentity &&
-        !isDeepStrictEqual(identity.nativeIdentity, result.identity)
-      )
-        throw new Error("Benchmark native identity changed during sampling.");
-      identity.nativeIdentity ??= result.identity;
-      const trial = {
-        ...result,
-        variant,
-        repetition,
-        wallMs: performance.now() - before,
-        counts,
-        tree: observation,
-      };
-      // Validate and retain the same observations on every invocation. Only
-      // measured samples contribute to summaries. A predecessor owns its probe.
-      (repetition < 0 ? warmups : samples).push(trial);
-      if (variant === "candidate")
-        validateOrchestrationTrial(trial, workload, environment);
-      const preview = values.workload === "format-preview";
-      if (
-        preview &&
-        (result.terminal.selectedPathCount !== String(files + 1) ||
-          result.terminal.changedPathCount !== String(changed) ||
-          result.phases.rewrite["format-preview-change"]?.count !== files + 1 ||
-          result.phases.rewrite.written)
-      )
-        throw new Error("Benchmark preview differs from fixture");
-      if (
-        values["assert-batching"] &&
-        variant === "candidate" &&
-        (preview || (values.workload === "format" && changed === 0)) &&
-        counts["git-ignore"] !== expectedIgnoreStarts(files)
-      )
-        throw new Error(
-          `Ignore startup regression: ${counts["git-ignore"]} children for ${files + 1} eligible paths.`,
+        trial.counts = counts;
+        if (
+          (excluded || pruned) &&
+          (result.census?.inventoryMemberCount !== String(files + 1) ||
+            result.census.excludedSourceCount !== String(excluded) ||
+            result.census.prunedDirectoryCount !== String(pruned ? 1 : 0) ||
+            (result.phases?.census?.["source-excluded"]?.count ?? 0) !==
+              excluded ||
+            (result.phases?.census?.["directory-excluded"]?.count ?? 0) !==
+              (pruned ? 1 : 0))
+        )
+          throw new Error(
+            "Benchmark exclusion accounting differs from fixture",
+          );
+        assert.ok(
+          result.identity?.coreSourceInputsSha256,
+          "Missing benchmark native identity.",
         );
+        if (candidate) {
+          assert.deepEqual(
+            result.identity,
+            candidateIdentity,
+            "Benchmark native identity differs from the verified component",
+          );
+          validateOrchestrationTrial(trial, workload, environment);
+          if (
+            !changed &&
+            !records &&
+            !excluded &&
+            !pruned &&
+            ["check", "format"].includes(values.workload)
+          )
+            validateNoOpSample(result, workload);
+        } else {
+          if (identity.nativeIdentity)
+            assert.deepEqual(
+              result.identity,
+              identity.nativeIdentity,
+              "Benchmark native identity changed during sampling.",
+            );
+          identity.nativeIdentity ??= result.identity;
+        }
+        const preview = values.workload === "format-preview";
+        if (
+          preview &&
+          (result.terminal.selectedPathCount !== String(files + 1) ||
+            result.terminal.changedPathCount !== String(changed) ||
+            result.phases.rewrite["format-preview-change"]?.count !==
+              files + 1 ||
+            result.phases.rewrite.written)
+        )
+          throw new Error("Benchmark preview differs from fixture");
+        if (
+          values["assert-batching"] &&
+          candidate &&
+          (preview || (values.workload === "format" && changed === 0)) &&
+          counts["git-ignore"] !== expectedIgnoreStarts(files)
+        )
+          throw new Error(
+            `Ignore startup regression: ${counts["git-ignore"]} children for ${files + 1} eligible paths.`,
+          );
+        if (candidate) requests.add(requestId);
+      } catch (error) {
+        attempt.plannedRequestId = requestId;
+        if (workloadOutput) attempt.workloadOutput = workloadOutput;
+        else
+          attempt.supervisorOutput = {
+            stdout: child.stdout ?? null,
+            stderr: child.stderr ?? null,
+          };
+        throw error;
+      }
     }
   }
   const summaries = Object.fromEntries(

@@ -20,7 +20,7 @@ import { cpus, release, totalmem } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { validateProcessDomain } from "./performance-contract.js";
+import { validateProcessDomain } from "./performance-domain.js";
 import {
   fixtureEnvironment,
   identify,
@@ -341,7 +341,7 @@ const measurementIdentity = () =>
     ["controller", fileURLToPath(import.meta.url)],
     ["worker", worker],
     ["observer", treeObserver],
-    ["process-contract", join(parent, "performance-contract.js")],
+    ["process-contract", join(parent, "performance-domain.js")],
     ["generator", join(parent, "selection-workload.mjs")],
     ["native", join(parent, "selection-native-observer.mjs")],
     ["selection", join(parent, "../tests/selection-observer.mjs")],
