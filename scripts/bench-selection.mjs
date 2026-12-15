@@ -33,6 +33,7 @@ import {
   makeUnrelatedCorpus,
   protectedName,
   selectionCallState,
+  selectionCommandOptions,
   sentinelName,
   targetFixture,
   verifyUnrelatedCorpus,
@@ -413,6 +414,7 @@ const report = {
   progressPath,
 };
 const eventValidators = new Map();
+const commandReaders = new Map();
 const policyProvenances = new Map();
 for (const [variant, source] of variants) {
   report.subjects[variant] = await subjectIdentity(source);
@@ -452,6 +454,12 @@ for (const [variant, source] of variants) {
     pathToFileURL(join(source, "src/events.js"))
   );
   eventValidators.set(variant, validateJsonQualityEvent);
+  if (cohort.eventSchemaVersion === 7) {
+    const { commandEvidence } = await import(
+      pathToFileURL(join(source, "src/command-result.js"))
+    );
+    commandReaders.set(variant, commandEvidence);
+  }
 }
 
 function invocation(spec, variant, root, id) {
@@ -1261,6 +1269,45 @@ function fixtureEffects(
   }
 }
 
+// Transport framing and request ownership are checked for the whole run.
+// Once correlated, an outcome mismatch belongs to that invocation alone.
+function inheritedOutcome(sample, call, inherited) {
+  const delivered = inherited.get(call.id);
+  if (!delivered && sample.failureDeliveryStarts === 0) return [];
+  inherited.delete(call.id);
+  if (
+    !delivered ||
+    call.spec.exit !== 2 ||
+    sample.failureDeliveryStarts !== 1 ||
+    sample.eventProtocol?.commandValid !== null ||
+    sample.eventProtocol.first !== null ||
+    sample.stdoutEventBytes !== 0 ||
+    sample.stdoutEventSha256 !== emptyDiagnosticDigest ||
+    sample.final !== undefined ||
+    !record(sample.eventCounts) ||
+    Object.keys(sample.eventCounts).length !== 0
+  )
+    return ["Missing or inconsistent inherited failure delivery"];
+  sample.final = delivered.event;
+  sample.eventCounts.failure = 1;
+  sample.eventProtocol.first = "failure";
+  sample.stdoutEventBytes = delivered.bytes.length;
+  sample.stdoutEventSha256 = identify(delivered.bytes).sha256;
+  const commandEvidence = commandReaders.get(call.variant);
+  if (commandEvidence) {
+    try {
+      const reader = commandEvidence(selectionCommandOptions(call));
+      reader.accept(delivered.event);
+      reader.finish({ status: sample.exit, complete: true });
+    } catch (error) {
+      return [
+        "Invalid inherited refusal for the requested command: " + error.message,
+      ];
+    }
+  }
+  return [];
+}
+
 function validate(sample, spec, variant, manifest, actual, call, root) {
   const issues = [];
   const targets = spec.targets ?? ["a.json"];
@@ -1889,39 +1936,9 @@ async function runCase(variant, source, spec, repetition) {
     }
     for (const [index, sample] of measured.entries()) {
       const call = calls[index];
-      const delivered = inherited.get(call?.id);
-      if (delivered || sample.failureDeliveryStarts === 1) {
-        assert.ok(
-          delivered &&
-            spec.exit === 2 &&
-            sample.failureDeliveryStarts === 1 &&
-            sample.id === call.id &&
-            sample.exit === 2 &&
-            sample.eventProtocol?.commandValid === null &&
-            sample.eventProtocol.first === null &&
-            sample.stdoutEventBytes === 0 &&
-            sample.stdoutEventSha256 === emptyDiagnosticDigest &&
-            sample.final === undefined &&
-            record(sample.eventCounts) &&
-            Object.keys(sample.eventCounts).length === 0,
-          "Missing or inconsistent inherited failure delivery",
-        );
-        sample.final = delivered.event;
-        sample.eventCounts.failure = 1;
-        if (sample.eventProtocol?.first === null)
-          sample.eventProtocol.first = "failure";
-        sample.stdoutEventBytes = delivered.bytes.length;
-        sample.stdoutEventSha256 = identify(delivered.bytes).sha256;
-        inherited.delete(sample.id);
-      }
-      const issues = validate(
-        sample,
-        spec,
-        variant,
-        manifest,
-        actual,
-        call,
-        root,
+      const issues = inheritedOutcome(sample, call, inherited);
+      issues.push(
+        ...validate(sample, spec, variant, manifest, actual, call, root),
       );
       // Decide continuation only after the actual command, delivery and
       // measured effects have passed admission. Keep each diagnostic.

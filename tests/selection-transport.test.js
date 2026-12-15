@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { validateProcessDomain } from "../scripts/performance-contract.js";
+import { validateJsonQualityEvent } from "../src/events.js";
 import { temporaryDirectory } from "./temporary-directory.js";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
@@ -133,27 +134,37 @@ async function observe(t, fault) {
       "  }",
       "  break;",
       'case "cold-undelivered-failure":',
-      'case "cold-inherited-wrong-operation": {',
+      'case "cold-inherited-wrong-operation":',
+      'case "cold-inherited-write-fields":',
+      'case "warm-inherited-write-fields":',
+      'case "warm-inherited-wrong-operation":',
+      'case "warm-inherited-wrong-exit": {',
       '  if (!tree.stdout.includes("selected-protected")) break;',
       '  const lines=tree.stdout.split("\\n");',
       "  const index=lines.findIndex((line)=>line.startsWith(marker));",
       "  const samples=JSON.parse(lines[index].slice(marker.length));",
       '  if (index !== 2 || samples.length !== 2) throw new Error("Expected two actual inherited refusals");',
-      "  const [cold] = samples;",
-      "  const delivered=JSON.parse(lines[0]);",
-      '  if (delivered.type !== "failure" || delivered.requestId !== cold.id) throw new Error("Expected correlated cold failure");',
-      "  if (" +
-        JSON.stringify(fault) +
-        ' === "cold-inherited-wrong-operation") {',
+      "  const fault = " + JSON.stringify(fault) + ";",
+      '  const deliveryIndex = fault.startsWith("warm-") ? 1 : 0;',
+      "  const sample = samples[deliveryIndex];",
+      "  const delivered=JSON.parse(lines[deliveryIndex]);",
+      '  if (delivered.type !== "failure" || delivered.requestId !== sample.id) throw new Error("Expected a correlated inherited failure");',
+      '  if (fault.endsWith("wrong-operation")) {',
       '    delivered.operation="normalize";',
-      "    lines[0]=JSON.stringify(delivered);",
+      "    lines[deliveryIndex]=JSON.stringify(delivered);",
+      '  } else if (fault.endsWith("write-fields")) {',
+      '    Object.assign(delivered, {writtenPathCount: "0", uncertainPath: null});',
+      "    lines[deliveryIndex]=JSON.stringify(delivered);",
+      '  } else if (fault === "warm-inherited-wrong-exit") {',
+      "    sample.exit=0;",
+      "    lines[index]=marker+JSON.stringify(samples);",
       "  } else {",
       '    const bytes=Buffer.from(lines[0]+"\\n");',
-      "    cold.final=delivered;",
-      '    cold.eventProtocol.first="failure";',
-      "    cold.eventCounts={failure:1};",
-      "    cold.stdoutEventBytes=bytes.length;",
-      '    cold.stdoutEventSha256=require("node:crypto").createHash("sha256").update(bytes).digest("hex");',
+      "    sample.final=delivered;",
+      '    sample.eventProtocol.first="failure";',
+      "    sample.eventCounts={failure:1};",
+      "    sample.stdoutEventBytes=bytes.length;",
+      '    sample.stdoutEventSha256=require("node:crypto").createHash("sha256").update(bytes).digest("hex");',
       "    lines[index]=marker+JSON.stringify(samples);",
       "    lines.shift();",
       "  }",
@@ -865,6 +876,95 @@ test("a cold inherited normalization refusal cannot authorize a warm format timi
   assert.equal(warm.final.operation, "format");
   assert.match(cold.issues.join("\n"), /wrong transform operation or scope/iu);
 });
+
+function inheritedFailures(trial) {
+  const lines = trial.workloadOutput.stdout.split("\n");
+  assert.equal(lines.length, 4);
+  const [cold, warm, tagged, suffix] = lines;
+  assert.ok(tagged.startsWith("@@selection-report@@"));
+  assert.equal(suffix, "");
+  const delivered = [cold, warm].map((line) => JSON.parse(line));
+  for (const [index, failure] of delivered.entries()) {
+    assert.equal(failure.type, "failure");
+    assert.equal(failure.requestId, trial.samples[index].id);
+    assert.equal(validateJsonQualityEvent(failure), true);
+  }
+  return delivered;
+}
+
+test("schema-valid cold write fields cannot authorize either protected preview timing", async (t) => {
+  const { child, report, last } = await observe(
+    t,
+    "cold-inherited-write-fields",
+  );
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(last.case, "selected-protected");
+  assertAdverseSamples(report, last, 2);
+  const [cold, warm] = inheritedFailures(last);
+  assert.ok(last.samples[0].argv.includes("--dry-run"));
+  assert.equal(cold.writtenPathCount, "0");
+  assert.equal(cold.uncertainPath, null);
+  assert.equal(Object.hasOwn(warm, "writtenPathCount"), false);
+  assert.match(
+    last.samples[0].issues.join("\n"),
+    /refusal|dry.run|write.mode|command evidence|inherited failure/iu,
+  );
+});
+
+for (const [fault, issue] of [
+  ["warm-inherited-wrong-exit", /exit|failure delivery/iu],
+  [
+    "warm-inherited-wrong-operation",
+    /operation|inherited refusal|command evidence/iu,
+  ],
+  [
+    "warm-inherited-write-fields",
+    /refusal|dry.run|write.mode|command evidence|inherited failure/iu,
+  ],
+]) {
+  test(
+    fault + " preserves the valid cold protected preview timing",
+    async (t) => {
+      const { child, report, last } = await observe(t, fault);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(last.case, "selected-protected");
+      assert.equal(last.samples.length, 2);
+      const [cold, warm] = last.samples;
+      const [, deliveredWarm] = inheritedFailures(last);
+      assert.ok(
+        Number.isFinite(cold.commandMs) && Number.isFinite(warm.commandMs),
+      );
+      assert.equal(cold.final.requestId, cold.id);
+      assert.equal(cold.final.operation, "format");
+      assert.deepEqual(cold.issues, []);
+      if (fault === "warm-inherited-wrong-exit") assert.equal(warm.exit, 0);
+      if (fault === "warm-inherited-wrong-operation")
+        assert.equal(deliveredWarm.operation, "normalize");
+      if (fault === "warm-inherited-write-fields") {
+        assert.equal(deliveredWarm.writtenPathCount, "0");
+        assert.equal(deliveredWarm.uncertainPath, null);
+      }
+      const rows = report.summaries.filter((row) => row.case === last.case);
+      assert.equal(rows.length, 2);
+      const [first, second] = ["new-process", "warm-process"].map(
+        (temperature) => rows.find((row) => row.temperature === temperature),
+      );
+      assert.equal(first.observed, 1);
+      assert.equal(first.accepted, 1);
+      assert.deepEqual(
+        [first.minimumMs, first.medianMs, first.maximumMs],
+        Array(3).fill(cold.commandMs),
+      );
+      assert.equal(second.observed, 1);
+      assert.equal(second.accepted, 0);
+      assert.deepEqual(
+        [second.minimumMs, second.medianMs, second.maximumMs],
+        [null, null, null],
+      );
+      assert.match(warm.issues.join("\n"), issue);
+    },
+  );
+}
 
 test("a quiescent genuine supervisor and the authored data root earn timing credit", async (t) => {
   const { child, report } = await observe(t, "none");

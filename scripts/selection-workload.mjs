@@ -122,8 +122,6 @@ export function selectionIsolationFailed(
         !Number.isSafeInteger(reads[path]) ||
         reads[path] < bytes,
     ) ||
-    !Array.isArray(sample.replacements) ||
-    (!spec.write && sample.replacements.length !== 0) ||
     sample.openedTargets.some(peer) ||
     Object.keys(reads).some(peer) ||
     (targets.includes(protectedName) &&
@@ -144,6 +142,22 @@ export function selectionIsolationFailed(
       ([kind, count]) => kind !== "physical" && count !== 0,
     )
   );
+}
+
+/** Bind both normal output and separately delivered refusals to the call
+ * the controller actually requested, before considering the observed event. */
+export function selectionCommandOptions({ argv, root, id, selected, targets }) {
+  const operation = argv[0] === "check-files" ? "check" : argv[0];
+  return {
+    operation,
+    root,
+    requestId: id,
+    kind: selected ? "selected-files" : "repository",
+    policy: "repository",
+    selectionBasis: operation === "check" ? undefined : "named",
+    dryRun: argv.includes("--dry-run"),
+    files: selected || operation !== "check" ? targets : undefined,
+  };
 }
 
 /** Require positive stream and isolation evidence to continue. Only the
@@ -172,6 +186,8 @@ export function selectionCallState(
     sample.eventParseComplete !== true ||
     sample.eventIdMismatch !== false ||
     sample.id !== call.id ||
+    !Array.isArray(sample.replacements) ||
+    (!call.spec.write && sample.replacements.length !== 0) ||
     (call.selected && selectionIsolationFailed(sample, call))
   )
     return "stopped";

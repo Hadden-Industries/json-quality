@@ -14,6 +14,7 @@ import {
 import { observeNativeWork } from "./selection-native-observer.mjs";
 import {
   selectionCallState,
+  selectionCommandOptions,
   selectionIsolationFailed,
 } from "./selection-workload.mjs";
 
@@ -238,8 +239,6 @@ try {
       implementation,
     } = call;
     const implementationFields = Object.entries(implementation);
-    const operation = argv[0] === "check-files" ? "check" : argv[0];
-    const dryRun = argv.includes("--dry-run");
     const observation = observeSelection(root);
     const snapshot = {
       id,
@@ -302,16 +301,7 @@ try {
         // Keep only small witness projections, even for large full checks.
         if (command && protocol.commandValid !== false) {
           try {
-            reader ??= command.commandEvidence({
-              operation,
-              root,
-              requestId: id,
-              kind: selected ? "selected-files" : "repository",
-              policy: "repository",
-              selectionBasis: operation === "check" ? undefined : "named",
-              dryRun,
-              files: selected || operation !== "check" ? targets : undefined,
-            });
+            reader ??= command.commandEvidence(selectionCommandOptions(call));
             reader.accept(event);
           } catch {
             protocol.schemaValid &&= validateJsonQualityEvent(event);

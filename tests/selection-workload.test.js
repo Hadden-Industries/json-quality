@@ -888,6 +888,13 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
     [/non-write route replaced files/u],
   ],
   [
+    "an actual same-byte replacement before the warm repository check",
+    "full-check-positive",
+    'if (event.type === "execution-terminal") { copyFileSync("a.json", "held-copy.tmp"); renameSync("held-copy.tmp", "a.json"); }',
+    'writeFileSync(new URL("warm-call", import.meta.url), event.requestId);',
+    [/non-write route replaced files/u],
+  ],
+  [
     "contradictory NFC token kinds on either supplied reference",
     "selected-nfc-preview",
     'if (event.type === "finding") event.value.valueKind = "number";',
@@ -928,7 +935,7 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
         preload,
         [
           'import { execFile, spawnSync } from "node:child_process";',
-          'import { copyFileSync, renameSync } from "node:fs";',
+          'import { copyFileSync, renameSync, writeFileSync } from "node:fs";',
           "const stream = process.stdout;",
           "let write = stream.write;",
           "let original;",
@@ -971,7 +978,7 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
         ].join("\n"),
       );
       const { child, report } = await trial(t, [
-        "--selected-only",
+        ...(target.startsWith("selected") ? ["--selected-only"] : []),
         ...(mode ? ["--mode", mode] : []),
         "--python",
         process.execPath,
@@ -982,6 +989,11 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
       assert.equal(report.stopped.case, target);
       const observed = report.trials.at(-1);
       const { samples } = observed;
+      if (target === "full-check-positive")
+        assert.ok(
+          !(await readdir(root)).includes("warm-call"),
+          "The warm repository check emitted a real event",
+        );
       assert.equal(samples.length, expected.length);
       const eol =
         label === "an actual Git EOL query reading the unrequested peer";
@@ -997,7 +1009,7 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
         assert.equal(samples[0].unrelatedBodyOpens, 0);
         assert.equal(samples[0].unrelatedSentinelBodyReadBytes, 0);
       }
-      if (label === "an actual same-byte replacement before the warm check") {
+      if (label.startsWith("an actual same-byte replacement")) {
         assert.deepEqual(samples[0].replacements, ["a.json"]);
         assert.equal(samples[0].eventProtocol.commandValid, true);
         assert.equal(samples[0].eventParseComplete, true);
