@@ -25,6 +25,8 @@ export const installedFailureCodes = Object.freeze({
   cleanup: 52,
   "public-consumer": 53,
   "offline-public-consumer": 54,
+  "public-refusals": 55,
+  "offline-public-refusals": 56,
 });
 const failures = new Map(
   Object.entries(installedFailureCodes).map(([name, code]) => [code, name]),

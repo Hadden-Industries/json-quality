@@ -4,10 +4,13 @@ import test from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { publicConsumerLocation } from "../scripts/qualify-installed.js";
-import { temporaryDirectory } from "./temporary-directory.js";
+import {
+  shortDirectoryPath,
+  temporaryDirectory,
+} from "./temporary-directory.js";
 import { compactConsumers } from "../scripts/consumer-layouts.js";
 import { createReceipt } from "../scripts/ci-proof.js";
 import {
@@ -18,6 +21,9 @@ import { laneInput } from "./ci-proof-fixture.js";
 
 test("the installed launcher distinguishes an actual npm mismatch without exposing retained inputs", (t) => {
   const root = temporaryDirectory(t, "private-layout-input-");
+  // Windows may supply an 8.3 temp path while the native loader observes
+  // its long spelling. Exercise the real transport allocation before npm.
+  const temporary = shortDirectoryPath(root);
   const source = execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
     windowsHide: true,
@@ -31,9 +37,9 @@ test("the installed launcher distinguishes an actual npm mismatch without exposi
   const options = {
     env: {
       ...process.env,
-      TMP: root,
-      TEMP: root,
-      TMPDIR: root,
+      TMP: temporary,
+      TEMP: temporary,
+      TMPDIR: temporary,
       npm_config_cache: join(root, "cache"),
       npm_config_offline: "true",
       EXPECTED_SHA: source,
@@ -82,6 +88,9 @@ test("the installed launcher distinguishes an actual npm mismatch without exposi
   assert.ifError(direct.error);
   assert.notEqual(direct.status, 0);
   assert.match(direct.stderr, /retained disposable inputs/u);
+  const retained = /retained disposable inputs at (.+)/u.exec(direct.stderr)[1];
+  assert.equal(dirname(retained), realpathSync.native(root));
+  assert.equal(retained, realpathSync.native(retained));
   assert.match(
     direct.stderr,
     /Consumer npm differs from the frozen qualification policy/u,
@@ -141,6 +150,8 @@ test("transported layouts expose only bounded diagnostics even for noisy and unk
     [44, "installed-payload"],
     [53, "public-consumer at consumer-probe.mjs:381"],
     [54, "offline-public-consumer"],
+    [55, "public-refusals"],
+    [56, "offline-public-refusals"],
     [47, "installed-cli"],
     [1, "qualification-process"],
   ]) {

@@ -10,7 +10,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { packCandidate } from "./pack.js";
@@ -86,7 +86,10 @@ checkMinimalCliCommands();
 const npm = values.npm ?? process.env.npm_execpath;
 if (!npm) throw new Error("Run qualification through npm.");
 const toolchain = assertNativeNpmRuntime(npm);
-const directory = mkdtempSync(join(tmpdir(), "json-quality-transport-"));
+// The Windows loader reports long paths even when TEMP uses an 8.3 alias.
+// Establish one physical parent for installation, observation and cleanup.
+const temporary = realpathSync.native(tmpdir());
+const directory = mkdtempSync(join(temporary, "json-quality-transport-"));
 // Keep ordinary direct and registry failures unchanged. The installed-layout
 // launcher requests a bounded subphase instead of publishing private streams.
 let failureCode = installedFailureCodes["archive-source"];
@@ -304,21 +307,26 @@ try {
   writeFileSync(probe, corpus);
   // The trusted wrapper must actually refuse a smaller scope. A child exit
   // alone cannot establish which two requests reached the refusal boundary.
-  const checkPublicConsumer = (phase) => {
+  const checkPublicConsumer = (phase, refusalsPhase) => {
     failureCode = installedFailureCodes[phase];
     let output;
     try {
-      output = execFileSync(process.execPath, [probe, fixture], {
-        cwd: consumer,
-        windowsHide: true,
-        timeout: budgets.suite,
-        encoding: "utf8",
-      });
+      output = execFileSync(
+        process.execPath,
+        ["--stack-trace-limit=50", probe, fixture],
+        {
+          cwd: consumer,
+          windowsHide: true,
+          timeout: budgets.suite,
+          encoding: "utf8",
+        },
+      );
     } catch (error) {
       if (values["layout-failure-codes"])
         process.stdout.write(publicConsumerLocation(error.stderr, probe));
       throw error;
     }
+    failureCode = installedFailureCodes[refusalsPhase];
     const refusals = output.trim().split(/\r?\n/u).map(JSON.parse);
     for (const event of refusals) {
       assert.equal(validateJsonQualityEvent(event), true);
@@ -337,7 +345,7 @@ try {
       ],
     );
   };
-  checkPublicConsumer("public-consumer");
+  checkPublicConsumer("public-consumer", "public-refusals");
   failureCode = installedFailureCodes["installed-payload"];
   const lock = JSON.parse(readFileSync(join(consumer, "package-lock.json")));
   if (
@@ -432,7 +440,7 @@ try {
       phase: `${values.layout}-offline-reinstall`,
     },
   );
-  checkPublicConsumer("offline-public-consumer");
+  checkPublicConsumer("offline-public-consumer", "offline-public-refusals");
   if (values.evidence) {
     failureCode = installedFailureCodes["recipient-evidence"];
     await recipientEvidence({
@@ -486,12 +494,8 @@ try {
   if (!values["layout-failure-codes"])
     process.stdout.write(JSON.stringify(report) + "\n");
   failureCode = installedFailureCodes.cleanup;
-  const resolved = realpathSync(directory);
-  if (
-    !resolved.startsWith(
-      realpathSync(tmpdir()) + sep + "json-quality-transport-",
-    )
-  )
+  const resolved = realpathSync.native(directory);
+  if (resolved !== directory || dirname(resolved) !== temporary)
     throw new Error("Unsafe qualification cleanup path.");
   rmSync(resolved, { recursive: true });
 } catch (error) {
