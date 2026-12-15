@@ -48,6 +48,47 @@ export function publicConsumerLocation(stderr, probe) {
   return "";
 }
 
+// Never relay arbitrary stderr or stdout. The probe is copied to an isolated
+// installation and cannot import the runner's vocabulary.
+const stages = new Set([
+  "exports",
+  "repository",
+  "selection",
+  "sessions",
+  "rewrite",
+  "native",
+  "linked",
+  "immutable-git",
+  "eslint",
+  "cli",
+  "unobserved",
+]);
+function admittedFailure(detail) {
+  return (
+    typeof detail === "string" &&
+    stages.has(detail.split(" ", 1)[0]) &&
+    /^[a-z-]+ (?:exit -?\d{1,10}|timeout|process-error)(?: at consumer-probe\.mjs:[1-9]\d{0,3})?$/u.test(
+      detail,
+    )
+  );
+}
+
+/** Preserve progress even when the child exits without a JavaScript frame. */
+export function publicConsumerFailure(error, probe) {
+  let stage = "unobserved";
+  for (const line of String(error.stderr ?? "").split(/\r?\n/u))
+    if (line.startsWith("probe:") && stages.has(line.slice(6)))
+      stage = line.slice(6);
+  const reason =
+    error.code === "ETIMEDOUT"
+      ? "timeout"
+      : Number.isInteger(error.status)
+        ? "exit " + error.status
+        : "process-error";
+  const location = publicConsumerLocation(error.stderr, probe);
+  return stage + " " + reason + (location ? " at " + location : "");
+}
+
 /** Only full qualification retains machine reports. Diagnostics have no release credit. */
 export function qualifyInstalledLayouts({
   archives,
@@ -106,13 +147,13 @@ export function qualifyInstalledLayouts({
       const reason = error.facts?.timeout
         ? "timeout"
         : (failures.get(error.facts?.exit) ?? "qualification-process");
-      const location =
+      const detail =
         (reason === "public-consumer" ||
           reason === "offline-public-consumer") &&
-        /^consumer-probe\.mjs:[1-9]\d{0,3}$/u.test(error.stdout)
-          ? " at " + error.stdout
+        admittedFailure(error.stdout)
+          ? ", " + error.stdout
           : "";
-      status = "failed (" + reason + location + ")";
+      status = "failed (" + reason + detail + ")";
       throw error;
     } finally {
       // The full report includes private paths. Publish only controlled status strings.

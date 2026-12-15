@@ -22,7 +22,7 @@ import {
 import { native, budgets } from "./qualification-process.js";
 import {
   installedFailureCodes,
-  publicConsumerLocation,
+  publicConsumerFailure,
 } from "./qualify-installed.js";
 import { qualifyPublicApi } from "./qualify-api.js";
 import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
@@ -313,9 +313,15 @@ try {
     try {
       output = execFileSync(
         process.execPath,
-        ["--stack-trace-limit=50", probe, fixture],
+        [
+          "--stack-trace-limit=50",
+          probe,
+          fixture,
+          ...(values["layout-failure-codes"] ? ["--trace-checks"] : []),
+        ],
         {
           cwd: consumer,
+          ...(values["layout-failure-codes"] ? { stdio: "pipe" } : {}),
           windowsHide: true,
           timeout: budgets.suite,
           encoding: "utf8",
@@ -323,7 +329,7 @@ try {
       );
     } catch (error) {
       if (values["layout-failure-codes"])
-        process.stdout.write(publicConsumerLocation(error.stderr, probe));
+        process.stdout.write(publicConsumerFailure(error, probe));
       throw error;
     }
     failureCode = installedFailureCodes[refusalsPhase];

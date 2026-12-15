@@ -6,7 +6,10 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { publicConsumerLocation } from "../scripts/qualify-installed.js";
+import {
+  publicConsumerLocation,
+  publicConsumerFailure,
+} from "../scripts/qualify-installed.js";
 import {
   shortDirectoryPath,
   temporaryDirectory,
@@ -122,6 +125,29 @@ test("public consumer failures identify only a frame of the exact copied probe",
     assert.equal(publicConsumerLocation(noise, file), "");
 });
 
+test("a consumer that terminates without a stack preserves its last known check and exit", () => {
+  const file = join(process.cwd(), "private folder", "consumer-probe.mjs");
+  assert.equal(
+    publicConsumerFailure(
+      {
+        stderr:
+          "probe:exports\r\nprobe:immutable-git\nprobe:private-marker\n::error::private",
+        status: 3221225477,
+      },
+      file,
+    ),
+    "immutable-git exit 3221225477",
+  );
+  assert.equal(
+    publicConsumerFailure({ code: "ETIMEDOUT", stderr: "" }, file),
+    "unobserved timeout",
+  );
+  assert.equal(
+    publicConsumerFailure({ status: 1, stderr: "private" }, file),
+    "unobserved exit 1",
+  );
+});
+
 test("transported layouts expose only bounded diagnostics even for noisy and unknown child failures", (t) => {
   const cwd = temporaryDirectory(t, "private-qualification-");
   mkdirSync(join(cwd, "scripts"));
@@ -134,7 +160,7 @@ test("transported layouts expose only bounded diagnostics even for noisy and unk
     join(cwd, "scripts/qualify-package.js"),
     `
     const code=Number(process.env.FAILURE_CODE);
-    if(code===53||code===54)process.stdout.write("consumer-probe.mjs:381");
+    if(code===53||code===54)process.stdout.write("repository exit 1 at consumer-probe.mjs:381");
     else console.log("::warning::private-report");
     if(code===54)console.log("::warning::private-report");
     console.error("npm timing private-report Completed in 1ms");
@@ -150,7 +176,7 @@ test("transported layouts expose only bounded diagnostics even for noisy and unk
   for (const [code, reason] of [
     [43, "recipient-install"],
     [44, "installed-payload"],
-    [53, "public-consumer at consumer-probe.mjs:381"],
+    [53, "public-consumer, repository exit 1 at consumer-probe.mjs:381"],
     [54, "offline-public-consumer"],
     [55, "public-refusals"],
     [56, "offline-public-refusals"],

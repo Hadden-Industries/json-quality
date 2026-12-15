@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import {
   writeFileSync,
+  writeSync,
   readFileSync,
   mkdirSync,
   rmSync,
@@ -22,6 +23,14 @@ import eventContract from "@hadden-industries/json-quality/event-schema" with { 
 import platforms from "@hadden-industries/json-quality/native-platforms" with { type: "json" };
 import cohort from "@hadden-industries/json-quality/contract-cohort" with { type: "json" };
 
+// Flush before entering each check so an abrupt exit still identifies it.
+// stdout belongs exclusively to the two trusted refusal events.
+function checkpoint(name) {
+  if (process.argv[3] === "--trace-checks")
+    writeSync(2, "probe:" + name + "\n");
+}
+
+checkpoint("exports");
 assert.equal(
   platforms[process.platform + "-" + process.arch].directory,
   "native/prebuilt/" + process.platform + "-" + process.arch,
@@ -369,8 +378,10 @@ try {
     typeof plugin.rules["no-json-stringify-identity"].create,
     "function",
   );
+  checkpoint("repository");
   assert.equal((await repository()).at(-1).contractSatisfied, true);
   // Compare installed SDK and command decisions using independent fixture names.
+  checkpoint("selection");
   const excluded = join(root, "generated", "invalid.json");
   const check = (...args) =>
     spawnSync(
@@ -442,6 +453,7 @@ try {
     rmdirSync(join(root, "generated"));
     writeFileSync(policyPath, original);
   }
+  checkpoint("sessions");
   const oneShot = await api.openJsonRepositorySession({ root });
   try {
     for await (const event of oneShot.check())
@@ -536,6 +548,7 @@ try {
   }
   await assert.rejects(session.read(value, "number-lexeme"), /closed-session/u);
 
+  checkpoint("rewrite");
   const numeric = '{"x":1.00e+2,"label":"café"}';
   writeFileSync(join(root, "source.json"), numeric);
   assert.equal((await repository()).at(-1).contractSatisfied, false);
@@ -596,6 +609,7 @@ try {
   assert.deepEqual(readFileSync(join(root, "source.json")), collision);
   writeFileSync(join(root, "source.json"), "{}\n");
 
+  checkpoint("native");
   const nativePolicy = JSON.parse(original);
   nativePolicy.nativeSources = [
     {
@@ -640,9 +654,12 @@ try {
   writeFileSync(policyPath, original);
   rmSync(join(root, identity.path));
 
+  checkpoint("linked");
   await checkRequiredAndLinkedSources();
+  checkpoint("immutable-git");
   checkImmutableQualification();
 
+  checkpoint("eslint");
   const { ESLint } = createRequire(import.meta.url)("eslint"),
     eslint = new ESLint({
       overrideConfigFile: true,
@@ -663,6 +680,7 @@ try {
     ),
   );
 
+  checkpoint("cli");
   const events = execFileSync(
     process.execPath,
     [cli, "check", "--root", root, "--ndjson"],

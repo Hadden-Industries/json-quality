@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { budgets } from "../scripts/qualification-process.js";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { publicConsumerFailure } from "../scripts/qualify-installed.js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,17 +35,40 @@ test("maintained consumer corpus exercises the current public cohort before tran
     ) + "\n",
   );
   writeFileSync(join(root, "source.json"), "{}\n");
-  execFileSync(
-    process.execPath,
+  const probe = fileURLToPath(
+    new URL("../scripts/consumer-probe.mjs", import.meta.url),
+  );
+  const result = spawnSync(process.execPath, [probe, root, "--trace-checks"], {
+    windowsHide: true,
+    timeout: budgets.read,
+    encoding: "utf8",
+    maxBuffer: 2097152,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, publicConsumerFailure(result, probe));
+  assert.deepEqual(
+    result.stdout
+      .trim()
+      .split(/\r?\n/u)
+      .map((line) => JSON.parse(line).requestId),
+    ["packed-downgrade-selected", "packed-downgrade-raw"],
+  );
+  const checks = result.stderr
+    .split(/\r?\n/u)
+    .filter((line) => line.startsWith("probe:"));
+  assert.deepEqual(
+    checks.map((stderr) => publicConsumerFailure({ stderr, status: 1 }, probe)),
     [
-      fileURLToPath(new URL("../scripts/consumer-probe.mjs", import.meta.url)),
-      root,
-    ],
-    {
-      windowsHide: true,
-      timeout: budgets.read,
-      encoding: "utf8",
-      maxBuffer: 2097152,
-    },
+      "exports",
+      "repository",
+      "selection",
+      "sessions",
+      "rewrite",
+      "native",
+      "linked",
+      "immutable-git",
+      "eslint",
+      "cli",
+    ].map((name) => name + " exit 1"),
   );
 });
