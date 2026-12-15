@@ -34,7 +34,28 @@ import {
   producerToolchain,
 } from "./qualification-process.js";
 
-export async function freezeRelease(directory, matrix, version) {
+function readProducerVersions() {
+  return {
+    node: native(producerToolchain().executable, [
+      "-p",
+      "process.versions.node",
+    ]).trim(),
+    npm: npmCommand(["--version"]).trim(),
+  };
+}
+
+/** Freeze the actual archive against observed producer inputs and the policy-owned toolchain. */
+export async function freezeRelease(
+  directory,
+  matrix,
+  version,
+  {
+    provider: observe = provider,
+    download: acquire = download,
+    origins = readJson("native/production-origins.json"),
+    readToolchain = readProducerVersions,
+  } = {},
+) {
   validVersion(version);
   const proofs = readdirSync(directory).filter((name) =>
     name.endsWith(".tgz.provenance.json"),
@@ -78,7 +99,6 @@ export async function freezeRelease(directory, matrix, version) {
   const nativeDistribution = [];
   const inputs = nativeSourceInputs(process.cwd());
   const dependencies = readJson("native/dependencies.json");
-  const origins = readJson("native/production-origins.json");
   for (const entry of provenance.components) {
     const { platform } = entry;
     const spec = nativePlatforms[platform];
@@ -100,7 +120,7 @@ export async function freezeRelease(directory, matrix, version) {
       const original = acquireNativeProduction(
         origins.platforms[entry.platform],
         scratch,
-        { provider, download },
+        { provider: observe, download: acquire },
       );
       nativeDistribution.push(
         reconcileNativeDistribution(
@@ -154,13 +174,7 @@ export async function freezeRelease(directory, matrix, version) {
     matrix,
     policy,
     policySha256: sha256(policyBytes),
-    toolchain: {
-      node: native(producerToolchain().executable, [
-        "-p",
-        "process.versions.node",
-      ]).trim(),
-      npm: npmCommand(["--version"]).trim(),
-    },
+    toolchain: readToolchain(),
   };
   verifyManifest(release);
   verifyArchive(bytes, release.archive);

@@ -217,6 +217,16 @@ export function acquireNativeProduction(origin, root, { provider, download }) {
   const build = JSON.parse(
     regularBytes(join(acquired.directory, "build-evidence.json")),
   );
+  // The producer's own file list cannot establish the current package shape.
+  assert.ok(
+    Object.hasOwn(nativePlatforms, build.platform),
+    "Unknown native platform",
+  );
+  for (const name of nativeArtifactNames(nativePlatforms[build.platform]))
+    assert.ok(
+      Object.hasOwn(build.artifactFiles, name),
+      `Missing original native member: ${name}`,
+    );
   const files = Object.fromEntries(
     ["build-evidence.json", ...Object.keys(build.artifactFiles)].map((path) => [
       path,

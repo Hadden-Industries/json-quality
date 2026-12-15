@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  cpSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -180,6 +181,25 @@ test("real packed native payloads conserve build evidence, linked components and
         download: () => transport,
       }).files,
       original.files,
+    );
+    // A successful pre-engine job is insufficient for the current three-file component.
+    const obsolete = temp(t);
+    const twoClients = structuredClone(build);
+    delete twoClients.artifactFiles[
+      platform === "linux-x64"
+        ? "json-quality-engine.so"
+        : "json-quality-engine.dll"
+    ];
+    for (const member of Object.keys(twoClients.artifactFiles))
+      cpSync(join(directory, member), join(obsolete, member));
+    writeFileSync(join(obsolete, "build-evidence.json"), jsonBytes(twoClients));
+    assert.throws(
+      () =>
+        acquireNativeProduction(origin, scratch, {
+          provider,
+          download: () => ({ ...transport, directory: obsolete }),
+        }),
+      /Missing original native member: json-quality-engine/u,
     );
     assert.throws(() =>
       acquireNativeProduction(origin, scratch, {
