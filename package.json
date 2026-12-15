@@ -9,7 +9,7 @@
   "description": "Zero-config strict JSON/JSONL checking and single-document formatting for Node.js, with duplicate-key detection, numeric safety and Unicode NFC repair",
   "license": "AGPL-3.0-only",
   "type": "module",
-  "packageManager": "npm@12.2.2",
+  "packageManager": "npm@12.2.3",
   "engines": {
     "node": ">=22.13.0"
   },
@@ -195,36 +195,36 @@
     },
     "fast-xml-parser": ">=5.12.1",
     "ajv": {
-      "fast-uri": "4.2.3"
+      "fast-uri": "4.2.4"
     },
     "@hadden-industries/markdown-quality": {
       "prettier": "$prettier"
     },
     "eslint": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.13"
     },
     "@eslint/config-array": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.13"
     },
     "readdir-glob": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.13"
     },
     "archiver-utils": {
-      "glob": "14.0.6"
+      "glob": "15.0.5"
     }
   },
   "devDependencies": {
     "@actions/artifact": ">=6.3.1",
     "@eslint/js": ">=10.0.1",
-    "@eslint/json": ">=2.1.1",
+    "@eslint/json": ">=2.1.2",
     "@hadden-industries/markdown-quality": ">=4.0.1",
-    "@humanwhocodes/momoa": ">=3.3.13",
-    "@types/node": ">=26.6.6",
+    "@humanwhocodes/momoa": ">=3.3.16",
+    "@types/node": ">=26.6.12",
     "ajv": ">=8.20.0",
-    "dependency-cruiser": ">=18.8.0",
-    "eslint": ">=10.15.0",
+    "dependency-cruiser": ">=18.9.1",
+    "eslint": ">=10.17.0",
     "json-schema-to-typescript": ">=16.0.0",
-    "prettier": ">=3.10.1",
+    "prettier": ">=3.10.3",
     "publint": ">=0.3.25",
     "typescript": ">=7.0.2",
     "yaml": ">=2.9.1"

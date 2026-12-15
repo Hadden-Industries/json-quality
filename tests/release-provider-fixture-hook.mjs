@@ -3,6 +3,7 @@
 import { registerHooks, isBuiltin } from "node:module";
 import { pathToFileURL } from "node:url";
 import { dirname } from "node:path";
+import nodeSupport from "../assets/node-support.json" with { type: "json" };
 
 const npmRoot = pathToFileURL(
   dirname(dirname(process.env.JSON_QUALITY_PRODUCER_NPM)),
@@ -48,7 +49,7 @@ const transport = `
     }
     if(args[0]===process.env.JSON_QUALITY_PRODUCER_NPM) {
       const command=args.slice(1);
-      if(command[0]==="--version") return ok("12.2.2");
+      if(command[0]==="--version") return ok(${JSON.stringify(nodeSupport.producerNpm.version)});
       if(command[0]==="view") {
         if(state.failAfterNpmWrites && state.mutations.filter(value=>value.service==="npm").length===state.failAfterNpmWrites) throw new Error("Readback unavailable after acknowledged request");
         const name=command[1];

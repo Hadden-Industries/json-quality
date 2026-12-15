@@ -11,11 +11,10 @@ Use current security patches within a supported family.
 
 Installability and compatibility floor: Node >=22.13.0.
 Qualified LTS majors: 22, 24, 26.
-Advance-qualification policy allowance: 26.
 Other engine-compatible releases receive best-effort compatibility.
 
-Development/producer reference: 26.13.1.
-Producer npm: 12.2.2; consumer qualification npm: 11.21.2.
+Development/producer reference: 26.15.0.
+Producer npm: 12.2.3; consumer qualification npm: 11.21.3.
 
 <!-- node-support:end -->
 

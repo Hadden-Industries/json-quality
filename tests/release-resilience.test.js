@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
+import nodeSupport from "../assets/node-support.json" with { type: "json" };
 import { writerWorld } from "./release-entry-fixture.mjs";
 import { gh } from "../scripts/release-provider.js";
 import { sealBundle } from "../scripts/release-records.js";
@@ -549,7 +550,7 @@ test("owner rejection handles a pending subset and a 30MB archive, then resumes 
   let listFails = true;
   const invoke = (args, options) => {
     calls.push(args.slice(0, 2));
-    if (args[0] === "--version") return "12.2.2\n";
+    if (args[0] === "--version") return `${nodeSupport.producerNpm.version}\n`;
     if (args[0] === "whoami") return "MaksymShostak\n";
     if (args[1] === "view")
       return JSON.stringify({

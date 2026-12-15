@@ -157,7 +157,8 @@ for (const action of ["setup-producer", "setup-writer"])
         "runtime replacement after npm selection",
         (steps) =>
           steps.push({
-            uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+            uses: steps.find((s) => s.uses?.startsWith("actions/setup-node@"))
+              .uses,
             with: { "node-version": "22.13.0", "package-manager-cache": false },
           }),
       ],

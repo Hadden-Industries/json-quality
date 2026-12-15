@@ -9,13 +9,13 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 # Keep only verified runtime trees in this layer. Install project dependencies
 # in the disposable checkout after its identity has been confirmed.
 RUN set -eu; \
-    curl -fsSL --retry 3 https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.xz -o /tmp/node.tar.xz; \
-    echo "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864  /tmp/node.tar.xz" | sha256sum -c -; \
+    curl -fsSL --retry 3 https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz -o /tmp/node.tar.xz; \
+    echo "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6  /tmp/node.tar.xz" | sha256sum -c -; \
     tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1; \
-    curl -fsSL --retry 3 https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.15.2%2B20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz -o /tmp/python.tar.gz; \
-    echo "45b4e4173efa8ffffa57af181517e4d62fed031c26e6dcff7962b356a0e34e21  /tmp/python.tar.gz" | sha256sum -c -; \
+    curl -fsSL --retry 3 https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.15.3%2B20261211-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz -o /tmp/python.tar.gz; \
+    echo "9df18f1211e53504f276e17c4f5a4d833ab1a7d18dc33ca61d26cdfeb8d1ded1  /tmp/python.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/python.tar.gz -C /usr/local --strip-components=1; \
-    npm install --global --ignore-scripts --no-audit --no-fund --cache=/tmp/npm-cache npm@12.2.2; \
+    npm install --global --ignore-scripts --no-audit --no-fund --cache=/tmp/npm-cache npm@12.2.3; \
     rm -f /tmp/node.tar.xz /tmp/python.tar.gz; \
     rm -rf /tmp/npm-cache; \
     node --version && npm --version && python3 --version

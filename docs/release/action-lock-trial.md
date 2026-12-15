@@ -27,9 +27,9 @@ The original pinned workflow SHA-256 was `653b2bd4b3b268ab9fdfc0fd05e5c2fb9a490d
 
 ## Repeat the checks
 
-1. Run `node scripts/verify-action-lock.mjs --compare` with the developer dependencies available.
-   This compares the exact fixture and dependency identities to the reviewed SHA catalogue, then reconstructs the original workflow in memory.
-   Run `node scripts/project-action-versions.mjs --check` and `npm run check:workflow-contracts` for the active files.
+1. From the original trial revision (`ba9bae1`), run `node scripts/verify-action-lock.mjs --compare` with the developer dependencies available.
+   This compares the exact fixture and dependency identities to the catalogue used in the trial, then reconstructs the original workflow in memory.
+   In the current checkout, run `node scripts/project-action-versions.mjs --check` and `npm run check:workflow-contracts` to verify the active pins.
 2. Use a separate, authorized trial directory containing the reviewed workflow under its original relative path.
    For a new trial, run `gh actions-lock .github/workflows/json-quality.yml` there with the approved tool and service access.
    This generator can write files and contact GitHub.
