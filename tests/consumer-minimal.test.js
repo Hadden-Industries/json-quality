@@ -29,6 +29,7 @@ import {
   checkMinimalCliCommands,
   readInstalledCliEvidence,
 } from "../scripts/consumer-cli-probe.js";
+import { installedNativeComponent } from "../src/installed-component.js";
 import { policyProvenance } from "../src/policy-provenance.js";
 import { policyInputsDigest } from "../src/policy-inputs.js";
 import { validateMinimalCli } from "../scripts/consumer-layouts.js";
@@ -161,12 +162,33 @@ const installedVersions = {
   policyInputsSha256: absencePolicy.policyInputsSha256,
 };
 
+const verifiedNativeSourceInputs = async () =>
+  (await installedNativeComponent()).manifest.sourceInputsSha256;
+
+function rejectSubstitutedNativeComponent(result, expected, read) {
+  const events = result.stdout
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(events[0].coreSourceInputsSha256, expected);
+  const substituted = (expected === "f".repeat(64) ? "0" : "f").repeat(64);
+  for (const event of events)
+    if (event.coreSourceInputsSha256 !== undefined)
+      event.coreSourceInputsSha256 = substituted;
+  const stdout = events.map((event) => JSON.stringify(event)).join("\n") + "\n";
+  assert.throws(
+    () => read({ ...result, stdout }),
+    /different verified native component/u,
+  );
+}
+
 for (const kind of ["selected-files", "stdin"]) {
   test(
     "installed " +
       kind +
       " check refuses a coherent substitute for the absence policy",
-    (t) => {
+    async (t) => {
+      const coreSourceInputsSha256 = await verifiedNativeSourceInputs();
       const root = temporaryDirectory(t, "json-installed-policy-evidence-");
       const path = "authored.json";
       const contents = "{}\n";
@@ -209,6 +231,7 @@ for (const kind of ["selected-files", "stdin"]) {
           },
           {
             versions: installedVersions,
+            coreSourceInputsSha256,
             defaultPolicySha256: absencePolicy.defaultPolicySha256,
             sources: [[path, contents]],
             terminal: { type: "selection-terminal", qualityPassed: true },
@@ -256,7 +279,8 @@ for (const kind of ["selected-files", "stdin"]) {
   );
 }
 
-test("installed check proof requires the complete correlated stream and exact requested input", (t) => {
+test("installed check proof requires the complete correlated stream and exact requested input", async (t) => {
+  const coreSourceInputsSha256 = await verifiedNativeSourceInputs();
   const root = temporaryDirectory(t, "json-installed-checked-evidence-");
   const path = "authored.json";
   const physical = '{\n  "physical": true\n}\n';
@@ -308,6 +332,7 @@ test("installed check proof requires the complete correlated stream and exact re
     };
     const evidence = {
       versions: installedVersions,
+      coreSourceInputsSha256,
       defaultPolicySha256: absencePolicy.defaultPolicySha256,
       sources: [[path, stdin ?? physical]],
       terminal: {
@@ -319,10 +344,16 @@ test("installed check proof requires the complete correlated stream and exact re
     const read = (result) =>
       readInstalledCliEvidence(result, request, evidence);
     read(checked);
+    if (policy === "repository")
+      rejectSubstitutedNativeComponent(checked, coreSourceInputsSha256, read);
     const records = checked.stdout
       .trimEnd()
       .split("\n")
       .map((line) => JSON.parse(line));
+    if (policy === "explicit-contract")
+      assert.ok(
+        records.every((event) => event.coreSourceInputsSha256 === undefined),
+      );
     const withRecords = (events) => ({
       ...checked,
       stdout: events.map((event) => JSON.stringify(event)).join("\n") + "\n",
@@ -345,7 +376,8 @@ test("installed check proof requires the complete correlated stream and exact re
   }
 });
 
-test("installed bulk proof binds the actual candidate, written bytes and named operation", (t) => {
+test("installed bulk proof binds the actual candidate, written bytes and named operation", async (t) => {
+  const coreSourceInputsSha256 = await verifiedNativeSourceInputs();
   const root = temporaryRepository(t, "json-installed-bulk-evidence-");
   const path = "authored.json";
   const before = '{"label":"e\\u0301"}';
@@ -375,6 +407,7 @@ test("installed bulk proof binds the actual candidate, written bytes and named o
   );
   const evidence = {
     versions: installedVersions,
+    coreSourceInputsSha256,
     defaultPolicySha256: absencePolicy.defaultPolicySha256,
     sources: [[path, before]],
     candidates: [[path, formatted]],
@@ -388,6 +421,11 @@ test("installed bulk proof binds the actual candidate, written bytes and named o
     },
   };
   readInstalledCliEvidence(formattedResult, request, evidence);
+  rejectSubstitutedNativeComponent(
+    formattedResult,
+    coreSourceInputsSha256,
+    (result) => readInstalledCliEvidence(result, request, evidence),
+  );
   assert.equal(readFileSync(join(root, path), "utf8"), formatted);
   assert.throws(
     () =>
@@ -424,7 +462,8 @@ test("installed bulk proof binds the actual candidate, written bytes and named o
   );
 });
 
-test("installed named preview uses the same frozen policy and full candidate evidence", (t) => {
+test("installed named preview uses the same frozen policy and full candidate evidence", async (t) => {
+  const coreSourceInputsSha256 = await verifiedNativeSourceInputs();
   const root = temporaryDirectory(t, "json-installed-preview-evidence-");
   const path = "authored.json";
   const before = '{"n":1.00}';
@@ -445,33 +484,37 @@ test("installed named preview uses the same frozen policy and full candidate evi
     ],
     { cwd: root, encoding: "utf8", windowsHide: true, timeout: 10000 },
   );
-  readInstalledCliEvidence(
-    result,
-    {
-      operation: "format",
-      requestId,
-      kind: "selected-files",
-      policy: "repository",
-      files: [path],
-      root: realpathSync(root),
-      selectionBasis: "named",
-      dryRun: true,
-    },
-    {
-      versions: installedVersions,
-      defaultPolicySha256: absencePolicy.defaultPolicySha256,
-      sources: [[path, before]],
-      candidates: [[path, after]],
-      terminal: {
-        type: "format-preview-terminal",
-        complete: true,
-        preflightComplete: true,
-        sourceObservationsComplete: true,
-        selectedPathCount: "1",
-        changedPathCount: "1",
+  const read = (observed) =>
+    readInstalledCliEvidence(
+      observed,
+      {
+        operation: "format",
+        requestId,
+        kind: "selected-files",
+        policy: "repository",
+        files: [path],
+        root: realpathSync(root),
+        selectionBasis: "named",
+        dryRun: true,
       },
-    },
-  );
+      {
+        versions: installedVersions,
+        coreSourceInputsSha256,
+        defaultPolicySha256: absencePolicy.defaultPolicySha256,
+        sources: [[path, before]],
+        candidates: [[path, after]],
+        terminal: {
+          type: "format-preview-terminal",
+          complete: true,
+          preflightComplete: true,
+          sourceObservationsComplete: true,
+          selectedPathCount: "1",
+          changedPathCount: "1",
+        },
+      },
+    );
+  read(result);
+  rejectSubstitutedNativeComponent(result, coreSourceInputsSha256, read);
   assert.equal(readFileSync(join(root, path), "utf8"), before);
 });
 

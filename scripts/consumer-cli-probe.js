@@ -266,6 +266,7 @@ export function readInstalledCliEvidence(
   {
     versions,
     defaultPolicySha256,
+    coreSourceInputsSha256,
     sources,
     terminal: expected,
     candidates = [],
@@ -283,7 +284,9 @@ export function readInstalledCliEvidence(
     .slice(0, -1)
     .split("\n")
     .map((line) => JSON.parse(line));
+  const opening = events[0];
   const originalIdentities = sources.map(byteIdentity);
+  assert.match(coreSourceInputsSha256, /^[a-f0-9]{64}$/u);
   const scope = {
     kind: request.kind,
     policy: request.policy,
@@ -306,9 +309,17 @@ export function readInstalledCliEvidence(
     if (event.operationScope !== undefined)
       assert.deepEqual(event.operationScope, scope);
     observer.accept(event);
+    if (
+      event.coreSourceInputsSha256 !== undefined ||
+      (event === opening && request.policy === "repository")
+    )
+      assert.equal(
+        event.coreSourceInputsSha256,
+        coreSourceInputsSha256,
+        "Installed CLI observed a different verified native component",
+      );
   }
   const terminal = observer.finish({ status: result.status, complete: true });
-  const opening = events[0];
   if (request.policy === "repository") {
     assertInstalledPolicyDigest(opening, defaultPolicySha256);
     assert.deepEqual(
@@ -392,6 +403,7 @@ export function qualifyMinimalCli({
   timeout,
   packageVersion,
   versions,
+  coreSourceInputsSha256,
 }) {
   const metadataBytes = readFileSync(join(root, "package.json")),
     metadata = JSON.parse(metadataBytes),
@@ -516,6 +528,7 @@ export function qualifyMinimalCli({
     return readInstalledCliEvidence(result, request, {
       versions,
       defaultPolicySha256,
+      coreSourceInputsSha256,
       ...evidence,
     });
   };

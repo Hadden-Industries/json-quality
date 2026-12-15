@@ -404,8 +404,17 @@ const report = {
   trials: [],
   progressPath,
 };
-for (const [variant, source] of variants)
+for (const [variant, source] of variants) {
   report.subjects[variant] = await subjectIdentity(source);
+  const cohort = JSON.parse(
+    await readFile(join(source, "schemas/contract-cohort.json"), "utf8"),
+  );
+  assert.ok(
+    Number.isSafeInteger(cohort.eventSchemaVersion) &&
+      cohort.eventSchemaVersion > 0,
+  );
+  report.subjects[variant].eventSchemaVersion = cohort.eventSchemaVersion;
+}
 
 function invocation(spec, variant, root, id) {
   const common = ["--root", root, "--ndjson", "--request-id", id];
@@ -431,22 +440,111 @@ function invocation(spec, variant, root, id) {
     ...(spec.targets ?? ["a.json"]),
   ];
 }
-function validate(sample, spec, variant, manifest, actual) {
+const record = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const count = (value) => Number.isSafeInteger(value) && value >= 0;
+const decimal = (value) =>
+  typeof value === "string" && /^(0|[1-9][0-9]*)$/u.test(value);
+const counts = (value) => record(value) && Object.values(value).every(count);
+const paths = (value) =>
+  Array.isArray(value) && value.every((path) => typeof path === "string");
+
+function observationCounters(sample, spec) {
+  const { native } = sample;
+  const nativeMeasures = [
+    "originalCaptures",
+    "transformedCaptures",
+    "retainedPhysical",
+    "boundCandidates",
+  ];
+  return (
+    [
+      "stdoutEventBytes",
+      "workerStarts",
+      "otherProcessStarts",
+      "candidateCount",
+      "sampleScratchPeakBytes",
+      "processHighWaterRssBytes",
+      "bodyOpens",
+      "unrelatedBodyOpens",
+      "unrelatedBodyReadBytes",
+      "unrelatedSentinelBodyReadBytes",
+      ...(spec.scope === "selected" ? ["unrequestedFixtureOpens"] : []),
+    ].every((key) => count(sample[key])) &&
+    ["nativeManagedEventPeakBytes", "nativeScratchEventPeakBytes"].every(
+      (key) =>
+        decimal(sample[key]) || (spec.exit === 2 && sample[key] === null),
+    ) &&
+    sample.externalProviderCalls === null &&
+    counts(sample.targetBodyReadBytes) &&
+    counts(sample.eventCounts) &&
+    paths(sample.openedTargets) &&
+    paths(sample.dataDirectories) &&
+    paths(sample.replacements) &&
+    Array.isArray(sample.git) &&
+    sample.git.every(
+      (entry) =>
+        record(entry) &&
+        typeof entry.operation === "string" &&
+        count(entry.code) &&
+        record(entry.outputBytes) &&
+        ["stdout", "stderr"].every(
+          (key) =>
+            count(entry.outputBytes[key]) || entry.outputBytes[key] === null,
+        ),
+    ) &&
+    record(native) &&
+    nativeMeasures.every(
+      (key) =>
+        record(native[key]) &&
+        count(native[key].count) &&
+        count(native[key].bytes),
+    ) &&
+    [
+      "captureAttempts",
+      "nativeAcknowledgements",
+      "closedCensuses",
+      "closedCensusMembers",
+    ].every((key) => count(native[key])) &&
+    counts(native.providerRegistrations) &&
+    [
+      "retainedIdentities",
+      "candidateIdentities",
+      "acknowledgedBoundIdentities",
+    ].every((key) => record(native[key]))
+  );
+}
+
+function validate(sample, spec, variant, manifest, actual, call) {
   const issues = [];
   const targets = spec.targets ?? ["a.json"];
   const expectedExit = spec.exit ?? 0;
   const operation = spec.operation ?? "format";
+  if (!record(sample) || !observationCounters(sample, spec))
+    return ["invalid observation counter or measurement shape"];
   if (!Number.isFinite(sample.commandMs) || sample.commandMs < 0)
     issues.push("Invalid command duration");
   if (sample.exit !== expectedExit)
     issues.push("expected exit " + expectedExit + ", observed " + sample.exit);
-  if (!sample.scratchSettled || sample.scratchSampleError)
+  if (sample.scratchSettled !== true || sample.scratchSampleError !== null)
     issues.push("scratch did not settle cleanly");
-  if (sample.eventIdMismatch || !sample.eventParseComplete)
-    issues.push("invalid output identity or framing");
+  if (
+    !call ||
+    sample.id !== call.id ||
+    !isDeepStrictEqual(sample.argv, call.argv) ||
+    sample.final?.requestId !== call.id ||
+    sample.final?.schemaVersion !==
+      report.subjects[variant].eventSchemaVersion ||
+    sample.eventCounts[sample.final?.type] !== 1 ||
+    sample.eventIdMismatch !== false ||
+    sample.eventParseComplete !== true ||
+    sample.stdoutEventBytes === 0 ||
+    !/^[0-9a-f]{64}$/u.test(sample.stdoutEventSha256)
+  )
+    issues.push("invalid output request identity or framing");
   if (sample.workerStarts > 0)
     issues.push("observer cannot see worker isolate file access");
-  if (sample.progressError)
+  if (sample.progressError !== null)
     issues.push("progress observer failed: " + sample.progressError);
   if (spec.refusal) {
     if (
@@ -480,7 +578,10 @@ function validate(sample, spec, variant, manifest, actual) {
       )
     )
       issues.push("selected route registered nonphysical providers");
-    const peers = sample.openedTargets.filter(
+    const peers = [
+      ...sample.openedTargets,
+      ...Object.keys(sample.targetBodyReadBytes),
+    ].filter(
       (name) =>
         manifest.manifest.some((member) => member.path === name) &&
         name !== ".json-quality.json" &&
@@ -488,17 +589,27 @@ function validate(sample, spec, variant, manifest, actual) {
     );
     if (peers.length)
       issues.push("selected route opened an unrequested fixture peer");
-    if (sample.unrequestedFixtureOpens || sample.dataDirectories.length)
+    if (
+      sample.unrequestedFixtureOpens !== 0 ||
+      sample.unrelatedBodyOpens !== 0 ||
+      sample.unrelatedBodyReadBytes !== 0 ||
+      sample.dataDirectories.length !== 0
+    )
       issues.push(
         "selected route opened unrelated data or traversed the data tree",
       );
     if (
       spec.standalone &&
-      (!sample.gitUnavailable || sample.git.length || sample.otherProcessStarts)
+      (sample.gitUnavailable !== true ||
+        sample.git.length ||
+        sample.otherProcessStarts)
     )
       issues.push("standalone selected route launched a process");
   }
-  if (spec.scope === "repository" && !sample.unrelatedSentinelBodyReadBytes)
+  if (
+    spec.scope === "repository" &&
+    sample.unrelatedSentinelBodyReadBytes === 0
+  )
     issues.push(
       "repository control did not independently read the sentinel body",
     );
@@ -508,14 +619,20 @@ function validate(sample, spec, variant, manifest, actual) {
       : operation === "normalize"
         ? "normalization-preview-terminal"
         : "format-preview-terminal";
-    if (sample.final?.type !== final || !sample.final.complete)
+    if (
+      sample.final?.type !== final ||
+      sample.final.complete !== true ||
+      sample.final.preflightComplete !== true ||
+      sample.final.sourceObservationsComplete !== true ||
+      (spec.write && sample.final.writesComplete !== true)
+    )
       issues.push("missing complete " + final);
     if (
-      variant === "candidate" &&
-      (sample.final?.operationScope?.kind !==
+      sample.final?.operationScope?.kind !==
         (spec.scope === "selected" ? "selected-files" : "repository") ||
-        sample.final.operationScope?.completeRepositoryCheck ||
-        sample.final.selectionBasis !== "named")
+      sample.final.operationScope?.policy !== "repository" ||
+      sample.final.operationScope?.completeRepositoryCheck !== false ||
+      (variant === "candidate" && sample.final.selectionBasis !== "named")
     )
       issues.push("wrong transform scope");
     if (
@@ -528,6 +645,7 @@ function validate(sample, spec, variant, manifest, actual) {
     if (spec.write) {
       const expected = spec.changed ? targets : [];
       if (
+        sample.final?.writtenPathCount !== String(expected.length) ||
         !isDeepStrictEqual(
           [...sample.replacements].sort(),
           [...expected].sort(),
@@ -542,8 +660,8 @@ function validate(sample, spec, variant, manifest, actual) {
       const fixture = manifest.selected.find((member) => member.path === name);
       if (variant === "candidate") {
         if (
-          !same(sample.deliveredCandidates[name], fixture.candidate) ||
-          sample.deliveredCandidates[name]?.originalSha256 !==
+          !same(sample.deliveredCandidates?.[name], fixture.candidate) ||
+          sample.deliveredCandidates?.[name]?.originalSha256 !==
             fixture.original.sha256 ||
           !same(sample.native.candidateIdentities[name], fixture.candidate)
         )
@@ -553,7 +671,7 @@ function validate(sample, spec, variant, manifest, actual) {
       }
       if (spec.write && spec.changed) {
         if (
-          !same(sample.written[name], fixture.candidate) ||
+          !same(sample.written?.[name], fixture.candidate) ||
           !same(
             sample.native.acknowledgedBoundIdentities[name],
             fixture.candidate,
@@ -569,15 +687,18 @@ function validate(sample, spec, variant, manifest, actual) {
         )
           issues.push("incorrect independent candidate digest for " + name);
       } else if (!spec.write && operation === "normalize") {
-        const changes = sample.normalizationChanges[name] ?? [];
+        const changes = sample.normalizationChanges?.[name];
         if (
+          !Array.isArray(changes) ||
           changes.length !== Number(spec.changed) ||
           changes.some(
-            ({ pointer, originalSha256, decodedSha256, normalizedSha256 }) =>
-              pointer !== "/label" ||
-              originalSha256 !== fixture.original.sha256 ||
-              decodedSha256 !== identify(Buffer.from("e\u0301")).sha256 ||
-              normalizedSha256 !== identify(Buffer.from("é")).sha256,
+            (change) =>
+              !record(change) ||
+              change.pointer !== "/label" ||
+              change.originalSha256 !== fixture.original.sha256 ||
+              change.decodedSha256 !==
+                identify(Buffer.from("e\u0301")).sha256 ||
+              change.normalizedSha256 !== identify(Buffer.from("é")).sha256,
           )
         )
           issues.push("incorrect NFC preview span evidence for " + name);
@@ -596,13 +717,31 @@ function validate(sample, spec, variant, manifest, actual) {
   }
   if (spec.check) {
     const selection = spec.scope === "selected";
+    const final = sample.final;
     if (
-      sample.final?.type !==
+      final?.type !==
         (selection ? "selection-terminal" : "execution-terminal") ||
-      sample.final?.operationScope?.kind !==
+      final?.operationScope?.kind !==
         (selection ? "selected-files" : "repository") ||
-      sample.final?.operationScope?.completeRepositoryCheck !== !selection ||
-      sample.final?.contractSatisfied !== (expectedExit === 0)
+      final.operationScope?.policy !== "repository" ||
+      final.operationScope.completeRepositoryCheck !== !selection ||
+      ((variant === "candidate" || final.operation !== undefined) &&
+        final.operation !== "check") ||
+      final.contractSatisfied !== (expectedExit === 0) ||
+      final.qualityPassed !== (expectedExit === 0) ||
+      final.diagnosticsComplete !== true ||
+      final.sourceObservationsComplete !== true ||
+      (selection
+        ? final.complete !== true ||
+          final.inputKind !== "physical" ||
+          final.policyObservationComplete !== true ||
+          final.inputComplete !== undefined
+        : final.inventoryComplete !== true ||
+          final.linkedExpectationsComplete !== true ||
+          final.domainComplete !== false ||
+          final.inventoryMemberCount !== String(manifest.manifest.length) ||
+          final.excludedSourceCount !== "0" ||
+          final.prunedDirectoryCount !== "0")
     )
       issues.push("missing complete check verdict in the expected scope");
     if (
@@ -821,39 +960,46 @@ async function runCase(variant, source, spec, repetition) {
     if (measured.length !== calls.length)
       run.issues.push("Probe stopped before all planned calls were observed");
     for (const [index, sample] of measured.entries()) {
-      assert.equal(sample.id, calls[index].id);
-      const delivered = inherited.get(sample.id);
-      if (delivered) {
-        assert.equal(sample.exit, 2);
-        assert.equal(
-          sample.stdoutEventBytes,
-          0,
-          "Cannot order mixed inherited and direct output",
-        );
+      const call = calls[index];
+      const delivered = inherited.get(call?.id);
+      if (
+        delivered &&
+        sample?.id === call.id &&
+        sample.exit === 2 &&
+        sample.stdoutEventBytes === 0 &&
+        sample.final === undefined &&
+        record(sample.eventCounts) &&
+        Object.keys(sample.eventCounts).length === 0
+      ) {
         sample.final = delivered.event;
         sample.eventCounts.failure = 1;
         sample.stdoutEventBytes = delivered.bytes.length;
         sample.stdoutEventSha256 = identify(delivered.bytes).sha256;
         inherited.delete(sample.id);
       }
-      const issues = validate(sample, spec, variant, manifest, actual);
+      const issues = validate(sample, spec, variant, manifest, actual, call);
       const selectedInputBytes = manifest.manifest
         .filter((member) => (spec.targets ?? ["a.json"]).includes(member.path))
         .reduce((total, member) => total + member.bytes, 0);
-      const selectedCapturedBytes = (spec.targets ?? ["a.json"]).reduce(
-        (total, name) => total + (sample.targetBodyReadBytes[name] ?? 0),
-        0,
-      );
+      const selectedCapturedBytes = counts(sample?.targetBodyReadBytes)
+        ? (spec.targets ?? ["a.json"]).reduce(
+            (total, name) => total + (sample.targetBodyReadBytes[name] ?? 0),
+            0,
+          )
+        : null;
+      const nativeRetained = sample?.native?.retainedPhysical?.bytes;
       run.samples.push({
+        ...(record(sample) ? sample : { observation: sample }),
         temperature: index ? "warm-process" : "new-process",
         selectedInputBytes,
-        selectedReadAmplification: selectedInputBytes
-          ? selectedCapturedBytes / selectedInputBytes
-          : null,
-        nativeRetainedAmplification: selectedInputBytes
-          ? sample.native.retainedPhysical.bytes / selectedInputBytes
-          : null,
-        ...sample,
+        selectedReadAmplification:
+          selectedInputBytes && count(selectedCapturedBytes)
+            ? selectedCapturedBytes / selectedInputBytes
+            : null,
+        nativeRetainedAmplification:
+          selectedInputBytes && count(nativeRetained)
+            ? nativeRetained / selectedInputBytes
+            : null,
         issues,
       });
     }

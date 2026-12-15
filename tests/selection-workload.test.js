@@ -361,10 +361,96 @@ const tinyCorpus = [
   "3",
 ];
 
+for (const [label, target, mutation, reason] of [
+  [
+    "selected completeness and request correlation",
+    "selected-check-invalid-peer",
+    'samples[0].final.complete = false; samples[1].final.requestId = "other-request";',
+    [/complete check verdict/u, /request identity/u],
+  ],
+  [
+    "repository inventory and observation closure",
+    "full-check-positive",
+    "samples[0].final.inventoryComplete = false; delete samples[1].final.sourceObservationsComplete;",
+    [/complete check verdict/u, /complete check verdict/u],
+  ],
+  [
+    "unrelated bytes and a missing isolation counter",
+    "selected-check-invalid-peer",
+    "samples[0].unrelatedBodyReadBytes = 1; delete samples[1].unrequestedFixtureOpens;",
+    [/unrelated data/u, /invalid observation counter/u],
+  ],
+]) {
+  test(
+    "benchmark rejects " + label + " while retaining both samples",
+    async (t) => {
+      const observer = join(
+        temporaryDirectory(t, "json-selection-invalid-evidence-"),
+        "evidence.cjs",
+      );
+      const supervisor = fileURLToPath(
+        new URL("../scripts/observe-process-tree.py", import.meta.url),
+      );
+      await writeFile(
+        observer,
+        [
+          'const {spawnSync} = require("node:child_process");',
+          'const result = spawnSync(process.env.PYTHON || "python", [' +
+            JSON.stringify(supervisor) +
+            ', ...process.argv.slice(2)], {stdio:["ignore","pipe","inherit"], encoding:"utf8", windowsHide:true});',
+          "process.exitCode = result.status ?? 1;",
+          'if (result.status !== 0) { process.stdout.write(result.stdout ?? ""); return; }',
+          "const tree = JSON.parse(result.stdout);",
+          'const marker = "@@selection-report@@";',
+          'const lines = tree.stdout.split("\\n");',
+          "const index = lines.findIndex(line => line.startsWith(marker));",
+          "const samples = JSON.parse(lines[index].slice(marker.length));",
+          "if (samples[0].id.includes(" +
+            JSON.stringify(target) +
+            ")) { " +
+            mutation +
+            " }",
+          "lines[index] = marker + JSON.stringify(samples);",
+          'tree.stdout = lines.join("\\n");',
+          'process.stdout.write(JSON.stringify(tree) + "\\n");',
+        ].join("\n"),
+      );
+      const { child, report } = await trial(t, [
+        ...(target.startsWith("selected") ? ["--selected-only"] : []),
+        "--python",
+        process.execPath,
+        "--tree-observer",
+        observer,
+      ]);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(report.stopped.case, target);
+      const trialResult = report.trials.at(-1);
+      assert.equal(trialResult.case, target);
+      assert.equal(trialResult.processDomain.quiescence, "passed");
+      assert.equal(trialResult.samples.length, 2);
+      for (const [i, sample] of trialResult.samples.entries())
+        assert.match(sample.issues.join(" "), reason[i]);
+      for (const summary of report.summaries.filter(
+        ({ case: name }) => name === target,
+      )) {
+        assert.equal(summary.observed, 1);
+        assert.equal(summary.accepted, 0);
+        assert.deepEqual(timingRange(summary), [null, null, null]);
+      }
+    },
+  );
+}
+
 test("unchanged corpus is verified before reuse and separately from measurement", async (t) => {
   const { child, report } = await trial(t, [...tinyCorpus, "--selected-only"]);
   assert.equal(child.status, 0, child.stderr + JSON.stringify(report.stopped));
   assert.ok(report.trials.length > 1);
+  const noop = report.trials.find(
+    (trial) => trial.case === "selected-nfc-preview-noop",
+  );
+  assert.ok(noop.samples.length);
+  for (const sample of noop.samples)
+    assert.deepEqual(sample.normalizationChanges["a.json"], []);
   for (const result of report.trials) {
     assert.equal(result.fixture.reusedCorpus, true);
     assert.equal(result.corpusVerification.status, "passed");

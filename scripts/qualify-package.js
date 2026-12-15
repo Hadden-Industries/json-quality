@@ -352,6 +352,7 @@ try {
     timeout: budgets.read,
     packageVersion: provenance.version,
     versions,
+    coreSourceInputsSha256: direct.sourceInputsSha256,
   });
   assert.equal(
     minimalCli.policyInputsSha256,

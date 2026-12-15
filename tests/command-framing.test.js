@@ -12,31 +12,41 @@ import { temporaryDirectory } from "./temporary-directory.js";
 
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 
-function receipt(t, path, input, expected) {
+function receipt(
+  t,
+  path,
+  input,
+  { raw = false, contract = {}, status = 1 } = {},
+) {
   const root = temporaryDirectory(t, "cli-source-framing-");
   const request = {
     operation: "check",
     requestId: "framing",
-    ...(expected
+    ...(raw
       ? {
           kind: "stdin",
           policy: "explicit-contract",
           stdinPath: path,
-          stdinFormat: "json",
-          stdinExpected: expected,
-          stdinPresentation: "prettier-json",
+          stdinFormat: path.endsWith(".jsonl") ? "jsonl" : "json",
+          stdinExpected: contract.expected,
+          stdinPresentation: contract.formatContract,
+          stdinNormalization: contract.normalization,
+          stdinIdentity: () => ({
+            sha256: createHash("sha256").update(input).digest("hex"),
+            byteLength: String(Buffer.byteLength(input)),
+          }),
         }
       : { kind: "selected-files", policy: "repository", files: [path] }),
   };
-  if (!expected) writeFileSync(join(root, path), input);
-  const args = expected
+  if (!raw) writeFileSync(join(root, path), input);
+  const args = raw
     ? [
         "--stdin",
         "--raw",
         "--stdin-filepath",
         path,
         "--contract",
-        JSON.stringify({ allowSourceRewrites: false, expected }),
+        JSON.stringify(contract),
       ]
     : ["--", path];
   const child = spawnSync(
@@ -45,21 +55,21 @@ function receipt(t, path, input, expected) {
     {
       cwd: root,
       encoding: "utf8",
-      input: expected ? input : undefined,
+      input: raw ? input : undefined,
       timeout: 30000,
       windowsHide: true,
     },
   );
   assert.ifError(child.error);
-  assert.equal(child.status, 1, child.stdout + child.stderr);
+  assert.equal(child.status, status, child.stdout + child.stderr);
   const events = child.stdout.trim().split("\n").map(JSON.parse);
-  const replay = (records = events) => {
+  const replay = (records = events, exit = status) => {
     const reader = commandEvidence(request);
     for (const event of records) {
       assert.ok(validateJsonQualityEvent(event));
       reader.accept(event);
     }
-    return reader.finish({ status: 1, complete: true });
+    return reader.finish({ status: exit, complete: true });
   };
   replay();
   return { events, replay };
@@ -74,7 +84,10 @@ test("whole-document byte refusal excludes body findings but permits a closing e
     byteLength: "2",
     diagnostics: [],
   };
-  const aggregate = receipt(t, path, "\ufeff1\n", expected);
+  const aggregate = receipt(t, path, "\ufeff1\n", {
+    raw: true,
+    contract: { allowSourceRewrites: false, expected },
+  });
   assert.deepEqual(
     aggregate.events
       .filter((event) => event.type === "finding")
@@ -143,5 +156,95 @@ test("JSON Lines token coordinates can advance over CR but cannot precede their 
     assert.equal(finding.line, input.includes("\r") ? "3" : "2");
     Object.assign(finding, { line: "1", endLine: "1" });
     assert.throws(() => replay(), /evidence/iu);
+  }
+});
+
+test("an ordinary JSON document with an exact empty input identity cannot parse", (t) => {
+  const empty = receipt(t, "a.json", "", { raw: true });
+  assert.ok(empty.events.some((event) => event.phase === "syntax"));
+  const good = receipt(t, "a.json", "1\n", { raw: true, status: 0 });
+  const source = empty.events.find((event) => event.type === "source");
+  const terminal = structuredClone(
+    good.events.find((event) => event.type === "terminal"),
+  );
+  terminal.source = source.source;
+  terminal.sourceSha256 = source.source.sha256;
+  assert.throws(() => empty.replay([source, terminal], 0), /evidence/iu);
+});
+
+test("byte, framing, syntax, presentation and expectation findings cannot claim tokens", (t) => {
+  const bom = "\ufeff1\n";
+  const expected = {
+    sha256: createHash("sha256").update(bom).digest("hex"),
+    byteLength: String(Buffer.byteLength(bom)),
+    diagnostics: [
+      {
+        severity: "error",
+        phase: "bytes",
+        ruleId: null,
+        messageId: "invalid-utf8-or-bom",
+        line: "1",
+        column: "1",
+        endLine: "1",
+        endColumn: "1",
+      },
+    ],
+  };
+  const contract = { allowSourceRewrites: false, expected };
+  for (const [path, input, phase, options] of [
+    ["a.json", bom, "bytes", { raw: true, contract, status: 0 }],
+    ["a.jsonl", "1\n\ufeff2\n", "bytes"],
+    ["a.jsonl", "1\n\n", "framing"],
+    ["a.jsonl", "", "framing"],
+    ["a.json", "{", "syntax"],
+    ["a.json", "1", "presentation"],
+    ["a.json", "2\n", "expectation", { raw: true, contract }],
+  ]) {
+    const { events, replay } = receipt(t, path, input, options);
+    const index = events.findIndex((event) => event.phase === phase);
+    assert.ok(index >= 0, phase);
+    const value = {
+      kind: "value",
+      referenceId: events[index].source.referenceId.replace(
+        /:source:\d+$/u,
+        ":value:1",
+      ),
+    };
+    for (const fields of [{ value }, { arguments: { priorValue: value } }]) {
+      const copy = structuredClone(events);
+      Object.assign(copy[index], fields);
+      assert.throws(() => replay(copy), /evidence/iu);
+    }
+  }
+});
+
+test("both NFC collision representations keep prior coordinates inside the record", (t) => {
+  for (const [normalization, phase] of [
+    ["preserve", "risk"],
+    ["NFC", "finding"],
+  ]) {
+    for (const carriage of ["", "\r"]) {
+      const input = "1\n{" + carriage + '"é":1,"e\u0301":2}\n';
+      const { events, replay } = receipt(t, "a.jsonl", input, {
+        raw: true,
+        contract: { normalization },
+        status: normalization === "preserve" && !carriage ? 0 : 1,
+      });
+      const collision = events.find((event) =>
+        phase === "risk"
+          ? event.type === "nfc-key-collision-risk"
+          : event.messageId === "collision",
+      );
+      assert.equal(collision.record, "2");
+      const previous = collision.arguments ?? collision;
+      const line = carriage ? "3" : "2";
+      assert.equal(previous.priorLine, line);
+      assert.equal(previous.priorEndLine, line);
+      for (const key of ["priorLine", "priorEndLine"]) {
+        previous[key] = "1";
+        assert.throws(() => replay(), /evidence/iu);
+        previous[key] = line;
+      }
+    }
   }
 });

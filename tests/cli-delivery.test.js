@@ -910,6 +910,47 @@ test("named and repository previews retain ordered token bounds across page boun
   }
 });
 
+test("NFC preview claims fit the candidate and identify the original escaped key", (t) => {
+  const root = temporaryDirectory(t, "preview-token-");
+  const request = {
+    operation: "normalize",
+    kind: "selected-files",
+    files: ["a.json"],
+    dryRun: true,
+    selectionBasis: "named",
+  };
+  const preview = (text) => {
+    writeFileSync(join(root, "a.json"), text);
+    const records = stream(root, ["normalize", "--dry-run", "a.json"]);
+    replay(request, records);
+    return records;
+  };
+  const mutate = (records, index, patch) => {
+    const list = structuredClone(records);
+    const spans = list.filter((e) => e.type === "normalization-preview-change");
+    Object.assign(spans[index], patch);
+    const digest = normalizationSequence();
+    for (const span of spans) digest.add(span);
+    list.find(
+      (e) => e.candidateKind === "physical",
+    ).normalizationChangesSha256 = digest.digest();
+    assert.throws(() => replay(request, list), JSON.stringify(patch));
+  };
+  const multiple = preview('["e\u0301","o\u0308"]\n');
+  mutate(multiple, 0, { normalizedByteLength: "200" });
+  mutate(multiple, 0, { decodedByteLength: "2" });
+  const keys = preview('{"a~/e\u0301":1}\n');
+  assert.equal(
+    keys.find((e) => e.type === "normalization-preview-change").pointer,
+    "/a~0~1e\u0301",
+  );
+  for (const pointer of ["/other", ""]) mutate(keys, 0, { pointer });
+  const short = preview('"\u0340"');
+  const finding = short.find((e) => e.messageId === "unnormalized");
+  finding.endColumn = String(BigInt(finding.column) + 4n);
+  assert.throws(() => replay(request, short));
+});
+
 test("physical checks and stdin never assert logical provider linkage", (t) => {
   const root = temporaryRepository(t, "physical-linkage-");
   writeFileSync(join(root, "data.json"), "1\n");
@@ -1047,6 +1088,8 @@ test("linked value reuse preserves decoded content and valid optional string met
   replay(request, records);
   for (const [name, update] of [
     ["c.json", { referenceId: handle(records, "a.json").referenceId }],
+    ["a.json", { nfcAvailable: false }],
+    ["a.json", { nfcByteLength: "0" }],
     ["a.json", { rawByteLength: "1" }],
     ["d.json", { rawByteLength: "5" }],
     ["d.json", { rawByteLength: "25" }],
@@ -1250,6 +1293,120 @@ test("a single record can share its bytes with a document and repeated linked al
   assert.throws(() => accept(records, 1));
 });
 
+test("silent selected sources reserve values before any following diagnostics", (t) => {
+  const root = temporaryDirectory(t, "value-floor-");
+  for (const [first, body, id] of [
+    ["first.json", "1\n", "1"],
+    ["first.jsonl", "0\n1\n", "2"],
+  ]) {
+    writeFileSync(join(root, first), body);
+    writeFileSync(join(root, "b.json"), '"e\u0301"\n');
+    const request = {
+      operation: "check",
+      kind: "selected-files",
+      files: [first, "b.json"],
+    };
+    const child = run(root, [
+      "check",
+      "--ndjson",
+      "--request-id",
+      "bind",
+      first,
+      "b.json",
+    ]);
+    assert.equal(child.status, 1, child.stderr);
+    const list = child.stdout.trim().split("\n").map(JSON.parse);
+    replay(request, list, 1);
+    const finding = list.find((e) => e.messageId === "unnormalized");
+    for (const value of [finding.value, finding.arguments.value.reference])
+      value.referenceId = value.referenceId.replace(/[0-9]+$/u, id);
+    assert.throws(() => replay(request, list, 1));
+  }
+});
+
+test("distinct linked handles reconcile decoded bytes and disjoint source intervals", (t) => {
+  const { records, accept } = checkLinkedFixture(
+    t,
+    {
+      "source.json":
+        '{\n  "x": "1\\n2\\n",\n  "y": "1\\n2\\n",\n  "z": "1\\n"\n}\n',
+    },
+    [
+      ["one.jsonl", "source.json", "/x", "1\n2\n"],
+      ["two.jsonl", "source.json", "/y", "1\n2\n"],
+      ["other.json", "source.json", "/z", "1\n"],
+    ],
+  );
+  const terminal = (list, path) =>
+    list.find((e) => e.linkage && e.path === path);
+  const changed = structuredClone(records);
+  for (const event of changed)
+    if (event.path === "two.jsonl") {
+      event.path = "two.json";
+      delete event.recordCount;
+    }
+  assert.throws(() => accept(changed));
+  for (const [path, offset, rawByteLength] of [
+    ["one.jsonl", "9", "8"],
+    ["two.jsonl", "26", "8"],
+    ["other.json", "43", "5"],
+  ]) {
+    Object.assign(terminal(records, path).linkage.value, {
+      sourceByteOffset: offset,
+      rawByteLength,
+    });
+  }
+  accept(records);
+  for (const offset of ["9", "12", "27"]) {
+    const copy = structuredClone(records);
+    terminal(copy, "other.json").linkage.value.sourceByteOffset = offset;
+    assert.throws(() => accept(copy));
+  }
+});
+
+test("ordinary diagnostic roles exclude numeric and key handles from linked strings", (t) => {
+  const root = temporaryRepository(t, "value-roles-");
+  writeFileSync(
+    join(root, "a.json"),
+    '{"bad":9007199254740993,"bad":1,"data":"1\\n"}',
+  );
+  const entry = new URL("../src/cli.js", import.meta.url).href;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {runJsonQualityCli} from ${JSON.stringify(entry)};
+    import {createHash} from "node:crypto";
+    process.exitCode=await runJsonQualityCli(["check","--ndjson","--request-id","bind"],{logicalProviders:[{
+      definition:{id:"part",minimumDocuments:1,containerPaths:["a.json"]},
+      async *inventory(){yield {path:"child.json",containerPath:"a.json",pointer:"/data",encoding:"utf8",byteLength:"2",
+        sha256:createHash("sha256").update("1\\n").digest("hex")};}
+    }]});
+  `,
+    ],
+    { cwd: root, windowsHide: true, encoding: "utf8", timeout: 30000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 1, child.stderr);
+  const list = child.stdout.trim().split("\n").map(JSON.parse);
+  const request = {
+    operation: "check",
+    kind: "repository",
+    hasLogicalProviders: true,
+  };
+  replay(request, list, 1);
+  for (const role of [
+    list.find((e) => e.arguments?.value?.representation === "number-lexeme"),
+    list.find((e) => e.messageId === "duplicateKey"),
+  ]) {
+    const copy = structuredClone(list);
+    copy.find((e) => e.linkage).linkage.value = role.value;
+    assert.throws(() => replay(request, copy, 1));
+  }
+});
+
 test("intervening parsed documents reserve at least one root per record", (t) => {
   for (const [file, body] of [
     ["b.json", "0\n"],
@@ -1307,6 +1464,8 @@ test("linked string positions and aliases respect JSON Lines delimiters", (t) =>
   for (const change of [
     { sourceByteOffset: "0" },
     { rawByteLength: "6" },
+    { ordinal: "200" },
+    { referenceId: descriptor(records).referenceId.replace(/[0-9]+$/u, "1") },
     { sourceByteOffset: "4" },
   ]) {
     const copy = structuredClone(records);

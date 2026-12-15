@@ -243,6 +243,7 @@ export function commandEvidence(
       kind === "repository" && (hasLogicalProviders || hasNativeProviders),
     linkedInputs = providers && hasLogicalProviders ? new Map() : undefined,
     linkedValues = linkedInputs ? new Map() : undefined,
+    decodedInputs = linkedInputs ? new Map() : undefined,
     nonStrings = linkedInputs ? new Set() : undefined,
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
@@ -345,6 +346,8 @@ export function commandEvidence(
     if (
       sequence &&
       (lastCandidate.observedSpans !== lastCandidate.nfcCount ||
+        lastCandidate.candidateSize < lastCandidate.minimumSize ||
+        lastCandidate.candidateSize > lastCandidate.maximumSize ||
         sequence.digest() !== lastCandidate.normalizationChangesSha256)
     )
       invalid();
@@ -558,6 +561,9 @@ export function commandEvidence(
         lastCandidate = {
           path: event.path,
           normalizationChangesSha256: event.normalizationChangesSha256,
+          candidateSize: BigInt(event.source.byteLength),
+          minimumSize: BigInt(event.sourceByteLength),
+          maximumSize: BigInt(event.sourceByteLength),
           nfcCount: prior?.nfcCount ?? 0n,
           spans: prior?.spans,
           observedSpans: 0n,
@@ -669,10 +675,55 @@ export function commandEvidence(
       if (owner.firstValue !== undefined && owner.firstValue <= last) invalid();
       // Even if no value event was projected, parsing allocated at least
       // one root for every successful document or record.
-      if (owner.parsed) last += BigInt(owner.recordCount ?? 1);
+      if (owner.parsed) {
+        const preceding = last;
+        const records = BigInt(owner.recordCount ?? 1);
+        last += records;
+        // Distinct links follow the native token allocation order. Repeated
+        // aliases share one entry. Use the minimum feasible interval when
+        // a descriptor omits the spelling or position.
+        if (owner.tokens) {
+          owner.tokens.sort((/** @type {*} */ a, /** @type {*} */ b) =>
+            a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+          );
+          let end = 0n,
+            record = 1n;
+          for (const token of owner.tokens) {
+            const first = BigInt(token.record ?? record);
+            if (first < record || token.id < preceding + first + token.siblings)
+              invalid();
+            const minimum = 2n * (first - 1n) + token.prefix;
+            const start =
+              token.sourceByteOffset === undefined
+                ? end > minimum
+                  ? end
+                  : minimum
+                : BigInt(token.sourceByteOffset);
+            if (start < end || start < minimum) invalid();
+            end = start + token.span;
+            if (end > BigInt(owner.length)) invalid();
+            if (token.record !== undefined) {
+              record = first;
+              const following = token.id + records - first;
+              if (following > last) last = following;
+            }
+          }
+        }
+      }
       if (owner.lastValue !== undefined && owner.lastValue > last)
         last = owner.lastValue;
     }
+  }
+  function nonStringDiagnostic(/** @type {*} */ event) {
+    const representation = event.arguments?.value?.representation;
+    return (
+      event.type === "finding" &&
+      (representation === "number-lexeme" ||
+        representation === "source-json" ||
+        ["duplicateKey", "emptyKey", "whitespace", "collision"].includes(
+          event.messageId,
+        ))
+    );
   }
   function verifyEventValues(/** @type {*} */ event) {
     for (const reference of [
@@ -695,6 +746,8 @@ export function commandEvidence(
           ? event.arguments
           : undefined;
     if (nonStrings) {
+      if (event.value && nonStringDiagnostic(event))
+        nonStrings.add(valueNumber(event.value));
       // Native collision reports refer to two keys and their containing
       // object. None of those values can supply a logical string.
       if (collision) {
@@ -763,14 +816,22 @@ export function commandEvidence(
     // change when a replacement capture receives a new reference.
     const key = fingerprint(value.referenceId).toString("hex");
     const parent = fingerprint(container.referenceId).toString("hex");
-    const bound = linkedValues?.get(key) ?? { parent, length };
+    let bound = linkedValues?.get(key);
+    if (!bound) {
+      bound = { parent, length, id: number };
+      (owner.tokens ??= []).push(bound);
+    }
     if (bound.parent !== parent || bound.length !== length) invalid();
-    const alias = bound[link.encoding] ?? {
+    const alias = decodedInputs?.get(source.sha256) ?? {
       sha256: source.sha256,
       length: source.length,
     };
-    if (alias.sha256 !== source.sha256 || alias.length !== source.length)
+    if (
+      (bound[link.encoding] && bound[link.encoding] !== alias) ||
+      alias.length !== source.length
+    )
       invalid();
+    decodedInputs?.set(source.sha256, alias);
     const grammar = source.lines ? "linesParsed" : "documentParsed";
     if (alias[grammar] !== undefined && alias[grammar] !== event.parserComplete)
       invalid();
@@ -817,7 +878,11 @@ export function commandEvidence(
       if (bound[field] !== undefined && bound[field] !== observed) invalid();
       bound[field] = observed;
     }
-    if (bound.nfcAvailable === false && bound.nfcByteLength !== undefined)
+    if (
+      (bound.nfcAvailable === false && bound.nfcByteLength !== undefined) ||
+      (bound.nfcByteLength !== undefined &&
+        (bound.nfcByteLength === "0") !== (length === 0n))
+    )
       invalid();
     // Each LF between UTF-8 records has to be escaped in the containing
     // JSON string. Adjacent parsed container records each cost a value
@@ -828,25 +893,45 @@ export function commandEvidence(
     const total = BigInt(owner.recordCount ?? 1),
       available = BigInt(owner.length) - raw;
     const position = BigInt(bound.record ?? 1);
-    const offset = BigInt(bound.sourceByteOffset ?? 2n * (position - 1n));
+    const ordinal = BigInt(bound.ordinal ?? 0);
+    // A non-first sibling needs an enclosing collection, all preceding
+    // values and their separators, then a closing bracket after this value.
+    const prefix = ordinal === 0n ? 0n : 2n * ordinal + 1n;
+    const suffix = ordinal === 0n ? 0n : 1n;
+    const offset = BigInt(
+      bound.sourceByteOffset ?? 2n * (position - 1n) + prefix,
+    );
+    bound.prefix = prefix;
+    bound.span = raw;
+    bound.siblings = ordinal === 0n ? 0n : ordinal + 1n;
     if (
       raw < minimum ||
-      offset > available ||
-      available < 2n * (total - 1n) ||
+      number < owner.valueFloor + position + bound.siblings ||
+      offset < prefix ||
+      offset + suffix > available ||
+      available < 2n * (total - 1n) + prefix + suffix ||
       (bound.record !== undefined
-        ? offset < 2n * (position - 1n) ||
-          available - offset < 2n * (total - position)
-        : offset / 2n + (available - offset) / 2n < total - 1n)
+        ? offset < 2n * (position - 1n) + prefix ||
+          available - offset < 2n * (total - position) + suffix
+        : (offset - prefix) / 2n + (available - offset - suffix) / 2n <
+          total - 1n)
     )
       invalid();
     linkedValues?.set(key, bound);
-    if (bound.base64) {
+    // A parsed value shorter than a quoted multibyte scalar is ASCII.
+    if (
+      bound.base64 ||
+      length === 0n ||
+      (length <= 3n && (bound.utf8?.documentParsed || bound.utf8?.linesParsed))
+    ) {
       if (
         bound.nfcAvailable === false ||
         (bound.nfcByteLength !== undefined &&
           BigInt(bound.nfcByteLength) !== length)
       )
         invalid();
+    }
+    if (bound.base64) {
       // A canonical base64 character is literal, a two-byte escaped slash,
       // or a six-byte Unicode escape. Padding and the partially used final
       // digit cannot be slashes. Maximize the five-byte escape increments
@@ -940,6 +1025,10 @@ export function commandEvidence(
           source.length === stdinExpected.byteLength
         : null;
       if (event.expectedMatched !== expectedMatch) invalid();
+    }
+    if (event.parserComplete) {
+      const minimum = source.valueFloor + BigInt(event.recordCount ?? 1);
+      if (minimum > highestValue) highestValue = minimum;
     }
     const assessment = repair ? assessmentDigest(source, event) : undefined;
     if (repair || providers) {
@@ -1510,7 +1599,7 @@ export function commandEvidence(
       ) {
         const role =
           linkedInputs &&
-          (event.type !== "finding" || event.messageId === "collision");
+          (event.type !== "finding" || nonStringDiagnostic(event));
         // A formatting candidate can repeat the original collision roles.
         return (
           tokenReservation(source, event) +
@@ -1551,7 +1640,7 @@ export function commandEvidence(
       // Each linked original can add a value-to-container association and
       // one more for its candidate. Reserve both before the first insert.
       const links =
-        linkedInputs && event.linkage ? (repair ? 2048n : 1024n) : 0n;
+        linkedInputs && event.linkage ? (repair ? 3072n : 1536n) : 0n;
       if (!repair) return linkedInputs ? 1024n + links : providers ? 256n : 0n;
       let growth = providers
         ? (linkedInputs ? 2560n : 2048n) + links

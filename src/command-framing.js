@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Reconcile source and record admission without retaining a record inventory.
 
+function validPriorLine(/** @type {*} */ line, /** @type {bigint} */ record) {
+  if (typeof line !== "string" || !/^[1-9][0-9]{0,19}$/u.test(line))
+    return false;
+  const coordinate = BigInt(line);
+  return coordinate >= record && coordinate <= 0xffffffffffffffffn;
+}
+
 /** Observe framing facts after the event's source and value identities agree. */
 export function observeFraming(
   /** @type {*} */ source,
@@ -10,20 +17,26 @@ export function observeFraming(
   const phase = event.type === "finding" ? event.phase : undefined;
   const framed = phase === "framing",
     bytes = phase === "bytes",
-    expectation = phase === "expectation";
+    expectation = phase === "expectation",
+    syntax = phase === "syntax";
   const blank = framed && event.messageId === "blank-json-line",
     empty = framed && event.messageId === "empty-json-lines";
+  const fixedLocation =
+    bytes || framed || expectation || phase === "presentation";
   if (
     (!source.lines && (event.record !== undefined || framed)) ||
     (framed && !blank && !empty) ||
-    (bytes && event.messageId !== "invalid-utf8-or-bom")
+    (bytes && event.messageId !== "invalid-utf8-or-bom") ||
+    ((fixedLocation || syntax) &&
+      (event.value !== null ||
+        event.ruleId !== null ||
+        Object.keys(event.arguments).length !== 0))
   )
     invalid();
 
-  if (
-    bytes ||
-    (source.lines && (framed || expectation || phase === "presentation"))
-  ) {
+  // These findings are emitted for a source or record as a whole. A syntax
+  // refusal also owns no token, but records where the parser stopped.
+  if (fixedLocation) {
     const line = event.record ?? "1";
     if (
       event.line !== line ||
@@ -42,7 +55,7 @@ export function observeFraming(
     return;
   }
   if (source.recordsClosed) invalid();
-  source.parseRejected ||= bytes || framed || phase === "syntax";
+  source.parseRejected ||= bytes || framed || syntax;
   if ((bytes && event.record === undefined) || empty) {
     if (source.sawBodyEvidence || event.record !== undefined) invalid();
     source.failedByteAdmission = bytes;
@@ -56,13 +69,21 @@ export function observeFraming(
   if (event.record === undefined) invalid();
   const record = BigInt(event.record);
   const exclusive = blank ? "blank" : bytes ? "bytes" : false;
+  const prior =
+    event.type === "nfc-key-collision-risk"
+      ? event
+      : event.ruleId === "json-quality/nfc-strings" &&
+          event.messageId === "collision"
+        ? event.arguments
+        : undefined;
   if (
     record < source.lastRecord ||
     (record === source.lastRecord && (exclusive || source.exclusiveRecord)) ||
     (event.type !== "value" &&
       (BigInt(event.line) < record || BigInt(event.endLine) < record)) ||
-    (event.type === "nfc-key-collision-risk" &&
-      (BigInt(event.priorLine) < record || BigInt(event.priorEndLine) < record))
+    (prior &&
+      (!validPriorLine(prior.priorLine, record) ||
+        !validPriorLine(prior.priorEndLine, record)))
   )
     invalid();
   source.lastRecord = record;
@@ -80,13 +101,13 @@ export function verifyFraming(
   /** @type {() => never} */ invalid,
   /** @type {(() => bigint) | undefined} */ stdinRecordCount = undefined,
 ) {
+  const length = BigInt(source.length);
   if (
-    source.parseRejected &&
-    (event.parserComplete || event.semanticRulesApplicable)
+    event.semanticRulesApplicable !== event.parserComplete ||
+    (event.parserComplete && source.parseRejected) ||
+    (length === 0n && (event.parserComplete || source.failedByteAdmission))
   )
     invalid();
-  const length = BigInt(source.length);
-  if (source.failedByteAdmission && length === 0n) invalid();
   if (!source.lines) {
     if (event.recordCount !== undefined) invalid();
     return;

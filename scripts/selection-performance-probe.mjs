@@ -174,12 +174,16 @@ try {
           event.candidateKind !== "logical"
         ) {
           snapshot.candidateCount++;
-          if (watchedPath)
+          if (watchedPath) {
+            // A no-op preview has an observed candidate but no change events.
+            if (argv[0] === "normalize" && argv.includes("--dry-run"))
+              snapshot.normalizationChanges[event.path] ??= [];
             snapshot.deliveredCandidates[event.path] = {
               sha256: event.sha256,
               byteLength: event.byteLength,
               originalSha256: event.sourceSha256,
             };
+          }
         } else if (event.type === "written" && watchedPath) {
           snapshot.written[event.path] = {
             sha256: event.sha256,
@@ -314,6 +318,8 @@ try {
       snapshot.unrequestedFixtureOpens = opened.filter(peer).length;
       snapshot.stoppedBeforeNextCall = Boolean(
         snapshot.unrequestedFixtureOpens ||
+        snapshot.unrelatedBodyReadBytes ||
+        snapshot.unrelatedBodyOpens ||
         snapshot.dataDirectories.length ||
         snapshot.workerStarts ||
         Object.entries(snapshot.native.providerRegistrations).some(
