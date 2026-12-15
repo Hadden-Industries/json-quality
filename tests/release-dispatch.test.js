@@ -11,7 +11,7 @@ import { captureStageInventory } from "../scripts/release-stage-inventory.js";
 import { expectedJobs, verifyDecision } from "../scripts/release-contract.js";
 import nodeSupport from "../assets/node-support.json" with { type: "json" };
 import { sha256 } from "../scripts/release-records.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { parse } from "yaml";
 import { spawnSync } from "node:child_process";
 import {
@@ -29,21 +29,21 @@ const qualification = parse(
     "utf8",
   ),
 );
-test("the actual dispatch contract rejects combined growth, unknown inputs and mistyped fresh selection", () => {
+test("the actual dispatch contract rejects combined growth, unknown inputs and mistyped fresh selection", async () => {
   const request = {
     ref: "main",
     inputs: { version: "1.0.1", "force-fresh": false },
   };
-  assert.equal(preflightDispatch(qualification, request).valid, true);
+  assert.equal((await preflightDispatch(qualification, request)).valid, true);
   for (const inputs of [
     { ...request.inputs, unknown: "x" },
     { ...request.inputs, "force-fresh": "false" },
     {},
   ])
-    assert.throws(() =>
+    await assert.rejects(() =>
       preflightDispatch(qualification, { ...request, inputs }),
     );
-  assert.throws(() =>
+  await assert.rejects(() =>
     preflightDispatch(qualification, { ...request, ref: "one-oh-two" }),
   );
   const workflow = {
@@ -53,7 +53,7 @@ test("the actual dispatch contract rejects combined growth, unknown inputs and m
       },
     },
   };
-  assert.throws(
+  await assert.rejects(
     () =>
       preflightDispatch(workflow, {
         ref: "main",
@@ -136,7 +136,7 @@ const stageWorkflow = parse(
   readFileSync(".github/workflows/stage-release.yml", "utf8"),
 );
 
-test("the stage request and the reviewed successful qualification must select one attempt, independent of the CI build", (t) => {
+test("the stage request and the reviewed successful qualification must select one attempt, independent of the CI build", async (t) => {
   const { release, directory, env } = writerWorld(t, "stage", {
     promoted: true,
   });
@@ -158,7 +158,16 @@ test("the stage request and the reviewed successful qualification must select on
     release,
     manifestSha256: env.MANIFEST_SHA,
     controller,
-    observe: () => observed,
+    observe: () => ({
+      observed,
+      acquire: async (job, role, scratch, workflow) => {
+        assert.equal(job, "resolve");
+        assert.equal(role, "qualified-producer");
+        assert.equal(workflow, ".github/workflows/release-qualification.yml");
+        return { directory };
+      },
+      recheck: async () => {},
+    }),
     list: () => [],
     checkMain: (env) => assert.equal(env.GITHUB_SHA, controller),
   };
@@ -206,7 +215,7 @@ test("the stage request and the reviewed successful qualification must select on
       }),
     /Inconsistent/u,
   );
-  assert.throws(
+  await assert.rejects(
     () =>
       preflightDispatch(
         stageWorkflow,
@@ -220,10 +229,10 @@ test("the stage request and the reviewed successful qualification must select on
   for (const key of ["qualification_run", "qualification_attempt"]) {
     const changed = structuredClone(request);
     changed.inputs[key] = "1";
-    assert.throws(() => verify(changed), /qualification/u);
+    await assert.rejects(() => verify(changed), /qualification/u);
   }
-  assert.equal(verify(request).valid, true);
-  assert.throws(
+  assert.equal((await verify(request)).valid, true);
+  await assert.rejects(
     () => verify(request, { controller: "f".repeat(40) }),
     /controller/u,
   );
@@ -234,7 +243,7 @@ test("the stage request and the reviewed successful qualification must select on
     { acceptedAt: "2026-11-11T00:00:00Z" },
     { controlDeltaSha256: "f".repeat(64) },
   ])
-    assert.throws(() => verify(requestFor({ ...review, ...change })));
+    await assert.rejects(() => verify(requestFor({ ...review, ...change })));
   for (const mutate of [
     (v) => v.jobs.jobs.pop(),
     (v) => (v.run.conclusion = "failure"),
@@ -243,24 +252,52 @@ test("the stage request and the reviewed successful qualification must select on
   ]) {
     const changed = structuredClone(observed);
     mutate(changed);
-    assert.throws(() => verify(request, { observe: () => changed }));
+    await assert.rejects(() =>
+      verify(request, {
+        observe: () => ({ ...options.observe(), observed: changed }),
+      }),
+    );
   }
+  const copy = temporaryDirectory(t, "altered-qualified-manifest-");
+  const file = "release-manifest.json";
+  const bytes = readFileSync(join(directory, file));
+  writeFileSync(join(copy, file), Buffer.concat([bytes, Buffer.from(" ")]));
+  await assert.rejects(
+    verify(request, {
+      observe: () => ({
+        ...options.observe(),
+        acquire: async () => ({ directory: copy }),
+      }),
+    }),
+    /manifest bytes differ/u,
+  );
+  await assert.rejects(
+    verify(request, {
+      observe: () => ({
+        ...options.observe(),
+        recheck: async () => {
+          throw new Error("Run changed during collection");
+        },
+      }),
+    }),
+    /Run changed during collection/u,
+  );
   const altered = structuredClone(request);
   altered.inputs.review_json += " ";
-  assert.throws(() => verify(altered), /Digest binding/u);
+  await assert.rejects(() => verify(altered), /Digest binding/u);
   const boundary = structuredClone(request);
   boundary.inputs.recovery_json = JSON.stringify({ padding: "" });
   const room = 65535 - Buffer.byteLength(JSON.stringify(boundary.inputs));
   assert.ok(room > 0);
   boundary.inputs.recovery_json = JSON.stringify({ padding: "x".repeat(room) });
-  assert.equal(verify(boundary).inputBytes, 65535);
+  assert.equal((await verify(boundary)).inputBytes, 65535);
   boundary.inputs.recovery_json += " ";
-  assert.throws(() => verify(boundary), /Complete escaped/u);
+  await assert.rejects(() => verify(boundary), /Complete escaped/u);
   const expanded = structuredClone(request);
   expanded.inputs.recovery_json = JSON.stringify({
     padding: '"'.repeat(22000),
   });
-  assert.throws(() => verify(expanded), /Complete escaped/u);
+  await assert.rejects(() => verify(expanded), /Complete escaped/u);
 });
 
 test("public acceptance cannot precede the registry graph it approves or transfer to a rerun", (t) => {

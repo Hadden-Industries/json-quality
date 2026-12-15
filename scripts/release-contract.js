@@ -900,12 +900,36 @@ export function verifyDispatchSize(inputs) {
   return inputBytes;
 }
 
+/** Current owner decisions identify a single instant irrespective of host timezone. */
+function decisionInstant(value) {
+  const message =
+    "acceptedAt requires a valid ISO date and time with seconds and Z or ±HH:MM";
+  assert.match(
+    value,
+    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u,
+    message,
+  );
+  // Date.parse normalizes some impossible days. Check the written calendar
+  // date before applying an offset that may legitimately cross midnight.
+  const day = value.slice(0, 10);
+  const midnight = new Date(day + "T00:00:00Z");
+  assert.ok(
+    Number.isFinite(midnight.getTime()) &&
+      midnight.toISOString().slice(0, 10) === day,
+    message,
+  );
+  const instant = Date.parse(value);
+  assert.ok(Number.isFinite(instant), message);
+  return instant;
+}
+
 /** The original successful graph owns the time floor, even on a partial rerun. */
 function verifyDecisionSubject(
   record,
   release,
   { qualification, controller, registry, observed },
 ) {
+  const accepted = decisionInstant(record.acceptedAt);
   const review = record.phase === "review";
   const origin = review ? qualification : registry;
   const phase = review ? "qualification" : "registry";
@@ -956,7 +980,6 @@ function verifyDecisionSubject(
     release.matrix,
     { reusedQualification: review && !!release.promotion },
   );
-  const accepted = Date.parse(record.acceptedAt);
   assert.ok(accepted <= Date.now(), "Decision time is in the future");
   for (const job of observed.jobs.jobs) {
     if (job.conclusion === "skipped") continue;
@@ -1008,9 +1031,9 @@ export function verifyDecision(
   assert.equal(record.source, release.source.commit);
   assert.equal(record.version, release.version);
   assert.equal(record.manifestSha256, manifestSha);
-  assert.ok(Number.isFinite(Date.parse(record.acceptedAt)));
   if (current && ["review", "pilot"].includes(phase))
     verifyDecisionSubject(record, release, subject);
+  else assert.ok(Number.isFinite(Date.parse(record.acceptedAt)));
   const names =
     phase === "review"
       ? ["semver", "security", "rights", "retention"]

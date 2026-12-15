@@ -2,7 +2,11 @@
 // Adapted from Hadden-Industries/markdown-quality v4.0.1 release-job-artifacts.js.
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { recoveryArtifactNames } from "./release-records.js";
+import {
+  recoveryArtifactNames,
+  regularBytes,
+  sha256,
+} from "./release-records.js";
 import { repository } from "./release-identity.js";
 import { createQualificationReader } from "./github-evidence.js";
 import {
@@ -13,7 +17,48 @@ import {
 import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { budgets } from "./qualification-budgets.js";
-import { releaseTransportMaximumBytes } from "./release-contract.js";
+import {
+  releaseTransportMaximumBytes,
+  verifyManifest,
+  verifyRun,
+} from "./release-contract.js";
+import { releaseCommit } from "./release-promotion-evidence.js";
+
+/** Both local preparation and hosted assembly authenticate the selected
+ * attempt's original producer, including a retained job after a partial rerun. */
+export async function acquireQualificationProducer(
+  { observed, acquire },
+  scratch,
+  manifestSha256,
+) {
+  const reused = observed.jobs.jobs.some(
+    (job) => job.name === "product" && job.conclusion === "skipped",
+  );
+  const downloaded = await acquire(
+    reused ? "resolve" : "product / Reference producer",
+    "qualified-producer",
+    scratch,
+    reused ? observed.run.path : ".github/workflows/qualification.yml",
+  );
+  const bytes = regularBytes(
+    join(downloaded.directory, "release-manifest.json"),
+  );
+  assert.equal(
+    sha256(bytes),
+    manifestSha256,
+    "Qualified producer manifest bytes differ",
+  );
+  const release = verifyManifest(JSON.parse(bytes));
+  assert.equal(!!release.promotion, reused);
+  verifyRun(observed, "qualification", releaseCommit(release), release.matrix, {
+    reusedQualification: reused,
+  });
+  assert.ok(
+    release.schemaVersion >= 7,
+    "Historical candidates cannot authorize new staging",
+  );
+  return { release, reused, downloaded };
+}
 
 /** Only successful qualification and registry producers use this path.
  * Admission receipts, historical inspection and writers have distinct contracts. */

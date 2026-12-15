@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Validate a whole dispatch locally; this command cannot reserve or dispatch a run. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
 import { verifyController } from "./release-controller.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
 import { native } from "./qualification-process.js";
-import { provider, currentMain } from "./release-provider.js";
+import { currentMain } from "./release-provider.js";
+import { createQualificationReader } from "./github-evidence.js";
+import {
+  acquireQualificationProducer,
+  producedArtifacts,
+} from "./release-job-artifacts.js";
+import { repository } from "./release-identity.js";
 import { verifyStageInventory } from "./release-stage-inventory.js";
 import {
   sha256,
@@ -35,14 +43,29 @@ export function prepareStageRequest(request) {
   return { ...request, inputs };
 }
 
-export function preflightDispatch(
+/** A local preflight has no Actions-provided repository ID. Read the named
+ * repository with the same bounded reader that will authenticate the upload. */
+async function observeQualification(run, attempt) {
+  const read = createQualificationReader(
+    process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
+  );
+  const subject = await read("");
+  assert.equal(subject.full_name, repository);
+  assert.ok(Number.isSafeInteger(subject.id) && subject.id > 0);
+  return producedArtifacts(run, attempt, "release-qualification.yml", {
+    environment: { GITHUB_REPOSITORY_ID: String(subject.id) },
+    read,
+  });
+}
+
+export async function preflightDispatch(
   workflow,
   request,
   {
     release,
     manifestSha256,
     controller,
-    observe = provider,
+    observe = observeQualification,
     list,
     checkMain = currentMain,
   } = {},
@@ -118,6 +141,7 @@ export function preflightDispatch(
       native("git", ["rev-parse", "--verify", "HEAD"], {
         env: gitReadEnvironment(),
       }).trim();
+    const collection = await observe(qualification.run, qualification.attempt);
     const decision = verifyDecision(
       Buffer.from(inputs.review_json),
       inputs.review_sha,
@@ -127,10 +151,26 @@ export function preflightDispatch(
       {
         qualification,
         controller: actual,
-        observed: observe(qualification.run, qualification.attempt),
+        observed: collection.observed,
       },
     );
     verifyController(release, decision, { GITHUB_SHA: actual });
+    const scratch = mkdtempSync(join(tmpdir(), "json-quality-preflight-"));
+    try {
+      const producer = await acquireQualificationProducer(
+        collection,
+        scratch,
+        manifestSha256,
+      );
+      assert.deepEqual(
+        producer.release,
+        release,
+        "Selected release differs from original producer",
+      );
+      await collection.recheck();
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
     checkMain({ GITHUB_SHA: actual });
     verifyStageInventory(
       "stage",
@@ -165,7 +205,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   assert.equal(document.errors.length, 0);
   const manifestBytes = manifest ? readFileSync(manifest) : undefined;
-  const result = preflightDispatch(document.toJS(), request, {
+  const result = await preflightDispatch(document.toJS(), request, {
     release: manifestBytes ? JSON.parse(manifestBytes) : undefined,
     manifestSha256: manifestBytes ? sha256(manifestBytes) : undefined,
   });

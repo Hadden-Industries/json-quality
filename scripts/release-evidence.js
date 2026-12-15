@@ -75,7 +75,10 @@ import {
   originalReviewController,
 } from "./release-controller.js";
 export { verifyController };
-import { producedArtifacts } from "./release-job-artifacts.js";
+import {
+  acquireQualificationProducer,
+  producedArtifacts,
+} from "./release-job-artifacts.js";
 import { listEvidenceFiles } from "./release-records.js";
 
 function copyEvidence(from, to) {
@@ -934,27 +937,10 @@ export async function assembleQualification(
   } = await producedArtifacts(run, attempt, "release-qualification.yml", {
     environment: env,
   });
-  const reused = origin.jobs.jobs.some(
-    (job) => job.name === "product" && job.conclusion === "skipped",
-  );
-  const downloaded = await acquire(
-    reused ? "resolve" : "product / Reference producer",
-    "qualified-producer",
+  const { release, reused, downloaded } = await acquireQualificationProducer(
+    { observed: origin, acquire },
     scratch,
-    reused ? origin.run.path : ".github/workflows/qualification.yml",
-  );
-  const manifestBytes = regularBytes(
-    join(downloaded.directory, "release-manifest.json"),
-  );
-  assert.equal(sha256(manifestBytes), env.MANIFEST_SHA);
-  const release = verifyManifest(JSON.parse(manifestBytes));
-  assert.equal(!!release.promotion, reused);
-  verifyRun(origin, "qualification", releaseCommit(release), release.matrix, {
-    reusedQualification: reused,
-  });
-  assert.ok(
-    release.schemaVersion >= 7,
-    "Historical candidates cannot authorize new staging",
+    env.MANIFEST_SHA,
   );
   assert.ok(env.REVIEW_JSON, "Exact owner review decision is required");
   const reviewBytes = Buffer.from(env.REVIEW_JSON);

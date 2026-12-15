@@ -603,6 +603,105 @@ function providerFixture() {
     },
   };
 }
+for (const phase of ["review", "pilot"])
+  test(`current ${phase} acceptance requires a zoned calendar instant`, () => {
+    const release = { ...fixture(), schemaVersion: 7, platformArchives: [] };
+    const review = phase === "review";
+    const graph = review ? "qualification" : "registry";
+    const observed = providerFixture();
+    const completed = "2024-02-29T23:30:00Z";
+    observed.run.path = ".github/workflows/" + workflows[graph];
+    observed.run.updated_at = completed;
+    const jobs = expectedJobs(graph, release.matrix).map((name, id) => ({
+      ...observed.jobs.jobs[0],
+      name,
+      id: id + 1,
+      completed_at: completed,
+    }));
+    observed.jobs = { jobs, total_count: jobs.length };
+    const origin = { run: "19", attempt: "2" };
+    const subject = review
+      ? { qualification: origin, controller: source, observed }
+      : { registry: { ...origin, controller: source }, observed };
+    const decisions = review
+      ? ["semver", "security", "rights", "retention"]
+      : ["consumer", "pilot", "restoration"];
+    const verify = (acceptedAt, schemaVersion = 7, kind = phase) => {
+      const decision = {
+        schemaVersion: review && schemaVersion >= 7 ? 2 : 1,
+        phase: kind,
+        owner: "maksymshostak",
+        source,
+        version: release.version,
+        manifestSha256: sha,
+        acceptedAt,
+        ...(review
+          ? {
+              qualification: origin,
+              landedCommit: source,
+              controllerSource: source,
+              controlDeltaSha256: sha256(Buffer.alloc(0)),
+              npmTag: "pilot",
+              priorAvailability: {
+                npmLatest: { [packageName]: null },
+                githubLatest: null,
+              },
+            }
+          : {
+              registryRun: origin.run,
+              registryAttempt: origin.attempt,
+              reviewSha256: sha,
+            }),
+        decisions: Object.fromEntries(
+          decisions.map((name) => [
+            name,
+            {
+              outcome: "accepted",
+              reviewer: "owner",
+              independent: true,
+              rationale: "Reviewed the complete release evidence.",
+              evidence: [{ url: "https://example.test/approval", sha256: sha }],
+            },
+          ]),
+        ),
+      };
+      const raw = jsonBytes(decision);
+      return verifyDecision(
+        raw,
+        sha256(raw),
+        { ...release, schemaVersion },
+        sha,
+        kind,
+        subject,
+      );
+    };
+    for (const instant of [
+      completed,
+      "2024-03-01T01:30:00.000+02:00",
+      "2024-02-29T20:00:00-03:30",
+    ])
+      assert.equal(verify(instant).acceptedAt, instant);
+    assert.throws(() => verify("2024-03-01T01:29:59.999+02:00"), /precedes/u);
+    for (const invalid of [
+      "2024-03-02T12:00:00",
+      "2024-03-02",
+      "2024-03-02T12:00Z",
+      "2024-02-30T12:00:00Z",
+      "2025-02-29T23:59:59-03:30",
+      "2024-04-31T12:00:00+02:00",
+      "2024-03-02T24:00:00Z",
+      "2024-03-02T12:00:00+24:00",
+      "2024-03-02T12:00:00+02:60",
+      "2024-03-02T12:00:00+0200",
+      ["2024-03-02T12:00:00Z"],
+    ])
+      assert.throws(() => verify(invalid), /acceptedAt/u, String(invalid));
+    const historical = "2024-03-02T12:00:00";
+    assert.equal(verify(historical, 6).acceptedAt, historical);
+    if (!review)
+      assert.equal(verify(historical, 7, "restoration").acceptedAt, historical);
+  });
+
 test("provider admission denies missing, duplicate, skipped, stale-attempt and wrong-source jobs", () => {
   verifyRun(providerFixture(), "stage", source, fixture().matrix);
   for (const mutate of [

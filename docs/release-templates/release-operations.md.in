@@ -225,6 +225,8 @@ See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
 Current review decisions use schema version 2.
 Pilot acceptance and restoration decisions use schema version 1.
 Every decision includes `owner: "maksymshostak"`, exact `version`, `source`, `manifestSha256`, an ISO `acceptedAt`, and `phase`.
+For current reviews and pilot acceptance, include seconds and an explicit time zone, for example `2026-12-15T12:05:00+02:00` or `2026-12-15T10:05:00Z`.
+Fractional seconds are optional.
 Review decisions are `semver`, `security`, `rights`, `retention`.
 
 Each has `outcome: "accepted"`, a specific rationale of at least 20 characters, reviewer identity and nonempty HTTPS evidence entries with `url` and `sha256`.
@@ -249,7 +251,10 @@ Before reserving or dispatching a writer, run `npm run preflight:release-dispatc
 Use the real workflow filename, request and qualified manifest paths.
 The command validates declared inputs, types, required values, JSON/digest bindings and the complete escaped inputs object against the conservative 65,535-byte policy.
 It performs no reservation, dispatch or publication.
-For staging, supply read-only GitHub access for the current main ref, selected qualification and pending-stage checks.
+For staging, supply process-local read access to repository contents, Actions and checks and the existing access for pending npm stages.
+Preflight downloads the acknowledged producer upload for the selected attempt into temporary storage.
+It compares the original manifest bytes, checks for a concurrent rerun and removes its temporary copy.
+Preserve the downloaded manifest exactly, including whitespace.
 Supply the exact review and inventory strings in `review_json` and `stage_inventory_json`.
 To derive missing run, attempt and digest fields, use `npm run preflight:release-dispatch -- stage-release.yml REQUEST.json MANIFEST.json PREPARED_REQUEST.json`.
 Use a new private output path.

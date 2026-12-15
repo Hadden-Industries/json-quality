@@ -29,6 +29,9 @@ export function controllerDelta(landedCommit, controllerSource) {
             "-c",
             "diff.mnemonicPrefix=false",
             "-c",
+            // Empty context lines must retain the unified patch's space prefix.
+            "diff.suppressBlankEmpty=false",
+            "-c",
             "core.bigFileThreshold=512m",
             "diff",
             "--binary",
