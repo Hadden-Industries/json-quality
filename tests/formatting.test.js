@@ -153,7 +153,8 @@ test("layout matching distinguishes equal-sized whitespace and preserves string 
     text.replace(": ", ":  "),
     text.replace("{}\n", "{ }\n"),
     text.replace("\n}", " }"),
-    text.replace("\n", "\r\n"),
+    text.replace("{\n", "{\r\n"),
+    text.replaceAll("\n", "\r\n"),
     text.slice(0, -1),
     text + "\n",
   ]) {
