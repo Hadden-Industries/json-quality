@@ -18,6 +18,7 @@ import { createQualificationReader } from "./github-evidence.js";
 import {
   compactLaneBytes,
   createReceipt,
+  requireCurrentCandidate,
   selectProof,
   verifyProof,
   repository,
@@ -327,6 +328,7 @@ async function main(mode) {
       const { captureCiAssurance } = await import("./release-security.js");
       receipt.assurance = captureCiAssurance(receipt, nodeSupport);
     }
+    await requireCurrentCandidate({ ctx, read });
     if (ctx.event.pull_request.head.repo.id !== ctx.repositoryId) {
       publishCiResult(
         { mode: "FULL", reuse: "INELIGIBLE_FORK" },

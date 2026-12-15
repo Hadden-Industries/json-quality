@@ -477,6 +477,57 @@ export async function createReceipt({
     executions,
   };
 }
+async function newestCandidateRun(ctx, pr, read) {
+  const runs = await read(
+    `/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=100`,
+    { refresh: true },
+  );
+  assert.equal(runs.total_count, runs.workflow_runs.length);
+  assert.ok(runs.total_count > 0 && runs.total_count < 100);
+  // A fork can have no provider PR links. Keep ambiguous rows in contention,
+  // and never discard a newer failed or unfinished run in favour of success.
+  const candidates = runs.workflow_runs.filter(
+    (run) =>
+      !run.pull_requests?.length ||
+      run.pull_requests.some(({ number }) => number === pr.number),
+  );
+  assert.ok(candidates.length, "No matching candidate run");
+  assert.ok(candidates.every((run) => positive(run.id)));
+  assert.equal(
+    new Set(candidates.map((run) => run.id)).size,
+    candidates.length,
+  );
+  const run = candidates.sort((a, b) => b.id - a.id)[0];
+  runIdentity(run, ctx, pr.head.repo);
+  assert.equal(run.head_sha, pr.head.sha);
+  return run;
+}
+
+/** Reobserve after the slow proof collection, before recording a full PR result. */
+export async function requireCurrentCandidate({ ctx, read }) {
+  context(ctx);
+  assert.equal(ctx.eventName, "pull_request");
+  const original = ctx.event.pull_request;
+  assert.equal(original.number, ctx.event.number);
+  assert.equal(original.draft, false);
+  const pr = await read(`/pulls/${original.number}`, { refresh: true });
+  pull(pr, ctx, false);
+  assert.equal(pr.number, original.number);
+  assert.equal(pr.head.repo.id, original.head.repo.id);
+  assert.equal(pr.head.repo.full_name, original.head.repo.full_name);
+  assert.equal(pr.state, "open");
+  assert.equal(pr.draft, false);
+  const run = await newestCandidateRun(ctx, pr, read);
+  assert.equal(
+    run.id,
+    ctx.runId,
+    "A newer PR qualification superseded this run",
+  );
+  assert.equal(run.run_attempt, ctx.runAttempt);
+  assert.equal(run.status, "in_progress");
+  assert.equal(run.conclusion, null);
+}
+
 export async function selectProof({ ctx, read, now = Date.now() }) {
   context(ctx);
   assert.equal(ctx.eventName, "push");
@@ -513,16 +564,9 @@ export async function selectProof({ ctx, read, now = Date.now() }) {
   assert.equal(pr.state, "closed");
   assert.ok(pr.merged_at);
   assert.equal(pr.merged, true);
-  const runs = await read(
-    `/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=100`,
-  );
-  assert.equal(runs.total_count, runs.workflow_runs.length);
-  assert.ok(runs.total_count > 0 && runs.total_count < 100);
-  const run = [...runs.workflow_runs].sort((a, b) => b.id - a.id)[0];
-  runIdentity(run, ctx);
+  const run = await newestCandidateRun(ctx, pr, read);
   assert.equal(run.status, "completed");
   assert.equal(run.conclusion, "success");
-  assert.equal(run.head_sha, pr.head.sha);
   const latest = await read(
     `/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
   );

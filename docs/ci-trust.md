@@ -96,12 +96,18 @@ Hosted checkout/acquisition and native platform availability need their own work
 
 ## Deliberate repository acceptance
 
-The PR wrapper runs only for `pull_request: ready_for_review` into `main`.
-Feature pushes and `synchronize` do not launch full qualification.
+PRs targeting `main` run full qualification on `opened`, `reopened`, `synchronize` and `ready_for_review` when ready.
+A draft stops at the required acceptance job with a message explaining how to qualify.
+The expensive jobs stay idle until the PR is ready.
+Superseded CI runs for the same PR are cancelled.
+Before saving the aggregate proof, acceptance rechecks the live PR state, both integration parents and the newest matching run and attempt.
+An explicit main dispatch has its own concurrency group.
 The source/base head must match the checked-out integration and frozen matrix.
 Required `CI / acceptance` admits product/native/dependency/CodeQL results and every packed-consumer receipt; skipped, incomplete, foreign or failed mandatory jobs remain blocking.
 
-Every ordinary and release lane runs the source suite once and qualifies both root and isolated layouts from the same two-platform archive.
+The reference producer runs producer-only tests once.
+Each runtime lane runs the runtime-sensitive tests and checks both root and isolated installations from the same two-platform archive.
+Unclassified additions to either test directory run in the runtime matrix.
 Reference-runtime API/type/tooling checks run in both layouts; minimum-runtime lanes retain native engine checks without producer-only tooling.
 Each standalone probe runs the installed CLI with Git absent from its search path and observes the actual input root, loaded component and file effects.
 CI compares the entry, component manifest and native source identity with the committed tree.
@@ -150,7 +156,8 @@ The bootstrap prerequisite establishes that the check is selectable; a failed or
 
 Return to clean signed published `main`, run `node scripts/github-governance.js --apply`, then use `--check` to verify the complete settings readback.
 After the default-setup cutover, use `gh run rerun RUN_ID --failed` to rerun infrastructure-failed CodeQL jobs for the same candidate while retaining successful lanes.
-Source repairs require a new candidate and a new ready-for-review checkpoint; never replay publication effects to recover missing qualification.
+A source repair on a review-ready PR starts a new qualification automatically.
+Never replay publication effects to recover missing qualification.
 
 ### Interpret the main observer result
 
@@ -167,7 +174,8 @@ An unused compiler on the later observer is not a native rebuild input; fresh na
 This follows [GitHub's guidance to select tool versions explicitly across rolling runner updates](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners#runner-images).
 
 Equal-input JSON is eligible for `REUSED` with the rest of the complete qualification.
-Missing, expired, conflicted or changed proof yields `FULL_REQUIRED`; no full suite is launched automatically.
+Missing, expired, conflicting or changed proof yields `FULL_REQUIRED` and fails the main qualification gate.
+The observation remains visible and no full suite starts automatically.
 
 The owner explicitly dispatches **Main qualification** on `main` for fresh `FULL` assurance.
 That dispatch cannot create PR acceptance or a reusable PR proof.

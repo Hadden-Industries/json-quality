@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   retain:
-    if: github.repository == 'Hadden-Industries/json-quality' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && github.actor == 'maksymshostak') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
+    if: github.repository == 'Hadden-Industries/json-quality' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && github.actor == 'MaksymShostak') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == github.sha))
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:

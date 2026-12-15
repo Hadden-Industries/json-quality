@@ -16,6 +16,7 @@ import {
 } from "../scripts/ci-command.js";
 import {
   createReceipt,
+  requireCurrentCandidate,
   selectProof,
   verifyProof,
   jobNames,
@@ -31,6 +32,79 @@ import { budgets } from "../scripts/qualification-budgets.js";
 import { nextPatchVersion } from "./node-matrix-fixture.js";
 
 const noWait = async () => {};
+test("the last PR observation admits only a ready and current integration before retaining proof", async () => {
+  for (const fork of [false, true]) {
+    const f = fixture(2, fork);
+    const pr = {
+      ...f.pr,
+      state: "open",
+      draft: false,
+      merged: false,
+      merged_at: null,
+    };
+    const current = { ...f.run, status: "in_progress", conclusion: null };
+    const observe = (pull = pr, runs = [current]) =>
+      requireCurrentCandidate({
+        ctx: { ...f.ctx, event: { number: pr.number, pull_request: pr } },
+        read: async (path) => {
+          if (path === "/pulls/17") return pull;
+          assert.equal(
+            path,
+            "/actions/workflows/ci.yml/runs?event=pull_request&head_sha=" +
+              pr.head.sha +
+              "&per_page=100",
+          );
+          return { total_count: runs.length, workflow_runs: runs };
+        },
+      });
+    await observe();
+    await observe(pr, [
+      current,
+      { ...current, id: 72, pull_requests: [{ number: 18 }] },
+    ]);
+    for (const delta of [
+      { draft: true },
+      { state: "closed" },
+      { base: { ...pr.base, sha: "9".repeat(40) } },
+      { head: { ...pr.head, sha: "8".repeat(40) } },
+      { head: { ...pr.head, repo: { ...pr.head.repo, id: 76 } } },
+    ])
+      await assert.rejects(observe({ ...pr, ...delta }));
+    await assert.rejects(observe(pr, [{ ...current, run_attempt: 3 }]));
+    await assert.rejects(
+      observe(pr, [
+        { ...current, status: "completed", conclusion: "cancelled" },
+      ]),
+    );
+    for (const conclusion of ["failure", "cancelled", null]) {
+      const newer = {
+        ...current,
+        id: 72,
+        conclusion,
+        status: conclusion ? "completed" : "queued",
+      };
+      await assert.rejects(observe(pr, [current, newer]));
+      await assert.rejects(observe(pr, [newer, current]));
+    }
+  }
+});
+
+test("main never falls back to green when a newer matching run failed", async () => {
+  const f = fixture();
+  const read = async (path, options) => {
+    const response = await f.read(path, options);
+    if (!path.startsWith("/actions/workflows/ci.yml/runs?")) return response;
+    return {
+      total_count: 2,
+      workflow_runs: [f.run, { ...f.run, id: 72, conclusion: "failure" }],
+    };
+  };
+  await assert.rejects(
+    selectProof({ ctx: f.main, read, now: f.now }),
+    /failure/u,
+  );
+});
+
 test("installed lanes await missing and pending retained producers before checking the original upload", async () => {
   const f = fixture(2);
   const path = "/actions/runs/71/attempts/2/jobs?per_page=100";

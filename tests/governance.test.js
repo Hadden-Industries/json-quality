@@ -864,7 +864,31 @@ test("check bootstrap refuses foreign producers, changed workflows and incomplet
     });
 });
 
-test("deliberate triggers and skip-resistant acceptance remain explicit", () => {
+test("workflow admission rejects a disabled main verdict and missing ready updates", () => {
+  for (const [file, mutate] of [
+    ["ci.yml", (w) => w.on.pull_request.types.splice(2, 1)],
+    ["ci.yml", (w) => (w.jobs.acceptance.if = "success()")],
+    ["main-qualification.yml", (w) => (w.jobs.qualified.steps[0].if = false)],
+    [
+      "main-qualification.yml",
+      (w) => (w.jobs.qualified["continue-on-error"] = true),
+    ],
+    ["main-qualification.yml", (w) => (w.jobs.observe.outputs.mode = "REUSED")],
+    ["candidate-retention.yml", (w) => (w.jobs.retain.if = "always()")],
+  ]) {
+    const path = ".github/workflows/" + file;
+    const doc = parse(
+      readFileSync(new URL("../" + path, import.meta.url), "utf8"),
+    );
+    mutate(doc);
+    assert.throws(
+      () => checkWorkflows({ overrides: { [path]: stringify(doc) } }),
+      /qualification contract/u,
+    );
+  }
+});
+
+test("review-ready updates and skip-resistant acceptance remain explicit", () => {
   const read = (name) =>
     parse(
       readFileSync(
@@ -878,13 +902,28 @@ test("deliberate triggers and skip-resistant acceptance remain explicit", () => 
   );
   assert.deepEqual(ci.on.pull_request, {
     branches: ["main"],
-    types: ["ready_for_review"],
+    types: ["opened", "reopened", "synchronize", "ready_for_review"],
   });
   assert.deepEqual(Object.keys(ci.on).sort(), [
     "pull_request",
     "workflow_call",
   ]);
   assert.equal(ci.jobs.acceptance.if, "always()");
+  assert.equal(
+    ci.jobs.policy.if,
+    "github.event_name != 'pull_request' || github.event.pull_request.draft == false",
+  );
+  assert.deepEqual(ci.concurrency, {
+    group:
+      "deliberate-ci-${{ github.event.pull_request.number || github.run_id }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+  });
+  const guard = ci.jobs.acceptance.steps[0];
+  assert.equal(
+    guard.if,
+    "github.event_name == 'pull_request' && github.event.pull_request.draft",
+  );
+  assert.match(guard.run, /exit 1/u);
   assert.deepEqual(ci.jobs.acceptance.needs, [
     "policy",
     "product",
@@ -901,6 +940,61 @@ test("deliberate triggers and skip-resistant acceptance remain explicit", () => 
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.verification_profile || 'full') == 'full'",
   );
   assert.equal(main.jobs.full.uses, "./.github/workflows/ci.yml");
+  assert.equal(
+    main.jobs.observe.outputs.mode,
+    "${{ steps.decision.outputs.mode }}",
+  );
+  assert.equal(
+    main.jobs.observe.steps.find((s) => s.id === "decision").run,
+    "node scripts/ci-command.js observe",
+  );
+  const gate = main.jobs.qualified;
+  assert.equal(
+    gate.if,
+    "always() && (github.event_name == 'push' || inputs.verification_profile != 'installed-only')",
+  );
+  assert.deepEqual(gate.needs, ["host", "observe", "full"]);
+  const [step] = gate.steps;
+  assert.deepEqual(step.env, {
+    EVENT: "${{ github.event_name }}",
+    NEEDS_JSON: "${{ toJSON(needs) }}",
+  });
+  const program = step.run
+    .trim()
+    .match(/^node --input-type=module -e '(.+)'$/u)[1];
+  const invoke = (event, needs) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", program], {
+      env: { ...process.env, EVENT: event, NEEDS_JSON: JSON.stringify(needs) },
+      windowsHide: true,
+    });
+  const push = {
+    host: { result: "success" },
+    observe: { result: "success", outputs: { mode: "REUSED" } },
+    full: { result: "skipped" },
+  };
+  assert.equal(invoke("push", push).status, 0);
+  for (const mode of [undefined, "FULL_REQUIRED", "FULL", "UNKNOWN"]) {
+    const changed = structuredClone(push);
+    changed.observe.outputs.mode = mode;
+    assert.equal(invoke("push", changed).status, 1);
+  }
+  for (const name of ["host", "observe"]) {
+    const changed = structuredClone(push);
+    changed[name].result = "failure";
+    assert.equal(invoke("push", changed).status, 1);
+  }
+  const manual = {
+    host: { result: "skipped" },
+    observe: { result: "skipped" },
+    full: { result: "success" },
+  };
+  assert.equal(invoke("workflow_dispatch", manual).status, 0);
+  manual.full.result = "skipped";
+  assert.equal(invoke("workflow_dispatch", manual).status, 1);
+  assert.match(
+    read("candidate-retention.yml").jobs.retain.if,
+    /github\.event\.workflow_run\.event == 'push'/u,
+  );
   const checks = governance.ruleset.rules.find(
     (rule) => rule.type === "required_status_checks",
   ).parameters;

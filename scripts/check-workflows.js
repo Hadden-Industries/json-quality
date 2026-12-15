@@ -17,6 +17,88 @@ import { checkMinimalCliCommands } from "./consumer-cli-probe.js";
 import { packageName } from "./release-identity.js";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
+
+/** Preserve the required check on every ready integration, even if a predecessor was skipped. */
+function checkQualificationEntryPoints(workflows) {
+  const ci = workflows.get("./.github/workflows/ci.yml");
+  const main = workflows.get("./.github/workflows/main-qualification.yml");
+  const retention = workflows.get(
+    "./.github/workflows/candidate-retention.yml",
+  );
+  const label = "PR and main qualification contract changed";
+  assert.deepEqual(
+    ci.on.pull_request,
+    {
+      branches: ["main"],
+      types: ["opened", "reopened", "synchronize", "ready_for_review"],
+    },
+    label,
+  );
+  assert.deepEqual(
+    ci.concurrency,
+    {
+      group:
+        "deliberate-ci-${{ github.event.pull_request.number || github.run_id }}",
+      "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    },
+    label,
+  );
+  assert.equal(
+    ci.jobs.policy.if,
+    "github.event_name != 'pull_request' || github.event.pull_request.draft == false",
+    label,
+  );
+  const acceptance = ci.jobs.acceptance;
+  assert.equal(acceptance.name, "CI / acceptance", label);
+  assert.equal(acceptance.if, "always()", label);
+  assert.deepEqual(
+    acceptance.needs,
+    ["policy", "product", "native", "dependencies", "codeql"],
+    label,
+  );
+  assert.ok(!acceptance["continue-on-error"], label);
+  const valid = (step) =>
+    step && !Object.hasOwn(step, "if") && !step["continue-on-error"];
+  const record = acceptance.steps.find((step) => step.id === "proof");
+  assert.ok(
+    valid(record) && record.run === "node scripts/ci-command.js record",
+    label,
+  );
+  assert.equal(record.env.NEEDS_JSON, "${{ toJSON(needs) }}", label);
+  const { observe, qualified } = main.jobs;
+  assert.equal(
+    observe.outputs?.mode,
+    "${{ steps.decision.outputs.mode }}",
+    label,
+  );
+  const decision = observe.steps.find((step) => step.id === "decision");
+  assert.ok(
+    valid(decision) && decision.run === "node scripts/ci-command.js observe",
+    label,
+  );
+  assert.equal(
+    qualified?.if,
+    "always() && (github.event_name == 'push' || inputs.verification_profile != 'installed-only')",
+    label,
+  );
+  assert.deepEqual(qualified.needs, ["host", "observe", "full"], label);
+  assert.ok(
+    !qualified["continue-on-error"] &&
+      qualified.steps.length === 1 &&
+      valid(qualified.steps[0]),
+    label,
+  );
+  assert.deepEqual(
+    qualified.steps[0].env,
+    { EVENT: "${{ github.event_name }}", NEEDS_JSON: "${{ toJSON(needs) }}" },
+    label,
+  );
+  assert.match(
+    retention.jobs.retain.if,
+    /github\.event\.workflow_run\.event == 'push' && github\.event\.workflow_run\.conclusion == 'success' && github\.event\.workflow_run\.head_sha == github\.sha/u,
+    label,
+  );
+}
 const transferBudgets = new Map([
   ["./.github/actions/upload-evidence", budgets.uploadStep],
   ["./.github/actions/upload-writer-evidence", budgets.uploadStep],
@@ -523,6 +605,7 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     checkedActions.add(path);
   };
   for (const path of actions.keys()) checkLocalAction(path);
+  checkQualificationEntryPoints(workflows);
   const scans = workflows.get("./.github/workflows/security.yml").jobs.codeql;
   assert.deepEqual(
     scans.strategy.matrix.include,

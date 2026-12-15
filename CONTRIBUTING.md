@@ -103,8 +103,9 @@ Commit/push freely and run useful focused checks while changes accumulate.
 Consolidate and format/lint the candidate before requesting broad review; repair reviews should address the changed questions.
 
 Mark the PR **Ready for review** to qualify that exact candidate.
-Feature pushes and later `synchronize` events do not automatically run the full suite.
-After a source or base update, return to draft, batch the repairs and mark Ready again; old acceptance is obsolete.
+Opening or reopening a ready PR and pushing changes to it also start full checks.
+A newer integration cancels superseded checks for the same PR.
+While the PR is a draft, acceptance is withheld and the expensive jobs stay idle.
 
 The owner reviews sensitive workflow/test/trust-policy changes and deliberately merges only after `CI / acceptance` succeeds.
 CODEOWNERS routes that review without requiring a second maintainer or unattended merge automation.
@@ -112,15 +113,16 @@ CODEOWNERS routes that review without requiring a second maintainer or unattende
 ### After merge or a failed run
 
 The lightweight post-merge observer admits equal-input proof, including JSON, as `REUSED`.
-If it reports `FULL_REQUIRED`, explicitly dispatch **Main qualification** on `main`.
+If the observer reports `FULL_REQUIRED`, the main qualification gate fails.
+Dispatch **Main qualification** with the full profile on that exact `main` commit.
 It will not launch full tests automatically; that dispatch is separate from PR acceptance and fresh source-bound release qualification.
 
 For a classified infrastructure failure, explicitly rerun only affected failed jobs of the same candidate; retained jobs must preserve their authenticated original producing attempts.
-Source, policy, dependency or matrix changes require a new ready checkpoint.
+Source, policy, dependency or matrix changes require a new qualification of the updated integration.
 See [CI trust and recovery](docs/ci-trust.md).
 
 Dependabot proposes root npm and GitHub Actions updates for review, including Markdown tooling dependency updates.
-For a bot PR opened ready, convert it to draft and then Ready when deliberately requesting acceptance.
+A ready bot PR follows the same trigger policy and provider approval rules as other ready PRs.
 Do not retry failed assertions or increase product resource contracts to make CI pass.
 
 ## Reports and proposals
