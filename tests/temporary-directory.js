@@ -29,15 +29,16 @@ export function shortDirectoryPath(directory) {
 
 /** Allocate a test-owned directory and clean only its unchanged contained path. */
 export function temporaryDirectory(t, prefix, canRemove = () => true) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  // Match the native spelling reported by child processes even with an 8.3 TEMP.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   t.after(() => {
     if (!canRemove()) {
       t.diagnostic("Preserved unconfirmed test scratch at " + root);
       return;
     }
     assert.equal(lstatSync(root).isSymbolicLink(), false);
-    assert.equal(realpathSync(root), root);
-    assert.equal(dirname(root), realpathSync(tmpdir()));
+    assert.equal(realpathSync.native(root), root);
+    assert.equal(dirname(root), realpathSync.native(tmpdir()));
     rmSync(root, { recursive: true });
   });
   return root;
