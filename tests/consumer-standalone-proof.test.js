@@ -98,6 +98,7 @@ test("transported layouts expose only a fixed subphase even for noisy and unknow
     join(cwd, "scripts/qualify-package.js"),
     `
     console.log("::warning::private-report");
+    console.error("npm timing private-report Completed in 1ms");
     if(process.argv[process.argv.indexOf("--layout")+1]==="isolated"){
       console.error("::error::secret-fixture "+ "x".repeat(32000));
       process.exitCode=Number(process.env.FAILURE_CODE);
@@ -109,6 +110,7 @@ test("transported layouts expose only a fixed subphase even for noisy and unknow
     qualifyInstalledLayouts({archives:process.cwd(),expected:process.versions.node,npm:"unavailable",expectedNpm:"1",source:"a".repeat(40),output:"reports"});`;
   for (const [code, reason] of [
     [43, "recipient-install"],
+    [44, "installed-payload"],
     [47, "installed-cli"],
     [1, "qualification-process"],
   ]) {

@@ -19,6 +19,8 @@ export function validateNoOpSample({ census, terminal }, { operation, files }) {
     assert.equal(operation, "format");
     assert.equal(terminal.type, "write-terminal");
     assert.equal(terminal.complete, true);
+    assert.equal(terminal.selectedPathCount, expected);
+    assert.equal(terminal.changedPathCount, "0");
     assert.equal(terminal.writtenPathCount, "0");
   }
 }

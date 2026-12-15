@@ -139,6 +139,9 @@ function freshConsumerUploads(context, release) {
       "Invalid archived qualification",
     );
   const uploads = new Map();
+  const ids = new Set();
+  const jobs = new Set();
+  const checks = new Set();
   assert.ok(
     Array.isArray(context.artifacts),
     "Missing original consumer uploads",
@@ -193,6 +196,21 @@ function freshConsumerUploads(context, release) {
       binding.attempt,
     ])
       assert.ok(Number.isSafeInteger(id) && id > 0, message);
+    assert.ok(
+      !ids.has(binding.artifactId),
+      "Duplicate original consumer upload ID",
+    );
+    assert.ok(
+      !jobs.has(binding.jobId),
+      "Duplicate original consumer upload job",
+    );
+    assert.ok(
+      !checks.has(binding.checkRunId),
+      "Duplicate original consumer upload check",
+    );
+    ids.add(binding.artifactId);
+    jobs.add(binding.jobId);
+    checks.add(binding.checkRunId);
     uploads.set(binding.role, binding);
   }
   return uploads;

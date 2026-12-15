@@ -1076,6 +1076,12 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
     (record) => {
       record.performance.format.samples[4].terminal.writtenPathCount = "1";
     },
+    (record) => {
+      record.performance.format.samples[1].terminal.selectedPathCount = "50";
+    },
+    (record) => {
+      record.performance.format.samples[2].terminal.changedPathCount = "1";
+    },
   ];
   for (const mutate of mutations) {
     const f = fixture();

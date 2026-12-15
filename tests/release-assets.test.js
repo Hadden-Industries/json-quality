@@ -243,6 +243,26 @@ test("archived admission reopens complete fresh reports before returning a subse
     { run: 72, name: "public-security-1" },
   ]);
   replay("valid");
+  const second = structuredClone(original);
+  second.binding.role += "-other";
+  second.name = second.binding.name = second.binding.role + "-1";
+  second.binding.jobId++;
+  second.binding.checkRunId++;
+  retain(1, [original, second]);
+  assert.throws(
+    () => replay("shared-id"),
+    /Duplicate original consumer upload ID/u,
+  );
+  second.id = ++second.binding.artifactId;
+  for (const field of ["jobId", "checkRunId"]) {
+    second.binding[field]--;
+    retain(1, [original, second]);
+    assert.throws(
+      () => replay("shared-" + field),
+      /Duplicate original consumer upload/u,
+    );
+    second.binding[field]++;
+  }
   // Both the receipt and its redundant index can agree on the wrong attempt.
   // Rebuild the ZIP and both inventories so only the retained binding differs.
   retain(2);

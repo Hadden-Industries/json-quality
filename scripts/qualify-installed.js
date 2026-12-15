@@ -75,6 +75,7 @@ export function qualifyInstalledLayouts({
         {
           timeout: budgets.suite,
           phase: "transported-" + layout + "-consumer",
+          stdio: "ignore",
           logFailureOutput: false,
         },
       );

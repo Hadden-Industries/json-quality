@@ -121,10 +121,8 @@ try {
         complete: terminal.complete,
         inventoryMemberCount: terminal.inventoryMemberCount,
         writtenPathCount: terminal.writtenPathCount,
-        ...(operation === "format-preview" && {
-          selectedPathCount: terminal.selectedPathCount,
-          changedPathCount: terminal.changedPathCount,
-        }),
+        selectedPathCount: terminal.selectedPathCount,
+        changedPathCount: terminal.changedPathCount,
       },
     }) + "\n",
   );

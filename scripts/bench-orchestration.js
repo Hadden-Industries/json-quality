@@ -332,7 +332,10 @@ try {
             (pruned ? 1 : 0))
       )
         throw new Error("Benchmark exclusion accounting differs from fixture");
+      // Older comparison probes may predate the write-selection projection.
+      // Only the candidate can produce a current qualification receipt.
       if (
+        variant === "candidate" &&
         !changed &&
         !records &&
         !excluded &&

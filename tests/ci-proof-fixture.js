@@ -94,7 +94,13 @@ function performanceFixture(
       terminal:
         operation === "check"
           ? { type: "execution-terminal", inventoryMemberCount: "31" }
-          : { type: "write-terminal", complete: true, writtenPathCount: "0" },
+          : {
+              type: "write-terminal",
+              complete: true,
+              selectedPathCount: "51",
+              changedPathCount: "0",
+              writtenPathCount: "0",
+            },
       counts: { "git-ignore": 2 },
       children: [{ role: "git-ignore" }, { role: "git-ignore" }],
       wallMs: 10,

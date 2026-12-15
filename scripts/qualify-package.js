@@ -330,6 +330,7 @@ try {
     );
   };
   checkPublicConsumer();
+  failureCode = installedFailureCodes["installed-payload"];
   const lock = JSON.parse(readFileSync(join(consumer, "package-lock.json")));
   if (
     lock.packages["node_modules/@hadden-industries/json-quality"].integrity !==
