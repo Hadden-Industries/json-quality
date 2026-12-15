@@ -16,7 +16,6 @@ import {
 } from "./github-job-execution.js";
 import { createQualificationReader } from "./github-evidence.js";
 import {
-  compactLaneBytes,
   createReceipt,
   requireCurrentCandidate,
   selectProof,
@@ -28,7 +27,7 @@ import {
 } from "./ci-proof.js";
 import { resolveQualificationMatrix, nodeSupport } from "./node-matrix.js";
 import { hostIdentity } from "./ci-host.js";
-import { artifactLimits } from "./artifact-policy.js";
+import { ciProofBytes } from "./ci-receipt.js";
 import { budgets } from "./qualification-process.js";
 import {
   acknowledgedArtifactReader,
@@ -187,15 +186,7 @@ function context() {
   };
 }
 
-/** CI transports the exact compact UTF-8 bytes consumed by readRawProof. */
-export function ciProofBytes(record) {
-  const bytes = compactLaneBytes(record);
-  assert.ok(
-    bytes.length <= artifactLimits.proofBytes,
-    "CI proof exceeds the transport limit",
-  );
-  return bytes;
-}
+export { ciProofBytes };
 
 export function publishCiResult(values, summary, environment = process.env) {
   const entries = Object.entries(values).map(([key, value]) => {

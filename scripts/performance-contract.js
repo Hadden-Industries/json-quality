@@ -146,6 +146,7 @@ export function validateOrchestrationDomain(
   );
   assert.ok(
     milliseconds(wallMs) &&
+      wallMs > 0 &&
       milliseconds(durationMs) &&
       durationMs <= tree.elapsedMs &&
       tree.elapsedMs <= wallMs,
@@ -514,7 +515,6 @@ export function validatePerformance(report, { source, node, os, operation }) {
     ...report.samples,
   ].entries()) {
     assert.equal(sample.variant, "candidate");
-    assert.ok(Number.isFinite(sample.wallMs) && sample.wallMs > 0);
     assert.equal(sample.repetition, index - 1);
     assert.deepEqual(sample.identity, report.identities[0].nativeIdentity);
     const { variant, repetition, ...supervisor } = report.observations[index];

@@ -129,6 +129,13 @@ Older release records retain their historical proof contracts and cannot qualify
 Old single-layout proof produces `FULL_REQUIRED`; it is never padded with an inferred isolated success.
 Schema-2 performance reports also require complete per-sample process observation and cleanup, including the warmup.
 
+The aggregate keeps the original lane JSON when it fits the 2 MiB proof limit.
+If it would exceed the limit, each lane's `performance` field carries a `zlib-json-v1:` string followed by standard Base64.
+The zlib stream contains the complete compact UTF-8 JSON for both operations, including the final newline.
+Readers retain the original aggregate bytes for digest checks and restore the measurements before replaying each lane against its upload.
+Each restored lane and the transmitted aggregate must still fit the proof limit.
+Individual lane uploads keep their original representation.
+
 The owner reviews changes to workflow code, tests and trust policy, then deliberately chooses whether to merge.
 CODEOWNERS routes that review without requiring an additional maintainer or reporting App.
 The native Actions App restriction authenticates the check source; it does not prove that candidate-edited workflow code reports honestly.

@@ -12,6 +12,7 @@ import {
 } from "./artifact-upload-binding.js";
 import { recoveryArtifactNames } from "./release-records.js";
 import { artifactLimits } from "./artifact-policy.js";
+import { compactLaneBytes, restoreCiReceipt } from "./ci-receipt.js";
 import {
   originalExecution,
   originalAttemptReader,
@@ -327,10 +328,7 @@ function lanes(records, ctx, matrix) {
     return record;
   });
 }
-/** Exact UTF-8 compact lane wire representation, retained by the aggregate. */
-export function compactLaneBytes(record) {
-  return Buffer.from(JSON.stringify(record) + "\n");
-}
+export { compactLaneBytes };
 
 /** Validate the single producer, one lane proof and retained consumer per lane.
  * Replaying the aggregate still authenticates the now-embedded lane against
@@ -717,6 +715,7 @@ export async function verifyProof({
     runId: run.id,
     runAttempt: run.run_attempt,
   };
+  receipt = restoreCiReceipt(receipt);
   lanes(receipt.lanes, proofContext, matrix);
   const jobs = inventory(
     await read(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`),

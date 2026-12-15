@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256 } from "./release-records.js";
+import { restoreCiReceipt } from "./ci-receipt.js";
 
 /** Resolve authorization identity without rewriting original production provenance. */
 export function releaseCommit(release) {
@@ -91,5 +92,5 @@ export function verifyBuildEvidence(
     assert.equal(lane.releaseEvidence?.manifestSha256, p.buildManifestSha256);
     assert.equal(lane.consumers.root.archiveSha256, release.archive.sha256);
   }
-  return receipt;
+  return restoreCiReceipt(receipt);
 }

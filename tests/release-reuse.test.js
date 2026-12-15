@@ -32,8 +32,9 @@ import {
   qualifiedCiFixture,
   standaloneReceipt,
 } from "./ci-proof-fixture.js";
-import { createReceipt } from "../scripts/ci-proof.js";
+import { compactLaneBytes, createReceipt } from "../scripts/ci-proof.js";
 import { ciProofBytes } from "../scripts/ci-command.js";
+import { artifactLimits } from "../scripts/artifact-policy.js";
 import { installedGitFixture } from "./installed-git-fixture.js";
 import { mkdirSync } from "node:fs";
 import { sha512 } from "../scripts/release-contract.js";
@@ -167,7 +168,13 @@ test("complete reuse admits all original attempts and layouts without invoking a
     policySha256: "a".repeat(64),
     scans: [{ analysis: 1 }],
   };
+  const plainBytes = compactLaneBytes(receipt);
+  assert.ok(plainBytes.length > artifactLimits.proofBytes);
   const proofBytes = ciProofBytes(receipt);
+  assert.ok(proofBytes.length <= artifactLimits.proofBytes);
+  t.diagnostic(
+    `18 lanes use ${proofBytes.length} bytes on the wire and ${plainBytes.length} bytes expanded.`,
+  );
   Object.assign(f.artifact, {
     digest: `sha256:${sha256(proofBytes)}`,
     size_in_bytes: proofBytes.length,
@@ -312,6 +319,16 @@ test("complete reuse admits all original attempts and layouts without invoking a
     readFileSync(join(destination, "build-qualification.json")),
     proofBytes,
   );
+  const promoted = JSON.parse(
+    readFileSync(join(destination, "release-manifest.json")),
+  );
+  const recovered = verifyBuildEvidence(promoted, destination);
+  assert.deepEqual(compactLaneBytes(recovered), plainBytes);
+  for (const [index, original] of f.records.entries())
+    assert.deepEqual(
+      compactLaneBytes(recovered.lanes[index]),
+      compactLaneBytes(original),
+    );
   for (const [name, bytes] of payloads)
     assert.deepEqual(readFileSync(join(destination, name)), bytes);
   assert.equal(waits, 1);

@@ -201,12 +201,13 @@ export async function reuseQualification({
     );
     const artifacts = [];
     const observedGitObjects = new Set();
+    const ciReceipt = { ...receipt, lanes: verified.records };
     for (const [index, lane] of lanes(matrix).entries()) {
       const artifact = verified.consumers[index];
       const target = join(archives, `candidate-${lane.os}-${lane.node}`);
       await transfer(artifact, target);
       verifyLane(target, release, lane, "transported archive", {
-        ciReceipt: receipt,
+        ciReceipt,
         observedGitObjects,
       });
       artifacts.push(artifact);
