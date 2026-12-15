@@ -11,6 +11,7 @@ const transport = `
   import * as real from "child_process";
   export * from "child_process";
   import {readFileSync,writeFileSync} from "node:fs";
+  import {createHash} from "node:crypto";
   import {basename} from "node:path";
   export function spawnSync(executable,args,options) {
     const path=process.env.RELEASE_PROVIDER_FIXTURE;
@@ -60,9 +61,15 @@ const transport = `
         const release=receipt.release;
         const subject=[...release.platformArchives,{package:release.package,version:release.version,archive:release.archive}].find(v=>v.archive.filename===basename(command[2]));
         if(!subject) throw new Error("Unadmitted stage archive");
+        let integrity=subject.archive.integrity;
+        if(process.env.TEST_CAPTURE_STAGE_FILE){
+          const bytes=readFileSync(command[2]);
+          writeFileSync(process.env.TEST_CAPTURE_STAGE_FILE,bytes,{flag:"wx"});
+          integrity="sha512-"+createHash("sha512").update(bytes).digest("base64");
+        }
         state.mutations.push({service:"stage",package:subject.package,args:command});
         if(state.stagePublishResult){persist();return state.stagePublishResult;}
-        return ok({[subject.package]:{name:subject.package,version:subject.version,integrity:subject.archive.integrity,stageId:"stage-"+state.mutations.length}});
+        return ok({[subject.package]:{name:subject.package,version:subject.version,integrity,stageId:"stage-"+state.mutations.length}});
       }
       if(command[0]==="dist-tag") {
         if(!command.includes("--fetch-retries=0")) throw new Error("Mutation retries were not disabled");

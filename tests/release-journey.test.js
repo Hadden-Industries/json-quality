@@ -30,6 +30,7 @@ import { downloadEvidence } from "../scripts/download-evidence.js";
 import {
   prepareJourney,
   materializeFresh,
+  measureReads,
   cleanAudit,
   hash,
   encode,
@@ -57,7 +58,11 @@ test("simulated partial rerun preserves original ZIPs, holds missing evidence an
     [],
     "Unavailable evidence must stop before any release package transfer",
   );
-  const result = await reuseQualification(options);
+  const reuseReads = { requests: 0, transferBytes: 0 };
+  const result = await reuseQualification({
+    ...options,
+    read: measureReads(options.read, reuseReads),
+  });
   assert.deepEqual(result, {
     reused: "true",
     source: fixture.ctx.sha,
@@ -99,12 +104,30 @@ test("simulated partial rerun preserves original ZIPs, holds missing evidence an
   );
   assert.equal(fresh.status, 0, fresh.stderr);
   assert.equal(JSON.parse(fresh.stdout).fresh, "true");
+  assert.deepEqual(
+    readFileSync(join(writer.root, "fresh-mode"), "utf8")
+      .trimEnd()
+      .split(/\r?\n/u)
+      .sort(),
+    ["fresh=true", "reused=false"],
+    "The Actions output must enable both fresh qualification jobs",
+  );
   assert.equal(
     existsSync(directory),
     false,
     "Fresh selection alone cannot produce a qualified release",
   );
-  const rebuilt = materializeFresh(directory, journey);
+  const uploaded = materializeFresh(directory, journey);
+  const separate = () => {
+    for (const { lane } of fixture.records)
+      assert.equal(
+        existsSync(join(directory, `candidate-${lane.os}-${lane.node}`)),
+        false,
+        "Fresh producer must not embed recipient uploads",
+      );
+  };
+  separate();
+  const rebuilt = uploaded.release;
   assert.equal(rebuilt.schemaVersion, 7);
   assert.equal(rebuilt.promotion, undefined);
   assert.equal(rebuilt.source.commit, releaseCommit(promoted));
@@ -136,10 +159,33 @@ test("simulated partial rerun preserves original ZIPs, holds missing evidence an
       );
     else assert.equal(review.original, undefined);
     const auditRequests = [];
+    if (!release.promotion) {
+      for (const [fault, reason] of [
+        ["missing", /Missing original fresh recipient/u],
+        ["invalid", /Original consumer digest differs: isolated-result.json/u],
+      ]) {
+        const output = join(writer.root, "blocked-" + fault);
+        await assert.rejects(
+          qualifyReleaseAssurance(root, output, {
+            ...uploaded.active(fault),
+            run: () => {
+              auditRequests.push("unexpected");
+              return JSON.stringify(cleanAudit);
+            },
+          }),
+          reason,
+        );
+        assert.deepEqual(auditRequests, []);
+        assert.equal(existsSync(output), false);
+        separate();
+      }
+    }
+    const active = release.promotion ? {} : uploaded.active();
     const audits = await qualifyReleaseAssurance(
       root,
       join(root, "current-audit"),
       {
+        ...active,
         run: (args, { cwd }) => {
           assert.equal(args[0], "audit");
           assert.ok(args.includes("--package-lock-only"));
@@ -153,11 +199,44 @@ test("simulated partial rerun preserves original ZIPs, holds missing evidence an
     assert.equal(auditRequests.length, 1 + 2 * fixture.records.length);
     assert.equal(new Set(auditRequests).size, 1 + 2 * fixture.records.length);
     assert.equal(audits.results.length, auditRequests.length);
+    if (!release.promotion) {
+      separate();
+      assert.deepEqual(
+        active.transfers.map((item) => item.id),
+        uploaded.recipientIds,
+      );
+    }
     const manifestSha256 = hash(
       readFileSync(join(root, "release-manifest.json")),
     );
+    const assembled = release.promotion
+      ? root
+      : await uploaded.assemble(manifestSha256, active.transfers);
+    assert.deepEqual(
+      readFileSync(join(assembled, release.archive.filename)),
+      original,
+    );
+    assert.equal(
+      hash(readFileSync(join(assembled, "build-package-lock.json"))),
+      audits.results[0].graphLockSha256,
+    );
+    assert.deepEqual(
+      JSON.parse(
+        readFileSync(join(assembled, "current-audit", "audit-policy.json")),
+      ),
+      audits,
+    );
+    const minimal = JSON.parse(journey.minimalLock);
+    assert.deepEqual(Object.keys(minimal.packages), [
+      "",
+      "node_modules/" + release.package,
+    ]);
+    assert.equal(
+      minimal.packages["node_modules/" + release.package].integrity,
+      release.archive.integrity,
+    );
     for (const [index, { lane }] of fixture.records.entries()) {
-      const path = join(root, "candidate-" + lane.os + "-" + lane.node);
+      const path = join(assembled, "candidate-" + lane.os + "-" + lane.node);
       const originalReceipt = release.promotion
         ? { ciReceipt: receipt }
         : { fresh: { run: 73, attempt: 1, manifestSha256 } };
@@ -165,10 +244,26 @@ test("simulated partial rerun preserves original ZIPs, holds missing evidence an
       const layouts = ["root", "isolated"].map((layout) => {
         const bytes = readFileSync(join(path, layout + "-result.json"));
         const lock = readFileSync(join(path, layout + "-lock.json"));
-        assert.equal(
-          JSON.parse(bytes).minimalCli.generatedLockSha256,
+        const { minimalCli, standaloneCli } = JSON.parse(bytes);
+        assert.notEqual(
+          minimalCli.generatedLockSha256,
           hash(lock),
+          "A minimal CLI installation has no ESLint graph",
         );
+        assert.equal(minimalCli.generatedLockSha256, hash(journey.minimalLock));
+        assert.equal(
+          standaloneCli.generatedLockSha256,
+          hash(journey.minimalLock),
+        );
+        assert.ok(JSON.parse(lock).packages["node_modules/eslint"]);
+        const inventory = JSON.parse(
+          readFileSync(join(path, layout + "-inventory.json")),
+        );
+        assert.equal(inventory.lockSha256, hash(lock));
+        const audit = audits.results.find(
+          (row) => row.name === `${lane.os}-${lane.node}-${layout}`,
+        );
+        assert.equal(audit.graphLockSha256, inventory.lockSha256);
         return hash(lock);
       });
       assert.notEqual(layouts[0], layouts[1]);
@@ -199,7 +294,7 @@ test("simulated partial rerun preserves original ZIPs, holds missing evidence an
     inspections.push(
       await stageAndInspect(
         world,
-        root,
+        assembled,
         release,
         manifestSha256,
         inspections[0],
@@ -211,11 +306,23 @@ test("simulated partial rerun preserves original ZIPs, holds missing evidence an
       fixture.records.length +
       " lanes, " +
       transfers.length +
-      " original ZIPs, " +
+      " original CI ZIPs, " +
+      uploaded.recipientIds.length +
+      " fresh recipient ZIPs reopened after audit, " +
       (1 + 2 * fixture.records.length) +
       " frozen audits per route, one acknowledged stage per independent provider.",
   );
   assert.deepEqual(inspections[0].observed, inspections[1].observed);
+  assert.ok(reuseReads.transferBytes >= original.length);
+  assert.ok(uploaded.reads.transferBytes > uploaded.uploadBytes);
+  t.diagnostic(
+    "Simulated successful evidence reads " +
+      JSON.stringify({
+        ciReuse: reuseReads,
+        freshAssuranceAndAssembly: uploaded.reads,
+        freshProducerAndRecipientZipBytes: uploaded.uploadBytes,
+      }),
+  );
   for (const key of ["manifestSha256", "reviewSha256", "journalSha256"])
     assert.notEqual(inspections[0][key], inspections[1][key], key);
 });
@@ -367,6 +474,7 @@ async function stageAndInspect(
     admission.sha256,
   );
   // The existing fixture denies project dependencies and replaces every external writer process.
+  const submitted = join(world.root, "received-by-provider.tgz");
   const result = spawnSync(
     process.execPath,
     [
@@ -381,6 +489,7 @@ async function stageAndInspect(
       env: {
         ...environment,
         RELEASE_ADMITTED_DIRECTORY: cold,
+        TEST_CAPTURE_STAGE_FILE: submitted,
         ADMISSION_ARTIFACT_DIGEST: artifact.digest,
         ADMISSION_RECEIPT_SHA: admission.sha256,
       },
@@ -395,6 +504,11 @@ async function stageAndInspect(
     ["stage"],
   );
   const read = (name) => readFileSync(join(cold, name));
+  assert.ok(
+    existsSync(submitted),
+    "The stage provider did not receive any bytes",
+  );
+  assert.equal(hash(readFileSync(submitted)), release.archive.sha256);
   const stageId = JSON.parse(read("stage-outcome.json")).result.stageId;
   const input = {
     manifestSha256,
@@ -403,7 +517,7 @@ async function stageAndInspect(
     attempt: "1",
     stageId,
     tag: "pilot",
-    path: join(cold, release.archive.filename),
+    path: submitted,
   };
   const checks = {
     read,

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { npmCli } from "../scripts/qualification-process.js";
 import { verifyManifest } from "../scripts/release-contract.js";
@@ -12,7 +12,14 @@ import { createReceipt } from "../scripts/ci-proof.js";
 import { securityScans } from "../scripts/security-scans.js";
 import { captureCiAssurance } from "../scripts/release-security.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import { qualificationEslintVersion } from "../scripts/consumer-toolchain.js";
 import {
+  acquireQualificationProducer,
+  producedArtifacts,
+} from "../scripts/release-job-artifacts.js";
+import { qualificationResult } from "./release-entry-fixture.mjs";
+import {
+  fixtureCheck,
   qualifiedCiFixture,
   standaloneReceipt,
   consumerProofFixture,
@@ -27,6 +34,17 @@ export const cleanAudit = {
 export const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export const encode = (object) =>
   Buffer.from(JSON.stringify(object, null, 2) + "\n");
+
+// Count the provider boundary independently of receipt and ZIP admission.
+// Reopening an upload costs another transfer, not another stored copy.
+export function measureReads(read, totals) {
+  return async (...args) => {
+    totals.requests++;
+    const result = await read(...args);
+    if (Buffer.isBuffer(result)) totals.transferBytes += result.length;
+    return result;
+  };
+}
 const lock = (name) =>
   encode({
     lockfileVersion: 3,
@@ -35,6 +53,35 @@ const lock = (name) =>
     packages: { "": { name, version: "1.0.0" } },
   });
 const producerLock = lock("producer");
+const eslint = qualificationEslintVersion();
+
+// Model two distinct generated graphs. Only the tool-enabled consumer
+// transports its lock. Both CLI observations refer to the minimal graph.
+function installedLock(release, recipient) {
+  const name = recipient ?? "json-quality-minimal-consumer";
+  const specifier = "file:fixture.tgz";
+  return encode({
+    name,
+    version: "0.0.0",
+    lockfileVersion: 3,
+    packages: {
+      "": {
+        name,
+        version: "0.0.0",
+        devDependencies: {
+          [release.package]: specifier,
+          ...(recipient ? { eslint } : {}),
+        },
+      },
+      ["node_modules/" + release.package]: {
+        version: release.version,
+        resolved: specifier,
+        integrity: release.archive.integrity,
+      },
+      ...(recipient ? { "node_modules/eslint": { version: eslint } } : {}),
+    },
+  });
+}
 const write = (directory, name, content) =>
   writeFileSync(
     join(directory, name),
@@ -100,12 +147,15 @@ function source(directory, release, original) {
 }
 
 /** Per-layout lock bytes deliberately differ. The authenticated projection must retain both. */
-function lane(directory, release, record) {
+function lane(directory, release, record, minimalLock) {
   mkdirSync(directory);
   const digest = (path) =>
     release.archive.files.find((member) => member.path === path).sha256;
   for (const [layout, consumer] of Object.entries(record.consumers)) {
-    const bytes = lock(layout + "-" + record.lane.os + "-" + record.lane.node);
+    const bytes = installedLock(
+      release,
+      layout + "-" + record.lane.os + "-" + record.lane.node,
+    );
     const component = consumer.nativeComponent;
     component.manifestSha256 = digest(component.directory + "/component.json");
     const native = release.distribution.native.find(
@@ -120,7 +170,7 @@ function lane(directory, release, record) {
     Object.assign(consumer.minimalCli, {
       packageVersion: release.version,
       nativeComponent: component,
-      generatedLockSha256: hash(bytes),
+      generatedLockSha256: hash(minimalLock),
     });
     Object.assign(consumer.minimalCli.corePackage, {
       version: release.version,
@@ -204,11 +254,27 @@ export function analysisProvider(commit, reused, now) {
   };
 }
 
+function archive(path, metadata) {
+  const output = join(dirname(path), metadata.id + ".zip");
+  execFileSync(
+    process.platform === "win32" ? "python" : "python3",
+    ["scripts/pack-artifact.py", path, output, "30000000"],
+    { windowsHide: true, timeout: 30000 },
+  );
+  const bytes = readFileSync(output);
+  Object.assign(metadata, {
+    digest: "sha256:" + hash(bytes),
+    size_in_bytes: bytes.length,
+  });
+  return bytes;
+}
+
 export async function prepareJourney(world) {
   const fixture = qualifiedCiFixture(2);
   const { root } = world;
   const release = structuredClone(world.release);
   const original = pack(root, release);
+  const minimalLock = installedLock(release);
   const { ctx, main, records, matrix } = fixture;
   main.sha = main.snapshot.commit = main.event.after = world.env.GITHUB_SHA;
   release.matrix = matrix;
@@ -226,23 +292,10 @@ export async function prepareJourney(world) {
   verifyManifest(release);
   const manifest = encode(release);
   const uploads = new Map();
-  function archive(path, metadata) {
-    const output = join(root, metadata.id + ".zip");
-    execFileSync(
-      process.platform === "win32" ? "python" : "python3",
-      ["scripts/pack-artifact.py", path, output, "30000000"],
-      { windowsHide: true, timeout: 30000 },
-    );
-    const bytes = readFileSync(output);
-    Object.assign(metadata, {
-      digest: "sha256:" + hash(bytes),
-      size_in_bytes: bytes.length,
-    });
-    uploads.set(metadata.id, bytes);
-  }
   const producer = join(root, "producer");
   source(producer, release, original);
-  archive(producer, records[0].transport);
+  const transport = records[0].transport;
+  uploads.set(transport.id, archive(producer, transport));
   for (const snapshot of [ctx.snapshot, main.snapshot]) {
     snapshot.cliEntrySha256 = hash(readFileSync("src/cli.js"));
     for (const component of release.distribution.native) {
@@ -255,10 +308,11 @@ export async function prepareJourney(world) {
   }
   for (const [i, record] of records.entries()) {
     const directory = join(root, "lane-" + i);
-    lane(directory, release, record);
+    lane(directory, release, record, minimalLock);
     record.schemaVersion = 5;
     record.releaseEvidence = { manifestSha256: hash(manifest) };
-    archive(directory, fixture.consumers[i]);
+    const recipient = fixture.consumers[i];
+    uploads.set(recipient.id, archive(directory, recipient));
   }
   const receipt = await createReceipt({
     ...fixture,
@@ -303,20 +357,56 @@ export async function prepareJourney(world) {
       return fixture.read(path);
     },
   };
-  return { fixture, release, receipt, manifest, original, options, transfers };
+  return {
+    fixture,
+    release,
+    receipt,
+    manifest,
+    original,
+    options,
+    transfers,
+    minimalLock,
+  };
 }
 
-export function materializeFresh(directory, { fixture, release, original }) {
+export function materializeFresh(
+  directory,
+  { fixture, release, original, minimalLock, options },
+) {
   const fresh = structuredClone(release);
   fresh.source.commit = fresh.distribution.packing.source = fixture.main.sha;
   verifyManifest(fresh);
   source(directory, fresh, original);
-  for (const record of structuredClone(fixture.records)) {
-    const path = join(
-      directory,
-      "candidate-" + record.lane.os + "-" + record.lane.node,
-    );
-    lane(path, fresh, record);
+  const root = dirname(directory);
+  const records = structuredClone(fixture.records);
+  const instant = Date.parse(qualificationResult(fresh, 73, 3).run.updated_at);
+  const workflow = ".github/workflows/qualification.yml";
+  const producer = "product / Reference producer";
+  const job = ({ os, node }) => `product / Qualify ${os} / Node ${node}`;
+  const role = ({ os, node }) => `consumer-${os}-${node}`;
+  const upload = (path, id, role) => {
+    const metadata = {
+      id,
+      name: role + "-1",
+      expired: false,
+      created_at: new Date(instant - 3000).toISOString(),
+      expires_at: new Date(instant + 86400000).toISOString(),
+      workflow_run: {
+        id: 73,
+        repository_id: 11,
+        head_repository_id: 11,
+        head_sha: fresh.source.commit,
+      },
+    };
+    return { role, metadata, bytes: archive(path, metadata) };
+  };
+  const products = new Map([
+    [producer, upload(directory, 800, "qualified-producer")],
+  ]);
+  let invalid;
+  for (const [index, record] of records.entries()) {
+    const path = join(root, "fresh-lane-" + index);
+    lane(path, fresh, record, minimalLock);
     write(path, "fresh-lane.json", {
       schemaVersion: 1,
       source: fresh.source.commit,
@@ -327,6 +417,149 @@ export function materializeFresh(directory, { fixture, release, original }) {
       consumers: record.consumers,
       consumerProof: record.consumerProof,
     });
+    products.set(
+      job(record.lane),
+      upload(path, 801 + index, role(record.lane)),
+    );
+    if (index === 0) {
+      // The provider authenticates this ZIP too. Only the original receipt
+      // exposes the change to its semantically identical consumer result.
+      const report = join(path, "isolated-result.json");
+      writeFileSync(report, "\n", { flag: "a" });
+      invalid = upload(path, 900, role(record.lane));
+    }
   }
-  return fresh;
+  const recipientIds = records.map(
+    (record) => products.get(job(record.lane)).metadata.id,
+  );
+  const environment = { ...options.environment, GITHUB_RUN_ID: "73" };
+
+  // Only provider responses are simulated. The selected attempt relabels
+  // the original product jobs but does not rerun them.
+  const reads = { requests: 0, transferBytes: 0 };
+  function session(active, fault) {
+    const selected = new Map(products);
+    if (fault === "invalid") selected.set(job(records[0].lane), invalid);
+    const uploads = new Map(
+      Array.from(selected.values(), (entry) => [entry.metadata.id, entry]),
+    );
+    const transfers = [];
+    function provider(attempt) {
+      const { run, jobs } = qualificationResult(fresh, 73, attempt);
+      Object.assign(run, {
+        repository: fixture.run.repository,
+        head_repository: fixture.run.repository,
+        check_suite_id: 300 + attempt,
+      });
+      if (attempt < 3) run.conclusion = "failure";
+      else if (active)
+        Object.assign(run, { status: "in_progress", conclusion: null });
+      for (const [index, row] of jobs.jobs.entries()) {
+        const id = attempt * 1000 + index + 1;
+        Object.assign(row, {
+          id,
+          check_run_url: `https://api.github.com/repos/${run.repository.full_name}/check-runs/${id}`,
+          runner_id: index + 1,
+          started_at: new Date(instant - 8000).toISOString(),
+          completed_at: new Date(instant - 2000).toISOString(),
+        });
+        if (row.name === "security" || row.name === "qualified") {
+          if (attempt < 3) row.conclusion = "failure";
+          else if (active)
+            Object.assign(row, {
+              status: "in_progress",
+              conclusion: null,
+              completed_at: null,
+            });
+        }
+      }
+      return { run, jobs };
+    }
+    const first = provider(1);
+    const read = async (path) => {
+      if (path === "/actions/runs/73") return provider(3).run;
+      const attempt =
+        /^\/actions\/runs\/73\/attempts\/([123])(\/jobs\?per_page=100)?$/u.exec(
+          path,
+        );
+      if (attempt)
+        return provider(Number(attempt[1]))[attempt[2] ? "jobs" : "run"];
+      const check = /^\/check-runs\/(\d+)(\/annotations\?.*)?$/u.exec(path);
+      if (check) {
+        const current = first.jobs.jobs.find(
+          (entry) => entry.id === Number(check[1]),
+        );
+        assert.ok(
+          current,
+          "Only original attempt checks can select fresh uploads",
+        );
+        const item = selected.get(current.name);
+        return fixtureCheck(first.run, current, Boolean(check[2]), [
+          [item.role, workflow, item.metadata],
+        ]);
+      }
+      const artifact = /^\/actions\/artifacts\/(\d+)(\/zip)?$/u.exec(path);
+      assert.ok(artifact, "Unexpected fresh provider read " + path);
+      const id = Number(artifact[1]);
+      if (fault === "missing" && id === recipientIds[0])
+        throw new Error("Missing original fresh recipient");
+      const item = uploads.get(id);
+      assert.ok(item);
+      if (!artifact[2]) return item.metadata;
+      transfers.push({ id, digest: item.metadata.digest });
+      return item.bytes;
+    };
+    return {
+      read: fault ? read : measureReads(read, reads),
+      environment,
+      now: () => instant,
+      transfers,
+    };
+  }
+  async function assemble(manifestSha256, audited) {
+    const completed = session(false);
+    const inputs = await producedArtifacts(
+      73,
+      3,
+      "release-qualification.yml",
+      completed,
+    );
+    const { downloaded } = await acquireQualificationProducer(
+      inputs,
+      root,
+      manifestSha256,
+    );
+    assert.equal(downloaded.identity.attempt, 1);
+    for (const { lane } of records) {
+      const item = await inputs.acquire(job(lane), role(lane), root, workflow);
+      assert.equal(item.identity.attempt, 1);
+      renameSync(
+        item.directory,
+        join(downloaded.directory, `candidate-${lane.os}-${lane.node}`),
+      );
+    }
+    await inputs.recheck();
+    assert.equal(completed.transfers[0].id, 800);
+    assert.deepEqual(
+      completed.transfers.slice(1),
+      audited,
+      "Recipient uploads changed after audit",
+    );
+    renameSync(
+      join(directory, "current-audit"),
+      join(downloaded.directory, "current-audit"),
+    );
+    return downloaded.directory;
+  }
+  return {
+    release: fresh,
+    reads,
+    uploadBytes: [...products.values()].reduce(
+      (total, item) => total + item.bytes.length,
+      0,
+    ),
+    recipientIds,
+    active: (fault) => session(true, fault),
+    assemble,
+  };
 }
