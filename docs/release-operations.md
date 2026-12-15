@@ -11,7 +11,7 @@ Each embedded component needs its own authenticated production record.
 
 [![Release handoffs from restoration rehearsal through staged inspection, owner approval and independent archive verification.](diagrams/release-handoffs.svg)](diagrams/release-handoffs.svg)
 
-Reuse qualified archives and [rehearse restoration](#rehearse-restoration-before-staging) on both hosts for the 2.0.0 cutover.
+Reuse qualified archives and [rehearse restoration](#rehearse-restoration-before-staging) on both hosts when the release requires a rehearsal.
 Have the owner review identities and receipts, sign the tag and choose the npm channel.
 Approve the exact single stage before the public Windows and Ubuntu consumer jobs run.
 Verify the public family, archive the immutable release and confirm availability against the reviewed channel decision.
@@ -232,8 +232,8 @@ See [npm staged publishing](https://docs.npmjs.com/staged-publishing/).
 
 ### Rehearse restoration before staging
 
-For the 2.0.0 cutover, dispatch `restore-rehearsal.yml` on main after the exact candidate has qualified.
 The pinned 1.0.2 rehearsal applies only to the stable 2.0.0 cutover.
+For that transition, dispatch `restore-rehearsal.yml` on main after the exact candidate has qualified.
 Prereleases and later patches keep their own qualification and approval requirements.
 Supply the selected `qualification_run`, `qualification_attempt` and `manifest_sha`.
 Use the reviewed controller.

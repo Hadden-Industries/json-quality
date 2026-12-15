@@ -1,9 +1,14 @@
 # Configuration and schemas
 
 Start with the built-in policy.
-Add `.json-quality.json` at the repository root when you need an exception, such as preserving the decoded Unicode in a protocol payload.
-The file can contain `{}`, a sparse override or a complete current-cohort declaration.
-See the [policy example](../examples/policy.json).
+It checks two-space indentation and Unicode NFC without a configuration file.
+
+To change a rule, add `.json-quality.json` at the root you pass to the CLI.
+Specify only the settings you want to change.
+
+- [Exclude files or directories](#exclude-files-and-directories) from repository checks.
+- [Override a rule for a path](#sparse-overrides) to preserve exact Unicode sequences.
+- [Register schemas with Ajv](#public-schema-registration) or [open an example policy](../examples/policy.json).
 
 ## Default policy
 

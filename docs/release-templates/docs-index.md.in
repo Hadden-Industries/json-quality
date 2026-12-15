@@ -1,19 +1,25 @@
 # JSON Quality documentation
 
-These guides describe JSON Quality {{release.version}} and contract cohort {{release.cohortVersion}}.
-Start with [installation and the first check](../README.md#install-and-first-check), or [upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}}).
-Read [support and release](support-and-release.md) for compatibility and the complete change summary.
+**JSON Quality {{release.version}}** checks JSON, JSONL and NDJSON and repairs single JSON documents.
+
+## Get started
+
+- [Install and check your first file](../README.md#install-and-first-check)
+- [Upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}})
+- [Check platform support and see what changed](support-and-release.md)
 
 ## Use JSON Quality
 
-- [Choose a CLI command](cli.md) for a Git repository, selected files or stdin.
-  Look up [exit codes](cli.md#exit-status) when a check fails.
-- [Read a number without losing its spelling](consumer-guide.md#stream-a-source-and-read-lossless-values) or [run the source-session example](../examples/source-session.mjs).
-- [Preview and apply a repair](../README.md#preview-and-apply-a-repair) to format files or normalize Unicode in a standalone directory or Git repository.
-- [Check immutable Git inputs in CI](ci-trust.md) using a trusted policy and a separate candidate commit.
+- [Choose a CLI command](cli.md#commands-and-scope) for files, a Git repository or stdin.
+  [Interpret the exit status](cli.md#exit-status) if a command fails.
+- [Preview a repair](../README.md#preview-and-apply-a-repair) before writing changes.
+- [Exclude files and directories](configuration.md#exclude-files-and-directories) or [set a rule for one path](configuration.md#sparse-overrides).
+- [Read a number exactly as written](consumer-guide.md#stream-a-source-and-read-lossless-values) with the [Node.js example](../examples/source-session.mjs).
+- [Check a Git commit in CI](ci-trust.md#check-immutable-git-inputs) using a separately trusted policy.
 
-## Look up a contract
+## Reference
 
+- [Contract cohort {{release.cohortVersion}}](../schemas/contract-cohort.json) — matching schema and protocol versions for integrations.
 - [Public API](api.md) — ESM exports, session methods, effects and provider declarations.
 - [Configuration and schemas](configuration.md) — defaults, exclusions, path exceptions, offline registration and migration.
 - [Resource controls](resource-limits.md) — memory, scratch, input size, deadlines and operation-specific quotas.
@@ -27,10 +33,10 @@ Read [support and release](support-and-release.md) for compatibility and the com
   Use the [Markdown workflow](markdown-quality.md) for documentation changes.
 - [Trace a check through the architecture](architecture.md) or [find the source that owns a rule](centralized-contracts.md).
 - [Generate dependency graphs and select tests](dependency-graph-and-tests.md) or [measure orchestration performance](javascript-performance.md).
-- [Build and stage native components](https://github.com/Hadden-Industries/json-quality/blob/main/native/README.md) from a source checkout.
+- [Build and stage native components](../native/README.md) from a source checkout.
 - [Qualify a candidate PR or recover a main run](ci-trust.md#deliberate-repository-acceptance).
 - [Stage, archive, promote or recover a release](release-operations.md).
   Find historical changes in the [changelog](../CHANGELOG.md).
 
-Dated [implementation plans and evidence](https://github.com/Hadden-Industries/json-quality/tree/main/docs/plans) record design decisions and historical proposals.
+Dated [implementation plans and evidence](plans/) record design decisions and historical proposals.
 Use the current references above for implemented contracts.

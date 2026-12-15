@@ -4,9 +4,15 @@
 
 ## From 1.0.2 to 2.0.0
 
-Update command arguments, event readers, repository rewrite calls and installation verification for 2.0.0.
-The installed binaries are still `json-quality` and `json-quality-qualify-git`.
-Existing configuration applies to the inputs selected by each command.
+Keep your existing configuration.
+The commands are still `json-quality` and `json-quality-qualify-git`.
+
+1. If your tools read events, [update the reader](#update-event-readers-and-repository-selection) before installing the checker.
+2. [Install 2.0.0](#update-the-installation) and remove the separate native packages.
+3. [Replace old commands](#update-command-arguments-and-repair-selections) and choose which files a repair can change.
+4. Run your project’s JSON checks and integration tests.
+
+For SDK integrations, review [formatter options](#check-formatter-integrations), [installation verification](#update-installation-verification) and [standalone hosts](#update-standalone-process-hosts).
 Read [the release summary](support-and-release.md#changes-since-102) and [the changelog](../CHANGELOG.md#200) for the changes.
 
 ### Update event readers and repository selection
@@ -30,9 +36,14 @@ Remove that field before restoring a checker that predates it.
 
 ### Update the installation
 
-Use the [exact-version installation command](consumer-guide.md#acquisition-and-public-exports) in the consumer guide.
 Remove direct references and overrides for the former Windows and Linux packages.
-Regenerate the npm lock and commit it with the dependency change.
+Then install the single package in your project.
+
+```sh
+npm install --save-dev --save-exact @hadden-industries/json-quality@2.0.0
+```
+
+Commit the updated npm lockfile with the dependency change.
 The new package contains both native trees even with optional dependencies omitted.
 Run the project's existing JSON checks and integration tests after the update.
 
@@ -132,6 +143,9 @@ Both rewrite verbs require exactly one of nonempty `files` and `all: true`, afte
 Keep `checkJsonFiles` and `openJsonSourceSession` for their respective selected and raw read contracts.
 
 ### Adapt release automation
+
+This section applies to JSON Quality release maintainers.
+Application projects can finish after their checks pass.
 
 Default release qualification now requires admitted CI evidence.
 Use an ordinary same-repository merge after complete PR acceptance, inspect `REUSED`, and preserve the original manifest and proof bytes.

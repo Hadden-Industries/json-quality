@@ -170,6 +170,6 @@ The code is AGPL-3.0-only.
 Preserve `LICENSE`, third-party attribution and corresponding source/build materials; do not add an "or later" grant.
 The adapted Code of Conduct has separate CC BY-SA 4.0 terms, recorded in [third-party notices](THIRD-PARTY-NOTICES.md).
 
-The source remains a development candidate.
+For the current package and supported platforms, see [support and release](docs/support-and-release.md).
 Follow [release operations](docs/release-operations.md) for exact-source qualification, owner decisions, staging, archival and recovery.
 A source change or metadata update does not publish a package, promote a release or update consumers.

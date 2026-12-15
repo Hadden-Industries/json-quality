@@ -5,8 +5,12 @@ Configuration, event and native protocol versions advance as a [contract cohort]
 
 ## 2.0.0
 
-- Keep extended documentation, examples, project policies and the release manifest schema on GitHub.
-  The npm README links to the guides and changelog for the installed version.
+Use one `check` command for files, stdin and Git repositories.
+The npm package includes both supported native builds.
+See [installation](README.md#install-and-first-check) or [upgrade from 1.0.2](docs/migration-guide.md#from-102-to-200).
+
+### Commands and configuration
+
 - Consolidate checking under `check`.
   Name files for selected checks, use `--stdin` for stream input, or use bare `check` or `check --all` for complete repository checking.
   Stdin filenames select root policy unless `--raw` is explicit.
@@ -22,6 +26,11 @@ Configuration, event and native protocol versions advance as a [contract cohort]
   Explicit checks can still read excluded files.
   Repairs respect exclusions and trusted CI uses its own policy.
   Events report known file omissions, pruned directories and rewrite skips separately.
+
+### Installation and integrations
+
+- Keep extended documentation, examples, project policies and the release manifest schema on GitHub.
+  The npm README links to the guides and changelog for the installed version.
 - Share one native checker library between the Node addon and standalone executable on each platform.
   The `embedded-v2` platform map names the required engine.
   Keep all three verified files together.

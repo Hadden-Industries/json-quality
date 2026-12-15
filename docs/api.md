@@ -3,7 +3,11 @@
 Import the typed ESM API from `@hadden-industries/json-quality` in Node.js.
 Use Node-aware TypeScript resolution such as `NodeNext`.
 The root export includes declarations generated from source JSDoc and the public schemas.
-Use package exports for supported entry points.
+Use public package exports for supported entry points.
+
+- [Read an exact number or string](consumer-guide.md#stream-a-source-and-read-lossless-values) in a source session.
+- [Check selected files](#repository-operations) or [check a complete Git repository](consumer-guide.md#complete-repository-checks-and-trusted-adapters).
+- [Format text in memory](consumer-guide.md#explicit-transformations-and-replacements) or [preview a file rewrite](consumer-guide.md#preview-and-apply-a-repository-rewrite).
 
 ## Exports by task
 

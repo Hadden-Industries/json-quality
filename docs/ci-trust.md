@@ -3,12 +3,6 @@
 Use `json-quality-qualify-git` to check JSON at one Git commit under the policy from a separately selected trusted commit.
 For the project’s own PR and main workflows, see [deliberate repository acceptance](#deliberate-repository-acceptance).
 
-## Update GitHub Action pins
-
-In a source checkout, `docs/release/action-versions.json` declares each external action's release tag and full commit SHA.
-After changing a catalog entry, run `node scripts/project-action-versions.mjs --write` to update the literal references and tag comments in workflows and composite actions.
-The source checks run the same drift validation as `node scripts/project-action-versions.mjs --check`.
-
 ## Check immutable Git inputs
 
 Pin the [reusable qualification workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/json-quality.yml) to the reviewed full producer commit of a published release.
@@ -18,7 +12,7 @@ With the binary available locally, supply absolute repository paths and the two 
 This example uses POSIX shell continuation.
 
 ```sh
-json-quality-qualify-git --trusted-root /trusted --candidate-root /candidate \
+npm exec -- json-quality-qualify-git --trusted-root /trusted --candidate-root /candidate \
   --trusted-commit-id TRUSTED_COMMIT --candidate-commit-id CANDIDATE_COMMIT
 ```
 
@@ -95,6 +89,12 @@ It also requires disabled checkout credentials and package-manager caching, and 
 Its admission setting, finite runtime controls, 15-minute check step and enclosing job deadline govern separate boundaries.
 The event stream remains in native job logs; it is not copied into an Actions diagnostic artifact.
 Hosted checkout/acquisition and native platform availability need their own workflow evidence; a local source-only pass does not establish a clean transported package, consumer adoption or release approval.
+
+## Update GitHub Action pins
+
+In a source checkout, `docs/release/action-versions.json` declares each external action's release tag and full commit SHA.
+After changing a catalog entry, run `node scripts/project-action-versions.mjs --write` to update the literal references and tag comments in workflows and composite actions.
+The source checks run the same drift validation as `node scripts/project-action-versions.mjs --check`.
 
 ## Deliberate repository acceptance
 

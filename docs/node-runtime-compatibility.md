@@ -2,7 +2,9 @@
 
 Use the CLI, SDK and ESLint integration on Windows x64 or Linux x64 with glibc.
 The npm archive embeds both supported native components.
-Optional dependencies may be omitted.
+You can omit optional dependencies and disable install scripts.
+[Install JSON Quality](../README.md#install-and-first-check) with your project’s npm version.
+The producer versions below apply to building the package.
 Use current security patches within a supported family.
 
 ## Node and npm versions
@@ -73,10 +75,9 @@ Consumer lanes exercise real installed CLI/API/plugin/schema behavior, preservat
 The compatibility floor remains owned by the policy above; producer/development tools retain their own engine requirements independently of the JSON runtime reader.
 JSON import attributes exist at that floor; native glob and filesystem behavior require real platform qualification.
 
-The current source selects contract cohort 10, events 7, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
+The current package uses contract cohort 10, events 7, configuration/source-contract 4, native protocol 5, component schema 5 and Node-API 9.
 Historical packages retain their own cohorts.
 The same artifact must be qualified on each selected runtime; an ABI declaration alone is not runtime proof.
 Missing platform components fail without a compiler/downloader fallback.
 
 The [accepted implementation plan](https://github.com/Hadden-Industries/json-quality/blob/main/docs/plans/2026-10-16-node-runtime-compatibility-implementation-plan.md) defines qualification and recovery obligations.
-These source requirements do not rewrite historical packages, publish to npm, or update downstream installations.

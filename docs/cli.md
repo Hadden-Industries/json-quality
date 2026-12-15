@@ -1,7 +1,16 @@
 # CLI reference
 
-Run the installed command with `npm exec -- json-quality` followed by a command.
-Use command-specific help for accepted flags.
+[Install JSON Quality](../README.md#install-and-first-check), then choose what to check.
+
+- [Check files or a repository](#check-a-repository-selected-files-or-stdin)
+- [Read from a pipe or editor](#stdin-and-conflicts)
+- [Preview or write a repair](#preview-or-write-files)
+- [Read machine output](#controls-and-streams) and [interpret exit codes](#exit-status)
+
+## Get help
+
+Run the installed CLI with `npm exec -- json-quality`.
+Use command-specific help to see the available flags.
 
 ```sh
 npm exec -- json-quality --version
@@ -16,8 +25,8 @@ Both binaries accept `--version` or `-v` and `--help` or `-h`.
 Use help or version on its own, or put help after a main command.
 Discovery runs outside Git without loading policy, stdin, the native payload or a trusted context factory.
 Running `json-quality` without arguments shows help.
-The qualification binary supports a noninteractive invocation using all four qualification variables.
-A partial effective quartet fails.
+For [Git qualification](#qualify-immutable-git-inputs), supply both roots and both commit IDs.
+The command fails if any of the four values is missing.
 
 ## Commands and scope
 
@@ -249,7 +258,7 @@ Format preserves decoded strings, exact numeric lexemes and member order.
 Normalize repairs eligible NFC string and key spans and preserves other token and presentation bytes.
 Resolve NFC collisions explicitly and regenerate producer-owned bytes using their own tools.
 
-A preview gives the actual candidate, original and candidate identities, and applicable remaining findings.
+A filesystem preview reports the original and proposed file sizes and hashes along with any remaining findings.
 A later write rechecks its inputs and authority.
 Run a complete `check` when you need repository acceptance after repair.
 

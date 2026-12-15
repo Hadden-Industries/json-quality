@@ -2,34 +2,46 @@
 
 # Support and release
 
-JSON Quality 2.0.0 changes command selection, event delivery contracts, repository rewrite options, package distribution and installation verification from 1.0.2.
-Start with [upgrade instructions](migration-guide.md#from-102-to-200) for an existing installation, or [install and run a first check](../README.md#install-and-first-check).
-Release maintainers should follow the [release runbook](release-operations.md).
+**JSON Quality 2.0.0** runs on Windows x64 and Linux x64 with glibc.
+Use Node.js 22.13.0 or later.
+
+- [Install and check a file](../README.md#install-and-first-check)
+- [Upgrade from 1.0.2](migration-guide.md#from-102-to-200)
+- [Report a vulnerability privately](../SECURITY.md)
 
 ## Compatibility
 
-The installed binaries are `json-quality` and `json-quality-qualify-git`.
-Update arguments, event readers and repository rewrite calls when upgrading.
-The optional [repository exclusion list](configuration.md#exclude-files-and-directories) applies to tracked and untracked paths.
-[Upgrade event readers](migration-guide.md#update-event-readers-and-repository-selection) for scope, selection, refusal codes and omission counts.
-This release uses contract cohort 10, event schema 7, configuration/source-contract schema 4, native protocol 5 and Node-API 9.
-The consumer minimum is Node.js 22.13.0.
-The native components support Windows x64 and Linux x64 with glibc.
+One npm package includes both native builds.
+It installs without lifecycle scripts or optional dependencies.
+The CLI and SDK have no required npm runtime dependencies.
+For the optional ESLint integration, use ESLint 9 or later.
 
-One npm archive supplies both platform builds without required npm dependencies.
-The formatter runs in process and the standalone validators require no runtime schema compiler.
-Check the [formatter integration changes](migration-guide.md#check-formatter-integrations) before upgrading.
-Direct callers select a verified executable using the embedded platform map.
-Use the [runtime compatibility policy](node-runtime-compatibility.md) to distinguish consumer minima, maintained-family qualification and producer tooling.
-For vulnerability reports and support expectations, see the [security policy](../SECURITY.md).
+Use `json-quality` for files, repositories and stdin.
+Use `json-quality-qualify-git` to check a commit under a separately trusted policy.
+For a non-Node host, select the verified executable from the [platform map](native-protocol.md#verify-the-executable-and-cohort).
+
+See [Node.js and npm compatibility](node-runtime-compatibility.md) for supported release families.
+If you maintain an integration, match the [contract cohort](../schemas/contract-cohort.json) to your installed version.
+
+- Contract cohort 10 and event schema 7
+- Configuration and source contract schema 4
+- Native protocol 5, component schema 5 and Node-API 9
 
 ## Changes since 1.0.2
 
-The `v1.0.2` Git tag defines the source baseline.
-The [changelog](../CHANGELOG.md#200) records the command, packaging and API changes.
-The addon and standalone program share one private engine per platform.
-Native ICU common retains the required Unicode tables without linking the full data archive.
-The one npm subject still requires two independently verified production records.
+- **Checking.**
+  Use [one check command](cli.md#commands-and-scope) for files, stdin or a Git repository.
+  [Exclusions](configuration.md#exclude-files-and-directories) apply to tracked and untracked paths.
+- **Repairs.**
+  Choose a preview or a write, then name files or select `--all`.
+  [Named repairs](cli.md#preview-or-write-files) check only the selected files by default.
+- **Integrations.**
+  Update [event readers](migration-guide.md#update-event-readers-and-repository-selection) and [formatter options](migration-guide.md#check-formatter-integrations).
+- **Installation.**
+  Remove separate platform packages.
+  The addon and standalone executable share one engine per platform.
+
+See the [full release notes](../CHANGELOG.md#200) for packaging and API changes.
 
 ### Windows performance
 
@@ -50,19 +62,6 @@ With `--preflight=repository` to keep the earlier checks, formatting and writing
 In a repository containing only the target and policy, the same write took 17% longer with the new default.
 See the [timing ranges, smaller repository and test method](javascript-performance.md#windows-cli-comparison).
 
-## Upgrade and verify
-
-Follow the [consumer upgrade](migration-guide.md#from-102-to-200), commit npm's updated lockfile and run the project's normal checks.
-Pass literal filenames for a limited repair, or pass `--all` for all eligible targets in the repository.
-Use `--preflight=repository` if repository obligations need to settle before a named replacement.
-See [CLI selection and repair behavior](../README.md#preview-and-apply-a-repair).
-
 ## Release operations
 
-Choose the version in `package.json`, synchronize its projections and qualify clean committed source.
-Keep current documentation in the maintained templates and the comparison baseline in `docs/release-versions.json`.
-Historical changelog entries, approvals, source identities and native build evidence retain their original versions.
-
-Follow [qualification and owner review](release-operations.md#qualification-and-owner-review), then stage the single verified package.
-Owner approval, real registry qualification, immutable archival and availability promotion remain separate operations.
-Local tests and documentation preparation do not establish hosted acceptance or authorize publication.
+Maintainers can find qualification, staging and recovery instructions in the [release runbook](release-operations.md).

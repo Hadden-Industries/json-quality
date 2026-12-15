@@ -2,25 +2,30 @@
 
 # JSON Quality consumer guide
 
-Use this guide to [read a value from its original bytes](#stream-a-source-and-read-lossless-values), [check a complete repository](#complete-repository-checks-and-trusted-adapters), or [apply a guarded repair](#explicit-transformations-and-replacements).
-The examples use JSON Quality 2.0.0 and the Node.js ESM API from contract cohort 10.
-For individual signatures and return types, see the [API reference](api.md).
-For an existing installation, follow the [upgrade from 1.0.2](migration-guide.md#from-102-to-200).
+Use the typed Node.js API in **JSON Quality 2.0.0** to check files, read exact values or repair a document.
+Choose an example to try after installation.
+
+- [Read `1.00` without losing the trailing zeros](#stream-a-source-and-read-lossless-values)
+- [Check a Git repository](#complete-repository-checks-and-trusted-adapters)
+- [Preview and apply a repair](#explicit-transformations-and-replacements)
+
+For command-line use, see the [CLI reference](cli.md).
+If you use 1.0.2, follow the [upgrade guide](migration-guide.md#from-102-to-200).
 
 ## Acquisition and public exports
 
-Install version 2.0.0 as a development dependency and invoke its public binary:
+Use Node.js 22.13.0 or later on Windows x64 or Linux x64 with glibc.
+Run these commands in the directory containing your project’s `package.json`.
 
 ```sh
 npm install --save-dev --save-exact @hadden-industries/json-quality@2.0.0
-npm exec -- json-quality check
+npm exec -- json-quality check -- package.json
 ```
 
-No wrapper, copied repository exclusions or `.json-quality.json` is required.
-Commit the npm-generated lockfile and use `npm ci` for clean installs.
-
-An exact-version install selects this release independently of npm availability tags.
-An unversioned install follows `latest`, which can select a different version.
+Look for `contract satisfied` in the summary.
+Run `npm exec -- json-quality check` at the root of a Git repository to include all repository checks.
+The built-in policy works without a configuration file.
+Commit the npm lockfile and use `npm ci` for clean installs.
 
 ### Node.js runtime boundary
 
@@ -28,7 +33,7 @@ The CLI, root SDK and `./eslint` integration are Node.js tooling, including when
 Do not import the JavaScript entry points into browser application code.
 Both JavaScript exports put an explicit browser refusal before their Node condition and refuse unmatched environments.
 
-Their TypeScript declarations are selected within the Node condition; use Node-aware module resolution such as `NodeNext`.
+Use Node-aware module resolution such as `NodeNext` so TypeScript can find the declarations.
 Browser conditions also refuse declarations, and generic bundler resolution without the Node condition cannot select them.
 
 The four JSON schemas, `./contract-cohort` and `./native-platforms` are independent data exports under all of these conditions.
@@ -46,32 +51,6 @@ The root export supplies:
 Closed schemas are available through `./configuration-schema`, `./effective-policy-schema`, `./source-contract-schema` and `./event-schema`; `./contract-cohort` inventories their versions.
 `./eslint` exports the JavaScript identity guard; consumers install their own supported ESLint.
 Private source paths and retired schema exports are denied.
-
-### Advanced installation verification
-
-Consumers can optionally verify the whole package independently of installation, including in an isolated tooling graph.
-Declare the qualified exact package version in that graph and keep lifecycle scripts disabled when its admission workflow requires it.
-`parseJsonQualityRegistrySpecifier` admits exact registry versions or exact aliases of this package; ranges, Git dependencies, file archives and alternate packages are refused.
-
-The producer owns native compilation, packaging and distribution; consumers do not copy release archives into their repositories.
-Source commits identify review and CI inputs separately from the registry archive's immutable integrity.
-
-After an ordinary npm installation, `verifyJsonQualityInstallation({ toolingRoot })` verifies selector/lock identity and every installed package member against the independently cached locked payload.
-Its independent `installationControls` and `verificationControls` options govern installed-family and archive verification quotas.
-It performs no extraction or download.
-
-Run through the selected npm toolchain and keep its native cache available.
-The cache is populated by native npm acquisition from the locked registry artifact.
-Git dependencies do not guarantee a portable packed-archive digest and cannot supply this proof.
-
-`assertJsonQualityInstallationRoot(toolingRoot)` prevents a tooling bridge from silently resolving a parent installation.
-One registry archive contains both platform trees, including their manifests and notices.
-Normal startup selects the local directory using the [native platform map](native-protocol.md#verify-the-executable-and-cohort).
-Each tree contains the addon, a standalone executable and their private engine library.
-Keep the complete tree together when caching or relocating an installation.
-Full installation verification checks both trees against the same registry integrity, including the inactive platform.
-Read `native.selectedPlatform` and use that key in `native.components` for the local record.
-There is no environment override, PATH search, runtime compiler or acquisition fallback.
 
 ## Stream a source and read lossless values
 
@@ -159,6 +138,9 @@ Concurrent exchanges within one session are refused; independent sessions retain
 
 ## Complete repository checks and trusted adapters
 
+Run this example from the root of a Git repository.
+It prints each finding and throws if the check stops early or the repository fails its policy.
+
 ```js
 import { openJsonRepositorySession } from "@hadden-industries/json-quality";
 
@@ -177,7 +159,7 @@ try {
 }
 ```
 
-Proven policy absence selects an independent package-default snapshot.
+If the root has no policy file, the session uses a snapshot of the package defaults.
 An optional `.json-quality.json` can contain `{}`, sparse overrides, or an explicit current `schemaVersion: 4` declaration.
 Present configuration is checked by the same core, materialized under a reservation, resolved with the package's local schemas, frozen, and charged to the execution.
 Invocation controls govern bootstrap; effective policy controls govern the main operation.
@@ -320,6 +302,32 @@ A changed file is refused if the writer cannot read, apply or verify the require
 Failures can report an uncertain path.
 Batches are not atomic; completed writes are not silently rolled back.
 The policy is replaced last.
+
+## Advanced installation verification
+
+Use this optional check to compare installed files with the locked npm archive.
+Pin the exact version in the project that runs the check.
+`parseJsonQualityRegistrySpecifier` admits exact registry versions or exact aliases of this package; ranges, Git dependencies, file archives and alternate packages are refused.
+
+The producer owns native compilation, packaging and distribution; consumers do not copy release archives into their repositories.
+Source commits identify review and CI inputs separately from the registry archive's immutable integrity.
+
+After an ordinary npm installation, `verifyJsonQualityInstallation({ toolingRoot })` verifies selector/lock identity and every installed package member against the independently cached locked payload.
+Its independent `installationControls` and `verificationControls` options govern installed-family and archive verification quotas.
+It performs no extraction or download.
+
+Run through the selected npm toolchain and keep its native cache available.
+The cache is populated by native npm acquisition from the locked registry artifact.
+Git dependencies do not guarantee a portable packed-archive digest and cannot supply this proof.
+
+`assertJsonQualityInstallationRoot(toolingRoot)` prevents a tooling bridge from silently resolving a parent installation.
+One registry archive contains both platform trees, including their manifests and notices.
+Normal startup selects the local directory using the [native platform map](native-protocol.md#verify-the-executable-and-cohort).
+Each tree contains the addon, a standalone executable and their private engine library.
+Keep the complete tree together when caching or relocating an installation.
+Full installation verification checks both trees against the same registry integrity, including the inactive platform.
+Read `native.selectedPlatform` and use that key in `native.components` for the local record.
+There is no environment override, PATH search, runtime compiler or acquisition fallback.
 
 ## CLI and migration
 

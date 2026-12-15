@@ -1,12 +1,14 @@
 # no-json-stringify-identity
 
-The rule rejects JSON serialization used as equality, set/map membership, a computed property or hash identity.
+Use this rule to catch comparisons that rely on `JSON.stringify()`.
+It also detects serialized values used for set or map membership, computed properties and hash identities.
 Object member order, omitted values and serialization hooks make that representation unsuitable for general semantic identity.
 ESLint owns parsing and lexical scope resolution; the rule follows bounded aliases and reports exhausted analysis as a diagnostic.
 
 ## Enable the rule
 
-Use the exported recommended flat configuration:
+[Install JSON Quality](../../README.md#install-and-first-check) in a project with ESLint 9 or later.
+Add the recommended configuration to your `eslint.config.js` array.
 
 ```js
 import jsonQuality from "@hadden-industries/json-quality/eslint";
