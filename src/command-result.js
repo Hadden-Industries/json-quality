@@ -5,6 +5,13 @@ import {
   physicalIdentity,
 } from "./source-observation.js";
 import { createHash } from "node:crypto";
+import {
+  observeNfcChange,
+  observeNfcFinding,
+  ordinaryNfcFinding,
+  tokenReservation,
+} from "./command-nfc.js";
+import { observeFraming, verifyFraming } from "./command-framing.js";
 import { isDeepStrictEqual } from "node:util";
 import { assertJsonQualityEvent, isRewriteQualityRefusal } from "./events.js";
 import { transformResources } from "./transform-capabilities.js";
@@ -97,17 +104,23 @@ function checkedInventory() {
   const pages = [];
   let count = 0,
     next = 0,
-    possiblyPreserved = 0n;
+    possiblyPreserved = 0n,
+    unsafeOutsidePreservation = false;
   return {
     checked: createHash("sha256"),
     selected: createHash("sha256"),
     remaining: () => BigInt(count - next),
-    preservationLimit: () => possiblyPreserved,
+    // An unsafe-selection refusal is emitted before any candidate. If every
+    // unsafe possibility could be preserved, reserve one for the selection.
+    preservationLimit: (/** @type {boolean} */ reserveUnsafe) =>
+      possiblyPreserved -
+      (reserveUnsafe && !unsafeOutsidePreservation ? 1n : 0n),
     needsPage: () => count % 64 === 0,
     admit(
       /** @type {string} */ identity,
       /** @type {Buffer} */ assessment,
       /** @type {boolean} */ mayPreserve,
+      /** @type {boolean} */ unsafe,
     ) {
       // One eligibility byte per entry fits the reserved 4608-byte block.
       if (count % 64 === 0) pages.push(Buffer.alloc(4096 + 64));
@@ -118,7 +131,7 @@ function checkedInventory() {
       if (mayPreserve) {
         page[4096 + (count % 64)] = 1;
         possiblyPreserved++;
-      }
+      } else if (unsafe) unsafeOutsidePreservation = true;
       count++;
     },
     select(/** @type {string} */ identity) {
@@ -230,6 +243,7 @@ export function commandEvidence(
       kind === "repository" && (hasLogicalProviders || hasNativeProviders),
     linkedInputs = providers && hasLogicalProviders ? new Map() : undefined,
     linkedValues = linkedInputs ? new Map() : undefined,
+    nonStrings = linkedInputs ? new Set() : undefined,
     candidates = repair ? createHash("sha256") : undefined,
     results = repair ? createHash("sha256") : undefined;
   let opened = false,
@@ -253,7 +267,7 @@ export function commandEvidence(
     sources = 0n,
     physicalInputs = 0n,
     streamInputs = 0n,
-    locks = 0n,
+    mandatoryProtected = 0n,
     /** @type {string|undefined} */ previousPhysical,
     physicalClosed = false,
     remainingFindings = 0n,
@@ -295,17 +309,28 @@ export function commandEvidence(
       invalid();
   };
   const checkSkips = (/** @type {*} */ event) => {
+    if (!inventory) return;
+    const skips = event.skippedPathCounts;
+    if (preflight && !isDeepStrictEqual(skips, preflight.skippedPathCounts))
+      invalid();
+    if (!skips) return;
+    // Counts describe the finished eligibility census, even if a subsequent
+    // limit, access check or candidate failure stops the write.
+    if (!repositoryDone) invalid();
+    const selected =
+      sources -
+      Object.values(skips).reduce((total, value) => total + BigInt(value), 0n);
     if (
-      inventory &&
-      event.skippedPathCounts &&
-      BigInt(event.skippedPathCounts.preserved) > inventory.preservationLimit()
+      sources - physicalInputs !== BigInt(skips.nonphysical) ||
+      streamInputs !== BigInt(skips.stream) ||
+      mandatoryProtected > BigInt(skips.protected) ||
+      BigInt(skips.preserved) >
+        inventory.preservationLimit(event.code === "rewrite-unsafe-source") ||
+      selected < physical ||
+      selected - physical > inventory.remaining()
     )
       invalid();
-    if (!inventory || !preflight) return;
-    if (
-      !isDeepStrictEqual(event.skippedPathCounts, preflight.skippedPathCounts)
-    )
-      invalid();
+    return selected;
   };
   const ordered = (
     /** @type {string|undefined} */ prior,
@@ -327,33 +352,20 @@ export function commandEvidence(
   };
   // The native admission decision can reject an unrepaired peer only after
   // every selected and dependent candidate has been assessed and bound.
-  const completedRefusal = (/** @type {*} */ event) => {
+  const completedRefusal = (
+    /** @type {*} */ event,
+    /** @type {bigint|undefined} */ selected,
+  ) => {
     if (!isRewriteQualityRefusal(event.code)) return;
     verifyCaptureOrder();
-    if (inventory) {
-      const skips = event.skippedPathCounts;
-      if (
-        !skips ||
-        sources - physicalInputs !== BigInt(skips.nonphysical) ||
-        locks > BigInt(skips.protected) ||
-        streamInputs !== BigInt(skips.stream)
-      )
-        invalid();
-      const selected =
-        sources -
-        Object.values(skips).reduce(
-          (total, value) => total + BigInt(value),
-          0n,
-        );
-      if (
-        event.code === "rewrite-peer-preflight-failed"
+    if (
+      inventory &&
+      (selected === undefined ||
+        (event.code === "rewrite-peer-preflight-failed"
           ? selected !== physical
-          : selected < physical ||
-            selected === 0n ||
-            selected - physical > inventory.remaining()
-      )
-        invalid();
-    }
+          : selected === 0n))
+    )
+      invalid();
     if (event.code === "rewrite-unsafe-source") {
       if (preflight || lastCandidate || physical !== 0n || !unsafeOriginal)
         invalid();
@@ -482,7 +494,6 @@ export function commandEvidence(
           invalid();
         previousPhysical = event.path;
         if (isJsonLinesPath(event.path)) streamInputs++;
-        if (isNpmLockfile(event.path)) locks++;
       } else {
         if (!hasNativeProviders && !hasLogicalProviders) invalid();
         physicalClosed = true;
@@ -548,6 +559,7 @@ export function commandEvidence(
           path: event.path,
           normalizationChangesSha256: event.normalizationChangesSha256,
           nfcCount: prior?.nfcCount ?? 0n,
+          spans: prior?.spans,
           observedSpans: 0n,
           spanEnd: 0n,
           changed: event.changed,
@@ -598,12 +610,23 @@ export function commandEvidence(
           ? stdinFormat === "jsonl"
           : isJsonLinesPath(event.path),
       failedByteAdmission: false,
+      parseRejected: false,
+      sawBodyEvidence: false,
+      blankRecords: 0n,
+      byteRejectedRecords: 0n,
       emptyLines: false,
       lastRecord: 0n,
       recordsClosed: false,
       exclusiveRecord: false,
       presentation: false,
       nfcCount: 0n,
+      retainSpans:
+        dryRun &&
+        operation === "normalize" &&
+        !candidate &&
+        (!full || event.inputKind === "physical") &&
+        (!targets || target) &&
+        isStrictJsonPath(event.path),
       valueFloor: highestValue,
       firstValue: undefined,
       lastNfc: undefined,
@@ -643,9 +666,12 @@ export function commandEvidence(
     if (!linkedInputs) return;
     let last = 0n;
     for (const owner of linkedInputs.values()) {
-      if (owner.firstValue === undefined) continue;
-      if (owner.firstValue <= last) invalid();
-      last = owner.lastValue;
+      if (owner.firstValue !== undefined && owner.firstValue <= last) invalid();
+      // Even if no value event was projected, parsing allocated at least
+      // one root for every successful document or record.
+      if (owner.parsed) last += BigInt(owner.recordCount ?? 1);
+      if (owner.lastValue !== undefined && owner.lastValue > last)
+        last = owner.lastValue;
     }
   }
   function verifyEventValues(/** @type {*} */ event) {
@@ -668,6 +694,21 @@ export function commandEvidence(
             event.messageId === "collision"
           ? event.arguments
           : undefined;
+    if (nonStrings) {
+      // Native collision reports refer to two keys and their containing
+      // object. None of those values can supply a logical string.
+      if (collision) {
+        nonStrings.add(valueNumber(event.value));
+        nonStrings.add(valueNumber(collision.priorValue));
+        nonStrings.add(valueNumber(collision.containerValue));
+      }
+      if (event.type === "value") {
+        if (event.kind !== "string")
+          nonStrings.add(valueNumber(event.reference));
+        if (event.parent) nonStrings.add(valueNumber(event.parent));
+        if (event.name) nonStrings.add(valueNumber(event.name));
+      }
+    }
     if (
       collision &&
       !(
@@ -698,6 +739,7 @@ export function commandEvidence(
     const span = BigInt(value.rawByteLength ?? length + 2n);
     if (
       !owner?.parsed ||
+      nonStrings?.has(number) ||
       (source.firstValue !== undefined && number >= source.firstValue) ||
       (container.sha256 !== undefined && container.sha256 !== owner.sha256) ||
       (container.byteLength !== undefined &&
@@ -729,12 +771,33 @@ export function commandEvidence(
     };
     if (alias.sha256 !== source.sha256 || alias.length !== source.length)
       invalid();
+    const grammar = source.lines ? "linesParsed" : "documentParsed";
+    if (alias[grammar] !== undefined && alias[grammar] !== event.parserComplete)
+      invalid();
+    alias[grammar] = event.parserComplete;
+    if (
+      alias.byteRejection !== undefined &&
+      alias.byteRejection !== source.failedByteAdmission
+    )
+      invalid();
+    alias.byteRejection = source.failedByteAdmission;
     // The same bytes may be assessed as an ordinary document and as JSON
     // Lines. The framing count is comparable only across the latter views.
     if (source.lines) {
       if (alias.records !== undefined && alias.records !== event.recordCount)
         invalid();
       alias.records = event.recordCount;
+    }
+    if (alias.documentParsed !== undefined && alias.linesParsed !== undefined) {
+      if (
+        alias.records === "1"
+          ? alias.documentParsed !== alias.linesParsed
+          : alias.documentParsed &&
+            (alias.linesParsed ||
+              alias.records === null ||
+              alias.records === "0")
+      )
+        invalid();
     }
     bound[link.encoding] = alias;
     for (const field of [
@@ -743,6 +806,8 @@ export function commandEvidence(
       "record",
       "ordinal",
       "sha256",
+      "nfcAvailable",
+      "nfcByteLength",
     ]) {
       const observed =
         field === "sha256" && link.encoding === "utf8"
@@ -752,24 +817,54 @@ export function commandEvidence(
       if (bound[field] !== undefined && bound[field] !== observed) invalid();
       bound[field] = observed;
     }
+    if (bound.nfcAvailable === false && bound.nfcByteLength !== undefined)
+      invalid();
+    // Each LF between UTF-8 records has to be escaped in the containing
+    // JSON string. Adjacent parsed container records each cost a value
+    // and a delimiter on the appropriate side of the linked token.
+    const records = BigInt(bound.utf8?.records ?? 0);
+    const minimum = length + 2n + (records > 0n ? records - 1n : 0n);
+    const raw = BigInt(bound.rawByteLength ?? minimum);
+    const total = BigInt(owner.recordCount ?? 1),
+      available = BigInt(owner.length) - raw;
+    const position = BigInt(bound.record ?? 1);
+    const offset = BigInt(bound.sourceByteOffset ?? 2n * (position - 1n));
     if (
-      BigInt(bound.sourceByteOffset ?? 0) +
-        BigInt(bound.rawByteLength ?? span) >
-      BigInt(owner.length)
+      raw < minimum ||
+      offset > available ||
+      available < 2n * (total - 1n) ||
+      (bound.record !== undefined
+        ? offset < 2n * (position - 1n) ||
+          available - offset < 2n * (total - position)
+        : offset / 2n + (available - offset) / 2n < total - 1n)
     )
       invalid();
     linkedValues?.set(key, bound);
-    if (bound.base64 && bound.rawByteLength !== undefined) {
+    if (bound.base64) {
+      if (
+        bound.nfcAvailable === false ||
+        (bound.nfcByteLength !== undefined &&
+          BigInt(bound.nfcByteLength) !== length)
+      )
+        invalid();
       // A canonical base64 character is literal, a two-byte escaped slash,
       // or a six-byte Unicode escape. Padding and the partially used final
       // digit cannot be slashes. Maximize the five-byte escape increments
       // to minimize both the number of characters needed and slash count.
-      const extra = BigInt(bound.rawByteLength) - length - 2n;
+      const extra = raw - length - 2n;
       const slashes = extra % 5n,
         unicode = extra / 5n;
       const padding = (3n - (BigInt(bound.base64.length) % 3n)) % 3n;
       const possible = length - padding - (padding ? 1n : 0n);
-      if (unicode + slashes > length || slashes > possible) invalid();
+      const parsed = bound.base64.documentParsed || bound.base64.linesParsed;
+      // A parsed JSON value in at most three bytes can only use ASCII.
+      // None of those valid spellings encodes a slash sextet.
+      if (
+        unicode + slashes > length ||
+        slashes > possible ||
+        (parsed && BigInt(bound.base64.length) <= 3n && slashes !== 0n)
+      )
+        invalid();
     }
     observeValue(owner, number);
     return bound;
@@ -816,38 +911,12 @@ export function commandEvidence(
         : possible && permitted === true
     )
       invalid();
-    if (source.lines) {
-      if (source.failedByteAdmission) {
-        if (
-          source.length === "0" ||
-          event.recordCount !== null ||
-          event.parserComplete ||
-          source.lastRecord ||
-          source.emptyLines
-        )
-          invalid();
-      } else {
-        if (typeof event.recordCount !== "string") invalid();
-        const records = BigInt(event.recordCount);
-        if (
-          (records === 0n) !== source.emptyLines ||
-          (records === 0n) !== (source.length === "0") ||
-          (source.emptyLines && event.parserComplete) ||
-          records < source.lastRecord ||
-          records > BigInt(source.length) ||
-          (event.parserComplete && records * 2n - 1n > BigInt(source.length)) ||
-          (kind === "stdin" &&
-            stdinRecordCount &&
-            records !== stdinRecordCount())
-        )
-          invalid();
-      }
-    } else if (
-      event.recordCount !== undefined ||
-      source.lastRecord ||
-      source.emptyLines
-    )
-      invalid();
+    verifyFraming(
+      source,
+      event,
+      invalid,
+      kind === "stdin" ? stdinRecordCount : undefined,
+    );
     // Preserved bytes may have a pinned presentation instead of a layout
     // assessment. Ordinary parsed originals and all physical candidates must
     // have completed the presentation check before yielding a verdict.
@@ -920,7 +989,8 @@ export function commandEvidence(
               !prior.assessment.equals(assessment)
             )
               invalid();
-          } else if (operation === "format") invalid();
+          } else if (operation === "format" || prior.encoding === "base64")
+            invalid();
           outstandingLogical--;
         } else if (
           operation === "format" &&
@@ -992,6 +1062,7 @@ export function commandEvidence(
             sha256: source.sha256,
             length: source.length,
             nfcCount: source.nfcCount,
+            spans: source.spans,
             needsRepair:
               operation === "normalize"
                 ? source.nfcCount > 0n
@@ -1037,30 +1108,30 @@ export function commandEvidence(
           source.repairable &&
           event.expectedMatched === null;
       }
-      // Streams and byte-pinned documents belong to the checked digest but
-      // cannot explain any selected candidate, including an unseen suffix.
-      if (
-        inventory &&
-        source.physical &&
-        !isNpmLockfile(source.path) &&
-        !isJsonLinesPath(source.path) &&
-        event.expectedMatched === null
-      )
+      // The writer classifies streams before any protection. A non-stream
+      // lockfile or expected-byte source is protected, including when both
+      // restrictions apply to the same physical member.
+      const document = repair && source.physical && !source.lines;
+      const protectedDocument =
+        document &&
+        (isNpmLockfile(source.path) || event.expectedMatched !== null);
+      const unsafe = !event.parserComplete || !source.repairable;
+      if (inventory && protectedDocument) mandatoryProtected++;
+      if (inventory && document && !protectedDocument)
         inventory.admit(
           physicalIdentity(source.path, source.sha256, source.length),
           assessment,
           operation === "normalize" &&
             !defaultPolicyOnly &&
             !event.normalizeEligible,
+          unsafe,
         );
       if (
         repair &&
-        source.physical &&
-        !isNpmLockfile(source.path) &&
-        !isJsonLinesPath(source.path) &&
-        event.expectedMatched === null &&
+        document &&
+        !protectedDocument &&
         (!targets || targets.has(source.path)) &&
-        (!event.parserComplete || !source.repairable)
+        unsafe
       )
         unsafeOriginal = true;
       sources++;
@@ -1185,105 +1256,17 @@ export function commandEvidence(
         )
           invalid();
         verifyEventValues(event);
-        // Byte admission is fixed at the start of the entire document or
-        // of a later record. Arbitrary token diagnostics can span CRs.
-        if (
-          event.type === "finding" &&
-          (event.phase === "bytes" ||
-            (source.lines &&
-              ["framing", "expectation", "presentation"].includes(event.phase)))
-        ) {
-          const line = event.record ?? "1";
-          if (
-            event.line !== line ||
-            event.endLine !== line ||
-            event.column !== "1" ||
-            event.endColumn !== "1" ||
-            (event.phase === "bytes" && event.record === "1")
-          )
-            invalid();
-        }
-        if (source.lines) {
-          // A BOM on a later record is local. Whole-stream UTF-8 admission
-          // and aggregate diagnostics have no record and close the sequence.
-          const whole =
-            event.type === "finding" &&
-            (event.phase === "expectation" ||
-              (event.phase === "framing" &&
-                event.messageId === "empty-json-lines") ||
-              (event.phase === "bytes" &&
-                event.messageId === "invalid-utf8-or-bom" &&
-                event.record === undefined));
-          if (whole) {
-            if (event.record !== undefined) invalid();
-            source.recordsClosed = true;
-          } else {
-            if (source.recordsClosed || event.record === undefined) invalid();
-            const record = BigInt(event.record);
-            const exclusive =
-              event.phase === "bytes" ||
-              (event.phase === "framing" &&
-                event.messageId === "blank-json-line");
-            if (
-              record < source.lastRecord ||
-              (record === source.lastRecord &&
-                (exclusive || source.exclusiveRecord))
-            )
-              invalid();
-            source.exclusiveRecord = exclusive;
-            source.lastRecord = record;
-          }
-        } else if (event.record !== undefined) invalid();
+        observeFraming(source, event, invalid);
         if (event.type === "finding") {
           if (source.mismatch) invalid();
-          if (
-            event.phase === "bytes" &&
-            event.messageId === "invalid-utf8-or-bom" &&
-            event.record === undefined
-          )
-            source.failedByteAdmission = true;
-          if (
-            event.phase === "framing" &&
-            event.messageId === "empty-json-lines"
-          )
-            source.emptyLines = true;
           source.findings++;
           source.diagnostics
             ?.update(encodeNativeControl(diagnosticIdentity(event)))
             .update("\n");
           const presentation = event.phase === "presentation";
-          const ordinaryNfc =
-            event.phase === "lint" &&
-            event.ruleId === "json-quality/nfc-strings" &&
-            event.messageId === "unnormalized";
-          if (ordinaryNfc) {
-            // One ordinary NFC finding per token in source order. Keep the
-            // previous identity and exclusive end of the string token.
-            const current = {
-              value: valueNumber(event.value),
-              record: event.record,
-              line: BigInt(event.line),
-              column: BigInt(event.column),
-              endColumn: BigInt(event.endColumn),
-            };
-            const prior = source.lastNfc;
-            if (
-              event.line !== event.endLine ||
-              current.endColumn < current.column + 2n
-            )
-              invalid();
-            if (
-              prior &&
-              (current.value <= prior.value ||
-                (current.record === prior.record &&
-                  (current.line < prior.line ||
-                    (current.line === prior.line &&
-                      current.column <= prior.endColumn))))
-            )
-              invalid();
-            source.lastNfc = current;
-            source.nfcCount++;
-          }
+          const ordinaryNfc = ordinaryNfcFinding(event);
+          if (ordinaryNfc)
+            observeNfcFinding(source, event, valueNumber(event.value), invalid);
           source.repairable &&= presentation || ordinaryNfc;
           source.onlyOrdinaryNfc &&= ordinaryNfc;
           source.onlyPresentation &&= presentation;
@@ -1366,9 +1349,9 @@ export function commandEvidence(
           invalid();
         if (!repair) terminal = event;
         return;
-      case "write-failure":
+      case "write-failure": {
         checkScope(event);
-        checkSkips(event);
+        const selected = checkSkips(event);
         if (
           !repair ||
           (isRewriteQualityRefusal(event.code) &&
@@ -1378,10 +1361,11 @@ export function commandEvidence(
               (!full && String(sources) !== count)))
         )
           invalid();
-        completedRefusal(event);
+        completedRefusal(event, selected);
         recovery(event);
         terminal = event;
         return;
+      }
       default:
         break;
     }
@@ -1396,20 +1380,14 @@ export function commandEvidence(
     if (event.type === "write-preflight") {
       checkScope(event);
       verifyCaptureOrder();
-      checkSkips(event);
+      const selected = checkSkips(event);
       closeSequence();
       effects?.close();
       if (!eligible || outstandingLogical !== 0n || outstandingContracts !== 0n)
         invalid();
       if (inventory) {
-        const skips = event.skippedPathCounts;
-        let skipped = 0n;
-        for (const count of Object.values(skips)) skipped += BigInt(count);
         if (
-          sources !== physical + skipped ||
-          sources - physicalInputs !== BigInt(skips.nonphysical) ||
-          locks > BigInt(skips.protected) ||
-          streamInputs !== BigInt(skips.stream) ||
+          selected !== physical ||
           inventory.checked.digest("hex") !== event.checkedPhysicalSha256 ||
           inventory.selected.digest("hex") !== event.selectedPhysicalSha256
         )
@@ -1486,17 +1464,7 @@ export function commandEvidence(
           event.sourceByteLength !== lastCandidate.length
         )
           invalid();
-        const offset = BigInt(event.sourceByteOffset),
-          length = BigInt(event.rawByteLength),
-          end = offset + length;
-        if (
-          length < 2n ||
-          offset < lastCandidate.spanEnd ||
-          end > BigInt(lastCandidate.length) ||
-          ++lastCandidate.observedSpans > lastCandidate.nfcCount
-        )
-          invalid();
-        lastCandidate.spanEnd = end;
+        observeNfcChange(lastCandidate, event, invalid);
         sequence?.add(event);
         if (event.path !== previousPreview) changes++;
       }
@@ -1505,8 +1473,8 @@ export function commandEvidence(
     }
     if (event.type !== (dryRun ? preview : "write-terminal")) invalid();
     checkScope(event);
-    checkSkips(event);
-    completedRefusal(event);
+    const selected = checkSkips(event);
+    completedRefusal(event, selected);
     if (event.preflightComplete) {
       if (
         !preflight ||
@@ -1535,6 +1503,20 @@ export function commandEvidence(
       /** @type {*} */ event,
       /** @type {*} */ policyControls = undefined,
     ) {
+      if (
+        event.type === "finding" ||
+        event.type === "nfc-key-collision-risk" ||
+        event.type === "value"
+      ) {
+        const role =
+          linkedInputs &&
+          (event.type !== "finding" || event.messageId === "collision");
+        // A formatting candidate can repeat the original collision roles.
+        return (
+          tokenReservation(source, event) +
+          (role ? (repair ? 1024n : 512n) : 0n)
+        );
+      }
       if (kind === "repository") {
         // Reserve a block of 16 fixed-width omission keys before insertion.
         // All exclusions precede the first checked source.

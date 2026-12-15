@@ -44,8 +44,20 @@ export function remainingDuration(
   return Math.ceil(remaining);
 }
 
-/** Native setup can surface its cancellation as a generic native fault.
- * Restore the owning signal's reason only when that exchange was cancelled. */
+/** Restore the owning reason only for a typed native cancellation. */
+export function nativeCancellationCause(
+  /** @type {AbortSignal|undefined} */ signal,
+  /** @type {unknown} */ error,
+) {
+  return signal?.aborted &&
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "cancelled"
+    ? signal.reason
+    : error;
+}
+
+/** Native setup can surface its cancellation as a generic native fault. */
 export async function setupBeforeDeadline(
   /** @type {AbortSignal} */ signal,
   /** @type {() => Promise<unknown>} */ exchange,
@@ -54,9 +66,7 @@ export async function setupBeforeDeadline(
   try {
     await exchange();
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "cancelled")
-      signal.throwIfAborted();
-    throw error;
+    throw nativeCancellationCause(signal, error);
   }
   signal.throwIfAborted();
 }

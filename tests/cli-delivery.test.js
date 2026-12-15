@@ -828,6 +828,88 @@ test("NFC evidence reconciles every changed span, candidate identity and remaini
   }
 });
 
+test("preview byte ranges must be possible for the original diagnostic tokens", (t) => {
+  const root = temporaryRepository(t, "physical-nfc-bounds-");
+  // A non-ASCII prefix makes UTF-16 columns distinct from byte offsets.
+  writeFileSync(
+    join(root, "a.json"),
+    '{\n  "é": "e\u0301",\n  "b": "o\\u0308"\n}\n',
+  );
+  for (const all of [false, true]) {
+    const records = stream(root, [
+      "normalize",
+      "--dry-run",
+      all ? "--all" : "a.json",
+    ]);
+    const request = {
+      operation: "normalize",
+      kind: all ? "repository" : "selected-files",
+      files: all ? undefined : ["a.json"],
+      dryRun: true,
+      selectionBasis: all ? "all" : "named",
+    };
+    replay(request, records);
+    for (const [field, value] of [
+      ["sourceByteOffset", "0"],
+      ["rawByteLength", "2"],
+      ["decodedByteLength", "200"],
+    ]) {
+      const copy = structuredClone(records),
+        spans = copy.filter((e) => e.type === "normalization-preview-change");
+      spans[0][field] = value;
+      const digest = normalizationSequence();
+      for (const span of spans) digest.add(span);
+      copy.find(
+        (e) => e.candidateKind === "physical",
+      ).normalizationChangesSha256 = digest.digest();
+      assert.throws(() => replay(request, copy));
+    }
+    for (const end of ["9999", "empty"]) {
+      const copy = structuredClone(records),
+        finding = copy.find((e) => e.messageId === "unnormalized");
+      finding.endColumn =
+        end === "empty" ? String(BigInt(finding.column) + 2n) : end;
+      assert.throws(() => replay(request, copy));
+    }
+  }
+});
+
+test("named and repository previews retain ordered token bounds across page boundaries", (t) => {
+  const root = temporaryRepository(t, "physical-nfc-pages-");
+  const tokens = Array.from({ length: 65 }, (_, i) =>
+    i % 2 === 0 ? '"e\u0301"' : '"o\\u0308"',
+  );
+  writeFileSync(join(root, "a.json"), "[" + tokens.join(", ") + "]\n");
+  for (const all of [false, true]) {
+    const records = stream(root, [
+      "normalize",
+      "--dry-run",
+      all ? "--all" : "a.json",
+    ]);
+    const scope = {
+      operation: "normalize",
+      kind: all ? "repository" : "selected-files",
+      files: all ? undefined : ["a.json"],
+      dryRun: true,
+      selectionBasis: all ? "all" : "named",
+    };
+    replay(scope, records);
+    const spans = records.filter(
+      (e) => e.type === "normalization-preview-change",
+    );
+    assert.equal(spans.length, 65);
+    spans[32].sourceByteOffset = String(
+      BigInt(spans[32].sourceByteOffset) - 1n,
+    );
+    const digest = normalizationSequence();
+    for (const span of spans) digest.add(span);
+    records.find(
+      (e) => e.candidateKind === "physical",
+    ).normalizationChangesSha256 = digest.digest();
+    assert.throws(() => replay(scope, records));
+  }
+});
+
 test("physical checks and stdin never assert logical provider linkage", (t) => {
   const root = temporaryRepository(t, "physical-linkage-");
   writeFileSync(join(root, "data.json"), "1\n");
@@ -968,6 +1050,10 @@ test("linked value reuse preserves decoded content and valid optional string met
     ["a.json", { rawByteLength: "1" }],
     ["d.json", { rawByteLength: "5" }],
     ["d.json", { rawByteLength: "25" }],
+    ["d.json", { rawByteLength: "7" }],
+    ["d.json", { rawByteLength: "8" }],
+    ["d.json", { nfcAvailable: false }],
+    ["d.json", { nfcAvailable: true, nfcByteLength: "99" }],
     ["d.json", { byteLength: "888" }],
     ["d.json", { sourceByteOffset: "99" }],
   ]) {
@@ -1037,6 +1123,16 @@ test("linked aliases retain their value across physical captures, decoding and r
     records.filter((e) => e.scope === "candidate" && e.path === path);
   const terminal = (records, path) =>
     linked(records, path).find((e) => e.type === "terminal");
+  const changed = structuredClone(records);
+  const digest = createHash("sha256").update("2\n").digest("hex");
+  for (const path of ["a.json", "b.json"]) {
+    for (const event of linked(changed, path)) {
+      event.source.sha256 = digest;
+      if (event.sha256) event.sha256 = digest;
+      if (event.sourceSha256) event.sourceSha256 = digest;
+    }
+  }
+  assert.throws(() => replay(request, changed));
   assert.equal(
     terminal(records, "x.json").linkage.value.referenceId,
     terminal(records, "x-alias.json").linkage.value.referenceId,
@@ -1060,6 +1156,169 @@ test("linked aliases retain their value across physical captures, decoding and r
       }
     assert.throws(() => replay(request, list), name);
   }
+});
+
+function checkLinkedFixture(t, files, links) {
+  const root = temporaryRepository(t, "linked-details-");
+  for (const [name, input] of Object.entries(files))
+    writeFileSync(join(root, name), input);
+  const entry = new URL("../src/cli.js", import.meta.url).href;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {runJsonQualityCli} from ${JSON.stringify(entry)};
+    import {createHash} from "node:crypto";
+    const links=${JSON.stringify(links)};
+    process.exitCode=await runJsonQualityCli(["check","--ndjson","--request-id","bind"],{logicalProviders:[{
+      definition:{id:"embedded",minimumDocuments:links.length,containerPaths:[...new Set(links.map(entry=>entry[1]))]},
+      async *inventory(){for(const [path,containerPath,pointer,body,record] of links)yield {path,containerPath,pointer,
+        ...(record?{record}:{}),encoding:"utf8",byteLength:String(Buffer.byteLength(body)),sha256:createHash("sha256").update(body).digest("hex")};}
+    }]});
+  `,
+    ],
+    { cwd: root, windowsHide: true, encoding: "utf8", timeout: 30000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr + child.stdout.slice(-600));
+  const records = child.stdout.trim().split("\n").map(JSON.parse);
+  const accept = (list, status = 0) =>
+    replay(
+      { operation: "check", kind: "repository", hasLogicalProviders: true },
+      list,
+      status,
+    );
+  accept(records);
+  return { records, accept };
+}
+
+test("a single record can share its bytes with a document and repeated linked aliases", (t) => {
+  const { records, accept } = checkLinkedFixture(
+    t,
+    { "source.json": '"1\\n"\n' },
+    [
+      ["one.json", "source.json", "", "1\n"],
+      ["two.jsonl", "source.json", "", "1\n"],
+      ["three.jsonl", "source.json", "", "1\n"],
+    ],
+  );
+  const values = records.filter((e) => e.linkage).map((e) => e.linkage.value);
+  assert.equal(new Set(values.map((value) => value.referenceId)).size, 1);
+  accept(records);
+  const original = records.find(
+    (e) => e.type === "terminal" && e.path === "three.jsonl",
+  );
+  assert.equal(original.parserComplete, true);
+  const index = records.indexOf(original);
+  Object.assign(original, {
+    parserComplete: false,
+    semanticRulesApplicable: false,
+    presentationChecked: false,
+    formatEligible: false,
+    normalizeEligible: false,
+    findingCount: "1",
+    qualityPassed: false,
+    contractSatisfied: false,
+  });
+  records.splice(index, 0, {
+    type: "finding",
+    severity: "error",
+    messageId: "syntax",
+    arguments: {},
+    phase: "syntax",
+    schemaVersion: 7,
+    requestId: "bind",
+    line: "1",
+    column: "1",
+    endLine: "1",
+    endColumn: "1",
+    ruleId: null,
+    record: "1",
+    value: null,
+    source: original.source,
+    path: original.path,
+    scope: "source",
+    linkedExpectationsComplete: false,
+  });
+  Object.assign(records.at(-1), {
+    qualityPassed: false,
+    contractSatisfied: false,
+  });
+  assert.ok(records.every((e) => validateJsonQualityEvent(e)));
+  assert.throws(() => accept(records, 1));
+});
+
+test("intervening parsed documents reserve at least one root per record", (t) => {
+  for (const [file, body] of [
+    ["b.json", "0\n"],
+    ["b.jsonl", "0\n1\n"],
+  ]) {
+    const { records, accept } = checkLinkedFixture(
+      t,
+      { "a.json": '{\n  "x": "1\\n"\n}\n', [file]: body, "c.json": '"2\\n"\n' },
+      [
+        ["one.json", "a.json", "/x", "1\n"],
+        ["two.json", "c.json", "", "2\n"],
+      ],
+    );
+    const first = records.find((e) => e.linkage).linkage.value;
+    assert.ok(first.referenceId.endsWith(":3"));
+    first.referenceId = first.referenceId.slice(0, -1) + "4";
+    assert.throws(() => accept(records));
+  }
+});
+
+test("collision keys and objects cannot be the linked string", (t) => {
+  const { records, accept } = checkLinkedFixture(
+    t,
+    {
+      ".json-quality.json":
+        '{\n  "defaults": {\n    "normalization": "preserve"\n  }\n}\n',
+      "source.json": '{\n  "é": 1,\n  "e\u0301": 2,\n  "x": "1\\n"\n}\n',
+    },
+    [["child.json", "source.json", "/x", "1\n"]],
+  );
+  const risk = records.find((e) => e.type === "nfc-key-collision-risk");
+  for (const key of ["containerValue", "priorValue", "value"]) {
+    const copy = structuredClone(records);
+    copy.find((e) => e.linkage).linkage.value = risk[key];
+    assert.throws(() => accept(copy));
+  }
+});
+
+test("linked string positions and aliases respect JSON Lines delimiters", (t) => {
+  const { records, accept } = checkLinkedFixture(
+    t,
+    { "source.jsonl": '0\n"1\\n2\\n"\n3\n' },
+    [
+      ["one.jsonl", "source.jsonl", "", "1\n2\n", "2"],
+      ["two.jsonl", "source.jsonl", "", "1\n2\n", "2"],
+    ],
+  );
+  const descriptor = (list) => list.find((e) => e.linkage).linkage.value;
+  Object.assign(descriptor(records), {
+    record: "2",
+    sourceByteOffset: "2",
+    rawByteLength: "8",
+  });
+  accept(records);
+  for (const change of [
+    { sourceByteOffset: "0" },
+    { rawByteLength: "6" },
+    { sourceByteOffset: "4" },
+  ]) {
+    const copy = structuredClone(records);
+    Object.assign(descriptor(copy), change);
+    assert.throws(() => accept(copy));
+  }
+  for (const e of records)
+    if (e.path === "two.jsonl") {
+      e.path = "two.json";
+      delete e.recordCount;
+    }
+  assert.throws(() => accept(records));
 });
 
 test("a linked handle cannot come from an intervening physical capture", (t) => {

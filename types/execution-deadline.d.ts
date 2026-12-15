@@ -10,8 +10,12 @@ export declare function remainingDuration(
   /** @type {number} */ began: number,
   now?: number,
 ): number | null;
-/** Native setup can surface its cancellation as a generic native fault.
- * Restore the owning signal's reason only when that exchange was cancelled. */
+/** Restore the owning reason only for a typed native cancellation. */
+export declare function nativeCancellationCause(
+  /** @type {AbortSignal|undefined} */ signal: AbortSignal | undefined,
+  /** @type {unknown} */ error: unknown,
+): any;
+/** Native setup can surface its cancellation as a generic native fault. */
 export declare function setupBeforeDeadline(
   /** @type {AbortSignal} */ signal: AbortSignal,
   /** @type {() => Promise<unknown>} */ exchange: () => Promise<unknown>,

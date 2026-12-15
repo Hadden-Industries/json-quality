@@ -20,10 +20,16 @@ const environment = () =>
       ([name]) => !name.startsWith("JSON_QUALITY_"),
     ),
   );
-function run(args, overrides = {}, status = 2) {
+function run(
+  args,
+  overrides = {},
+  status = 2,
+  /** @type {string|undefined} */ input = undefined,
+) {
   const result = spawnSync(process.execPath, args, {
     cwd: root,
     env: { ...environment(), ...overrides },
+    input,
     encoding: "utf8",
     windowsHide: true,
     timeout: 10000,
@@ -188,7 +194,194 @@ const controlledDeadlineClock = `
         globalThis.clearTimeout(handle);
         tick();
       }
+    };
+    const expireLatestDeadline = () => {
+      const active = [...timers].at(-1);
+      assert.ok(active);
+      const [handle, tick] = active;
+      advance = 120000;
+      globalThis.clearTimeout(handle);
+      tick();
     };`;
+
+for (const [route, operation, exchange, fault, code] of [
+  ["selected", "check", "next", "deadline", "check-time-capacity"],
+  ["selected", "format", "next", "deadline", "check-time-capacity"],
+  ["selected", "normalize", "next", "deadline", "check-time-capacity"],
+  ["repository", "check", "configure", "deadline", "check-time-capacity"],
+  ["repository", "check", "capture", "deadline", "check-time-capacity"],
+  ["selected", "check", "select-value", "deadline", "check-time-capacity"],
+  [
+    "repository",
+    "check",
+    "resize-control-state",
+    "deadline",
+    "check-time-capacity",
+  ],
+  ["editor", "format", "next", "deadline", "check-time-capacity"],
+  ["selected", "check", "next", "unrelated", "cancelled"],
+  ["repository", "check", "next", "cleanup", "cleanup-failed"],
+]) {
+  test(
+    "policy assessment preserves " +
+      fault +
+      " on " +
+      route +
+      " " +
+      operation +
+      " " +
+      exchange,
+    (t) => {
+      const fixture = (
+        route === "repository" ? temporaryRepository : temporaryDirectory
+      )(t, "cli-policy-assessment-");
+      if (route !== "editor") {
+        writeFileSync(join(fixture, ".json-quality.json"), "{}\n");
+        writeFileSync(join(fixture, "a.json"), "1\n");
+      }
+      const program = `import assert from "node:assert/strict";
+      import { runJsonQualityCli } from "./src/cli.js";
+      import { NativeSession } from "./src/native-session.js";
+      ${controlledDeadlineClock}
+      const [root, route, op, exchange, fault] = process.argv.slice(1);
+      const { configure, capture, command, close } = NativeSession.prototype;
+      let policyCore, refused, closes = 0, settled = false;
+      async function exchangeAtBoundary(name, invoke) {
+        if (name !== exchange) return invoke();
+        try {
+          if (fault === "unrelated")
+            throw Object.assign(new Error("Fixture unrelated policy cancellation."), { code: "cancelled" });
+          // The prospective editor can already have an outer reporting timer.
+          // Expire only the private policy bootstrap's most recently armed timer.
+          expireLatestDeadline();
+          return await invoke();
+        } catch (error) {
+          refused = error.code;
+          throw error;
+        }
+      }
+      NativeSession.prototype.configure = async function (resources) {
+        if (exchange !== "configure" || policyCore) return configure.call(this, resources);
+        policyCore = this;
+        return exchangeAtBoundary("configure", () => configure.call(this, resources));
+      };
+      NativeSession.prototype.capture = async function (input, contract, options) {
+        if (contract?.path !== ".json-quality.json" ||
+            contract.formatContract !== "preserved-bytes" ||
+            !contract.expected)
+          return capture.call(this, input, contract, options);
+        policyCore = this;
+        return exchangeAtBoundary("capture", () => capture.call(this, input, contract, options));
+      };
+      NativeSession.prototype.command = async function (name, args) {
+        if (this !== policyCore || name === "configure")
+          return command.call(this, name, args);
+        return exchangeAtBoundary(name, () => command.call(this, name, args));
+      };
+      NativeSession.prototype.close = async function () {
+        if (this === policyCore && ++closes === 1 && fault === "cleanup")
+          throw new Error("Fixture refused policy disposal.");
+        await close.call(this);
+        if (this === policyCore) settled = true;
+      };
+      try {
+        process.exitCode = await runJsonQualityCli([
+          op, "--root", root, "--max-check-time-ms", "60000",
+          ...(route === "editor"
+            ? ["--stdin", "--quiet", "--stdin-filepath", ".json-quality.json"]
+            : ["--ndjson", ...(op === "check" ? [] : ["--dry-run"]),
+                ...(route === "selected" ? ["--", "a.json"] : [])]),
+        ]);
+        console.error("policy " + JSON.stringify({ refused, closes, settled }));
+      } finally {
+        if (policyCore && !settled) await close.call(policyCore);
+      }`;
+      const result = run(
+        [
+          "--input-type=module",
+          "-e",
+          program,
+          fixture,
+          route,
+          operation,
+          exchange,
+          fault,
+        ],
+        {},
+        2,
+        "{}\n",
+      );
+      let message;
+      if (route === "editor") {
+        assert.equal(result.stdout, "");
+        const label = ") " + code + ": ";
+        const diagnostic = result.stderr
+          .split(/\r?\n/u)
+          .find((line) => line.includes(label));
+        assert.ok(diagnostic, result.stderr);
+        message = diagnostic.slice(diagnostic.indexOf(label) + label.length);
+      } else {
+        const event = JSON.parse(result.stdout);
+        assert.ok(validateJsonQualityEvent(event));
+        assert.equal(event.type, "failure");
+        assert.equal(event.code, code, result.stderr + result.stdout);
+        message = event.message;
+      }
+      if (fault === "deadline") assert.match(message, /time quota exceeded/u);
+      if (fault === "cleanup")
+        assert.equal(message, "Fixture refused policy disposal.");
+      if (fault === "unrelated")
+        assert.equal(message, "Fixture unrelated policy cancellation.");
+      const trace = result.stderr
+        .split(/\r?\n/u)
+        .find((line) => line.startsWith("policy "));
+      assert.ok(trace, result.stderr);
+      assert.deepEqual(JSON.parse(trace.slice("policy ".length)), {
+        refused: "cancelled",
+        closes: fault === "cleanup" ? 2 : 1,
+        settled: true,
+      });
+    },
+  );
+}
+
+test("policy assessment forwards the caller abort object after native cancellation", async (t) => {
+  const root = temporaryDirectory(t, "cli-policy-parent-");
+  const scratch = temporaryDirectory(t, "cli-policy-parent-scratch-");
+  writeFileSync(join(root, ".json-quality.json"), "{}\n");
+  const { installedNativeComponent } =
+    await import("../src/installed-component.js");
+  const { bootstrapJsonPolicy } = await import("../src/policy-bootstrap.js");
+  const { NativeSession } = await import("../src/native-session.js");
+  const controller = new AbortController();
+  const reason = new Error("Caller stopped the policy assessment.");
+  const command = NativeSession.prototype.command;
+  let nativeCode;
+  t.mock.method(
+    NativeSession.prototype,
+    "command",
+    async function (name, args) {
+      if (name !== "next") return command.call(this, name, args);
+      controller.abort(reason);
+      try {
+        return await command.call(this, name, args);
+      } catch (error) {
+        nativeCode = error.code;
+        throw error;
+      }
+    },
+  );
+  await assert.rejects(
+    bootstrapJsonPolicy({
+      root,
+      temporaryDirectory: scratch,
+      component: await installedNativeComponent(),
+      signal: controller.signal,
+    }),
+    (error) => error === reason,
+  );
+  assert.equal(nativeCode, "cancelled");
+});
 
 for (const [route, exchange, fault, code, operation = "check"] of [
   ["repository", "configure", "deadline", "check-time-capacity"],

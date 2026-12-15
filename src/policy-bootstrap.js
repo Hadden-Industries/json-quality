@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Strict, bounded policy bootstrap before effective repository resources exist.
-import { capacityError } from "./resource-profile.js";
+import { capacityError, resourceDefaults } from "./resource-profile.js";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +12,10 @@ import { assertRegularDirectory } from "./paths.js";
 import { policyProvenance } from "./policy-provenance.js";
 import { NativeSession } from "./native-session.js";
 import { closeOwnedSession, createValueSession } from "./value-session.js";
-import { createExecutionDeadline } from "./execution-deadline.js";
+import {
+  createExecutionDeadline,
+  nativeCancellationCause,
+} from "./execution-deadline.js";
 import {
   observeRepositorySource,
   identifyRepositorySource,
@@ -20,6 +23,8 @@ import {
   recheckRepositorySource,
   staleObservation,
 } from "./repository-source.js";
+
+const defaultBootstrapTime = resourceDefaults("runtimeControls").maxCheckTimeMs;
 
 /** Freeze the admitted bounded control object. The iterative worklist is part
  * of its conservative node reservation and cannot overflow a JS recursion stack.
@@ -127,7 +132,9 @@ export async function bootstrapJsonPolicySource(
     candidateOwnedBytes = null,
   },
 ) {
+  const began = performance.now();
   const carried = BigInt(candidateOwnedBytes ?? 0);
+  signal?.throwIfAborted();
   const core = new NativeSession(
     component,
     join(temporaryDirectory, "json-quality-policy-" + randomUUID()),
@@ -138,22 +145,36 @@ export async function bootstrapJsonPolicySource(
     });
   let /** @type {ReturnType<typeof createExecutionDeadline> | undefined} */ deadline;
   let /** @type {ReturnType<typeof createValueSession> | undefined} */ session;
+  const cancel = () => core.cancel();
   try {
+    deadline = createExecutionDeadline(
+      resources.maxCheckTimeMs === undefined
+        ? defaultBootstrapTime
+        : resources.maxCheckTimeMs,
+      [signal],
+      { began },
+    );
+    const operationDeadline = deadline,
+      operationSignal = deadline.signal,
+      remaining = operationDeadline.remaining();
+    operationSignal.addEventListener("abort", cancel, { once: true });
     session = createValueSession(core);
-    const configured = (await core.configure(resources)).result.resources;
-    deadline = createExecutionDeadline(configured.runtime.maxCheckTimeMs, [
-      signal,
-    ]);
+    const configured = (
+      await core.configure({
+        ...resources,
+        maxCheckTimeMs: remaining === null ? null : String(remaining),
+      })
+    ).result.resources;
+    operationDeadline.remaining();
     // The editor still owns its output and previous policy snapshot while the
     // candidate gets a separate, sequential bootstrap assessment.
     if (carried) await resizeControl(0);
-    const operationDeadline = deadline,
-      operationSignal = deadline.signal,
-      { member, open, configurationOrigin } = await identify({
+    const { member, open, configurationOrigin } = await identify({
         signal: operationSignal,
         maximumBytes: configured.admission.maxPolicyBytes,
       }),
       ceiling = configured.admission.maxPolicyBytes;
+    operationDeadline.remaining();
     const fromWire = (/** @type {*} */ group) =>
       Object.fromEntries(
         Object.entries(group).map(([key, value]) => [
@@ -179,12 +200,12 @@ export async function bootstrapJsonPolicySource(
         operationDeadline.remaining();
       const resolved = resolvePolicySnapshot(input, resolverOptions);
       operationDeadline.remaining();
-      operationSignal.throwIfAborted();
       return resolved;
     };
     if (member === null) {
       const resolved = await resolveOwned(undefined, 0n);
       await resizeControl(resolved.managedReservationBytes);
+      operationDeadline.remaining();
       return {
         policy: resolved.policy,
         controlStateReservationBytes: String(resolved.managedReservationBytes),
@@ -228,18 +249,15 @@ export async function bootstrapJsonPolicySource(
         member.byteLength,
         () => true,
       );
-    let resolved;
-    try {
-      resolved = await resolveOwned(
-        lease.value,
-        BigInt(lease.managedReservationBytes),
-      );
-    } finally {
-      await lease.release();
-    }
-    if (!resolved) throw new Error("policy-resolution-incomplete");
+    // On failure the session owner settles this lease with the native core.
+    // Do not run a release exchange on a cancelled core and mask the cause.
+    const resolved = await resolveOwned(
+      lease.value,
+      BigInt(lease.managedReservationBytes),
+    );
+    await lease.release();
     await resizeControl(resolved.managedReservationBytes);
-    operationSignal.throwIfAborted();
+    operationDeadline.remaining();
     return {
       policy: resolved.policy,
       controlStateReservationBytes: String(resolved.managedReservationBytes),
@@ -249,7 +267,10 @@ export async function bootstrapJsonPolicySource(
           ? undefined
           : policyProvenance(configurationOrigin, member),
     };
+  } catch (error) {
+    throw nativeCancellationCause(deadline?.signal ?? signal, error);
   } finally {
+    deadline?.signal.removeEventListener("abort", cancel);
     deadline?.dispose();
     await closeOwnedSession(session ?? core);
   }

@@ -61,6 +61,7 @@ async function* retainedSelection(
   /** @type {*} */ members,
   /** @type {*} */ operation,
   /** @type {*} */ options,
+  /** @type {*} */ evidenceGrowth,
 ) {
   const { root, core, signal, policy } = owner,
     provider = "selection";
@@ -166,8 +167,15 @@ async function* retainedSelection(
       byteLength: captured.byteLength,
       scope: "source",
     };
-    for await (const event of core.events())
+    for await (const event of core.events()) {
+      const growth = evidenceGrowth?.(event) ?? 0n;
+      if (growth) {
+        const byteLength = String(BigInt(execution.controlStateBytes) + growth);
+        await core.command("resize-control-state", { byteLength });
+        execution.controlStateBytes = byteLength;
+      }
       yield { ...event, path, scope: "source" };
+    }
     await core.command("census-bind", { path, source: captured.source });
   }
   await core.command("census-close-provider", { provider });
@@ -192,6 +200,7 @@ export async function* rewriteSelectedFiles(
     transformControls,
     ...input
   },
+  /** @type {((event:any)=>bigint)|undefined} */ evidenceGrowth = undefined,
 ) {
   if (
     !["format", "normalize"].includes(operation) ||
@@ -244,10 +253,17 @@ export async function* rewriteSelectedFiles(
       coreSourceInputsSha256:
         owner.implementationIdentity.coreSourceInputsSha256,
     });
-    const raw = retainedSelection(owner, files, members, operation, {
-      dryRun,
-      transformControls,
-    });
+    const raw = retainedSelection(
+      owner,
+      files,
+      members,
+      operation,
+      {
+        dryRun,
+        transformControls,
+      },
+      evidenceGrowth,
+    );
     for await (const item of owner.values.projectRepositoryEvents(raw)) {
       const event = project(item);
       if (

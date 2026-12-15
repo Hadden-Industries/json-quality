@@ -517,12 +517,15 @@ export async function runJsonQualityCli(
       const events =
         operation === "check"
           ? (await import("./selected-check.js")).checkJsonFiles(common)
-          : (await import("./selected-rewrite.js")).rewriteSelectedFiles({
-              ...common,
-              operation,
-              transformControls,
-              dryRun: Boolean(values["dry-run"]),
-            });
+          : (await import("./selected-rewrite.js")).rewriteSelectedFiles(
+              {
+                ...common,
+                operation,
+                transformControls,
+                dryRun: Boolean(values["dry-run"]),
+              },
+              evidence?.reservationGrowth,
+            );
       for await (const event of events) {
         if (
           [

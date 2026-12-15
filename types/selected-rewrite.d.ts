@@ -8,6 +8,8 @@ export declare function rewriteSelectedFiles(
     transformControls,
     ...input
   }: any,
+  /** @type {((event:any)=>bigint)|undefined} */ evidenceGrowth?:
+    ((event: any) => bigint) | undefined,
 ): AsyncGenerator<
   import("../types/schemas/event.js").JsonQualityEvent,
   void,
