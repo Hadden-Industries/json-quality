@@ -243,6 +243,54 @@ export function controllerReviewFor(decision, env, phase, recovery, release) {
   assert.equal(review.manifestSha256, env.MANIFEST_SHA);
   return review;
 }
+const archiveRoles = new Set([
+  "archive",
+  "archive-recovery-writer",
+  "archive-observer",
+]);
+
+/** Reopen only the selected archive execution from an already verified target.
+ * A response contradicting the selected identity is never an availability miss. */
+export function readPromotedArchiveProvider(
+  phase,
+  origin,
+  readTarget,
+  observe = provider,
+) {
+  assert.ok(archiveRoles.has(phase));
+  let selected;
+  try {
+    selected = observe(origin.run, origin.attempt);
+  } catch (error) {
+    if (!artifactUnavailable(error)) throw error;
+    const matches = readTarget().providers.flatMap((entry) => {
+      const source =
+        phase === "archive-recovery-writer" &&
+        entry.phase === "archive-observer"
+          ? entry.recoveryWriter
+          : entry.phase === phase
+            ? entry.provider
+            : null;
+      return source &&
+        String(source.run.id) === origin.run &&
+        String(source.run.run_attempt) === origin.attempt
+        ? [source]
+        : [];
+    });
+    assert.equal(
+      matches.length,
+      1,
+      "Missing or ambiguous signed archive execution",
+    );
+    [selected] = matches;
+  }
+  assert.equal(String(selected.run.id), origin.run);
+  assert.equal(String(selected.run.run_attempt), origin.attempt);
+  if (origin.controller !== undefined)
+    assert.equal(selected.run.head_sha, origin.controller);
+  return selected;
+}
+
 /** Keep the publication origin on the original writer, even after an
  * observer-only rerun. A signed target selects the exact later observation. */
 export function verifyPromotionArchive({
@@ -398,6 +446,12 @@ export function refreshAdmission(
     return retained;
   };
   const readProvider = (providerPhase, origin) => {
+    if (
+      phase === "promote" &&
+      env.OPERATION_JSON &&
+      archiveRoles.has(providerPhase)
+    )
+      return readPromotedArchiveProvider(providerPhase, origin, readTarget);
     try {
       if (providerPhase === "stage" && stageHistory)
         return observeStagePredecessor(
@@ -424,23 +478,11 @@ export function refreshAdmission(
       if (
         phase !== "promote" ||
         !env.OPERATION_JSON ||
-        error.httpStatus !== 404
+        !artifactUnavailable(error)
       )
         throw error;
       const providers = readTarget().providers;
-      const candidates =
-        providerPhase === "archive-recovery-writer"
-          ? providers
-              .filter(
-                (entry) =>
-                  entry.phase === "archive-observer" && entry.recoveryWriter,
-              )
-              .map((entry) => ({
-                phase: providerPhase,
-                provider: entry.recoveryWriter,
-              }))
-          : providers;
-      const matching = candidates.filter(
+      const matching = providers.filter(
         (value) =>
           (!providerPhase || value.phase === providerPhase) &&
           String(value.provider.run.id) === origin.run &&

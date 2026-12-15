@@ -325,6 +325,11 @@ function observerRerun(directory, recovery) {
     observer: { run: "17", attempt: "2", controller: source, workflow },
   };
   if (recovery) {
+    put("archive-verification-16-1.json", {
+      schemaVersion: 1,
+      admission: { ...admission, artifactId: 99 },
+      releaseId: release.id,
+    });
     const publisher = structuredClone(original);
     Object.assign(publisher.run, { id: 16, head_sha: publication.controller });
     for (const job of publisher.jobs.jobs)
@@ -664,7 +669,15 @@ test("failed recovery observation preserves the unresolved history without creat
 });
 
 test("renewal reuses the whole verified recovery target against the original publication bundle", (t) => {
-  const { f, target } = prepareArchive(t, "rerun");
+  const { f, target, verified } = prepareArchive(t, "rerun");
+  for (const original of [16, 17]) {
+    const name = `archive-verification-${original}-1.json`;
+    assert.deepEqual(
+      verified.files.get(name),
+      readFileSync(join(f.directory, name)),
+      "Missing original or recovery verification",
+    );
+  }
   const work = temporaryDirectory(t, "json-history-renewal-");
   const retained = join(work, "retained.json");
   const directory = join(work, "publication");
@@ -717,6 +730,41 @@ test("renewal reuses the whole verified recovery target against the original pub
   assert.equal(renew().status, 1);
 });
 
+test("expired archive, recovery and observer runs replay only their exact signed inventories", async (t) => {
+  const { readPromotedArchiveProvider } =
+    await import("../scripts/release-evidence.js");
+  const { f, verified } = prepareArchive(t, "rerun");
+  const check = (status, target = verified) =>
+    verifyPromotionArchive({
+      origin: verified.context.archive,
+      matrix: verified.release.matrix,
+      directory: f.directory,
+      readTarget: () => target,
+      readProvider: (phase, origin) =>
+        readPromotedArchiveProvider(
+          phase,
+          origin,
+          () => target,
+          () => {
+            throw Object.assign(new Error("Provider refused lookup"), {
+              httpStatus: status,
+            });
+          },
+        ),
+    });
+  for (const status of [404, 410]) assert.equal(check(status).run.id, 16);
+  for (const status of [403, 429, 500])
+    assert.throws(() => check(status), /Provider refused lookup/u);
+  for (const part of ["provider", "recoveryWriter"]) {
+    const changed = structuredClone(verified);
+    const observer = changed.providers.find(
+      (entry) => entry.phase === "archive-observer",
+    );
+    observer[part].run.run_attempt++;
+    assert.throws(() => check(410, changed), assert.AssertionError);
+  }
+});
+
 test("recovery observer rerun binds its no-request writer without replacing the original classification settlement", (t) => {
   const { f, verified, target, expected, entries } = prepareArchive(t, "rerun");
   assert.equal(verified.context.archive.run, "16");
@@ -756,6 +804,7 @@ test("recovery observer rerun binds its no-request writer without replacing the 
     assert.throws(() => verifyQualifiedTarget(changed, expected));
   }
   for (const [name, replace] of [
+    ["archive-verification-16-1.json", (original) => original.releaseId++],
     [
       "recovery-observations.json",
       (rows) => {

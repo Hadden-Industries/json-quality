@@ -430,6 +430,11 @@ export function captureQualifiedTarget(
   const writer = observer?.archiveObservation.receipt.writer;
   const verification =
     writer && `archive-verification-${writer.run}-${writer.attempt}.json`;
+  // The original publication may have stopped immediately after writing
+  // verification. Its release ID cannot be reconstructed from a later writer.
+  const publicationVerification =
+    context.archive &&
+    `archive-verification-${context.archive.run}-${context.archive.attempt}.json`;
   const marker =
     observer?.recoveryWriter &&
     `no-effect-archive-${writer.run}-${writer.attempt}.json`;
@@ -444,6 +449,7 @@ export function captureQualifiedTarget(
     .filter(
       ({ name }) =>
         name === verification ||
+        name === publicationVerification ||
         name === marker ||
         (name.startsWith("public-") && name.endsWith(".json")) ||
         /^(?:context|release-manifest|build-manifest|build-qualification|build-package-lock|release-review|release-acceptance|signed-tag|recovery-records|recovery-observations|stage-outcome|native-stage-outcome|registry-reconciliation|archive-outcome|archive-assets-intent|public-security|qualification-provider)\.json$/u.test(

@@ -233,6 +233,18 @@ export function verifyQualifiedTarget(record, expected) {
           : origin;
         if (recoveryWriter) {
           assert.notEqual(writer.run, origin.run);
+          const publicationBytes = files.get(
+            `archive-verification-${origin.run}-${origin.attempt}.json`,
+          );
+          if (publicationBytes) {
+            const original = JSON.parse(publicationBytes);
+            assert.equal(original.schemaVersion, 1);
+            assert.equal(
+              original.releaseId,
+              record.release.id,
+              "Changed original publication release ID",
+            );
+          }
           const marker = `no-effect-archive-${writer.run}-${writer.attempt}.json`;
           assert.ok(
             files.has(marker),
