@@ -26,6 +26,7 @@ async function benchmark(t, fault, compareBaseline = false) {
       'import { createRequire, syncBuiltinESMExports } from "node:module";',
       "const spawn = processes.spawnSync;",
       "const loaded = createRequire(import.meta.url).cache;",
+      "let index=0;",
       "let warmup;",
       "processes.spawnSync = function (file, argv, options) {",
       '  if (argv?.[0]?.endsWith("observe-process-tree.py") && Object.keys(loaded).some((path) => path.endsWith("json-quality.node"))) throw new Error("Controller preloaded the measured addon");',
@@ -34,10 +35,16 @@ async function benchmark(t, fault, compareBaseline = false) {
       '  if (!argv?.[0]?.endsWith("observe-process-tree.py") || child.status !== 0) return child;',
       "  const tree = JSON.parse(child.stdout);",
       "  const result = JSON.parse(tree.stdout);",
+      "  index++;",
       "  appendFileSync(" +
         JSON.stringify(launched) +
         ', JSON.stringify({ argument: argv.at(-1), observed: result.requestId }) + "\\n");',
       "  switch (" + JSON.stringify(fault) + ") {",
+      '    case "baseline-terminal":',
+      "      if(index===2) delete result.terminal;",
+      "      break;",
+      '    case "baseline-replay":',
+      "      if(index!==2 && index!==3) break;",
       '    case "replay":',
       "      if (warmup) {",
       "        const remaining = warmup.elapsedMs + 10 - (performance.now() - began);",
@@ -66,6 +73,23 @@ async function benchmark(t, fault, compareBaseline = false) {
       '      child.stdout = "broken supervisor output";',
       '      child.stderr = "supervisor diagnostic";',
       "      return child;",
+      '    case "supervisor-exit":',
+      '      tree.stderr = "inner workload diagnostic";',
+      "      child.status = 29;",
+      '      child.stderr = "outer supervisor diagnostic\\n";',
+      "      break;",
+      '    case "supervisor-signal":',
+      '      child.signal = "SIGTERM";',
+      "      break;",
+      '    case "supervisor-spawn-error":',
+      "      child.status = null;",
+      '      child.signal = "SIGTERM";',
+      '      child.error = Object.assign(new Error("supervisor spawn timed out"), {code:"ETIMEDOUT", errno:-4039, syscall:"spawnSync python"});',
+      '      child.stderr = "outer timeout diagnostic";',
+      "      break;",
+      '    case "supervisor-warning":',
+      '      child.stderr = "outer supervisor notice";',
+      "      break;",
       "  }",
       "  tree.stdout = JSON.stringify(result);",
       "  child.stdout = JSON.stringify(tree);",
@@ -140,6 +164,32 @@ test("an updated baseline probe receives its request argument and remains a sepa
   for (const { argument, observed } of launches)
     assert.equal(argument, observed);
 });
+
+for (const fault of ["baseline-replay", "baseline-terminal"]) {
+  test(
+    fault + " is rejected for a comparison using the current protocol",
+    async (t) => {
+      const { report, child } = await benchmark(t, fault, true);
+      assert.equal(child.status, 1, child.stderr);
+      assert.equal(report.status, "failed");
+      assert.match(
+        report.error,
+        fault === "baseline-replay"
+          ? /Reused performance trial/u
+          : /Performance check outcome/u,
+      );
+      assert.equal(report.observations.at(-1).variant, "baseline");
+      assert.ok(!Object.hasOwn(report, "summaries"));
+      assert.equal(report.warmups.length, 2);
+      if (fault === "baseline-replay") {
+        assert.equal(
+          report.samples[0].requestId,
+          report.warmups.find((x) => x.variant === "baseline").requestId,
+        );
+      }
+    },
+  );
+}
 
 test("a replayed warmup is retained as adverse evidence and never summarized", async (t) => {
   const { child, report } = await benchmark(t, "replay");
@@ -216,11 +266,98 @@ for (const stage of ["worker", "supervisor"]) {
         stage === "worker"
           ? { stdout: "broken workload output", stderr: "workload diagnostic" }
           : {
+              status: 0,
+              signal: null,
               stdout: "broken supervisor output",
               stderr: "supervisor diagnostic",
+              error: null,
             },
       );
       assert.ok(!Object.hasOwn(report, "summaries"));
     },
   );
 }
+
+test("a nonzero supervisor exit preserves both diagnostic channels and the parsed trial", async (t) => {
+  const { child, report } = await benchmark(t, "supervisor-exit");
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.status, "failed");
+  assert.match(
+    report.error,
+    /supervisor.*exit 29.*outer supervisor diagnostic/iu,
+  );
+  assert.equal(report.warmups.length, 1);
+  assert.deepEqual(report.samples, []);
+  assert.ok(!Object.hasOwn(report, "summaries"));
+  const [attempt] = report.observations;
+  assert.equal(attempt.status, "passed");
+  assert.equal(attempt.workloadOutput.stderr, "inner workload diagnostic");
+  const { status, signal, stdout, stderr, error } = attempt.supervisorOutput;
+  assert.deepEqual(
+    { status, signal, stderr, error },
+    {
+      status: 29,
+      signal: null,
+      stderr: "outer supervisor diagnostic\n",
+      error: null,
+    },
+  );
+  assert.equal(JSON.parse(stdout).status, "passed");
+  assert.equal(JSON.parse(stdout).stdout, attempt.workloadOutput.stdout);
+  const workload = JSON.parse(attempt.workloadOutput.stdout);
+  assert.equal(report.warmups[0].requestId, workload.requestId);
+  assert.deepEqual(report.warmups[0].children, workload.children);
+});
+
+test("a supervisor signal contradicting a zero exit still rejects the measured trial", async (t) => {
+  const { child, report } = await benchmark(t, "supervisor-signal");
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.status, "failed");
+  assert.match(report.error, /exit 0, signal SIGTERM/u);
+  assert.equal(report.warmups.length, 1);
+  const [{ supervisorOutput, workloadOutput }] = report.observations;
+  assert.equal(supervisorOutput.status, 0);
+  assert.equal(supervisorOutput.signal, "SIGTERM");
+  assert.equal(
+    JSON.parse(supervisorOutput.stdout).stdout,
+    workloadOutput.stdout,
+  );
+  assert.ok(!Object.hasOwn(report, "summaries"));
+});
+
+test("a supervisor spawn timeout retains the structured outer error and inner receipt", async (t) => {
+  const { child, report } = await benchmark(t, "supervisor-spawn-error");
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.status, "failed");
+  assert.match(
+    report.error,
+    /supervisor spawn timed out.*outer timeout diagnostic/isu,
+  );
+  assert.equal(report.warmups.length, 1);
+  const [{ supervisorOutput, workloadOutput }] = report.observations;
+  assert.equal(supervisorOutput.status, null);
+  assert.equal(supervisorOutput.signal, "SIGTERM");
+  assert.equal(supervisorOutput.stderr, "outer timeout diagnostic");
+  assert.equal(supervisorOutput.error.code, "ETIMEDOUT");
+  assert.equal(supervisorOutput.error.errno, -4039);
+  assert.equal(supervisorOutput.error.syscall, "spawnSync python");
+  assert.equal(supervisorOutput.error.message, "supervisor spawn timed out");
+  assert.equal(
+    JSON.parse(supervisorOutput.stdout).stdout,
+    workloadOutput.stdout,
+  );
+  assert.ok(!Object.hasOwn(report, "summaries"));
+});
+
+test("outer stderr alone leaves a successful supervisor receipt admissible", async (t) => {
+  const { child, report } = await benchmark(t, "supervisor-warning");
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(report.status, "passed");
+  assert.equal(report.warmups.length, 1);
+  assert.equal(report.samples.length, 1);
+  assert.ok(
+    report.observations.every(
+      (attempt) => !Object.hasOwn(attempt, "supervisorOutput"),
+    ),
+  );
+});

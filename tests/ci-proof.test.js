@@ -1206,6 +1206,10 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
     (record) => {
       record.performance.check.observations[1].status = "failed";
     },
+    ...["format", "check"].map((operation) => (record) => {
+      const report = record.performance[operation];
+      report.samples[0].tree = structuredClone(report.observations[0]);
+    }),
     (record) => {
       record.performance.check.samples[4].census.inventoryMemberCount = "30";
     },

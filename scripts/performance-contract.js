@@ -60,6 +60,19 @@ export function validateLanePerformance(
   );
 }
 
+// These fields are added by the controller after receipt. A submitted worker
+// or supervisor payload must never supply them, even with matching values.
+export const controllerFields = Object.freeze([
+  "variant",
+  "repetition",
+  "wallMs",
+  "counts",
+  "tree",
+  "plannedRequestId",
+  "workloadOutput",
+  "supervisorOutput",
+]);
+
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const milliseconds = (value) => Number.isFinite(value) && value >= 0;
 const emptySha256 =
@@ -130,6 +143,10 @@ export function validateOrchestrationTrial(sample, workload, environment) {
     "Performance worker runtime",
   );
   const { wallMs, durationMs, tree, children, phases, terminal, peak } = sample;
+  assert.ok(
+    !controllerFields.some((field) => Object.hasOwn(tree, field)),
+    "Benchmark supervisor supplied controller metadata",
+  );
   assert.ok(
     milliseconds(wallMs) &&
       milliseconds(durationMs) &&
@@ -457,6 +474,11 @@ export function validatePerformance(report, { source, node, os, operation }) {
   );
   assert.equal(report.identities.length, 1);
   assert.equal(report.identities[0].variant, "candidate");
+  assert.equal(
+    report.identities[0].eventSchemaVersion,
+    7,
+    "Performance event protocol",
+  );
   assert.equal(report.identities[0].head, source);
   assert.match(report.identities[0].sourceSha256, /^[a-f0-9]{64}$/u);
   assert.equal(report.samples.length, report.workload.repetitions);
@@ -472,11 +494,14 @@ export function validatePerformance(report, { source, node, os, operation }) {
     assert.ok(Number.isFinite(sample.wallMs) && sample.wallMs > 0);
     assert.equal(sample.repetition, index - 1);
     assert.deepEqual(sample.identity, report.identities[0].nativeIdentity);
-    assert.deepEqual(report.observations[index], {
-      ...sample.tree,
-      variant: "candidate",
-      repetition: index - 1,
-    });
+    const { variant, repetition, ...supervisor } = report.observations[index];
+    assert.equal(variant, sample.variant);
+    assert.equal(repetition, sample.repetition);
+    assert.deepEqual(
+      sample.tree,
+      supervisor,
+      "Performance supervisor observation",
+    );
     validateOrchestrationTrial(sample, report.workload, report.environment);
     assert.ok(!requests.has(sample.requestId), "Reused performance trial");
     requests.add(sample.requestId);

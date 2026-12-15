@@ -8,7 +8,9 @@ import { cpus, freemem, totalmem, tmpdir, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import currentCohort from "../schemas/contract-cohort.json" with { type: "json" };
 import {
+  controllerFields,
   expectedIgnoreStarts,
   hashPerformanceInput,
   performancePaths,
@@ -110,16 +112,6 @@ const reportContext = () => ({
 });
 const record = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
-const controllerFields = [
-  "variant",
-  "repetition",
-  "wallMs",
-  "counts",
-  "tree",
-  "plannedRequestId",
-  "workloadOutput",
-  "supervisorOutput",
-];
 const git = (...args) =>
   execFileSync("git", ["-C", root, ...args], {
     windowsHide: true,
@@ -148,11 +140,26 @@ async function sourceIdentity(source) {
     .sort();
   if (!paths.length) throw new Error("Empty benchmark source inventory.");
   const hash = createHash("sha256");
+  let cohort;
   for (const path of paths) {
     const bytes = await readFile(join(source, path));
+    if (path === "schemas/contract-cohort.json") cohort = JSON.parse(bytes);
     hashPerformanceInput(hash, path, bytes);
   }
+  const { eventSchemaVersion } = cohort ?? {};
+  if (eventSchemaVersion === currentCohort.eventSchemaVersion)
+    assert.deepEqual(
+      cohort,
+      currentCohort,
+      "Incompatible current measurement cohort",
+    );
+  else
+    assert.ok(
+      [5, 6].includes(eventSchemaVersion),
+      "Unsupported historical measurement cohort",
+    );
   return {
+    eventSchemaVersion,
     sourceSha256: hash.digest("hex"),
     head: execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
       encoding: "utf8",
@@ -252,30 +259,35 @@ try {
       ]
     : [["candidate", project]];
   workload.fixtureSha256 = fixtureHash.digest("hex");
-  for (const [variant, source] of variants)
-    identities.push({
-      variant,
-      ...(await sourceIdentity(source)),
-    });
-  // Pin independently from the controller. The worker still verifies and
-  // loads the native artifacts inside its own measured interval.
-  const { platform, directory } = resolveNativeComponent(project);
-  const manifest = await readPackageMetadata(
-    join(directory, "component.json"),
-    false,
-  );
-  assertComponentManifest(manifest, platform);
-  const candidateIdentity = {
-    coreSourceInputsSha256: manifest.sourceInputsSha256,
-    nodeApiVersion: manifest.nodeApiVersion,
-    components: {
-      icu: manifest.components.icuVersion,
-      unicode: manifest.components.unicodeVersion,
-      sqlite: manifest.components.sqliteVersion,
-    },
-  };
-  identities.find(({ variant }) => variant === "candidate").nativeIdentity =
-    candidateIdentity;
+  // A comparison can use the current probe. Select its contract from the
+  // measured cohort, and pin the manifest from that same source directory.
+  for (const [variant, source] of variants) {
+    const identity = { variant, ...(await sourceIdentity(source)) };
+    identities.push(identity);
+    if (identity.eventSchemaVersion !== currentCohort.eventSchemaVersion) {
+      assert.equal(
+        variant,
+        "baseline",
+        "Candidate requires the current probe protocol",
+      );
+      continue;
+    }
+    const { platform, directory } = resolveNativeComponent(source);
+    const manifest = await readPackageMetadata(
+      join(directory, "component.json"),
+      false,
+    );
+    assertComponentManifest(manifest, platform);
+    identity.nativeIdentity = {
+      coreSourceInputsSha256: manifest.sourceInputsSha256,
+      nodeApiVersion: manifest.nodeApiVersion,
+      components: {
+        icu: manifest.components.icuVersion,
+        unicode: manifest.components.unicodeVersion,
+        sqlite: manifest.components.sqliteVersion,
+      },
+    };
+  }
   const requests = new Set();
   for (let repetition = -1; repetition < repetitions; repetition++) {
     for (const [variant, source] of repetition % 2
@@ -287,7 +299,9 @@ try {
           document(index, true),
         );
       const requestId = randomUUID();
-      const candidate = variant === "candidate";
+      const identity = identities.find((entry) => entry.variant === variant);
+      const current =
+        identity.eventSchemaVersion === currentCohort.eventSchemaVersion;
       const before = performance.now(),
         child = spawnSync(
           process.env.PYTHON ?? "python",
@@ -318,16 +332,46 @@ try {
       const wallMs = performance.now() - before;
       let attempt = { variant, repetition };
       observations.push(attempt);
+      const supervisorDiagnostic =
+        typeof child.stderr === "string" ? child.stderr.trim() : "";
+      let outerFailure;
+      if (child.error || child.status !== 0 || child.signal !== null) {
+        const status = Number.isInteger(child.status)
+          ? `exit ${child.status}`
+          : "no exit status";
+        const signal = child.signal ? `, signal ${child.signal}` : "";
+        outerFailure = new Error(
+          [
+            `Benchmark supervisor process failed (${status}${signal})`,
+            child.error?.message,
+            supervisorDiagnostic,
+          ]
+            .filter(Boolean)
+            .join(": "),
+        );
+      }
       let workloadOutput;
       try {
         let tree;
         try {
+          assert.equal(
+            typeof child.stdout,
+            "string",
+            "Missing supervisor stdout",
+          );
           tree = JSON.parse(child.stdout);
-          assert.ok(record(tree));
-        } catch {
-          throw new Error(
-            child.error?.message ??
-              `Malformed process observation: ${child.stderr}`,
+          assert.ok(record(tree), "Expected a process observation object");
+        } catch (error) {
+          throw (
+            outerFailure ??
+            new Error(
+              [
+                `Malformed process observation: ${error.message}`,
+                supervisorDiagnostic,
+              ]
+                .filter(Boolean)
+                .join(": "),
+            )
           );
         }
         const { stdout, stderr, ...observation } = tree;
@@ -354,18 +398,16 @@ try {
         } catch (error) {
           parseError = error;
         }
+        if (outerFailure) throw outerFailure;
         if (
-          child.error ||
-          child.status !== 0 ||
           tree.status !== "passed" ||
           tree.cleanup !== "passed" ||
           tree.quiescence !== "passed"
         )
           throw new Error(
-            child.error?.message ??
-              tree.error ??
-              stderr ??
-              "Process observation failed",
+            [tree.error, stderr].find(
+              (detail) => typeof detail === "string" && detail.trim(),
+            ) ?? "Process observation failed",
           );
         if (parseError) throw parseError;
         assert.equal(typeof stderr, "string", "Missing workload stderr");
@@ -373,7 +415,7 @@ try {
           !controllerFields.some((field) => Object.hasOwn(observation, field)),
           "Benchmark supervisor supplied controller metadata",
         );
-        if (candidate) {
+        if (current) {
           assert.ok(
             !controllerFields.some((field) => Object.hasOwn(result, field)),
             "Benchmark worker supplied controller metadata",
@@ -388,7 +430,6 @@ try {
             "Benchmark request ID differs from the planned trial",
           );
         }
-        const identity = identities.find((entry) => entry.variant === variant);
         assert.ok(
           Array.isArray(result.children),
           "Missing benchmark child observations",
@@ -417,10 +458,10 @@ try {
           result.identity?.coreSourceInputsSha256,
           "Missing benchmark native identity.",
         );
-        if (candidate) {
+        if (current) {
           assert.deepEqual(
             result.identity,
-            candidateIdentity,
+            identity.nativeIdentity,
             "Benchmark native identity differs from the verified component",
           );
           validateOrchestrationTrial(trial, workload, environment);
@@ -453,22 +494,32 @@ try {
           throw new Error("Benchmark preview differs from fixture");
         if (
           values["assert-batching"] &&
-          candidate &&
+          current &&
           (preview || (values.workload === "format" && changed === 0)) &&
           counts["git-ignore"] !== expectedIgnoreStarts(files)
         )
           throw new Error(
             `Ignore startup regression: ${counts["git-ignore"]} children for ${files + 1} eligible paths.`,
           );
-        if (candidate) requests.add(requestId);
+        if (current) requests.add(requestId);
       } catch (error) {
         attempt.plannedRequestId = requestId;
         if (workloadOutput) attempt.workloadOutput = workloadOutput;
-        else
-          attempt.supervisorOutput = {
-            stdout: child.stdout ?? null,
-            stderr: child.stderr ?? null,
-          };
+        attempt.supervisorOutput = {
+          status: child.status ?? null,
+          signal: child.signal ?? null,
+          stdout: child.stdout ?? null,
+          stderr: child.stderr ?? null,
+          error: child.error
+            ? {
+                name: child.error.name,
+                message: child.error.message,
+                code: child.error.code,
+                errno: child.error.errno,
+                syscall: child.error.syscall,
+              }
+            : null,
+        };
         throw error;
       }
     }

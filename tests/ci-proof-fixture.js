@@ -262,6 +262,7 @@ function performanceFixture(
     identities: [
       {
         variant: "candidate",
+        eventSchemaVersion: contractCohort.eventSchemaVersion,
         head: source,
         sourceSha256: "e".repeat(64),
         nativeIdentity: {
