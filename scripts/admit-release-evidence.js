@@ -211,7 +211,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         throw error;
       const { recoverArchivedAdmission } =
         await import("./archived-release-evidence.js");
-      recoverArchivedAdmission(output, process.env);
+      await recoverArchivedAdmission(output, process.env);
     }
     if (artifact) {
       verifyBundle(artifact.directory, process.env.MANIFEST_SHA);

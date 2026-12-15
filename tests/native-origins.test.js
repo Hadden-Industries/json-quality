@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/** Exercise staging against both complete component trees in a disposable copy. */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { temporaryDirectory } from "./temporary-directory.js";
+import { nativeProvider } from "./native-origin-fixture.js";
+import { acquireNativeProduction } from "../scripts/native-origins.js";
+
+test("early admission reads metadata only and preserves a provider cap and build-only scope", async () => {
+  const fixture = nativeProvider("matched", "build-only");
+  const check = () => acquireNativeProduction({ ...fixture, mode: "check" });
+  const result = await check();
+  for (const origin of Object.values(result.platforms)) {
+    assert.equal(origin.scope, "build-only");
+    assert.equal(
+      (Date.parse(origin.expiresAt) - Date.parse(origin.createdAt)) / 86400000,
+      14,
+    );
+  }
+  const { data } = fixture;
+  const first = data.get("/actions/artifacts/60");
+  first.id = 200;
+  await assert.rejects(check(), /200 !== 60/u);
+  first.id = 60;
+  first.expired = true;
+  await assert.rejects(check(), /expired/u);
+  first.expired = false;
+  const attempt = "/actions/runs/40/attempts/";
+  for (const origin of Object.values(fixture.origins.platforms))
+    origin.selectedAttempt = 2;
+  data.set(attempt + "2", { ...data.get(attempt + "1"), run_attempt: 2 });
+  const jobs = data
+    .get(attempt + "1/jobs?per_page=100")
+    .jobs.map((job) => ({ ...job, run_attempt: 2, id: job.id + 300 }));
+  data.set(attempt + "2/jobs?per_page=100", { jobs, total_count: jobs.length });
+  const retained = await check();
+  assert.equal(retained.platforms["win32-x64"].binding.attempt, 1);
+  assert.equal(retained.platforms["win32-x64"].binding.jobId, 51);
+  data.delete(attempt + "1/jobs?per_page=100");
+  await assert.rejects(
+    check(),
+    /Unexpected provider read .*attempts\/1\/jobs/u,
+  );
+  assert.ok(!fixture.requests.some((path) => path.endsWith("/zip")));
+});
+
+const platforms = ["win32-x64", "linux-x64"];
+const root = new URL("../", import.meta.url);
+
+test("adoption resolves the original checks and writes only the exact reviewed pair", (t) => {
+  const directory = temporaryDirectory(t, "adopt-");
+  for (const path of [
+    "native",
+    "assets",
+    "schemas",
+    "scripts",
+    "src",
+    "package.json",
+    ".github/workflows/native.yml",
+    ".github/workflows/native-producer.yml",
+  ])
+    cpSync(new URL(path, root), join(directory, path), { recursive: true });
+  const fixture = new URL("native-origin-fixture.js", import.meta.url);
+  const program = `
+    import {nativeProvider} from ${JSON.stringify(fixture.href)};
+    import {acquireNativeProduction} from "./scripts/native-origins.js";
+    import assert from "node:assert/strict";
+    const {selection,read,origins,now}=nativeProvider("matched","build-only");
+    const result=await acquireNativeProduction({mode:"adopt",selection,read,now});
+    assert.deepEqual(result,origins);
+  `;
+  const run = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", program],
+    { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 60000 },
+  );
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  const pair = JSON.parse(
+    readFileSync(join(directory, "native/production-origins.json")),
+  );
+  assert.equal(pair.schemaVersion, 2);
+  for (const platform of platforms) {
+    const origin = pair.platforms[platform];
+    assert.equal(origin.scope, "build-only");
+    for (const [member, digest] of Object.entries(origin.files))
+      assert.equal(
+        createHash("sha256")
+          .update(
+            readFileSync(join(directory, "native/prebuilt", platform, member)),
+          )
+          .digest("hex"),
+        digest,
+      );
+  }
+});
+
+function stageFixture(t) {
+  const directory = temporaryDirectory(t, "native-pair-");
+  for (const path of ["native", "assets/native-packages.json", "schemas"])
+    cpSync(new URL(path, root), join(directory, path), { recursive: true });
+  const sources = {};
+  const origins = {
+    schemaVersion: 2,
+    repository: "Hadden-Industries/json-quality",
+    platforms: {},
+  };
+  for (const platform of platforms) {
+    const source = (sources[platform] = join(directory, platform));
+    cpSync(join(directory, "native/prebuilt", platform), source, {
+      recursive: true,
+    });
+    const files = {};
+    for (const entry of readdirSync(source, {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name);
+      files[path.slice(source.length + 1).replaceAll("\\", "/")] = createHash(
+        "sha256",
+      )
+        .update(readFileSync(path))
+        .digest("hex");
+    }
+    origins.platforms[platform] = { files };
+  }
+  const run = (...args) =>
+    spawnSync(
+      process.platform === "win32" ? "python" : "python3",
+      ["native/stage.py", ...args],
+      { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 30000 },
+    );
+  const pair = (...args) => {
+    writeFileSync(
+      join(directory, "request.json"),
+      JSON.stringify({ sources, origins }),
+    );
+    return run("--pair", "request.json", ...args);
+  };
+  return { directory, sources, origins, run, pair };
+}
+
+test("staging refuses even a self-enrolled unexpected producer member", (t) => {
+  const { sources, run } = stageFixture(t);
+  const source = sources["win32-x64"];
+  const file = join(source, "build-evidence.json");
+  const evidence = JSON.parse(readFileSync(file));
+  writeFileSync(join(source, "unexpected"), "not shipped");
+  evidence.artifactFiles.unexpected = createHash("sha256")
+    .update("not shipped")
+    .digest("hex");
+  writeFileSync(file, JSON.stringify(evidence));
+  const result = run("--artifacts", source, "--replace");
+  assert.match(result.stderr, /Unexpected producer member/u);
+  assert.notEqual(result.status, 0);
+});
+
+test("pair adoption preflights both trees and resumes only the same interrupted update", (t) => {
+  const { directory, origins, sources, pair } = stageFixture(t);
+  const marker = join(directory, "native/production-origins.incomplete.json");
+  const target = join(directory, "native/production-origins.json");
+  const old = readFileSync(target);
+  const first = join(directory, "native/prebuilt/win32-x64/component.json");
+  writeFileSync(first, "old component");
+  assert.match(pair().stderr, /explicit --replace/u);
+  const extra = join(sources["linux-x64"], "unexpected");
+  writeFileSync(extra, "preserve");
+  assert.match(pair("--replace").stderr, /Producer artifact drift/u);
+  assert.equal(readFileSync(extra, "utf8"), "preserve");
+  assert.equal(readFileSync(first, "utf8"), "old component");
+  assert.deepEqual(readFileSync(target), old);
+  assert.equal(existsSync(marker), false);
+  sources["linux-x64"] = join(directory, "fresh-linux");
+  cpSync(join(directory, "native/prebuilt/linux-x64"), sources["linux-x64"], {
+    recursive: true,
+  });
+  writeFileSync(marker, JSON.stringify({ ...origins, schemaVersion: 1 }));
+  assert.match(pair("--replace").stderr, /different incomplete/u);
+  writeFileSync(marker, JSON.stringify(origins));
+  const result = pair("--replace");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(marker), false);
+  assert.deepEqual(JSON.parse(readFileSync(target)), origins);
+  assert.deepEqual(
+    readFileSync(first),
+    readFileSync(join(sources["win32-x64"], "component.json")),
+  );
+});

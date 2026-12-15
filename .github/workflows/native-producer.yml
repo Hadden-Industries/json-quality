@@ -17,6 +17,8 @@ permissions:
 jobs:
   component:
     name: Native / ${{ matrix.platform }}
+    env:
+      DESIGNATED_PRODUCTION: ${{ github.repository == 'Hadden-Industries/json-quality' && github.event_name == 'workflow_dispatch' && github.workflow_ref == format('{0}/.github/workflows/native.yml@{1}', github.repository, github.ref) && github.event.inputs.production == 'true' && inputs.verification_profile == 'full' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -150,7 +152,16 @@ jobs:
         with:
           name: "native-${{ matrix.platform }}-${{ job.workflow_sha }}-${{ inputs.run_checks && inputs.verification_profile || 'build-only' }}-${{ github.run_attempt }}"
           path: "${{ steps.build.outputs.artifacts }}"
-          retention-days: 30
+          retention-days: "${{ env.DESIGNATED_PRODUCTION == 'true' && 90 || 30 }}"
+      - name: Acknowledge designated production under the original check
+        if: env.DESIGNATED_PRODUCTION == 'true'
+        env:
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_WORKFLOW: .github/workflows/native-producer.yml
+          PRODUCER_ARTIFACT_ROLE: native-${{ matrix.platform }}-${{ inputs.run_checks && 'full' || 'build-only' }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.payload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.payload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
       - name: Record the immutable payload identity and verification scope
         env:
           SOURCE_SHA: ${{ job.workflow_sha }}

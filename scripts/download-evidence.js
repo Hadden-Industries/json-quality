@@ -32,6 +32,7 @@ export async function downloadEvidence({
   headRepositoryId = repositoryId,
   headSha,
   expectedArtifact,
+  requireExecutable,
   producer,
   runAttempt,
   maximum = artifactLimits.payloadBytes,
@@ -160,6 +161,7 @@ export async function downloadEvidence({
         archive,
         destination,
         String(maximum),
+        ...(requireExecutable ? [requireExecutable] : []),
       ],
       { timeout: remaining, phase: "artifact-extract" },
     );

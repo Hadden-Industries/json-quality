@@ -11,7 +11,11 @@ import {
   readHistoryTarget,
 } from "./release-provider.js";
 import {
+  archiveInventory,
+  assertNativeExecutableModes,
   readJson,
+  releaseArtifactBytes,
+  verifyArchive,
   regularBytes,
   save,
   sha256,
@@ -26,7 +30,26 @@ import { verifyQualifiedTarget } from "./qualified-release-contract.js";
 import { sealBundle } from "./release-records.js";
 import { originalAvailabilityEffect } from "./release-availability-contract.js";
 
-export function recoverArchivedAdmission(directory, env) {
+/** Recompute the shipped inventory from the immutable npm archive. The
+ * caller supplies a manifest authenticated by its signed checkpoint.
+ */
+export async function replayNativeArchive(directory, release) {
+  if (release.schemaVersion < 5) return;
+  verifyManifest(release, { historical: true });
+  const path = join(directory, release.archive.filename);
+  verifyArchive(releaseArtifactBytes(path), release.archive);
+  const { files, embeddedExecutableMode } = await archiveInventory(path);
+  assertNativeExecutableModes([
+    { path: "json-quality-native", mode: embeddedExecutableMode },
+  ]);
+  assert.deepEqual(
+    files,
+    release.archive.files,
+    "Archived member census differs from authenticated native observations",
+  );
+}
+
+export async function recoverArchivedAdmission(directory, env) {
   assert.equal(sha256(Buffer.from(env.OPERATION_JSON)), env.OPERATION_SHA);
   const operation = JSON.parse(env.OPERATION_JSON);
   assert.equal(operation.owner, "maksymshostak");
@@ -97,6 +120,7 @@ export function recoverArchivedAdmission(directory, env) {
     verified.release,
   );
   signedTag(verified.release);
+  await replayNativeArchive(directory, verified.release);
   const index = readJson(join(directory, "release-assets.json"));
   const names = (
     index.schemaVersion === 2

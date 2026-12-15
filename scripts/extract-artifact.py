@@ -6,7 +6,8 @@ import sys
 import zipfile
 
 
-def extract(archive, destination, maximum):
+def extract(archive, destination, maximum, require_executable=None):
+    """Validate POSIX mode before extracting onto a host that may discard it."""
     requested = pathlib.Path(destination)
     if requested.is_symlink() or requested.is_junction():
         raise ValueError("Redirected artifact destination")
@@ -34,6 +35,10 @@ def extract(archive, destination, maximum):
                     or entry.file_size > maximum or total > maximum):
                 raise ValueError("Unsafe or excessive artifact archive")
             seen.add(name.casefold())
+        if require_executable is not None:
+            host = source.getinfo(require_executable)
+            if host.is_dir() or not (host.external_attr >> 16) & 0o111:
+                raise ValueError("Original Linux host is not executable")
         for entry in entries:
             target = root.joinpath(*pathlib.PurePosixPath(entry.filename).parts)
             if not target.is_relative_to(root):
@@ -56,4 +61,4 @@ def extract(archive, destination, maximum):
 
 
 if __name__ == "__main__":
-    extract(sys.argv[1], sys.argv[2], int(sys.argv[3]))
+    extract(sys.argv[1], sys.argv[2], int(sys.argv[3]), *sys.argv[4:])

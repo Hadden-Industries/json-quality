@@ -8,44 +8,25 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { npmCli } from "../scripts/qualification-process.js";
+import { nativeProvider, verifyOriginal } from "./native-origin-fixture.js";
 import { stageCore } from "../scripts/package-stage.js";
 import { runNpmPack } from "../scripts/pack.js";
-import { npmCli } from "../scripts/qualification-process.js";
 import { freezeRelease } from "../scripts/release-prepare.js";
+import { bundleReleaseAssets } from "../scripts/release-assets.js";
+import { replayNativeArchive } from "../scripts/archived-release-evidence.js";
 import { temporaryDirectory } from "./temporary-directory.js";
 import policy from "../assets/node-support.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const platforms = ["linux-x64", "win32-x64"];
-// Reviewed producer fixtures from 4df3fae5. A changed candidate must never
-// silently redefine the file roster of the simulated original jobs.
-const originals = {
-  "linux-x64":
-    "d484233c20d05ebf66547bf6dc67dcd5755c297dc020569844131f0f79286d58",
-  "win32-x64":
-    "46c70f0ceb86ffecbf326de55ec6edf6918347f409ba4ecf695094851da4c695",
-};
-function verifyOriginal(directory, platform) {
-  const raw = readFileSync(join(directory, "build-evidence.json"));
-  assert.equal(sha(raw), originals[platform]);
-  const build = JSON.parse(raw);
-  const files = readdirSync(directory, {
-    recursive: true,
-    withFileTypes: true,
-  }).filter((entry) => !entry.isDirectory());
-  assert.equal(files.length, Object.keys(build.artifactFiles).length + 1);
-  for (const [member, digest] of Object.entries(build.artifactFiles))
-    assert.equal(sha(readFileSync(join(directory, member))), digest, member);
-  return build;
-}
 const matrix = {
   os: policy.platforms,
   node: [policy.minimum, ...policy.compatibilityPins, policy.reference],
@@ -120,94 +101,12 @@ function candidate(t) {
 }
 
 function observations(caseName) {
-  const repository = "Hadden-Industries/json-quality";
-  const controller = "3".repeat(40);
-  const workflow = ".github/workflows/native.yml";
-  const origins = {
-    schemaVersion: 1,
-    repository,
-    platforms: Object.fromEntries(
-      platforms.map((platform, i) => [
-        platform,
-        {
-          controller,
-          workflow,
-          run: "40",
-          attempt: "1",
-          job: "native / Native / " + platform,
-          jobId: 50 + i,
-          artifactName: "native-" + platform + "-" + controller + "-full-1",
-          artifactId: 60 + i,
-          artifactDigest: "sha256:" + String(i + 1).repeat(64),
-        },
-      ]),
-    ),
-  };
-  const jobs = Object.values(origins.platforms).map((origin) => ({
-    id: origin.jobId,
-    name: origin.job,
-    run_id: 40,
-    run_attempt: 1,
-    head_sha: controller,
-    status: "completed",
-    conclusion: "success",
-  }));
   return {
-    caseName,
-    origins,
+    ...nativeProvider(caseName),
     readToolchain: () => ({
       node: policy.reference,
       npm: policy.producerNpm.version,
     }),
-    provider: () => ({
-      run: {
-        id: 40,
-        run_attempt: 1,
-        repository: { full_name: repository },
-        head_repository: { full_name: repository },
-        path: workflow,
-        head_sha: controller,
-        status: "completed",
-        conclusion: "success",
-      },
-      jobs: { total_count: 2, jobs },
-    }),
-    download(run, attempt, name, scratch) {
-      assert.deepEqual([run, attempt], ["40", "1"]);
-      const platform = platforms.find(
-        (key) => origins.platforms[key].artifactName === name,
-      );
-      assert.ok(platform);
-      const origin = origins.platforms[platform];
-      const directory = join(scratch, "original");
-      cpSync(join(root, "native/prebuilt", platform), directory, {
-        recursive: true,
-      });
-      const build = verifyOriginal(directory, platform);
-      if (platform === "win32-x64") {
-        const evidence = join(directory, "build-evidence.json");
-        if (caseName === "engine") {
-          const path = join(directory, "json-quality-engine.dll");
-          const bytes = readFileSync(path);
-          assert.equal(
-            sha(bytes),
-            build.artifactFiles["json-quality-engine.dll"],
-          );
-          bytes[0] ^= 1;
-          writeFileSync(path, bytes);
-        } else if (caseName === "producer-record") {
-          build.sourceInputs["native/build.py"] = "0".repeat(64);
-          writeFileSync(evidence, JSON.stringify(build));
-        } else if (caseName === "two-clients") {
-          delete build.artifactFiles["json-quality-engine.dll"];
-          writeFileSync(evidence, JSON.stringify(build));
-        }
-      }
-      return {
-        directory,
-        identity: { id: origin.artifactId, digest: origin.artifactDigest },
-      };
-    },
   };
 }
 
@@ -235,14 +134,27 @@ test("native staging refuses a two-client payload before replacing a component",
 test("package freeze requires both original engines, source inputs and exact build records", async (t) => {
   const freeze = candidate(t);
   for (const [name, reason] of [
-    ["two-clients", /Missing original native member: json-quality-engine.dll/u],
+    ["pr", /manual native production/u],
+    [
+      "extra",
+      (error) => /Producer artifact drift: unexpected.txt/u.test(error.stderr),
+    ],
+    [
+      "mode",
+      (error) => /Original Linux host is not executable/u.test(error.stderr),
+    ],
+    [
+      "two-clients",
+      /Missing original native member: json-quality-engine\.dll \(win32-x64, source [a-f0-9]{64}\)/u,
+    ],
     [
       "engine",
-      /Shipped bytes differ from original producer: json-quality-engine.dll/u,
+      (error) =>
+        /Producer artifact drift: json-quality-engine.dll/u.test(error.stderr),
     ],
     [
       "producer-record",
-      /Shipped bytes differ from original producer: build-evidence.json/u,
+      (error) => /does not match the current native/u.test(error.stderr),
     ],
   ]) {
     const { directory, result } = freeze(observations(name));
@@ -290,14 +202,44 @@ test("package freeze requires both original engines, source inputs and exact bui
     platforms,
   );
   for (const [i, platform] of platforms.entries()) {
-    const receipt = JSON.parse(
-      readFileSync(join(directory, "native-production-" + platform + ".json")),
-    );
-    assert.equal(receipt.artifact.id, 60 + i);
-    assert.equal(receipt.origin.jobId, 50 + i);
+    const receipt = manifest.distribution.native[i].origin;
+    assert.equal(receipt.binding.artifactId, 60 + i);
+    assert.equal(receipt.binding.jobId, 50 + i);
+    assert.equal(receipt.binding.checkRunId, 70 + i);
+    assert.equal(receipt.binding.jobName, "native / Native / " + platform);
     assert.deepEqual(
       receipt.files["build-evidence.json"],
       manifest.distribution.native[i].buildEvidenceSha256,
     );
   }
+  // The trusted outer reference comes from the just-observed freeze. No
+  // historical GitHub or owner signature is simulated by this offline replay.
+  const digest = sha(readFileSync(join(directory, "release-manifest.json")));
+  for (const name of [
+    "release-review.json",
+    "release-acceptance.json",
+    "source.tar.gz",
+    "THIRD-PARTY-NOTICES.md",
+  ])
+    writeFileSync(join(directory, name), "fixture");
+  const scratch = temporaryDirectory(t, "offline-native-");
+  const { bundle } = bundleReleaseAssets(directory, manifest, scratch, digest);
+  const frozen = readFileSync(join(bundle, "release-manifest.json"));
+  assert.equal(sha(frozen), digest);
+  await replayNativeArchive(bundle, JSON.parse(frozen));
+  const changedManifest = JSON.parse(frozen);
+  changedManifest.distribution.native[0].origin.files["json-quality.node"] =
+    "f".repeat(64);
+  await assert.rejects(
+    replayNativeArchive(bundle, changedManifest),
+    /Archived native members/u,
+  );
+  const payload = join(bundle, manifest.archive.filename);
+  const data = readFileSync(payload);
+  data[17] ^= 1;
+  writeFileSync(payload, data);
+  await assert.rejects(
+    replayNativeArchive(bundle, manifest),
+    /Tarball SHA256 differs/u,
+  );
 });

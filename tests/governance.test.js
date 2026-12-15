@@ -77,6 +77,28 @@ test("source and product admission reject explicit YAML false rather than treati
   }
 });
 
+test("native admission blocks proof fan-out without making reuse or manual production depend on it", () => {
+  const command = "node scripts/native-origins.js check";
+  for (const [file, job, condition] of [
+    ["ci", "policy", "github.event_name == 'pull_request'"],
+    ["release-qualification", "resolve", "inputs.force-fresh"],
+  ]) {
+    const path = ".github/workflows/" + file + ".yml";
+    const workflow = parse(
+      readFileSync(new URL("../" + path, import.meta.url), "utf8"),
+    );
+    const gate = workflow.jobs[job];
+    const step = gate.steps.find((entry) => entry.run === command);
+    assert.equal(step?.if, condition);
+    assert.equal(gate.permissions.checks, "read");
+    step["continue-on-error"] = true;
+    assert.throws(
+      () => checkWorkflows({ overrides: { [path]: stringify(workflow) } }),
+      /native admission/u,
+    );
+  }
+});
+
 test("native workflow keeps source-bound production and focused checks distinct from full qualification", () => {
   const load = (name) =>
     parse(
@@ -90,7 +112,45 @@ test("native workflow keeps source-bound production and focused checks distinct 
     wrapper: load("native"),
   };
   checkNativeWorkflowContract(candidate);
+  const { wrapper, producer } = candidate;
+  assert.equal(wrapper.on.workflow_dispatch.inputs.production.default, false);
+  assert.equal(wrapper.on.workflow_call.inputs.production, undefined);
+  assert.equal(producer.on.workflow_call.inputs.production, undefined);
+  const upload = (workflow, id) =>
+    workflow.jobs.component.steps.find((step) => step.id === id);
+  assert.equal(upload(producer, "symbols").with["retention-days"], 30);
+  const retention = upload(producer, "payload").with["retention-days"];
+  assert.match(retention, /&& 90 \|\| 30/u);
   for (const mutate of [
+    ({ producer }) => {
+      producer.jobs.component.steps.find(
+        (step) => step.run === "npm run test:native",
+      ).name = "Different provider step";
+    },
+    ({ producer }) => {
+      producer.jobs.component.steps.find(
+        (step) => step.run === "node scripts/artifact-upload-binding.js",
+      ).if = "success()";
+    },
+    ({ producer }) => {
+      upload(producer, "symbols")["continue-on-error"] = true;
+    },
+    ({ producer }) => {
+      upload(producer, "payload").with["retention-days"] = 90;
+    },
+    ({ producer }) => {
+      upload(producer, "symbols").with["retention-days"] = retention;
+    },
+    ({ producer }) => {
+      producer.jobs.component.permissions = { contents: "write" };
+    },
+    ({ wrapper }) => {
+      wrapper.on.workflow_call.inputs.production = { type: "boolean" };
+    },
+    ({ producer }) => {
+      producer.jobs.component.env.DESIGNATED_PRODUCTION =
+        "${{ github.event.inputs.production == 'true' }}";
+    },
     ({ producer }) => {
       producer.jobs.component.steps.find(
         (step) => step.run === "npm run check:policy-inputs",

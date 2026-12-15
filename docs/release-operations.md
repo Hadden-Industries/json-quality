@@ -88,8 +88,32 @@ Verify all three symbol digests before using the files and retain them beyond th
 Only the runtime files and their evidence belong in the staged native tree.
 Sanitizer builds keep their symbols for local diagnostics.
 
-Produce both platform components from the reviewed source with the [native workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/native.yml), then verify and stage their immutable payloads through the maintained native staging owner.
-Commit those platform asset changes before freezing the release archives: packing requires clean committed source and uses the checked-in `native/prebuilt` family.
+Choose the reviewed source in the [native workflow](https://github.com/Hadden-Industries/json-quality/blob/main/.github/workflows/native.yml).
+Select `production: true`, `verification_profile: full` and ordinarily `run_checks: true`.
+The two designated payloads request 90 days of retention.
+Ordinary PR payloads and separate Linux symbols request 30 days.
+The provider can shorten either window.
+
+After both jobs complete, compare the selected run, attempt and full producer commit with the approved source.
+In a clean checkout with read access to GitHub Actions, checks and contents, provide `GH_TOKEN` to the process only.
+Substitute those three values in the following commands.
+
+```sh
+node scripts/native-origins.js adopt RUN ATTEMPT CONTROLLER full --replace
+node scripts/native-origins.js check
+```
+
+The first command replaces the two known component trees under `native/prebuilt` and publishes `native/production-origins.json` last.
+For explicitly approved production without tests, use `build-only` instead of `full` in the adoption command.
+That scope supplies no test or sanitizer credit.
+Check the reported original attempts, digests and actual expiry before committing the pair with its origin file.
+Independently review changed build records before updating the two pinned producer digests in `tests/native-origin-fixture.js`.
+The package freezer reopens the original payloads and requires an exact match to the archive.
+
+If interrupted with `native/production-origins.incomplete.json` present, preserve the marker and repeat adoption with the same verified inputs.
+Stop on conflicting state or unrecognized files.
+Never hand-edit the origin file to refer to another successful run.
+If originals are unavailable for a new freeze, repeat designated production and review the new pair.
 
 A standalone native workflow run does not supply components to the release qualification workflow automatically.
 The resulting candidate and its exact frozen archive family require their own installed-consumer and release qualification; passing focused native checks alone does not establish that acceptance.
@@ -710,9 +734,11 @@ Do not repeatedly launch a full matrix until a failure disappears.
 Hosted retention follows the artifact's purpose:
 
 - Same-run lane receipts and producer transport without PR reuse: 1 day.
-- Read-only release writer admission bundles: 90 days, matching the original effect journals.
+- Stage, registry and archive admission bundles use a one-day transfer.
+  Promotion admission retains 90 days for the independent observer.
 - Release-capable compact PR proof, producer transport, recipient graphs and release qualification inputs: up to 90 days.
-- Native component production payloads and their original rights/build identity: 30 days under their separate consumer policy.
+- Designated native production payloads and their rights and build evidence request 90 days.
+  Other native payloads and Linux symbols request 30 days.
 - Final effect journals and public-registry evidence bundles: 90 days.
 
 Ordinary test/npm output and failure diagnostics remain native Actions logs, with no uploaded log copies.

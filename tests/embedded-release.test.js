@@ -27,6 +27,12 @@ test("one npm subject binds both independently produced platform trees", (t) => 
   assert.throws(() => verifyStageFamily([], release));
   assert.throws(() => verifyStageFamily([stage, stage], release));
   for (const change of [
+    (record) => delete record.distribution.native[0].origin.binding.checkRunId,
+    (record) => record.distribution.native[0].origin.binding.runId++,
+    (record) => (record.distribution.native[0].origin.scope = "build-only"),
+    (record) =>
+      (record.distribution.native[0].origin.files["json-quality.node"] =
+        "f".repeat(64)),
     (record) => record.distribution.native.pop(),
     (record) => (record.distribution.native[0] = record.distribution.native[1]),
     (record) => (record.distribution.native[0].directory = "../linux-x64"),

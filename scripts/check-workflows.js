@@ -441,6 +441,33 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     producer: workflows.get("./.github/workflows/native-producer.yml"),
     wrapper: workflows.get("./.github/workflows/native.yml"),
   });
+  for (const [workflow, job, condition] of [
+    ["ci", "policy", "github.event_name == 'pull_request'"],
+    ["release-qualification", "resolve", "inputs.force-fresh"],
+  ]) {
+    const gate = workflows.get("./.github/workflows/" + workflow + ".yml").jobs[
+      job
+    ];
+    const checks = gate.steps.filter(
+      (step) => step.run === "node scripts/native-origins.js check",
+    );
+    const [step] = checks;
+    assert.ok(
+      checks.length === 1 &&
+        step.if === condition &&
+        !step["continue-on-error"] &&
+        step.env?.GH_TOKEN === "${{ github.token }}" &&
+        gate.permissions?.checks === "read" &&
+        gate.steps.indexOf(step) <
+          gate.steps.findIndex((entry) => entry.run === "npm run check:source"),
+      workflow + ": blocking native admission must precede source checks",
+    );
+  }
+  assert.equal(
+    workflows.get("./.github/workflows/qualification.yml").jobs.producer
+      .permissions?.checks,
+    "read",
+  );
   function inputs(path, supplied, declared = {}) {
     for (const [key, value] of Object.entries(supplied ?? {})) {
       assert.ok(

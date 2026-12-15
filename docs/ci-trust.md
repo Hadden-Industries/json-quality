@@ -281,7 +281,7 @@ Publication writes are one-shot and retain their separate release journal/reconc
 | Compact lane proof with all performance samples             | Acceptance collector                                     | 1 day                                                                                 |
 | Compact `FULL` PR proof                                     | Main equal-input observer and release admission          | Up to 90 days; superseded unused candidate artifacts may be removed sooner            |
 | Lightweight host record                                     | Main observer in the same run                            | 1 day                                                                                 |
-| Native component payload and original rights/build identity | Explicit component staging/package assembly              | 30 days                                                                               |
+| Native component payload and original rights/build identity | Explicit component staging/package assembly              | Up to 90 days for designated production, 30 days for PR builds and separate symbols   |
 | Release consumer/security evidence                          | Deliberate release admission                             | Up to 90 days                                                                         |
 | Admitted next-step bundle                                   | Exactly the next release writer                          | 1 day                                                                                 |
 | Effect journals and recovery records                        | One-shot release reconciliation                          | 90 days operationally; required release proof is preserved with the immutable release |

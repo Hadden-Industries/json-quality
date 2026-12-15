@@ -9,6 +9,13 @@ import { ubuntuRunner, windowsRunner } from "./runner-policy.js";
 
 const fullCondition =
   "inputs.run_checks && inputs.verification_profile == 'full'";
+/** The provider reports step names, so native intake relies on these identities. */
+export const nativeStepNames = Object.freeze({
+  full: "Qualify both bindings and public installed resolution",
+  buildOnly: "Identify production-only evidence",
+  symbols: "Retain Linux symbols outside the npm payload",
+  notice: "Acknowledge designated production under the original check",
+});
 const focusedCondition =
   "inputs.run_checks && inputs.verification_profile == 'cli-community'";
 const focusedFiles = [
@@ -28,6 +35,21 @@ const focusedFiles = [
 export function checkNativeWorkflowContract({ producer, wrapper }) {
   const message = "Native workflow source or verification boundary drift";
   const inputs = producer.on.workflow_call.inputs;
+  assert.equal(inputs.production, undefined, message);
+  assert.equal(wrapper.on.workflow_call.inputs.production, undefined, message);
+  const designation = wrapper.on.workflow_dispatch.inputs.production;
+  assert.equal(designation.type, "boolean", message);
+  assert.equal(designation.default, false, message);
+  assert.deepEqual(wrapper.permissions, { contents: "read" }, message);
+  assert.equal(wrapper.jobs.native.permissions, undefined, message);
+  assert.deepEqual(
+    producer.jobs.component.env,
+    {
+      DESIGNATED_PRODUCTION:
+        "${{ github.repository == 'Hadden-Industries/json-quality' && github.event_name == 'workflow_dispatch' && github.workflow_ref == format('{0}/.github/workflows/native.yml@{1}', github.repository, github.ref) && github.event.inputs.production == 'true' && inputs.verification_profile == 'full' }}",
+    },
+    message,
+  );
   assert.equal(inputs.run_checks.type, "boolean", message);
   assert.equal(inputs.run_checks.default, true, message);
   assert.equal(inputs.verification_profile.type, "string", message);
@@ -78,6 +100,7 @@ export function checkNativeWorkflowContract({ producer, wrapper }) {
     message,
   );
   for (const job of Object.values(producer.jobs)) {
+    assert.equal(job.permissions, undefined, message);
     const [admission, checkout, verify] = job.steps;
     assert.equal(admission.if, undefined, message);
     assert.equal(admission["continue-on-error"], undefined, message);
@@ -158,6 +181,11 @@ case "$VERIFICATION_PROFILE" in full|cli-community|resource-controls) ;; *) echo
     message,
   );
   const full = steps.find((step) => step.run === "npm run test:native");
+  assert.equal(full.name, nativeStepNames.full, message);
+  const buildOnly = steps.find(
+    (step) => step.name === nativeStepNames.buildOnly,
+  );
+  assert.equal(buildOnly.if, "${{ !inputs.run_checks }}", message);
   assert.equal(full.if, fullCondition, message);
   const focused = steps.find((step) => step.env?.CLI_COMMUNITY_TEST_NAMES);
   assert.equal(focused.if, focusedCondition, message);
@@ -242,6 +270,34 @@ case "$VERIFICATION_PROFILE" in full|cli-community|resource-controls) ;; *) echo
   );
   assert.ok(build.run.includes("'json-quality-engine.so.debug'"), message);
   const payload = steps.find((step) => step.id === "payload");
+  assert.equal(
+    payload.with["retention-days"],
+    "${{ env.DESIGNATED_PRODUCTION == 'true' && 90 || 30 }}",
+    message,
+  );
+  assert.equal(
+    payload.with.path,
+    "${{ steps.build.outputs.artifacts }}",
+    message,
+  );
+  assert.equal(payload.env, undefined, message);
+  const notice = steps[steps.indexOf(payload) + 1];
+  assert.equal(notice.name, nativeStepNames.notice, message);
+  assert.equal(notice.if, "env.DESIGNATED_PRODUCTION == 'true'", message);
+  assert.equal(notice.run, "node scripts/artifact-upload-binding.js", message);
+  assert.equal(notice["continue-on-error"], undefined, message);
+  assert.deepEqual(
+    notice.env,
+    {
+      PRODUCER_CHECK_RUN_ID: "${{ job.check_run_id }}",
+      PRODUCER_WORKFLOW: ".github/workflows/native-producer.yml",
+      PRODUCER_ARTIFACT_ROLE:
+        "native-${{ matrix.platform }}-${{ inputs.run_checks && 'full' || 'build-only' }}",
+      PRODUCER_ARTIFACT_ID: "${{ steps.payload.outputs.artifact-id }}",
+      PRODUCER_ARTIFACT_DIGEST: "${{ steps.payload.outputs.artifact-digest }}",
+    },
+    message,
+  );
   assert.equal(payload.uses, "./.github/actions/upload-evidence", message);
   assert.equal(payload.if, "success()", message);
   assert.equal(
@@ -250,6 +306,9 @@ case "$VERIFICATION_PROFILE" in full|cli-community|resource-controls) ;; *) echo
     message,
   );
   const symbols = steps.find((step) => step.id === "symbols");
+  assert.equal(symbols.name, nativeStepNames.symbols, message);
+  for (const step of [stage, build, full, buildOnly, payload, symbols])
+    assert.equal(step["continue-on-error"], undefined, message);
   assert.equal(symbols.uses, payload.uses, message);
   assert.equal(
     symbols.if,

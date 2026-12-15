@@ -3,6 +3,10 @@ name: Native component qualification
 on:
   workflow_dispatch:
     inputs:
+      production:
+        description: Designate both production payloads for up to 90 days (requires full profile)
+        type: boolean
+        default: false
       run_checks:
         description: Qualify the built components (false produces source-bound, unqualified payloads)
         type: boolean

@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  cpSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -20,7 +19,6 @@ import {
   nativeSourceInputs,
   nativeInventory,
   reconcileNativeDistribution,
-  acquireNativeProduction,
 } from "../scripts/release-distribution.js";
 import { fileURLToPath } from "node:url";
 import { runNpmPack } from "../scripts/pack.js";
@@ -146,75 +144,8 @@ test("real packed native payloads conserve build evidence, linked components and
         }),
       /original producer/u,
     );
-    const provider = () => ({
-      run: {
-        id: Number(origin.run),
-        run_attempt: Number(origin.attempt),
-        repository: { full_name: origins.repository },
-        head_repository: { full_name: origins.repository },
-        path: origin.workflow,
-        head_sha: origin.controller,
-        status: "completed",
-        conclusion: "success",
-      },
-      jobs: {
-        total_count: 1,
-        jobs: [
-          {
-            id: origin.jobId,
-            name: origin.job,
-            run_id: Number(origin.run),
-            run_attempt: Number(origin.attempt),
-            head_sha: origin.controller,
-            conclusion: "success",
-          },
-        ],
-      },
-    });
-    const transport = {
-      directory,
-      identity: { id: origin.artifactId, digest: origin.artifactDigest },
-    };
-    assert.deepEqual(
-      acquireNativeProduction(origin, scratch, {
-        provider,
-        download: () => transport,
-      }).files,
-      original.files,
-    );
-    // A successful pre-engine job is insufficient for the current three-file component.
-    const obsolete = temp(t);
-    const twoClients = structuredClone(build);
-    delete twoClients.artifactFiles[
-      platform === "linux-x64"
-        ? "json-quality-engine.so"
-        : "json-quality-engine.dll"
-    ];
-    for (const member of Object.keys(twoClients.artifactFiles))
-      cpSync(join(directory, member), join(obsolete, member));
-    writeFileSync(join(obsolete, "build-evidence.json"), jsonBytes(twoClients));
-    assert.throws(
-      () =>
-        acquireNativeProduction(origin, scratch, {
-          provider,
-          download: () => ({ ...transport, directory: obsolete }),
-        }),
-      (error) =>
-        error.message.includes(
-          "Missing original native member: json-quality-engine",
-        ) &&
-        error.message.includes(platform) &&
-        error.message.includes(build.sourceInputsSha256),
-    );
-    assert.throws(() =>
-      acquireNativeProduction(origin, scratch, {
-        provider,
-        download: () => ({
-          ...transport,
-          identity: { ...transport.identity, id: origin.artifactId + 1 },
-        }),
-      }),
-    );
+    // Full provider, transport and original-identity refusals live in
+    // release-native-freeze.test.js, including the pre-engine producer shape.
   }
 });
 

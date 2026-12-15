@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Freeze one npm archive and reconcile both embedded native inventories. */
 import assert from "node:assert/strict";
-import { appendFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  acquireNativeProduction,
   nativeInventory,
   nativeSourceInputs,
   reconcileNativeDistribution,
 } from "./release-distribution.js";
-import { provider, download } from "./release-provider.js";
+import { acquireNativeProduction } from "./native-origins.js";
 import { fileURLToPath } from "node:url";
 import {
   archiveInventory,
@@ -50,8 +48,8 @@ export async function freezeRelease(
   matrix,
   version,
   {
-    provider: observe = provider,
-    download: acquire = download,
+    read,
+    now,
     origins = readJson("native/production-origins.json"),
     readToolchain = readProducerVersions,
   } = {},
@@ -96,6 +94,12 @@ export async function freezeRelease(
     provenance.components.map((entry) => entry.platform).sort(),
     Object.keys(nativePlatforms).sort(),
   );
+  const verified = await acquireNativeProduction({
+    mode: "freeze",
+    origins,
+    read,
+    now,
+  });
   const nativeDistribution = [];
   const inputs = nativeSourceInputs(process.cwd());
   const dependencies = readJson("native/dependencies.json");
@@ -115,31 +119,13 @@ export async function freezeRelease(
       version,
       archive: { sha256: provenance.sha256 },
     };
-    const scratch = mkdtempSync(join(tmpdir(), "json-native-origin-"));
-    try {
-      const original = acquireNativeProduction(
-        origins.platforms[entry.platform],
-        scratch,
-        { provider: observe, download: acquire },
-      );
-      nativeDistribution.push(
-        reconcileNativeDistribution(
-          subject,
-          inventory,
-          inputs,
-          dependencies,
-          original,
-        ),
-      );
-      save(join(directory, `native-production-${entry.platform}.json`), {
-        provider: original.provider,
-        artifact: original.artifact,
-        origin: original.origin,
-        files: original.files,
-      });
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
+    const origin = verified.platforms[platform];
+    nativeDistribution.push(
+      reconcileNativeDistribution(subject, inventory, inputs, dependencies, {
+        origin,
+        files: origin.files,
+      }),
+    );
   }
   const policyBytes = regularBytes(
       new URL("../assets/node-support.json", import.meta.url),

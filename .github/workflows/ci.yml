@@ -13,6 +13,10 @@ concurrency:
 jobs:
   policy:
     name: Candidate policy
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     outputs:
@@ -31,6 +35,11 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           node --input-type=module -e 'import assert from "node:assert/strict"; import {execFileSync} from "node:child_process"; const e=process.env; assert.ok(e.EVENT==="pull_request" && e.ACTION==="ready_for_review" && e.DRAFT==="false" || e.EVENT==="workflow_dispatch" && e.REF==="refs/heads/main"); assert.equal(execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),e.EXPECTED_SHA);'
+      - name: Authenticate native origins before PR proof fan-out
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/native-origins.js check
       - name: Check source quality before fan-out
         run: npm run check:source
       - id: policy

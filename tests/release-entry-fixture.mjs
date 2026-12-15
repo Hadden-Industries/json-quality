@@ -20,6 +20,7 @@ import {
   verifyManifest,
 } from "../scripts/release-contract.js";
 import { prepareWriterAdmission } from "../scripts/release-writer-admission.js";
+import { fixtureOrigin } from "./native-origin-fixture.js";
 import { verifyOperationDecision } from "../scripts/release-availability-contract.js";
 import { verifyBuildEvidence } from "../scripts/release-promotion-evidence.js";
 import writerBaseline from "../assets/release-writer-baseline.json" with { type: "json" };
@@ -52,9 +53,6 @@ export function writerWorld(
   const release = JSON.parse(Buffer.from(legacy.manifest, "base64")),
     packages = releasePackages(release);
   if (schema3 || promoted) {
-    const origins = JSON.parse(
-      readFileSync(join(repositoryRoot, "native/production-origins.json")),
-    );
     release.schemaVersion = 3;
     release.distribution = {
       schemaVersion: 1,
@@ -88,7 +86,9 @@ export function writerWorld(
           .filter((file) => file.path.startsWith("notices/"))
           .map((file) => ({ path: file.path.slice(8), sha256: file.sha256 })),
         components: [{ name: "retained-native-components" }],
-        origin: origins.platforms[subject.platform],
+        // The historical three-package shape is independent of today's
+        // production selection and has no current embedded proof.
+        origin: { artifactDigest: "sha256:" + subject.archive.sha256 },
       })),
     };
     if (embedded) {
@@ -103,6 +103,14 @@ export function writerWorld(
         const build = JSON.parse(read("build-evidence.json"));
         const manifest = JSON.parse(read("component.json"));
         Object.assign(component, {
+          origin: fixtureOrigin(
+            component.platform,
+            {
+              "build-evidence.json": sha256(read("build-evidence.json")),
+              ...build.artifactFiles,
+            },
+            manifest.sourceInputsSha256,
+          ),
           package: release.package,
           directory,
           archiveSha256: release.archive.sha256,

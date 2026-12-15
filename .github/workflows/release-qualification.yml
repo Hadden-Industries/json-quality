@@ -39,6 +39,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
+      - name: Authenticate native origins before fresh qualification
+        if: inputs.force-fresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/native-origins.js check
       - name: Check source quality before fan-out
         run: npm run check:source
       - id: resolve

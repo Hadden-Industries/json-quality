@@ -6,7 +6,11 @@ import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { sha256, regularBytes } from "./release-records.js";
+import {
+  sha256,
+  regularBytes,
+  recoveryArtifactNames,
+} from "./release-records.js";
 import { assertComponentManifest } from "../src/native-component.js";
 import {
   nativeArtifactNames,
@@ -185,55 +189,92 @@ export function reconcileNativeDistribution(
   };
 }
 
-/** Only the original native run/job/artifact can authenticate a reusable payload. */
-export function acquireNativeProduction(origin, root, { provider, download }) {
-  const observed = provider(origin.run, origin.attempt),
-    run = observed.run;
-  assert.equal(run.id, Number(origin.run));
-  assert.equal(run.run_attempt, Number(origin.attempt));
-  assert.equal(run.repository.full_name, releaseRepository);
-  assert.equal(run.head_repository.full_name, run.repository.full_name);
-  assert.equal(run.path, origin.workflow);
-  assert.equal(run.head_sha, origin.controller);
-  assert.equal(run.status, "completed");
-  assert.equal(run.conclusion, "success");
-  assert.equal(observed.jobs.total_count, observed.jobs.jobs.length);
-  const jobs = observed.jobs.jobs.filter((job) => job.id === origin.jobId);
-  assert.equal(jobs.length, 1);
-  const job = jobs[0];
-  assert.equal(job.name, origin.job);
-  assert.equal(job.run_id, run.id);
-  assert.equal(job.run_attempt, run.run_attempt);
-  assert.equal(job.head_sha, origin.controller);
-  assert.equal(job.conclusion, "success");
-  const acquired = download(
-    origin.run,
-    origin.attempt,
-    origin.artifactName,
-    root,
+/** A native component uses this exact producer slot and its admitted recovery names. */
+export function nativeUploadNames(platform, controller, scope, attempt) {
+  return new Set(
+    recoveryArtifactNames(
+      `native-${platform}-${controller}-${scope}-${attempt}`,
+    ),
   );
-  assert.equal(acquired.identity.id, origin.artifactId);
-  assert.equal(acquired.identity.digest, origin.artifactDigest);
-  const build = JSON.parse(
-    regularBytes(join(acquired.directory, "build-evidence.json")),
+}
+
+/** Recheck the retained upload and member observations without live provider access.
+ * The caller authenticates the containing manifest through CI, immutable assets or signed history.
+ */
+export function verifyNativeOriginPair(platforms) {
+  assert.deepEqual(
+    Object.keys(platforms).sort(),
+    Object.keys(nativePlatforms).sort(),
   );
-  // The producer's own file list cannot establish the current package shape.
-  assert.ok(
-    Object.hasOwn(nativePlatforms, build.platform),
-    "Unknown native platform",
-  );
-  for (const name of nativeArtifactNames(nativePlatforms[build.platform]))
-    assert.ok(
-      Object.hasOwn(build.artifactFiles, name),
-      `Missing original native member: ${name} (${build.platform}, source ${/^[a-f0-9]{64}$/u.test(build.sourceInputsSha256) ? build.sourceInputsSha256 : "unavailable"})`,
+  const origins = Object.values(platforms);
+  for (const [platform, origin] of Object.entries(platforms)) {
+    assert.equal(
+      origin.schemaVersion,
+      2,
+      "Fresh designated native production required",
     );
-  const files = Object.fromEntries(
-    ["build-evidence.json", ...Object.keys(build.artifactFiles)].map((path) => [
-      path,
-      sha256(regularBytes(join(acquired.directory, path), 536870912)),
-    ]),
-  );
-  return { origin, files, provider: observed, artifact: acquired.identity };
+    const {
+      binding,
+      selectedAttempt,
+      scope,
+      createdAt,
+      expiresAt,
+      sourceInputsSha256,
+    } = origin;
+    assert.equal(binding.schemaVersion, 1);
+    assert.ok(["full", "build-only"].includes(scope));
+    assert.equal(binding.repository, releaseRepository);
+    assert.equal(binding.repositoryId, binding.headRepositoryId);
+    for (const id of [
+      binding.repositoryId,
+      binding.jobId,
+      binding.runId,
+      binding.checkRunId,
+      binding.checkSuiteId,
+      binding.artifactId,
+      binding.size,
+      binding.attempt,
+      selectedAttempt,
+    ])
+      assert.ok(Number.isSafeInteger(id) && id > 0);
+    assert.ok(binding.attempt <= selectedAttempt);
+    assert.equal(binding.runWorkflow, ".github/workflows/native.yml");
+    assert.equal(binding.workflow, ".github/workflows/native-producer.yml");
+    assert.equal(binding.jobName, "native / Native / " + platform);
+    assert.equal(binding.role, "native-" + platform + "-" + scope);
+    assert.match(binding.headSha, /^[a-f0-9]{40}$/u);
+    assert.match(binding.artifactDigest, /^sha256:[a-f0-9]{64}$/u);
+    assert.match(sourceInputsSha256, /^[a-f0-9]{64}$/u);
+    assert.ok(
+      nativeUploadNames(platform, binding.headSha, scope, binding.attempt).has(
+        binding.name,
+      ),
+    );
+    assert.ok(Date.parse(expiresAt) > Date.parse(createdAt));
+    for (const name of [
+      "build-evidence.json",
+      "component.json",
+      "notice-inventory.json",
+      "THIRD-PARTY-NOTICES.txt",
+      ...nativeArtifactNames(nativePlatforms[platform]),
+    ])
+      assert.match(origin.files[name], /^[a-f0-9]{64}$/u);
+    const first = origins[0];
+    for (const key of ["selectedAttempt", "scope", "sourceInputsSha256"])
+      assert.equal(origin[key], first[key], "Mixed native production pair");
+    for (const key of ["repositoryId", "runId", "headSha"])
+      assert.equal(
+        binding[key],
+        first.binding[key],
+        "Mixed native production pair",
+      );
+  }
+  for (const key of ["jobId", "checkRunId", "artifactId"])
+    assert.equal(
+      new Set(origins.map((origin) => origin.binding[key])).size,
+      2,
+      "Duplicate native production identity",
+    );
 }
 
 /** Manifest consumers bind inventory subjects to the exact frozen archive census. */
@@ -242,6 +283,11 @@ export function verifyDistributionInventory(release) {
   const embedded = release.schemaVersion === 5 || release.schemaVersion === 6;
   assert.equal(distribution?.schemaVersion, embedded ? 2 : 1);
   if (embedded) {
+    verifyNativeOriginPair(
+      Object.fromEntries(
+        distribution.native.map(({ platform, origin }) => [platform, origin]),
+      ),
+    );
     assert.deepEqual(release.platformArchives, []);
     assert.deepEqual(
       distribution.native.map((record) => record.platform).sort(),
@@ -338,7 +384,16 @@ export function verifyDistributionInventory(release) {
     for (const notice of record.notices)
       assert.equal(notice.sha256, files.get(`notices/${notice.path}`)?.sha256);
     assert.ok(record.components.length > 0 && record.notices.length > 0);
-    assert.match(record.origin.artifactDigest, /^sha256:[a-f0-9]{64}$/u);
+    if (embedded) {
+      assert.equal(record.origin.sourceInputsSha256, record.sourceInputsSha256);
+      assert.deepEqual(
+        record.origin.files,
+        Object.fromEntries(
+          subject.archive.files.map(({ path, sha256 }) => [path, sha256]),
+        ),
+        "Archived native members differ from authenticated production",
+      );
+    } else assert.match(record.origin.artifactDigest, /^sha256:[a-f0-9]{64}$/u);
   }
   return distribution;
 }
