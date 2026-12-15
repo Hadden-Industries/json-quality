@@ -15,6 +15,7 @@
 #include <atomic>
 #include <charconv>
 #include <optional>
+#include <sqlite3.h>
 #ifndef _WIN32
 #include <cerrno>
 #include <sys/random.h>
@@ -160,7 +161,7 @@ struct CoreSession {
     u_getVersion(actual);
     u_getUnicodeVersion(unicode);
     require(actual[0] == 79 && actual[1] == 1 && unicode[0] == 18, "native-unicode-cohort");
-    require(std::string(sqlite3_libversion()) == "3.54.1", "native-sqlite-cohort");
+    require(std::string(sqlite3_libversion()) == SQLITE_VERSION, "native-sqlite-cohort");
   }
   ~CoreSession() {
     try {
@@ -173,7 +174,7 @@ struct CoreSession {
             {"protocolVersion", ContractCohort::nativeProtocolVersion},
             {"icu", "79.1"},
             {"unicode", "18.0"},
-            {"sqlite", "3.54.1"},
+            {"sqlite", SQLITE_VERSION},
             {"owner", nonce},
             {"sourceInputsSha256", JSON_QUALITY_SOURCE_INPUTS_SHA256}};
   }

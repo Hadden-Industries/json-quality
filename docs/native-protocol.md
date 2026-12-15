@@ -34,7 +34,7 @@ Python hosts can use standard-library process and binary-I/O facilities.
 Actual HISEW integration remains a separately governed consumer change.
 
 Before launch, admit the closed component/build manifests and actual artifact hashes against the intended package/source cohort.
-The hello must match protocol 5, the admitted core source identity, ICU 79.1, Unicode 18.0 and SQLite 3.54.1.
+The hello must match protocol 5, the admitted core source identity, ICU 79.1, Unicode 18.0 and SQLite 3.55.0.
 Do not accept a caller-selected executable or a different platform as fallback.
 An absent packaged artifact is unavailable, not a qualified alternative.
 

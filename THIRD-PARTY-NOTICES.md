@@ -28,7 +28,7 @@ The final transported dependency graph and applicable source/notice delivery mus
 
 ## Embedded native components
 
-The shared native component incorporates Boost 1.92.0 (Boost Software License 1.0), ICU 79.1 and its Unicode 18 data (the upstream ICU/Unicode license and included third-party notices), SQLite 3.54.1 (public-domain dedication), and double-conversion 3.4.0 (BSD-style license).
+The shared native component incorporates Boost 1.93.0 (Boost Software License 1.0), ICU 79.1 and its Unicode 18 data (the upstream ICU/Unicode license and included third-party notices), SQLite 3.55.0 (public-domain dedication), and double-conversion 3.4.0 (BSD-style license).
 
 Node-API headers/import-library inputs retain the pinned Node.js license and upstream notices; the host Node runtime remains separately acquired.
 The build statically links these libraries into one private engine per platform.
