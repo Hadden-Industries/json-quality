@@ -15,7 +15,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { temporaryDirectory } from "./temporary-directory.js";
+import {
+  shortDirectoryPath,
+  temporaryDirectory,
+} from "./temporary-directory.js";
 import { nativeProvider } from "./native-origin-fixture.js";
 import { acquireNativeProduction } from "../scripts/native-origins.js";
 
@@ -82,10 +85,17 @@ test("adoption resolves the original checks and writes only the exact reviewed p
     const result=await acquireNativeProduction({mode:"adopt",selection,read,now});
     assert.deepEqual(result,origins);
   `;
+  const temp = shortDirectoryPath(temporaryDirectory(t, "native-adopt-temp-"));
   const run = spawnSync(
     process.execPath,
     ["--input-type=module", "-e", program],
-    { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 60000 },
+    {
+      cwd: directory,
+      env: { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp },
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 60000,
+    },
   );
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);

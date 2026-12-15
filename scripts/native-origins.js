@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Resolve a designated manual native run, then check, freeze or explicitly adopt both trees. */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -247,7 +253,9 @@ export async function acquireNativeProduction({
   const acknowledge = acknowledgedArtifactReader(read, run, { now });
   const result = { schemaVersion: 2, repository, platforms: {} };
   const scratch =
-    mode === "check" ? null : mkdtempSync(join(tmpdir(), "native-production-"));
+    mode === "check"
+      ? null
+      : mkdtempSync(join(realpathSync.native(tmpdir()), "native-production-"));
   const sources = {};
   try {
     for (const platform of platforms) {
