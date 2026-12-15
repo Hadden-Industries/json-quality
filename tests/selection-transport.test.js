@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { validateProcessDomain } from "../scripts/performance-contract.js";
 import { temporaryDirectory } from "./temporary-directory.js";
@@ -15,6 +15,8 @@ async function observe(t, fault) {
   const root = temporaryDirectory(t, "selection-transport-", () => settled);
   const observer = join(root, "observer.cjs");
   const output = join(root, "report.json");
+  const attestation = join(root, "before-mutation.json");
+  const preload = join(root, "supervisor-result.mjs");
   const supervisor = join(project, "scripts/observe-process-tree.py");
   await writeFile(
     observer,
@@ -26,6 +28,9 @@ async function observe(t, fault) {
         ',...process.argv.slice(2)],{stdio:["ignore","pipe","inherit"],encoding:"utf8",windowsHide:true});',
       'if(result.status!==0){process.stdout.write(result.stdout??"");process.exit(result.status??1);}',
       "const tree=JSON.parse(result.stdout);",
+      "fs.writeFileSync(" +
+        JSON.stringify(attestation) +
+        ", JSON.stringify({ fixture: process.cwd(), tree }));",
       'const marker="@@selection-report@@";',
       "switch (" + JSON.stringify(fault) + ") {",
       'case "domain": tree.exitCode=2; tree.cancelled=true; tree.processCount=0; break;',
@@ -103,9 +108,56 @@ async function observe(t, fault) {
       'process.stdout.write(JSON.stringify(tree)+"\\n");',
     ].join("\n"),
   );
+  const outerFault = fault.startsWith("outer-");
+  if (outerFault)
+    await writeFile(
+      preload,
+      [
+        'import processes from "node:child_process";',
+        'import { syncBuiltinESMExports } from "node:module";',
+        "const spawn = processes.spawnSync;",
+        "processes.spawnSync = function (file, argv, options) {",
+        "  const result = spawn.call(this, file, argv, options);",
+        "  if (argv?.[0] !== " +
+          JSON.stringify(observer) +
+          " || result.status !== 0) return result;",
+        "  const tree = JSON.parse(result.stdout);",
+        "  switch (" + JSON.stringify(fault) + ") {",
+        '    case "outer-timeout":',
+        '      result.error = Object.assign(new Error("selection supervisor timed out"), {code:"ETIMEDOUT", errno:-4039, syscall:"spawnSync node.exe"});',
+        '      result.status = null; result.signal = "SIGTERM";',
+        '      result.stderr = "outer timeout diagnostic\\n";',
+        '      tree.stderr = "inner timeout diagnostic";',
+        "      break;",
+        '    case "outer-exit":',
+        "      result.status = 29;",
+        '      result.stderr = "outer supervisor diagnostic\\n";',
+        '      tree.stderr = "inner workload diagnostic";',
+        "      break;",
+        '    case "outer-signal":',
+        '      result.signal = "SIGTERM";',
+        "      break;",
+        '    case "outer-malformed-json":',
+        '      result.stdout = "broken supervisor JSON\\n";',
+        '      result.stderr = "outer parser diagnostic\\n";',
+        "      return result;",
+        '    case "outer-unconfirmed-cleanup":',
+        "      delete tree.quiescence;",
+        "      break;",
+        '    case "outer-benign-stderr":',
+        '      result.stderr = "outer supervisor notice\\n";',
+        "      break;",
+        "  }",
+        '  result.stdout = JSON.stringify(tree) + "\\n";',
+        "  return result;",
+        "};",
+        "syncBuiltinESMExports();",
+      ].join("\n"),
+    );
   const child = spawnSync(
     process.execPath,
     [
+      ...(outerFault ? ["--import", pathToFileURL(preload).href] : []),
       join(project, "scripts/bench-selection.mjs"),
       "--candidate",
       project,
@@ -134,7 +186,24 @@ async function observe(t, fault) {
         trial.processDomain?.quiescence === "passed" &&
         trial.processDomain.cleanup === "passed",
     );
-  return { child, report, last: report.trials.at(-1) };
+  const last = report.trials.at(-1);
+  if (!settled && last?.retainedScratch) {
+    // The test wrapper can attest to the real, successful cleanup before
+    // the injected fault. Only then may the test dispose of its own root.
+    assert.equal(dirname(last.retainedScratch), root);
+    assert.equal(await realpath(last.retainedScratch), last.retainedScratch);
+    const genuine = JSON.parse(await readFile(attestation, "utf8"));
+    assert.equal(
+      genuine.fixture,
+      await realpath(join(last.retainedScratch, "data")),
+    );
+    validateProcessDomain(genuine.tree, process.platform);
+    assert.ok(
+      report.trials.slice(0, -1).every((trial) => !trial.retainedScratch),
+    );
+    settled = true;
+  }
+  return { child, report, last };
 }
 
 function assertAdverseSamples(report, trial, expected) {
@@ -151,6 +220,144 @@ function assertAdverseSamples(report, trial, expected) {
     );
   }
 }
+
+async function assertRetainedFixture(trial) {
+  assert.ok(trial.retainedScratch);
+  assert.equal(trial.dataRootVerification.status, "unobserved");
+  assert.ok(
+    await readFile(join(trial.retainedScratch, "data", "a.json"), "utf8"),
+  );
+}
+
+function assertFailedSupervisor(child, report, last, expected, issue) {
+  assert.equal(child.status, 1, child.stderr);
+  assert.equal(report.trials.length, 1);
+  assert.equal(last.observerExit, expected.status);
+  assert.equal(last.observerSignal, expected.signal);
+  const { stdout, ...metadata } = last.supervisorOutput;
+  assert.deepEqual(metadata, expected);
+  assert.match(last.issues.join("\n"), issue);
+  return stdout;
+}
+
+test("a supervisor timeout retains the structured outer error and both worker timings", async (t) => {
+  const { child, report, last } = await observe(t, "outer-timeout");
+  const stdout = assertFailedSupervisor(
+    child,
+    report,
+    last,
+    {
+      status: null,
+      signal: "SIGTERM",
+      stderr: "outer timeout diagnostic\n",
+      error: {
+        name: "Error",
+        message: "selection supervisor timed out",
+        code: "ETIMEDOUT",
+        errno: -4039,
+        syscall: "spawnSync node.exe",
+      },
+    },
+    /selection supervisor timed out.*outer timeout diagnostic/isu,
+  );
+  assert.equal(last.processDomain.status, "passed");
+  assert.equal(last.workloadOutput.stderr, "inner timeout diagnostic");
+  assert.equal(last.workloadOutput.stdout, JSON.parse(stdout).stdout);
+  assertAdverseSamples(report, last, 2);
+  await assertRetainedFixture(last);
+});
+
+test("a nonzero supervisor exit preserves independent outer and workload stderr", async (t) => {
+  const { child, report, last } = await observe(t, "outer-exit");
+  const stdout = assertFailedSupervisor(
+    child,
+    report,
+    last,
+    {
+      status: 29,
+      signal: null,
+      stderr: "outer supervisor diagnostic\n",
+      error: null,
+    },
+    /exit 29.*outer supervisor diagnostic/isu,
+  );
+  assert.equal(last.processDomain.status, "passed");
+  assert.equal(last.workloadOutput.stderr, "inner workload diagnostic");
+  assert.equal(last.workloadOutput.stdout, JSON.parse(stdout).stdout);
+  assertAdverseSamples(report, last, 2);
+  await assertRetainedFixture(last);
+});
+
+test("a supervisor signal contradicting a zero exit withholds timing credit", async (t) => {
+  const { child, report, last } = await observe(t, "outer-signal");
+  const stdout = assertFailedSupervisor(
+    child,
+    report,
+    last,
+    {
+      status: 0,
+      signal: "SIGTERM",
+      stderr: "",
+      error: null,
+    },
+    /exit 0, signal SIGTERM/u,
+  );
+  assert.equal(last.workloadOutput.stdout, JSON.parse(stdout).stdout);
+  assertAdverseSamples(report, last, 2);
+  await assertRetainedFixture(last);
+});
+
+test("malformed supervisor JSON retains the raw outer result and leaves the fixture available", async (t) => {
+  const { child, report, last } = await observe(t, "outer-malformed-json");
+  const stdout = assertFailedSupervisor(
+    child,
+    report,
+    last,
+    {
+      status: 0,
+      signal: null,
+      stderr: "outer parser diagnostic\n",
+      error: null,
+    },
+    /Malformed process observation/u,
+  );
+  assert.equal(stdout, "broken supervisor JSON\n");
+  assert.equal(last.workloadOutput, undefined);
+  assertAdverseSamples(report, last, 0);
+  await assertRetainedFixture(last);
+});
+
+test("a cleanup claim without quiescence retains the fixture and both worker timings", async (t) => {
+  const { child, report, last } = await observe(t, "outer-unconfirmed-cleanup");
+  const stdout = assertFailedSupervisor(
+    child,
+    report,
+    last,
+    {
+      status: 0,
+      signal: null,
+      stderr: "",
+      error: null,
+    },
+    /quiescence/iu,
+  );
+  assert.equal(last.processDomain.cleanup, "passed");
+  assert.equal(last.processDomain.quiescence, undefined);
+  assert.equal(last.workloadOutput.stdout, JSON.parse(stdout).stdout);
+  assertAdverseSamples(report, last, 2);
+  await assertRetainedFixture(last);
+});
+
+test("outer stderr alone does not disqualify an otherwise valid worker report", async (t) => {
+  const { child, report } = await observe(t, "outer-benign-stderr");
+  assert.equal(child.status, 0, child.stderr);
+  assert.ok(report.summaries.every((row) => row.accepted === row.observed));
+  assert.ok(
+    report.trials.every(
+      (trial) => trial.observerSignal === null && !trial.retainedScratch,
+    ),
+  );
+});
 
 test("a quiescent genuine supervisor and the authored data root earn timing credit", async (t) => {
   const { child, report } = await observe(t, "none");
@@ -295,6 +502,7 @@ for (const [fault, issue] of [
       if (fault === "domain-failure") {
         assert.match(last.processDomain.cleanupError, /stage cleanup failed/u);
         assert.equal(last.processDomain.failures[0].phase, "scratch");
+        await assertRetainedFixture(last);
       } else if (fault === "domain-elapsed") {
         assert.ok(!Object.hasOwn(last.processDomain, "elapsedMs"));
       } else if (fault === "commands-exceed-domain") {

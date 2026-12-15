@@ -4,6 +4,79 @@ import assert from "node:assert/strict";
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const milliseconds = (value) => Number.isFinite(value) && value >= 0;
 
+/** Separate the supervisor process from its report of the nested workload.
+ * A failed outer process can still return useful measurements. Neither
+ * receiver may grant credit until it has recovered and checked both layers.
+ */
+export function supervisorReceipt(child) {
+  const supervisorOutput = {
+    status: child.status ?? null,
+    signal: child.signal ?? null,
+    stdout: child.stdout ?? null,
+    stderr: child.stderr ?? null,
+    error: child.error
+      ? {
+          name: child.error.name,
+          message: child.error.message,
+          code: child.error.code,
+          errno: child.error.errno,
+          syscall: child.error.syscall,
+        }
+      : null,
+  };
+  const diagnostic =
+    typeof child.stderr === "string" ? child.stderr.trim() : "";
+  let failure;
+  if (child.error || child.status !== 0 || child.signal !== null) {
+    const status = Number.isInteger(child.status)
+      ? `exit ${child.status}`
+      : "no exit status";
+    const signal = child.signal ? `, signal ${child.signal}` : "";
+    failure = new Error(
+      [
+        `Benchmark supervisor process failed (${status}${signal})`,
+        child.error?.message,
+        diagnostic,
+      ]
+        .filter(Boolean)
+        .join(": "),
+    );
+  }
+  try {
+    assert.equal(typeof child.stdout, "string", "Missing supervisor stdout");
+    const raw = JSON.parse(child.stdout);
+    assert.ok(
+      raw && typeof raw === "object" && !Array.isArray(raw),
+      "Expected a process observation object",
+    );
+    const { stdout, stderr, ...tree } = raw;
+    return {
+      supervisorOutput,
+      workloadOutput: { stdout: stdout ?? null, stderr: stderr ?? null },
+      tree,
+      failure,
+      cleanupConfirmed:
+        !failure &&
+        tree.cleanup === "passed" &&
+        tree.quiescence === "passed" &&
+        !Object.hasOwn(tree, "cleanupError") &&
+        !Object.hasOwn(tree, "failures"),
+    };
+  } catch (error) {
+    return {
+      supervisorOutput,
+      failure:
+        failure ??
+        new Error(
+          [`Malformed process observation: ${error.message}`, diagnostic]
+            .filter(Boolean)
+            .join(": "),
+        ),
+      cleanupConfirmed: false,
+    };
+  }
+}
+
 /** Check the supervisor receipt before any measured sample can earn credit. */
 export function validateProcessDomain(
   tree,

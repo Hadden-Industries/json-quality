@@ -8,6 +8,7 @@ import { cpus, freemem, totalmem, tmpdir, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { supervisorReceipt } from "./performance-domain.js";
 import currentCohort from "../schemas/contract-cohort.json" with { type: "json" };
 import {
   controllerFields,
@@ -330,54 +331,18 @@ try {
           },
         );
       const wallMs = performance.now() - before;
-      let attempt = { variant, repetition };
+      const {
+        tree,
+        workloadOutput,
+        supervisorOutput,
+        failure: outerFailure,
+      } = supervisorReceipt(child);
+      const attempt = { ...tree, variant, repetition };
       observations.push(attempt);
-      const supervisorDiagnostic =
-        typeof child.stderr === "string" ? child.stderr.trim() : "";
-      let outerFailure;
-      if (child.error || child.status !== 0 || child.signal !== null) {
-        const status = Number.isInteger(child.status)
-          ? `exit ${child.status}`
-          : "no exit status";
-        const signal = child.signal ? `, signal ${child.signal}` : "";
-        outerFailure = new Error(
-          [
-            `Benchmark supervisor process failed (${status}${signal})`,
-            child.error?.message,
-            supervisorDiagnostic,
-          ]
-            .filter(Boolean)
-            .join(": "),
-        );
-      }
-      let workloadOutput;
       try {
-        let tree;
-        try {
-          assert.equal(
-            typeof child.stdout,
-            "string",
-            "Missing supervisor stdout",
-          );
-          tree = JSON.parse(child.stdout);
-          assert.ok(record(tree), "Expected a process observation object");
-        } catch (error) {
-          throw (
-            outerFailure ??
-            new Error(
-              [
-                `Malformed process observation: ${error.message}`,
-                supervisorDiagnostic,
-              ]
-                .filter(Boolean)
-                .join(": "),
-            )
-          );
-        }
-        const { stdout, stderr, ...observation } = tree;
-        attempt = { ...observation, variant, repetition };
-        observations[observations.length - 1] = attempt;
-        workloadOutput = { stdout: stdout ?? null, stderr: stderr ?? null };
+        if (!tree) throw outerFailure;
+        const { stdout, stderr } = workloadOutput;
+        const observation = tree;
 
         // Retain a parsed observation even if transport or a later admission
         // check fails. Only an entirely admitted report reaches aggregation.
@@ -505,21 +470,7 @@ try {
       } catch (error) {
         attempt.plannedRequestId = requestId;
         if (workloadOutput) attempt.workloadOutput = workloadOutput;
-        attempt.supervisorOutput = {
-          status: child.status ?? null,
-          signal: child.signal ?? null,
-          stdout: child.stdout ?? null,
-          stderr: child.stderr ?? null,
-          error: child.error
-            ? {
-                name: child.error.name,
-                message: child.error.message,
-                code: child.error.code,
-                errno: child.error.errno,
-                syscall: child.error.syscall,
-              }
-            : null,
-        };
+        attempt.supervisorOutput = supervisorOutput;
         throw error;
       }
     }

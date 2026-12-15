@@ -20,7 +20,10 @@ import { cpus, release, totalmem } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { validateProcessDomain } from "./performance-domain.js";
+import {
+  supervisorReceipt,
+  validateProcessDomain,
+} from "./performance-domain.js";
 import {
   fixtureEnvironment,
   identify,
@@ -1699,6 +1702,7 @@ async function runCase(variant, source, spec, repetition) {
   };
   let attached = false;
   let safeToRemove = true;
+  let receipt;
   report.trials.push(run);
   process.stderr.write(
     "selection benchmark: " +
@@ -1798,20 +1802,26 @@ async function runCase(variant, source, spec, repetition) {
     });
     run.wallMs = performance.now() - began;
     run.observerExit = child.status;
-    if (child.error) throw child.error;
-    assert.ok(child.stdout, child.stderr || "Missing supervisor report");
-    const { stdout: outputText, stderr, ...tree } = JSON.parse(child.stdout);
+    run.observerSignal = child.signal;
+    receipt = supervisorReceipt(child);
+    const { tree, workloadOutput, failure } = receipt;
+    if (!tree) throw failure;
     run.processDomain = tree;
-    safeToRemove = tree.cleanup === "passed" && tree.quiescence === "passed";
-    if (safeToRemove) {
-      try {
-        run.dataRootVerification = await verifyDataRoot(root, manifest);
-      } catch (error) {
-        run.dataRootVerification = { status: "failed", error: error.message };
-      }
+    safeToRemove = receipt.cleanupConfirmed;
+    const { stdout: outputText, stderr } = workloadOutput;
+    let recovered, lines;
+    try {
+      assert.equal(
+        typeof outputText,
+        "string",
+        "Missing selection workload output",
+      );
+      lines = outputText.split("\n");
+      recovered = recoverWorkerReport(lines, calls);
+    } catch (error) {
+      throw failure ?? error;
     }
-    const lines = outputText.split("\n");
-    const { boundary, offset, measured } = recoverWorkerReport(lines, calls);
+    const { boundary, offset, measured } = recovered;
     // Keep every available observation in the denominator even if the
     // inherited failure channel or a later independent check is invalid.
     // Until admission completes these samples cannot contribute timings.
@@ -1822,13 +1832,21 @@ async function runCase(variant, source, spec, repetition) {
       nativeRetainedAmplification: null,
       issues: ["Worker observation did not complete admission"],
     }));
+    if (failure) throw failure;
+    assert.equal(typeof stderr, "string", "Missing selection workload stderr");
+    if (safeToRemove) {
+      try {
+        run.dataRootVerification = await verifyDataRoot(root, manifest);
+      } catch (error) {
+        run.dataRootVerification = { status: "failed", error: error.message };
+      }
+    }
     const observedChildStarts = measured.reduce(
       (total, sample) =>
         total + (count(sample?.childStarts) ? sample.childStarts : NaN),
       0,
     );
     validateProcessDomain(tree, process.platform, stderr, observedChildStarts);
-    assert.equal(child.status, 0, child.stderr);
     // The calls run serially inside the worker. Valid durations provide a
     // lower bound even when a sibling timing is missing or malformed.
     const serializedCommandMs = measured.reduce(
@@ -1994,6 +2012,10 @@ async function runCase(variant, source, spec, repetition) {
     run.freeBytesAfterCleanup = String(parentSpace.bavail * parentSpace.bsize);
     if (BigInt(run.freeBytesAfterCleanup) < BigInt(options.scratchReserveBytes))
       run.issues.push("Insufficient reserve after cleanup");
+    if (receipt && (!clean || run.issues.length)) {
+      run.supervisorOutput = receipt.supervisorOutput;
+      if (receipt.workloadOutput) run.workloadOutput = receipt.workloadOutput;
+    }
   }
   return run;
 }
