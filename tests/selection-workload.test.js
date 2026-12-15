@@ -380,6 +380,39 @@ for (const [label, target, mutation, reason] of [
     "samples[0].unrelatedBodyReadBytes = 1; delete samples[1].unrequestedFixtureOpens;",
     [/unrelated data/u, /invalid observation counter/u],
   ],
+  [
+    "an unrequested sentinel read and a missing selected body witness",
+    "selected-check-invalid-peer",
+    'samples[0].unrelatedSentinelBodyReadBytes = 1; delete samples[1].targetBodyReadBytes["a.json"];',
+    [/unrelated sentinel/u, /insufficient observed body reads for a\.json/u],
+  ],
+  [
+    "missing and incompatible source events",
+    "selected-check-invalid-peer",
+    "delete samples[0].eventCounts.terminal; samples[1].eventCounts.failure = 1;",
+    [/event inventory/u, /event inventory/u],
+  ],
+  [
+    "a different execution root and an impossible zero body count",
+    "full-check-positive",
+    'samples[0].final.root += "-other"; samples[1].targetBodyReadBytes["a.json"] = 0;',
+    [/event root/u, /insufficient observed body reads for a\.json/u],
+  ],
+  [
+    "a transform refusal with wrong operation or incomplete preflight",
+    "selected-invalid-batch",
+    'samples[0].final.operation = "normalize"; samples[1].final.complete = false;',
+    [/wrong transform operation/u, /complete refused preflight/u],
+  ],
+  [
+    "a refused selection with repository scope or a wrong sentinel witness",
+    "selected-invalid-batch",
+    'samples[0].final.operationScope.kind = "repository"; samples[1].unrelatedSentinelBodyReadBytes = 1;',
+    [
+      /wrong transform operation or scope/u,
+      /sentinel byte witnesses disagree/u,
+    ],
+  ],
 ]) {
   test(
     "benchmark rejects " + label + " while retaining both samples",

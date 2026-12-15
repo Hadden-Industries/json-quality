@@ -17,3 +17,9 @@ export declare function observeNfcChange(
   /** @type {*} */ event: any,
   /** @type {() => never} */ invalid: () => never,
 ): void;
+/** JSON.stringify uses a two-byte short escape or a six-byte Unicode escape
+ * for a single escaped control. Use as many five-byte increments as possible
+ * to find the minimum number of escaped bytes needed by the whole candidate. */
+export declare function possibleNfcSize(
+  /** @type {*} */ candidate: any,
+): boolean;

@@ -515,11 +515,192 @@ function observationCounters(sample, spec) {
   );
 }
 
-function validate(sample, spec, variant, manifest, actual, call) {
+// Derive the expected projection from the generated scene, never from a
+// reported count. These cases are all physical JSON with fixed findings.
+function fixtureProtocol(spec, manifest, targets) {
+  const repository = spec.scope === "repository";
+  const protectedInput = spec.exit === 2;
+  const transform = !spec.check;
+  const operation = spec.operation ?? "format";
+  const successfulTransform = transform && !spec.refusal;
+  const originalCount = protectedInput
+    ? 0
+    : repository
+      ? manifest.manifest.length
+      : targets.length;
+  const candidateCount =
+    transform && (!spec.refusal || repository) ? targets.length : 0;
+  const changedCount = spec.changed
+    ? targets.filter((path) => path !== sentinelName).length
+    : 0;
+  const findings =
+    changedCount +
+    Number(spec.adverse && (repository || targets.includes(sentinelName)));
+  const opening = protectedInput
+    ? "failure"
+    : repository
+      ? "execution"
+      : "selection";
+  const closure = repository ? "execution-terminal" : "selection-terminal";
+  const finalType = protectedInput
+    ? "failure"
+    : spec.check
+      ? closure
+      : spec.write
+        ? "write-terminal"
+        : operation === "normalize"
+          ? "normalization-preview-terminal"
+          : "format-preview-terminal";
+  const eventCounts = { [opening]: 1, [finalType]: 1 };
+  if (!protectedInput) {
+    eventCounts.source = originalCount + candidateCount;
+    eventCounts.terminal = eventCounts.source;
+    if (findings) eventCounts.finding = findings;
+    if (repository) eventCounts[closure] = 1;
+    if (successfulTransform) {
+      eventCounts["write-preflight"] = 1;
+      if (spec.write && changedCount) eventCounts.written = changedCount;
+      else if (!spec.write && operation === "format")
+        eventCounts["format-preview-change"] = targets.length;
+      else if (!spec.write && changedCount)
+        eventCounts["normalization-preview-change"] = changedCount;
+    }
+  }
+  return { eventCounts, opening, finalType, candidateCount };
+}
+
+function fixtureReads(sample, spec, manifest, targets, issues) {
+  const repository = spec.scope === "repository";
+  const captured = spec.exit === 2 ? [] : targets;
+  const localBodies = repository
+    ? manifest.manifest.filter(({ path }) => !path.startsWith("unrelated/"))
+    : manifest.manifest.filter(
+        ({ path }) => path === ".json-quality.json" || captured.includes(path),
+      );
+  for (const { path, bytes } of localBodies) {
+    if (
+      !Object.hasOwn(sample.targetBodyReadBytes, path) ||
+      sample.targetBodyReadBytes[path] < bytes ||
+      !sample.openedTargets.includes(path)
+    )
+      issues.push("missing or insufficient observed body reads for " + path);
+  }
+  const sentinelBytes = sample.unrelatedSentinelBodyReadBytes;
+  const sentinel = manifest.manifest.find(({ path }) => path === sentinelName);
+  if (captured.includes(sentinelName)) {
+    if (sentinelBytes !== sample.targetBodyReadBytes[sentinelName])
+      issues.push("selected sentinel byte witnesses disagree");
+  } else if (repository) {
+    const unrelated = manifest.manifest.filter(({ path }) =>
+      path.startsWith("unrelated/"),
+    );
+    const minimumBytes = unrelated.reduce(
+      (total, member) => total + member.bytes,
+      0,
+    );
+    if (
+      sentinelBytes < sentinel.bytes ||
+      sentinelBytes > sample.unrelatedBodyReadBytes ||
+      sample.unrelatedBodyReadBytes < minimumBytes ||
+      sample.unrelatedBodyOpens < unrelated.length
+    )
+      issues.push(
+        "repository control did not independently read the sentinel and corpus bodies",
+      );
+  } else if (sentinelBytes !== 0) {
+    issues.push("selected route read an unrelated sentinel body");
+  }
+}
+
+function fixtureNative(sample, spec, manifest, targets, protocol, issues) {
+  const repository = spec.scope === "repository";
+  const originals =
+    spec.exit === 2
+      ? []
+      : repository
+        ? manifest.manifest
+        : manifest.manifest.filter(({ path }) => targets.includes(path));
+  const originalBytes = originals.reduce(
+    (total, member) => total + member.bytes,
+    0,
+  );
+  const retained = !spec.check && spec.exit !== 2;
+  const census = repository || retained;
+  const candidateBytes = protocol.candidateCount
+    ? manifest.selected
+        .filter(({ path }) => targets.includes(path))
+        .reduce((total, { candidate }) => total + candidate.bytes, 0)
+    : 0;
+  const native = sample.native;
+  if (
+    !isDeepStrictEqual(native.originalCaptures, {
+      count: originals.length + 1,
+      bytes: originalBytes + manifest.policy.bytes,
+    }) ||
+    !isDeepStrictEqual(native.retainedPhysical, {
+      count: retained ? originals.length : 0,
+      bytes: retained ? originalBytes : 0,
+    }) ||
+    !isDeepStrictEqual(native.boundCandidates, {
+      count: protocol.candidateCount,
+      bytes: candidateBytes,
+    }) ||
+    native.captureAttempts !==
+      native.originalCaptures.count + native.transformedCaptures.count ||
+    (protocol.candidateCount
+      ? native.transformedCaptures.count < protocol.candidateCount ||
+        native.transformedCaptures.bytes < candidateBytes
+      : native.transformedCaptures.count !== 0 ||
+        native.transformedCaptures.bytes !== 0) ||
+    native.nativeAcknowledgements !==
+      (spec.write && spec.changed ? targets.length : 0) ||
+    native.closedCensuses !== Number(census) ||
+    native.closedCensusMembers !== (census ? originals.length : 0) ||
+    !isDeepStrictEqual(
+      native.providerRegistrations,
+      census ? { physical: repository ? 2 : 1 } : {},
+    )
+  )
+    issues.push(
+      "native captures, providers, census or binding disagree with the fixture",
+    );
+  if (
+    sample.bodyOpens <
+    sample.unrelatedBodyOpens + new Set(sample.openedTargets).size
+  )
+    issues.push(
+      "aggregate open count contradicts the independent open witnesses",
+    );
+}
+
+function repositoryVerdict(final, manifest, operation, variant, root, passed) {
+  return (
+    final?.type === "execution-terminal" &&
+    final.root === root &&
+    final.operationScope?.kind === "repository" &&
+    final.operationScope.policy === "repository" &&
+    final.operationScope.completeRepositoryCheck === (operation === "check") &&
+    (final.operation === operation ||
+      (variant === "baseline" && final.operation === undefined)) &&
+    final.code === undefined &&
+    final.contractSatisfied === passed &&
+    final.qualityPassed === passed &&
+    final.diagnosticsComplete === true &&
+    final.sourceObservationsComplete === true &&
+    final.inventoryComplete === true &&
+    final.linkedExpectationsComplete === true &&
+    final.domainComplete === false &&
+    final.inventoryMemberCount === String(manifest.manifest.length) &&
+    final.excludedSourceCount === "0" &&
+    final.prunedDirectoryCount === "0"
+  );
+}
+
+function validate(sample, spec, variant, manifest, actual, call, root) {
   const issues = [];
   const targets = spec.targets ?? ["a.json"];
   const expectedExit = spec.exit ?? 0;
-  const operation = spec.operation ?? "format";
+  const operation = spec.check ? "check" : (spec.operation ?? "format");
   if (!record(sample) || !observationCounters(sample, spec))
     return ["invalid observation counter or measurement shape"];
   if (!Number.isFinite(sample.commandMs) || sample.commandMs < 0)
@@ -542,10 +723,60 @@ function validate(sample, spec, variant, manifest, actual, call) {
     !/^[0-9a-f]{64}$/u.test(sample.stdoutEventSha256)
   )
     issues.push("invalid output request identity or framing");
+  const protocol = fixtureProtocol(spec, manifest, targets);
+  fixtureNative(sample, spec, manifest, targets, protocol, issues);
+  const witness = sample.eventProtocol;
+  if (
+    !isDeepStrictEqual(sample.eventCounts, protocol.eventCounts) ||
+    sample.candidateCount !== protocol.candidateCount ||
+    sample.final?.type !== protocol.finalType
+  )
+    issues.push("event inventory disagrees with the fixture protocol");
+  if (witness?.valid !== true || witness.first !== protocol.opening)
+    issues.push("invalid event sequence witness");
+  if (
+    witness?.openingRoot !== (expectedExit === 2 ? null : root) ||
+    (sample.final?.root !== undefined && sample.final.root !== root)
+  )
+    issues.push("event root disagrees with the measured fixture");
+  if (spec.scope === "repository") {
+    const terminal = witness?.executionTerminal;
+    if (
+      terminal?.requestId !== call?.id ||
+      terminal?.schemaVersion !== report.subjects[variant].eventSchemaVersion ||
+      !repositoryVerdict(
+        terminal,
+        manifest,
+        operation,
+        variant,
+        root,
+        !spec.adverse && !spec.changed,
+      )
+    )
+      issues.push("incomplete or uncorrelated repository execution evidence");
+  } else if (witness?.executionTerminal !== null) {
+    issues.push("selected route produced repository execution evidence");
+  }
+  fixtureReads(sample, spec, manifest, targets, issues);
   if (sample.workerStarts > 0)
     issues.push("observer cannot see worker isolate file access");
   if (sample.progressError !== null)
     issues.push("progress observer failed: " + sample.progressError);
+  if (!spec.check) {
+    const scope = sample.final?.operationScope;
+    if (
+      sample.final?.operation !== operation ||
+      scope?.kind !==
+        (spec.scope === "selected" ? "selected-files" : "repository") ||
+      scope.policy !== "repository" ||
+      scope.completeRepositoryCheck !== false ||
+      (variant === "candidate"
+        ? sample.final.selectionBasis !== "named"
+        : sample.final.selectionBasis !== undefined &&
+          sample.final.selectionBasis !== "named")
+    )
+      issues.push("wrong transform operation or scope");
+  }
   if (spec.refusal) {
     if (
       (variant === "candidate" ? sample.final?.code : sample.final?.message) !==
@@ -554,30 +785,24 @@ function validate(sample, spec, variant, manifest, actual, call) {
       issues.push("unexpected refusal reason");
     if (
       expectedExit === 1 &&
-      (sample.final?.type !== "format-preview-terminal" ||
+      (sample.final?.complete !== true ||
         sample.final.preflightComplete !== false ||
-        sample.final.sourceObservationsComplete !== true)
+        sample.final.sourceObservationsComplete !== true ||
+        sample.final.selectedPathCount !== undefined ||
+        sample.final.changedPathCount !== undefined)
     )
-      issues.push("malformed peer did not produce the refused preflight");
+      issues.push(
+        "malformed peer did not produce the complete refused preflight",
+      );
+    if (
+      expectedExit === 2 &&
+      (sample.final?.stage !== "preflight" || sample.final.truncated !== false)
+    )
+      issues.push(
+        "protected input did not produce the expected preflight failure",
+      );
   }
   if (spec.scope === "selected") {
-    const captured = expectedExit === 2 ? [] : targets;
-    const expectedBytes = captured.reduce(
-      (total, path) =>
-        total + manifest.manifest.find((member) => member.path === path).bytes,
-      manifest.policy.bytes,
-    );
-    if (
-      sample.native.originalCaptures.count !== 1 + captured.length ||
-      sample.native.originalCaptures.bytes !== expectedBytes
-    )
-      issues.push("original captures differ from the policy and named inputs");
-    if (
-      Object.entries(sample.native.providerRegistrations).some(
-        ([kind, count]) => kind !== "physical" && count > 0,
-      )
-    )
-      issues.push("selected route registered nonphysical providers");
     const peers = [
       ...sample.openedTargets,
       ...Object.keys(sample.targetBodyReadBytes),
@@ -606,37 +831,34 @@ function validate(sample, spec, variant, manifest, actual, call) {
     )
       issues.push("standalone selected route launched a process");
   }
-  if (
-    spec.scope === "repository" &&
-    sample.unrelatedSentinelBodyReadBytes === 0
-  )
-    issues.push(
-      "repository control did not independently read the sentinel body",
-    );
-  if (expectedExit === 0 && !spec.check) {
-    const final = spec.write
-      ? "write-terminal"
-      : operation === "normalize"
-        ? "normalization-preview-terminal"
-        : "format-preview-terminal";
+  const same = (observed, expected) =>
+    observed?.sha256 === expected.sha256 &&
+    observed?.byteLength === String(expected.bytes);
+  for (const name of protocol.candidateCount ? targets : []) {
+    const fixture = manifest.selected.find((member) => member.path === name);
+    const delivered = sample.deliveredCandidates?.[name];
     if (
-      sample.final?.type !== final ||
-      sample.final.complete !== true ||
+      !same(delivered, fixture.candidate) ||
+      ((variant === "candidate" || delivered?.originalSha256 !== undefined) &&
+        delivered?.originalSha256 !== fixture.original.sha256) ||
+      !same(sample.native.candidateIdentities[name], fixture.candidate)
+    )
+      issues.push("candidate and native bound digest disagree for " + name);
+    if (!same(sample.native.retainedIdentities[name], fixture.original))
+      issues.push("retained native original disagrees for " + name);
+  }
+  if (expectedExit === 0 && !spec.check) {
+    if (
+      sample.final?.complete !== true ||
       sample.final.preflightComplete !== true ||
       sample.final.sourceObservationsComplete !== true ||
       (spec.write && sample.final.writesComplete !== true)
     )
-      issues.push("missing complete " + final);
+      issues.push("missing complete " + protocol.finalType);
     if (
-      sample.final?.operationScope?.kind !==
-        (spec.scope === "selected" ? "selected-files" : "repository") ||
-      sample.final.operationScope?.policy !== "repository" ||
-      sample.final.operationScope?.completeRepositoryCheck !== false ||
-      (variant === "candidate" && sample.final.selectionBasis !== "named")
-    )
-      issues.push("wrong transform scope");
-    if (
-      sample.final?.operation !== operation ||
+      sample.final?.code !== undefined ||
+      sample.final?.qualityPassed !== true ||
+      sample.final?.findingCount !== "0" ||
       sample.final?.selectedPathCount !== String(targets.length) ||
       sample.final?.changedPathCount !==
         String(spec.changed ? targets.length : 0)
@@ -653,22 +875,8 @@ function validate(sample, spec, variant, manifest, actual, call) {
       )
         issues.push("observed replacements differ from changed targets");
     }
-    const same = (observed, expected) =>
-      observed?.sha256 === expected.sha256 &&
-      observed?.byteLength === String(expected.bytes);
     for (const name of targets) {
       const fixture = manifest.selected.find((member) => member.path === name);
-      if (variant === "candidate") {
-        if (
-          !same(sample.deliveredCandidates?.[name], fixture.candidate) ||
-          sample.deliveredCandidates?.[name]?.originalSha256 !==
-            fixture.original.sha256 ||
-          !same(sample.native.candidateIdentities[name], fixture.candidate)
-        )
-          issues.push("candidate and native bound digest disagree for " + name);
-        if (!same(sample.native.retainedIdentities[name], fixture.original))
-          issues.push("retained native original disagrees for " + name);
-      }
       if (spec.write && spec.changed) {
         if (
           !same(sample.written?.[name], fixture.candidate) ||
@@ -704,52 +912,46 @@ function validate(sample, spec, variant, manifest, actual, call) {
           issues.push("incorrect NFC preview span evidence for " + name);
       }
     }
-    if (
-      spec.scope === "selected" &&
-      (sample.native.retainedPhysical.count !== targets.length ||
-        sample.native.boundCandidates.count !== targets.length ||
-        sample.native.nativeAcknowledgements !==
-          (spec.write && spec.changed ? targets.length : 0))
-    )
-      issues.push(
-        "native retained, candidate or acknowledgement count disagrees with selection",
-      );
   }
   if (spec.check) {
-    const selection = spec.scope === "selected";
     const final = sample.final;
-    if (
-      final?.type !==
-        (selection ? "selection-terminal" : "execution-terminal") ||
-      final?.operationScope?.kind !==
-        (selection ? "selected-files" : "repository") ||
-      final.operationScope?.policy !== "repository" ||
-      final.operationScope.completeRepositoryCheck !== !selection ||
-      ((variant === "candidate" || final.operation !== undefined) &&
-        final.operation !== "check") ||
-      final.contractSatisfied !== (expectedExit === 0) ||
-      final.qualityPassed !== (expectedExit === 0) ||
-      final.diagnosticsComplete !== true ||
-      final.sourceObservationsComplete !== true ||
-      (selection
-        ? final.complete !== true ||
-          final.inputKind !== "physical" ||
-          final.policyObservationComplete !== true ||
-          final.inputComplete !== undefined
-        : final.inventoryComplete !== true ||
-          final.linkedExpectationsComplete !== true ||
-          final.domainComplete !== false ||
-          final.inventoryMemberCount !== String(manifest.manifest.length) ||
-          final.excludedSourceCount !== "0" ||
-          final.prunedDirectoryCount !== "0")
-    )
-      issues.push("missing complete check verdict in the expected scope");
-    if (
-      selection &&
-      (sample.final?.selectedSourceCount !== String(targets.length) ||
-        sample.final?.completedSourceCount !== String(targets.length))
-    )
-      issues.push("selected check did not establish exact membership");
+    if (spec.scope === "repository") {
+      if (
+        !repositoryVerdict(
+          final,
+          manifest,
+          "check",
+          variant,
+          root,
+          expectedExit === 0,
+        )
+      )
+        issues.push("missing complete check verdict in the expected scope");
+    } else {
+      if (
+        final?.type !== "selection-terminal" ||
+        final.operationScope?.kind !== "selected-files" ||
+        final.operationScope.policy !== "repository" ||
+        final.operationScope.completeRepositoryCheck !== false ||
+        ((variant === "candidate" || final.operation !== undefined) &&
+          final.operation !== "check") ||
+        final.code !== undefined ||
+        final.contractSatisfied !== true ||
+        final.qualityPassed !== true ||
+        final.diagnosticsComplete !== true ||
+        final.sourceObservationsComplete !== true ||
+        final.complete !== true ||
+        final.inputKind !== "physical" ||
+        final.policyObservationComplete !== true ||
+        final.inputComplete !== undefined
+      )
+        issues.push("missing complete check verdict in the expected scope");
+      if (
+        final?.selectedSourceCount !== String(targets.length) ||
+        final?.completedSourceCount !== String(targets.length)
+      )
+        issues.push("selected check did not establish exact membership");
+    }
   }
   if (!spec.write && sample.replacements.length)
     issues.push("non-write route replaced files");
@@ -852,6 +1054,8 @@ async function runCase(variant, source, spec, repetition) {
         id,
         argv: invocation(spec, variant, root, id),
         selected: spec.scope === "selected",
+        unrelatedFiles: options.unrelatedFiles,
+        schemaVersion: report.subjects[variant].eventSchemaVersion,
         targets: spec.targets ?? ["a.json"],
       };
     });
@@ -973,19 +1177,31 @@ async function runCase(variant, source, spec, repetition) {
       ) {
         sample.final = delivered.event;
         sample.eventCounts.failure = 1;
+        if (sample.eventProtocol?.first === null)
+          sample.eventProtocol.first = "failure";
         sample.stdoutEventBytes = delivered.bytes.length;
         sample.stdoutEventSha256 = identify(delivered.bytes).sha256;
         inherited.delete(sample.id);
       }
-      const issues = validate(sample, spec, variant, manifest, actual, call);
+      const issues = validate(
+        sample,
+        spec,
+        variant,
+        manifest,
+        actual,
+        call,
+        root,
+      );
       const selectedInputBytes = manifest.manifest
         .filter((member) => (spec.targets ?? ["a.json"]).includes(member.path))
         .reduce((total, member) => total + member.bytes, 0);
-      const selectedCapturedBytes = counts(sample?.targetBodyReadBytes)
-        ? (spec.targets ?? ["a.json"]).reduce(
-            (total, name) => total + (sample.targetBodyReadBytes[name] ?? 0),
-            0,
-          )
+      const selectedReads = call?.targets.map(
+        (name) => sample?.targetBodyReadBytes?.[name],
+      );
+      const selectedCapturedBytes = selectedReads?.every(
+        (bytes) => count(bytes) && bytes > 0,
+      )
+        ? selectedReads.reduce((total, bytes) => total + bytes, 0)
         : null;
       const nativeRetained = sample?.native?.retainedPhysical?.bytes;
       run.samples.push({

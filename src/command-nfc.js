@@ -137,12 +137,20 @@ export function observeNfcChange(
     )
       invalid();
   }
-  // Non-token regions are byte-for-byte unchanged. Quoting each serialized
-  // replacement adds two bytes and escaping costs at most six per byte.
+  // Non-token regions are byte-for-byte unchanged. Each serialized string
+  // adds two quotes and zero, one or five escape bytes per decoded byte.
   candidate.minimumSize += normalized + 2n - raw;
-  candidate.maximumSize += 6n * normalized + 2n - raw;
+  candidate.normalizedBytes += normalized;
   candidate.spanEnd = offset + raw;
   candidate.previousLine = line;
   candidate.previousColumn = endColumn;
   candidate.observedSpans++;
+}
+
+/** JSON.stringify uses a two-byte short escape or a six-byte Unicode escape
+ * for a single escaped control. Use as many five-byte increments as possible
+ * to find the minimum number of escaped bytes needed by the whole candidate. */
+export function possibleNfcSize(/** @type {*} */ candidate) {
+  const extra = BigInt(candidate.candidateSize) - BigInt(candidate.minimumSize);
+  return extra >= 0n && extra / 5n + (extra % 5n) <= candidate.normalizedBytes;
 }

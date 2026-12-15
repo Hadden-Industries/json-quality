@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import {
   observeNfcChange,
   observeNfcFinding,
+  possibleNfcSize,
   ordinaryNfcFinding,
   tokenReservation,
 } from "./command-nfc.js";
@@ -346,8 +347,7 @@ export function commandEvidence(
     if (
       sequence &&
       (lastCandidate.observedSpans !== lastCandidate.nfcCount ||
-        lastCandidate.candidateSize < lastCandidate.minimumSize ||
-        lastCandidate.candidateSize > lastCandidate.maximumSize ||
+        !possibleNfcSize(lastCandidate) ||
         sequence.digest() !== lastCandidate.normalizationChangesSha256)
     )
       invalid();
@@ -563,7 +563,7 @@ export function commandEvidence(
           normalizationChangesSha256: event.normalizationChangesSha256,
           candidateSize: BigInt(event.source.byteLength),
           minimumSize: BigInt(event.sourceByteLength),
-          maximumSize: BigInt(event.sourceByteLength),
+          normalizedBytes: 0n,
           nfcCount: prior?.nfcCount ?? 0n,
           spans: prior?.spans,
           observedSpans: 0n,
@@ -678,7 +678,10 @@ export function commandEvidence(
       if (owner.parsed) {
         const preceding = last;
         const records = BigInt(owner.recordCount ?? 1);
-        last += records;
+        if (owner.minRootBase !== undefined && owner.minRootBase < preceding)
+          invalid();
+        last = (owner.maxRootBase ?? preceding) + records;
+        if (last < preceding + records) last = preceding + records;
         // Distinct links follow the native token allocation order. Repeated
         // aliases share one entry. Use the minimum feasible interval when
         // a descriptor omits the spelling or position.
@@ -686,27 +689,37 @@ export function commandEvidence(
           owner.tokens.sort((/** @type {*} */ a, /** @type {*} */ b) =>
             a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
           );
-          let end = 0n,
-            record = 1n;
+          let end = -1n,
+            low = 1n,
+            high = records,
+            previousId = 0n;
           for (const token of owner.tokens) {
-            const first = BigInt(token.record ?? record);
-            if (first < record || token.id < preceding + first + token.siblings)
-              invalid();
-            const minimum = 2n * (first - 1n) + token.prefix;
-            const start =
-              token.sourceByteOffset === undefined
-                ? end > minimum
-                  ? end
-                  : minimum
-                : BigInt(token.sourceByteOffset);
-            if (start < end || start < minimum) invalid();
+            // Record assignments must fit both the token order and the
+            // physical bytes. Every intervening record needs a root ID,
+            // one value byte and LF. Even neighbors require a separator.
+            if (token.low > low) low = token.low;
+            const minimum = 2n * (low - 1n) + token.prefix;
+            const start = BigInt(
+              token.sourceByteOffset ?? (end >= minimum ? end + 1n : minimum),
+            );
+            if (start <= end || start < minimum) invalid();
+            const byId = token.id - preceding - token.siblings;
+            let upper = token.high < byId ? token.high : byId;
+            if (previousId) {
+              const distance = BigInt(token.id) - previousId;
+              if (upper > high + distance) upper = high + distance;
+              if (token.sourceByteOffset !== undefined) {
+                const byGap = high + (start - end + 1n) / 2n;
+                if (upper > byGap) upper = byGap;
+              }
+            }
+            if (upper < low) invalid();
+            previousId = token.id;
+            high = upper;
             end = start + token.span;
             if (end > BigInt(owner.length)) invalid();
-            if (token.record !== undefined) {
-              record = first;
-              const following = token.id + records - first;
-              if (following > last) last = following;
-            }
+            const following = previousId + records - high;
+            if (following > last) last = following;
           }
         }
       }
@@ -718,7 +731,9 @@ export function commandEvidence(
     const representation = event.arguments?.value?.representation;
     return (
       event.type === "finding" &&
-      (representation === "number-lexeme" ||
+      (event.ruleId === "json/no-unsafe-values" ||
+        event.ruleId === "json-quality/no-unsafe-integers" ||
+        representation === "number-lexeme" ||
         representation === "source-json" ||
         ["duplicateKey", "emptyKey", "whitespace", "collision"].includes(
           event.messageId,
@@ -737,7 +752,23 @@ export function commandEvidence(
       event.arguments?.priorValue,
       event.arguments?.containerValue,
     ])
-      if (reference != null) observeValue(source, valueNumber(reference));
+      if (reference != null) {
+        const id = valueNumber(reference);
+        observeValue(source, id);
+        if (event.record !== undefined) {
+          const record = BigInt(event.record),
+            base = id - record;
+          if (source.valueRecord !== record) {
+            source.valueRecord = record;
+            source.previousRootBase = source.maxRootBase ?? source.valueFloor;
+          }
+          if (base < source.previousRootBase) source.rootConflict = true;
+          if (source.minRootBase === undefined || base < source.minRootBase)
+            source.minRootBase = base;
+          if (source.maxRootBase === undefined || base > source.maxRootBase)
+            source.maxRootBase = base;
+        }
+      }
     const collision =
       event.type === "nfc-key-collision-risk"
         ? event
@@ -884,6 +915,16 @@ export function commandEvidence(
         (bound.nfcByteLength === "0") !== (length === 0n))
     )
       invalid();
+    // Availability can depend on the policy, but NFC length belongs to the
+    // same decoded bytes regardless of which handle supplied them.
+    if (bound.utf8 && bound.nfcByteLength !== undefined) {
+      if (
+        bound.utf8.nfcLength !== undefined &&
+        bound.utf8.nfcLength !== bound.nfcByteLength
+      )
+        invalid();
+      bound.utf8.nfcLength = bound.nfcByteLength;
+    }
     // Each LF between UTF-8 records has to be escaped in the containing
     // JSON string. Adjacent parsed container records each cost a value
     // and a delimiter on the appropriate side of the linked token.
@@ -904,6 +945,20 @@ export function commandEvidence(
     bound.prefix = prefix;
     bound.span = raw;
     bound.siblings = ordinal === 0n ? 0n : ordinal + 1n;
+    bound.low =
+      bound.record !== undefined
+        ? position
+        : bound.sourceByteOffset === undefined
+          ? 1n
+          : total - (available - offset - suffix) / 2n;
+    bound.high =
+      bound.record !== undefined
+        ? position
+        : bound.sourceByteOffset === undefined
+          ? total
+          : 1n + (offset - prefix) / 2n;
+    if (bound.low < 1n) bound.low = 1n;
+    if (bound.high > total) bound.high = total;
     if (
       raw < minimum ||
       number < owner.valueFloor + position + bound.siblings ||
@@ -1027,7 +1082,12 @@ export function commandEvidence(
       if (event.expectedMatched !== expectedMatch) invalid();
     }
     if (event.parserComplete) {
-      const minimum = source.valueFloor + BigInt(event.recordCount ?? 1);
+      if (source.rootConflict) invalid();
+      // id - record is the smallest allocation base compatible with all
+      // remaining parsed roots, including records that emitted no values.
+      const minimum =
+        (source.maxRootBase ?? source.valueFloor) +
+        BigInt(event.recordCount ?? 1);
       if (minimum > highestValue) highestValue = minimum;
     }
     const assessment = repair ? assessmentDigest(source, event) : undefined;
@@ -1091,6 +1151,8 @@ export function commandEvidence(
           if (!prior.satisfied) outstandingContracts--;
           prior.replacement = {
             reference,
+            minRootBase: source.minRootBase,
+            maxRootBase: source.maxRootBase,
             valueFloor: source.valueFloor,
             firstValue: source.firstValue,
             lastValue: source.lastValue,
@@ -1123,6 +1185,8 @@ export function commandEvidence(
           // without retaining the writer's mutable replacement information.
           assessments.set(key, true);
           linkedInputs?.set(reference, {
+            minRootBase: source.minRootBase,
+            maxRootBase: source.maxRootBase,
             valueFloor: source.valueFloor,
             firstValue: source.firstValue,
             lastValue: source.lastValue,
@@ -1134,6 +1198,8 @@ export function commandEvidence(
         } else {
           const entry = {
             kind: source.physical ? "physical" : parent ? "logical" : "native",
+            minRootBase: source.minRootBase,
+            maxRootBase: source.maxRootBase,
             valueFloor: source.valueFloor,
             firstValue: source.firstValue,
             lastValue: source.lastValue,

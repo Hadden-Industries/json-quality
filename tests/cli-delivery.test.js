@@ -939,6 +939,9 @@ test("NFC preview claims fit the candidate and identify the original escaped key
   const multiple = preview('["e\u0301","o\u0308"]\n');
   mutate(multiple, 0, { normalizedByteLength: "200" });
   mutate(multiple, 0, { decodedByteLength: "2" });
+  const hangul = preview('"\u1100\u1161"\n');
+  mutate(hangul, 0, { normalizedByteLength: "1" });
+  preview('["e\u0301\\n","o\u0308\\u0001","\\"e\u0301"]\n');
   const keys = preview('{"a~/e\u0301":1}\n');
   assert.equal(
     keys.find((e) => e.type === "normalization-preview-change").pointer,
@@ -1298,6 +1301,7 @@ test("silent selected sources reserve values before any following diagnostics", 
   for (const [first, body, id] of [
     ["first.json", "1\n", "1"],
     ["first.jsonl", "0\n1\n", "2"],
+    ["first.jsonl", '["e\u0301"]\n0\n', "3"],
   ]) {
     writeFileSync(join(root, first), body);
     writeFileSync(join(root, "b.json"), '"e\u0301"\n');
@@ -1317,7 +1321,9 @@ test("silent selected sources reserve values before any following diagnostics", 
     assert.equal(child.status, 1, child.stderr);
     const list = child.stdout.trim().split("\n").map(JSON.parse);
     replay(request, list, 1);
-    const finding = list.find((e) => e.messageId === "unnormalized");
+    const finding = list.find(
+      (e) => e.messageId === "unnormalized" && e.path === "b.json",
+    );
     for (const value of [finding.value, finding.arguments.value.reference])
       value.referenceId = value.referenceId.replace(/[0-9]+$/u, id);
     assert.throws(() => replay(request, list, 1));
@@ -1362,6 +1368,16 @@ test("distinct linked handles reconcile decoded bytes and disjoint source interv
     terminal(copy, "other.json").linkage.value.sourceByteOffset = offset;
     assert.throws(() => accept(copy));
   }
+  const adjacent = structuredClone(records);
+  terminal(adjacent, "two.jsonl").linkage.value.sourceByteOffset = "17";
+  assert.throws(() => accept(adjacent));
+  const first = terminal(records, "one.jsonl").linkage.value;
+  const second = terminal(records, "two.jsonl").linkage.value;
+  for (const handle of [first, second])
+    Object.assign(handle, { nfcAvailable: true, nfcByteLength: "4" });
+  accept(records);
+  second.nfcByteLength = "1";
+  assert.throws(() => accept(records));
 });
 
 test("ordinary diagnostic roles exclude numeric and key handles from linked strings", (t) => {
@@ -1405,6 +1421,21 @@ test("ordinary diagnostic roles exclude numeric and key handles from linked stri
     copy.find((e) => e.linkage).linkage.value = role.value;
     assert.throws(() => replay(request, copy, 1));
   }
+  for (const representation of [undefined, "decoded-utf8"]) {
+    const copy = structuredClone(list);
+    const numbers = copy.filter(
+      (e) => e.arguments?.value?.representation === "number-lexeme",
+    );
+    assert.ok(numbers.length);
+    for (const finding of numbers) {
+      if (representation)
+        finding.arguments.value.representation = representation;
+      else delete finding.arguments.value;
+      assert.ok(validateJsonQualityEvent(finding));
+    }
+    copy.find((e) => e.linkage).linkage.value = numbers[0].value;
+    assert.throws(() => replay(request, copy, 1));
+  }
 });
 
 test("intervening parsed documents reserve at least one root per record", (t) => {
@@ -1445,6 +1476,35 @@ test("collision keys and objects cannot be the linked string", (t) => {
   }
 });
 
+test("linked value IDs and byte spans must leave room for every intervening record", (t) => {
+  const { records, accept } = checkLinkedFixture(
+    t,
+    { "input.jsonl": '["1\\n"]\n0\n"2\\n"\n' },
+    [
+      ["first.json", "input.jsonl", "/0", "1\n", "1"],
+      ["third.json", "input.jsonl", "", "2\n", "3"],
+    ],
+  );
+  const [first, third] = records
+    .filter((e) => e.linkage)
+    .map((e) => e.linkage.value);
+  assert.ok(first.referenceId.endsWith(":2"));
+  assert.ok(third.referenceId.endsWith(":4"));
+  Object.assign(first, {
+    record: "1",
+    sourceByteOffset: "1",
+    rawByteLength: "5",
+  });
+  Object.assign(third, {
+    record: "3",
+    sourceByteOffset: "10",
+    rawByteLength: "5",
+  });
+  accept(records);
+  third.referenceId = third.referenceId.slice(0, -1) + "3";
+  assert.throws(() => accept(records));
+});
+
 test("linked string positions and aliases respect JSON Lines delimiters", (t) => {
   const { records, accept } = checkLinkedFixture(
     t,
@@ -1461,6 +1521,16 @@ test("linked string positions and aliases respect JSON Lines delimiters", (t) =>
     rawByteLength: "8",
   });
   accept(records);
+  const implicit = structuredClone(records);
+  delete descriptor(implicit).record;
+  accept(implicit);
+  for (const e of implicit)
+    if (e.linkage)
+      e.linkage.value.referenceId = e.linkage.value.referenceId.replace(
+        /[0-9]+$/u,
+        "1",
+      );
+  assert.throws(() => accept(implicit));
   for (const change of [
     { sourceByteOffset: "0" },
     { rawByteLength: "6" },

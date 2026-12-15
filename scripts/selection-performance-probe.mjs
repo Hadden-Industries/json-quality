@@ -105,6 +105,13 @@ const gitObserver = ({ process: child }) => {
 subscribe("child_process", gitObserver);
 const result = [];
 const watched = new Set(["a.json", "eligible-peer.json"]);
+const repositoryPaths = [
+  ".json-quality.json",
+  "a.json",
+  "eligible-peer.json",
+  "protected.json",
+  "unrelated/invalid.json",
+];
 const { NativeSession } = await import(
   pathToFileURL(join(subject, "src/native-session.js"))
 );
@@ -113,7 +120,14 @@ try {
   const { runJsonQualityCli } = await import(
     pathToFileURL(join(subject, "src/cli.js"))
   );
-  for (const { id, argv, selected, targets } of calls) {
+  for (const {
+    id,
+    argv,
+    selected,
+    targets,
+    unrelatedFiles,
+    schemaVersion,
+  } of calls) {
     const observation = observeSelection(root);
     const snapshot = {
       id,
@@ -129,6 +143,18 @@ try {
       sampleScratchPeakBytes: 0,
     };
     current = snapshot;
+    const originalPaths = selected ? targets : repositoryPaths;
+    const sourceSlots = new Uint8Array(
+      originalPaths.length + (selected ? 0 : unrelatedFiles),
+    );
+    const candidateSlots = new Uint8Array(targets.length);
+    const protocol = {
+      first: null,
+      openingRoot: null,
+      executionTerminal: null,
+      valid: true,
+    };
+    let sourceOpen;
     const nativeWork = nativeObserver.start();
     const eventsDigest = createHash("sha256");
     let last,
@@ -150,9 +176,45 @@ try {
         const event = JSON.parse(carry.slice(0, line));
         carry = carry.slice(line + 1);
         // Keep only small witness projections, even for large full checks.
+        protocol.first ??= event.type;
+        if (event.type === "execution" || event.type === "selection")
+          protocol.openingRoot = event.root;
+        if (event.type === "execution-terminal")
+          protocol.executionTerminal = event;
+        if (event.type === "source") {
+          const candidate = event.scope === "candidate";
+          const slots = candidate ? candidateSlots : sourceSlots;
+          let index = (candidate ? targets : originalPaths).indexOf(event.path);
+          if (!selected && !candidate && index === -1) {
+            const numbered = /^unrelated\/(\d{6})\.json$/u.exec(event.path);
+            if (numbered) index = originalPaths.length + Number(numbered[1]);
+          }
+          protocol.valid &&=
+            !sourceOpen &&
+            index >= 0 &&
+            index < slots.length &&
+            slots[index] === 0;
+          if (index >= 0 && index < slots.length) slots[index] = 1;
+          sourceOpen = {
+            path: event.path,
+            id: event.source?.referenceId,
+            scope: candidate ? "candidate" : "source",
+          };
+        } else if (event.type === "finding" || event.type === "terminal") {
+          protocol.valid &&= Boolean(
+            sourceOpen?.id &&
+            sourceOpen.path === event.path &&
+            sourceOpen.id === event.source?.referenceId &&
+            sourceOpen.scope === event.scope,
+          );
+          if (event.type === "terminal") sourceOpen = undefined;
+        } else {
+          protocol.valid &&= !sourceOpen;
+        }
         last = event;
         if (event.resources) snapshot.effectiveResources ??= event.resources;
-        eventIdMismatch ||= event.requestId !== id;
+        eventIdMismatch ||=
+          event.requestId !== id || event.schemaVersion !== schemaVersion;
         snapshot.eventCounts[event.type] =
           (snapshot.eventCounts[event.type] ?? 0) + 1;
         if (event.coreSourceInputsSha256)
@@ -278,6 +340,8 @@ try {
     snapshot.nativeScratchEventPeakBytes = nativeScratch;
     snapshot.externalProviderCalls = null;
     snapshot.eventParseComplete = carry.length === 0;
+    protocol.valid &&= !sourceOpen;
+    snapshot.eventProtocol = protocol;
     snapshot.eventIdMismatch = eventIdMismatch;
     snapshot.stdoutEventSha256 = eventsDigest.digest("hex");
     snapshot.stdoutEventBytes = responseBytes;
@@ -318,6 +382,8 @@ try {
       snapshot.unrequestedFixtureOpens = opened.filter(peer).length;
       snapshot.stoppedBeforeNextCall = Boolean(
         snapshot.unrequestedFixtureOpens ||
+        (!targets.includes("unrelated/invalid.json") &&
+          snapshot.unrelatedSentinelBodyReadBytes !== 0) ||
         snapshot.unrelatedBodyReadBytes ||
         snapshot.unrelatedBodyOpens ||
         snapshot.dataDirectories.length ||
