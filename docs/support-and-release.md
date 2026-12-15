@@ -31,6 +31,25 @@ The addon and standalone program share one private engine per platform.
 Native ICU common retains the required Unicode tables without linking the full data archive.
 The one npm subject still requires two independently verified production records.
 
+### Windows performance
+
+On one Windows x64 machine, the installed package and its runtime dependencies shrank from 83.3 MiB in 1.0.2 to 9.0 MiB in the 2.0.0 build at `6a3b9df3` (89% smaller).
+The table shows median CLI times from five runs with a 150 KiB payload, a policy file and 64 other JSON files totaling 10 MiB.
+For single-file repairs, 1.0.2 checked the whole repository first, while 2.0.0 checks the selected files by default.
+
+| Operation                    |    1.0.2 |    2.0.0 | Change in time |
+| ---------------------------- | -------: | -------: | -------------: |
+| Check one file               |   339 ms |   199 ms |           −41% |
+| Preview formatting one file  | 2,449 ms |   831 ms |           −66% |
+| Format and write one file    | 2,334 ms | 1,111 ms |           −52% |
+| Normalize and write one file | 2,887 ms | 1,296 ms |           −55% |
+| Check the repository         | 1,116 ms | 1,060 ms |            −5% |
+| Preview formatting all files | 7,836 ms | 3,468 ms |           −56% |
+
+With `--preflight=repository` to keep the earlier checks, formatting and writing one file took 3,021 ms in 2.0.0, 29% longer than in 1.0.2.
+In a repository containing only the target and policy, the same write took 17% longer with the new default.
+See the [timing ranges, smaller repository and test method](javascript-performance.md#windows-cli-comparison).
+
 ## Upgrade and verify
 
 Follow the [consumer upgrade](migration-guide.md#from-102-to-200), commit npm's updated lockfile and run the project's normal checks.

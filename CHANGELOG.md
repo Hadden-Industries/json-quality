@@ -13,6 +13,7 @@ Configuration, event and native protocol versions advance as a [contract cohort]
   Named repairs use selected preflight and work outside Git.
   Set `--preflight=repository` for complete checks with named outputs, or use `--all` for every eligible target.
   Repository SDK rewrites require nonempty `files` or `all: true` for both verbs.
+  See the [Windows performance comparison with 1.0.2](docs/javascript-performance.md#windows-cli-comparison) for timings with both preflight options and installed sizes.
 - Introduce event schema 7 with scope, selection basis and typed write refusal codes.
   Verify the matching request, final result and process status.
 - Support [repository exclusions](docs/configuration.md#exclude-files-and-directories) for tracked and untracked files and directory trees.

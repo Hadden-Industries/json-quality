@@ -3,6 +3,106 @@
 Use the checking and formatting benchmarks to measure Git child processes, execution time and memory on a named corpus.
 Use the platform’s own measurement method when comparing results.
 
+## Windows CLI comparison
+
+This comparison uses the [1.0.2 release](https://github.com/Hadden-Industries/json-quality/releases/tag/v1.0.2) and a locally packed [2.0.0 build at `6a3b9df3`](https://github.com/Hadden-Industries/json-quality/commit/6a3b9df3ace75398f221cdf22c291a506dd3fe45).
+In the larger repository, a formatting preview across **all files** took 3.47 s in 2.0.0 and 7.84 s in 1.0.2.
+For **one file**, the result depends on whether you need the rest of the repository checked before writing.
+
+Each time is the **median of five runs** in milliseconds, with the minimum and maximum in parentheses.
+The percentage is the change in median elapsed time from 1.0.2, calculated before rounding.
+Negative values mean less time.
+The ranges overlap for some operations, so small differences such as the 5% change in repository checking may be noise.
+
+### With 10 MiB of other JSON
+
+The repository contained a target with a 150 KiB string payload, a policy file and 64 other JSON files.
+Checks and whole-repository previews covered the same files in both versions.
+For named formatting and normalization, 1.0.2 ran repository preflight and 2.0.0 checked just the selection under the applicable policy.
+
+| Operation                    |          1.0.2 (ms) |          2.0.0 (ms) | Change |
+| ---------------------------- | ------------------: | ------------------: | -----: |
+| Check one file               |       339 (327–476) |       199 (179–315) |   −41% |
+| Preview formatting one file  | 2,449 (1,803–3,034) |     831 (682–1,352) |   −66% |
+| Format and write one file    | 2,334 (2,138–4,238) |   1,111 (982–1,519) |   −52% |
+| Normalize and write one file | 2,887 (1,953–3,041) | 1,296 (1,070–1,463) |   −55% |
+| Check the repository         | 1,116 (1,031–1,146) |   1,060 (966–1,129) |    −5% |
+| Preview formatting all files | 7,836 (6,115–9,856) | 3,468 (2,676–4,859) |   −56% |
+
+### With only the target and policy
+
+Removing the 64 other files reversed the result for named writes.
+Formatting took 17% longer and NFC normalization took 33% longer with the new defaults.
+Formatting stdin returned identical output in 60% less time.
+
+| Operation                    |        1.0.2 (ms) |          2.0.0 (ms) | Change |
+| ---------------------------- | ----------------: | ------------------: | -----: |
+| Check one file               |     316 (302–332) |       192 (184–205) |   −39% |
+| Preview formatting one file  |   869 (849–1,316) |     714 (710–1,193) |   −18% |
+| Format and write one file    |     878 (861–909) | 1,027 (1,005–1,538) |   +17% |
+| Normalize and write one file |   774 (734–1,243) |   1,032 (969–1,289) |   +33% |
+| Check the repository         |     420 (408–439) |       382 (378–412) |    −9% |
+| Preview formatting all files | 1,017 (834–1,091) |       808 (732–947) |   −21% |
+| Format stdin                 |     452 (447–677) |       180 (168–186) |   −60% |
+| Print the version            |       75 (71–105) |         72 (66–166) |    −3% |
+
+### Keeping repository preflight
+
+Use `--preflight=repository` in 2.0.0 to keep the 1.0.2 checks while limiting the repair to the named file.
+With 10 MiB of other JSON, formatting and writing one file took 3.02 s with repository preflight, compared with 1.11 s for the 2.0.0 default and 2.33 s for 1.0.2.
+See the [migration guide](migration-guide.md#update-command-arguments-and-repair-selections) for the corresponding commands.
+
+| Other JSON | Operation                    |          1.0.2 (ms) | 2.0.0 with repository preflight (ms) | Change |
+| ---------- | ---------------------------- | ------------------: | -----------------------------------: | -----: |
+| 10 MiB     | Preview formatting one file  | 2,449 (1,803–3,034) |                  2,000 (1,709–3,304) |   −18% |
+| 10 MiB     | Format and write one file    | 2,334 (2,138–4,238) |                  3,021 (2,472–3,755) |   +29% |
+| 10 MiB     | Normalize and write one file | 2,887 (1,953–3,041) |                  2,980 (2,573–3,723) |    +3% |
+| None       | Preview formatting one file  |     869 (849–1,316) |                      765 (736–1,138) |   −12% |
+| None       | Format and write one file    |       878 (861–909) |                  1,191 (1,106–1,378) |   +36% |
+| None       | Normalize and write one file |     774 (734–1,243) |                  1,221 (1,048–1,955) |   +58% |
+
+### Installed size
+
+The Windows installation went from **83.3 MiB in 789 files** to **9.0 MiB in 221 files**, an 89% reduction in bytes.
+The 1.0.2 total includes the Windows native companion and runtime dependencies.
+The 2.0.0 package contains both native platforms and has no required npm dependencies.
+These totals sum regular file lengths under each installation's `node_modules`, excluding npm's hidden lockfile and command shims.
+Download size and filesystem allocation can differ.
+
+### Reproduce the CLI comparison
+
+The measurements came from one Intel Core i5-10600K machine running Windows x64 (build 26300), Node.js 26.15.0 and npm 12.2.3.
+They describe synthetic inputs on this host.
+Linux timings may differ.
+
+1. Install the two versions in separate directories outside the test repositories, with lifecycle scripts and binary links disabled.
+   Include the matching Windows companion for 1.0.2.
+   For the measured 2.0.0 revision, stage the package with `stageCore` from `scripts/package-stage.js`, pack that directory and install the tarball.
+   Verify the installed files against their archives.
+2. Create two empty Git repositories with a tracked `a.json` and `.json-quality.json`.
+   Use schema 4 with defaults `formatContract: "prettier-json"`, `allowSourceRewrites: true` and `normalization: "NFC"`.
+   In one repository also track 64 formatted files named `peer-0.json` through `peer-63.json`.
+   Each contains its numeric `id` and a string `payload` padded with `x` to make the file exactly 160 KiB including the final LF.
+3. Use [the measured fixture generator](https://github.com/Hadden-Industries/json-quality/blob/6a3b9df3ace75398f221cdf22c291a506dd3fe45/scripts/selection-workload.mjs) in the source checkout.
+   Call `targetFixture(153600, true)` for a 150 KiB string payload and the number `1.00`.
+   Use its formatted `candidate` for checks and its compact `original` for formatting.
+   For NFC writes use the decomposed `original` from `targetFixture(153600, true, 0, "normalize")`.
+   Reset the input before each invocation.
+4. From the fixture root, start a fresh Node process with the installed package's `src/cli.js`.
+   For file commands include `--ndjson --root .` before any `-- a.json` operand.
+   Compare `check-files` in 1.0.2 with `check` in 2.0.0 for the named check, and run `check` without operands for the repository.
+   Use `format --dry-run`, `format --write` and `normalize --write` for named repairs, repeating each with `--preflight=repository` on 2.0.0.
+   For the full preview use `format --dry-run` in 1.0.2 and add `--all` in 2.0.0.
+   In the smaller fixture also run `--version` and pipe the compact input to `format --stdin`.
+5. After pilot runs, rotate the order of the versions and preflight options across five rounds.
+   Time process launch through exit and output collection, excluding installation, fixture setup, npm launcher overhead and result verification.
+   Filesystem caches may be warm.
+   Verify the exit status, reported scope and counts, output bytes and actual file contents before comparing medians.
+
+All 170 measured invocations succeeded.
+All 60 writes matched the expected target bytes, and the other files stayed unchanged.
+The source benchmarks below use their own timing boundaries and inputs.
+
 ## Reproduce a measurement
 
 Run these from the repository's installed development environment:

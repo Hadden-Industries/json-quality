@@ -110,8 +110,16 @@ npm exec -- json-quality format --write --all --root .
 npm exec -- json-quality check --all --root .
 ```
 
-Named repairs use only the selected inputs by default.
-Keep `--preflight=repository` where a maintainer relies on full repository checks before a named replacement.
+Choose the preflight scope according to what must pass before a file can change.
+For an editor save, `format --write -- A.json` checks the named file under the applicable policy and skips unrelated file contents.
+If a failure elsewhere in the repository must block the write, use `format --write --preflight=repository -- A.json`.
+This preserves the earlier repository checks and still limits writes to `A.json`.
+The same choice applies to `normalize` and to previews.
+
+In the [Windows CLI comparison](javascript-performance.md#windows-cli-comparison), formatting and writing one file alongside 10 MiB of other JSON took 2.33 s in 1.0.2.
+In 2.0.0 the median fell to 1.11 s with the new default and rose to 3.02 s with `--preflight=repository`.
+With only the target and policy file, both 2.0.0 preflight options took longer than 1.0.2.
+
 Pass literal filenames as arguments.
 Preserve an empty `--` list so the command refuses it, or stop in the wrapper before invoking the command.
 Keep preview and write choices explicit when wrapping commands.
