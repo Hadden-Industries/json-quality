@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Execute both installed layouts from the one immutable producer archive. */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { requiredLayouts } from "./consumer-layouts.js";
@@ -89,6 +90,41 @@ export function publicConsumerFailure(error, probe) {
   return stage + " " + reason + (location ? " at " + location : "");
 }
 
+/** Run the installed corpus within the time left after installation or replay.
+ * The outer process owns the layout deadline. Direct callers retain their
+ * normal diagnostics and full probe budget. */
+export function runPublicConsumer(probe, fixture, deadline) {
+  const bounded = deadline !== undefined;
+  const timeout = bounded
+    ? Math.min(budgets.suite, deadline - Date.now())
+    : budgets.suite;
+  try {
+    if (!Number.isSafeInteger(timeout) || timeout <= 0)
+      throw Object.assign(new Error("Installed probe deadline exhausted"), {
+        code: "ETIMEDOUT",
+      });
+    return execFileSync(
+      process.execPath,
+      [
+        "--stack-trace-limit=50",
+        probe,
+        fixture,
+        ...(bounded ? ["--trace-checks"] : []),
+      ],
+      {
+        cwd: dirname(probe),
+        ...(bounded ? { stdio: "pipe" } : {}),
+        windowsHide: true,
+        timeout,
+        encoding: "utf8",
+      },
+    );
+  } catch (error) {
+    if (bounded) process.stdout.write(publicConsumerFailure(error, probe));
+    throw error;
+  }
+}
+
 /** Only full qualification retains machine reports. Diagnostics have no release credit. */
 export function qualifyInstalledLayouts({
   archives,
@@ -98,7 +134,16 @@ export function qualifyInstalledLayouts({
   source,
   output,
   releaseEvidence,
+  layoutTimeout = budgets.suite,
 }) {
+  // Keep the original outer limit. Reserve five seconds to collect the last
+  // checkpoint and return the subphase before the launcher stops the layout.
+  const reportingTime = 5000;
+  assert.ok(
+    Number.isSafeInteger(layoutTimeout) &&
+      layoutTimeout > reportingTime &&
+      layoutTimeout <= budgets.suite,
+  );
   assert.equal(process.versions.node, expected);
   const proofs = readdirSync(archives).filter((path) =>
     path.endsWith(".tgz.provenance.json"),
@@ -116,6 +161,8 @@ export function qualifyInstalledLayouts({
         [
           "scripts/qualify-package.js",
           "--layout-failure-codes",
+          "--probe-deadline",
+          String(Date.now() + layoutTimeout - reportingTime),
           "--archive",
           join(archives, identity.archive),
           "--provenance",
@@ -134,7 +181,7 @@ export function qualifyInstalledLayouts({
           ...(releaseEvidence ? ["--evidence", releaseEvidence] : []),
         ],
         {
-          timeout: budgets.suite,
+          timeout: layoutTimeout,
           phase: "transported-" + layout + "-consumer",
           // Only the package runner's optional failure location uses stdout.
           stdio: ["ignore", "pipe", "ignore"],

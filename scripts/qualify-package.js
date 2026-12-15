@@ -22,7 +22,7 @@ import {
 import { native, budgets } from "./qualification-process.js";
 import {
   installedFailureCodes,
-  publicConsumerFailure,
+  runPublicConsumer,
 } from "./qualify-installed.js";
 import { qualifyPublicApi } from "./qualify-api.js";
 import { qualifyStandaloneCli } from "./standalone-cli-probe.js";
@@ -65,6 +65,7 @@ const { values } = parseArgs({
     "expected-node": { type: "string" },
     "expected-npm": { type: "string" },
     "layout-failure-codes": { type: "boolean", default: false },
+    "probe-deadline": { type: "string" },
     output: { type: "string" },
     registry: { type: "boolean", default: false },
     layout: { type: "string", default: "root" },
@@ -309,29 +310,13 @@ try {
   // alone cannot establish which two requests reached the refusal boundary.
   const checkPublicConsumer = (phase, refusalsPhase) => {
     failureCode = installedFailureCodes[phase];
-    let output;
-    try {
-      output = execFileSync(
-        process.execPath,
-        [
-          "--stack-trace-limit=50",
-          probe,
-          fixture,
-          ...(values["layout-failure-codes"] ? ["--trace-checks"] : []),
-        ],
-        {
-          cwd: consumer,
-          ...(values["layout-failure-codes"] ? { stdio: "pipe" } : {}),
-          windowsHide: true,
-          timeout: budgets.suite,
-          encoding: "utf8",
-        },
-      );
-    } catch (error) {
-      if (values["layout-failure-codes"])
-        process.stdout.write(publicConsumerFailure(error, probe));
-      throw error;
-    }
+    const output = runPublicConsumer(
+      probe,
+      fixture,
+      values["layout-failure-codes"]
+        ? Number(values["probe-deadline"] ?? Date.now() + budgets.suite)
+        : undefined,
+    );
     failureCode = installedFailureCodes[refusalsPhase];
     const refusals = output.trim().split(/\r?\n/u).map(JSON.parse);
     for (const event of refusals) {

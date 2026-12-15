@@ -148,6 +148,60 @@ test("a consumer that terminates without a stack preserves its last known check 
   );
 });
 
+test("a stalled public probe reports its checkpoint before the layout deadline", (t) => {
+  const cwd = temporaryDirectory(t, "installed-timeout-");
+  const launcher = new URL("../scripts/qualify-installed.js", import.meta.url);
+  mkdirSync(join(cwd, "scripts"));
+  writeFileSync(join(cwd, "package.json"), '{"type":"module"}');
+  writeFileSync(
+    join(cwd, "sample.tgz.provenance.json"),
+    JSON.stringify({ archive: "unused.tgz", sourceCommit: "a".repeat(40) }),
+  );
+  writeFileSync(
+    join(cwd, "consumer-probe.mjs"),
+    `
+    import { writeSync } from "node:fs";
+    writeSync(2, "probe:linked\\n::warning::private\\n");
+    setTimeout(() => process.exitCode = 1, 10000);
+  `,
+  );
+  writeFileSync(
+    join(cwd, "scripts/qualify-package.js"),
+    `
+    import { runPublicConsumer } from ${JSON.stringify(launcher.href)};
+    import { resolve } from "node:path";
+    const index = process.argv.indexOf("--probe-deadline");
+    if(index < 0) throw new Error("Missing launcher deadline");
+    try {
+      runPublicConsumer(resolve("consumer-probe.mjs"), process.cwd(), Number(process.argv[index+1]));
+    } catch (error) {
+      process.exitCode = error.code === "ETIMEDOUT" ? 53 : 1;
+    }
+  `,
+  );
+  const program = `import { qualifyInstalledLayouts } from ${JSON.stringify(launcher.href)};
+    qualifyInstalledLayouts({archives:process.cwd(), expected:process.versions.node, npm:"unused",
+      expectedNpm:"1", source:"a".repeat(40), layoutTimeout:8000});`;
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", program],
+    {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 15000,
+      env: { ...process.env, GITHUB_STEP_SUMMARY: join(cwd, "summary") },
+    },
+  );
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  assert.equal(
+    result.stdout,
+    "Installed-only root failed (public-consumer, linked timeout)\n",
+  );
+  assert.doesNotMatch(result.stderr, /::warning::private/u);
+});
+
 test("transported layouts expose only bounded diagnostics even for noisy and unknown child failures", (t) => {
   const cwd = temporaryDirectory(t, "private-qualification-");
   mkdirSync(join(cwd, "scripts"));
