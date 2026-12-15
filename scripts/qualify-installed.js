@@ -56,7 +56,11 @@ const stages = new Set([
   "repository",
   "selection",
   "sessions",
-  "rewrite",
+  "format",
+  "normalize",
+  "recheck",
+  "protected",
+  "collision",
   "native",
   "linked",
   "immutable-git",
@@ -64,10 +68,18 @@ const stages = new Set([
   "cli",
   "unobserved",
 ]);
+function admittedStage(stage) {
+  return (
+    stages.has(stage) ||
+    /^(?:format|normalize)-(?:preflight|replacement)-rewrite-(?:cancelled|capacity|protected|stale|dependency|failed|unsafe-source)$/u.test(
+      stage,
+    )
+  );
+}
 function admittedFailure(detail) {
   return (
     typeof detail === "string" &&
-    stages.has(detail.split(" ", 1)[0]) &&
+    admittedStage(detail.split(" ", 1)[0]) &&
     /^[a-z-]+ (?:exit -?\d{1,10}|timeout|process-error)(?: at consumer-probe\.mjs:[1-9]\d{0,3})?$/u.test(
       detail,
     )
@@ -78,7 +90,7 @@ function admittedFailure(detail) {
 export function publicConsumerFailure(error, probe) {
   let stage = "unobserved";
   for (const line of String(error.stderr ?? "").split(/\r?\n/u))
-    if (line.startsWith("probe:") && stages.has(line.slice(6)))
+    if (line.startsWith("probe:") && admittedStage(line.slice(6)))
       stage = line.slice(6);
   const reason =
     error.code === "ETIMEDOUT"

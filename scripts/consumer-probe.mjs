@@ -548,37 +548,42 @@ try {
   }
   await assert.rejects(session.read(value, "number-lexeme"), /closed-session/u);
 
-  checkpoint("rewrite");
+  // Only successful writes are expected in this part of the corpus. Record
+  // the public terminal coordinates before asserting, never its free text.
+  const rewriteAll = async (operation) => {
+    const terminal = (await repository({}, operation, { all: true })).at(-1);
+    if (terminal.type === "write-failure")
+      checkpoint([operation, terminal.stage, terminal.code].join("-"));
+    assert.equal(terminal.type, "write-terminal", terminal.message);
+    return terminal;
+  };
+  checkpoint("format");
   const numeric = '{"x":1.00e+2,"label":"café"}';
   writeFileSync(join(root, "source.json"), numeric);
   assert.equal((await repository()).at(-1).contractSatisfied, false);
   assert.equal(readFileSync(join(root, "source.json"), "utf8"), numeric);
-  assert.equal(
-    (await repository({}, "format", { all: true })).at(-1).type,
-    "write-terminal",
-  );
+  await rewriteAll("format");
   assert.match(readFileSync(join(root, "source.json"), "utf8"), /1\.00e\+2/u);
+  checkpoint("normalize");
   writeFileSync(
     join(root, "source.json"),
     '{\n  "x": 1.00e+2,\n  "label": "e\\u0301"\n}\n',
   );
-  const normalize = (await repository({}, "normalize", { all: true })).at(-1);
-  assert.equal(normalize.type, "write-terminal", normalize.message);
+  const normalize = await rewriteAll("normalize");
   assert.equal(normalize.selectionBasis, "all");
   assert.equal(normalize.writtenPathCount, "1");
   assert.equal(
     readFileSync(join(root, "source.json"), "utf8"),
     '{\n  "x": 1.00e+2,\n  "label": "é"\n}\n',
   );
+  checkpoint("recheck");
   assert.equal((await repository()).at(-1).contractSatisfied, true);
-  assert.equal(
-    (await repository({}, "format", { all: true })).at(-1).writtenPathCount,
-    "0",
-  );
+  assert.equal((await rewriteAll("format")).writtenPathCount, "0");
   const normalized = readFileSync(join(root, "source.json"));
   assert.equal((await repository()).at(-1).contractSatisfied, true);
   assert.deepEqual(readFileSync(join(root, "source.json")), normalized);
 
+  checkpoint("protected");
   (policy.exceptions ??= []).push({
     paths: ["protected/**"],
     allowSourceRewrites: false,
@@ -601,6 +606,7 @@ try {
   rmSync(join(root, "protected", "data.json"));
   rmdirSync(join(root, "protected"));
   writeFileSync(policyPath, original);
+  checkpoint("collision");
   const collision = Buffer.from('{"é":1,"e\\u0301":2}');
   writeFileSync(join(root, "source.json"), collision);
   const refused = await repository({}, "normalize", { files: ["source.json"] });

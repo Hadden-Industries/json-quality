@@ -131,6 +131,17 @@ test("a consumer that terminates without a stack preserves its last known check 
     publicConsumerFailure(
       {
         stderr:
+          "probe:format\nprobe:format-replacement-rewrite-failed\nprobe:normalize-replacement-private\n",
+        status: 1,
+      },
+      file,
+    ),
+    "format-replacement-rewrite-failed exit 1",
+  );
+  assert.equal(
+    publicConsumerFailure(
+      {
+        stderr:
           "probe:exports\r\nprobe:immutable-git\nprobe:private-marker\n::error::private",
         status: 3221225477,
       },

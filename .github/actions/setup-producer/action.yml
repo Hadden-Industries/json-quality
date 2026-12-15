@@ -26,3 +26,24 @@ runs:
     - name: Retain producer executables for direct evidence commands and floor lanes
       shell: bash
       run: npm run export:producer-node-and-npm-paths
+    - name: Select NTFS scratch for Windows rewrite qualification
+      id: windows-scratch
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        # The installed writer requires NTFS. Leave runner.temp and all
+        # artifact transfers alone, even when the workspace uses ReFS.
+        function Get-ScratchFormat([string] $Directory) {
+          if (![IO.Path]::IsPathFullyQualified($Directory) -or
+              ![IO.Directory]::Exists($Directory)) { return 'unavailable' }
+          return [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Directory)).DriveFormat
+        }
+        $original = Get-ScratchFormat $env:TEMP
+        if ($original -ne 'NTFS') {
+          $fallback = Join-Path $env:LOCALAPPDATA 'Temp'
+          if ($fallback -match '[\r\n]' -or (Get-ScratchFormat $fallback) -ne 'NTFS') {
+            throw 'Windows rewrite qualification requires an existing NTFS temp directory.'
+          }
+          [IO.File]::AppendAllLines($env:GITHUB_ENV, [string[]]@("TEMP=$fallback", "TMP=$fallback", "TMPDIR=$fallback"))
+        }
+        Write-Output "Windows rewrite scratch: NTFS (original: $original)"

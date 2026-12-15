@@ -11,6 +11,62 @@ const { scripts } = JSON.parse(readFileSync("package.json"));
 const workflow = (name) =>
   parse(readFileSync(".github/workflows/" + name + ".yml", "utf8"));
 
+test("both qualification paths select NTFS for Windows rewrite fixtures", (t) => {
+  const setup = "./.github/actions/setup-producer";
+  for (const job of [
+    workflow("qualification").jobs.qualification,
+    workflow("installed-qualification").jobs.installed,
+  ])
+    assert.ok(
+      job.steps.some(
+        (step) =>
+          step.uses === setup &&
+          !Object.hasOwn(step, "if") &&
+          !step["continue-on-error"],
+      ),
+    );
+  const action = parse(readFileSync(setup + "/action.yml", "utf8"));
+  const step = action.runs.steps.find((step) => step.id === "windows-scratch");
+  assert.equal(step?.if, "runner.os == 'Windows'");
+  assert.equal(step.shell, "pwsh");
+  assert.ok(!step["continue-on-error"]);
+  if (process.platform !== "win32") return;
+  const root = temporaryDirectory(t, "windows-qualification-");
+  const script = join(root, "select.ps1");
+  writeFileSync(script, step.run);
+  const fallback = join(root, "Temp");
+  mkdirSync(fallback);
+  for (const [name, path] of [
+    ["existing", root],
+    ["fallback", join(root, "missing")],
+  ]) {
+    const file = join(root, name);
+    writeFileSync(file, "");
+    const output = execFileSync(
+      "pwsh.exe",
+      ["-NoProfile", "-NonInteractive", "-File", script],
+      {
+        env: {
+          ...process.env,
+          GITHUB_ENV: file,
+          LOCALAPPDATA: root,
+          TEMP: path,
+        },
+        windowsHide: true,
+        encoding: "utf8",
+        timeout: 15000,
+      },
+    );
+    assert.match(output, /Windows rewrite scratch: NTFS/u);
+    assert.deepEqual(
+      readFileSync(file, "utf8").trim().split(/\r?\n/u),
+      name === "existing"
+        ? [""]
+        : ["TEMP", "TMP", "TMPDIR"].map((key) => key + "=" + fallback),
+    );
+  }
+});
+
 test("each full CI path invokes one producer audit and retains PR dependency review", (t) => {
   const ci = workflow("ci").jobs;
   assert.ok(
