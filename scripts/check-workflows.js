@@ -10,6 +10,7 @@ import {
   actionLockHold,
   checkActionProjections,
   readActionCatalog,
+  workflowConsumers,
 } from "./project-action-versions.mjs";
 import { budgets } from "./qualification-budgets.js";
 import { securityScans } from "./security-scans.js";
@@ -508,6 +509,14 @@ export function checkWorkflows({
   };
   const checkoutRevision = (path, step) => {
     if (!step.uses?.startsWith("actions/checkout@")) return;
+    // The runner maps differently cased inputs to the same INPUT_* key.
+    // Require canonical spelling before interpreting any omitted values.
+    for (const key of Object.keys(step.with ?? {}))
+      assert.equal(
+        key,
+        key.toLowerCase(),
+        `${path}: noncanonical workspace checkout input ${key}`,
+      );
     const ref = String(step.with?.ref ?? "");
     assert.ok(
       !ref.includes("${{") || !/\b(?:steps|needs)\s*(?:\.|\[)/iu.test(ref),
@@ -557,13 +566,8 @@ export function checkWorkflows({
     "SDK uploads require native action credentials",
   );
   const workflows = new Map();
-  for (const name of readdirSync(resolve(root, ".github/workflows")).filter(
-    (name) => name.endsWith(".yml"),
-  ))
-    workflows.set(
-      `./.github/workflows/${name}`,
-      read(`.github/workflows/${name}`),
-    );
+  for (const path of workflowConsumers(root))
+    workflows.set("./" + path, read(path));
   // Maintained callers own the source gate; the reusable producer runs only
   // the remaining phase. Do not replace this dependency with a skip flag.
   for (const [path, workflow] of workflows)

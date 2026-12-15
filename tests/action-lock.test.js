@@ -49,6 +49,68 @@ test("unverified enrollment cannot let the SHA projector overwrite a trial or ch
 import { parse, stringify } from "yaml";
 import { checkWorkflows } from "../scripts/check-workflows.js";
 
+test("workspace checkout input aliases cannot be hidden behind lower-case defaults", () => {
+  const path = ".github/workflows/ci.yml";
+  for (const [key, value] of [
+    ["Ref", "${{ job.workflow_sha }}"],
+    ["REPOSITORY", "other/project"],
+    ["Path", "another-directory"],
+    ["Persist-Credentials", true],
+  ]) {
+    const doc = parse(readFileSync(path, "utf8"));
+    const checkout = doc.jobs.acceptance.steps.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    );
+    checkout.with[key] = value;
+    assert.throws(
+      () => checkWorkflows({ overrides: { [path]: stringify(doc) } }),
+      /workspace checkout/u,
+      key,
+    );
+  }
+});
+
+test("the checker and the projector both include a .yaml caller of a local action", (t) => {
+  const root = projectionFixture(t);
+  cpSync("package.json", join(root, "package.json"));
+  const file = ".github/workflows/additional.yaml";
+  const write = (checkout) =>
+    writeFileSync(
+      join(root, file),
+      "name: Additional\non: workflow_dispatch\njobs:\n  run:\n    runs-on: ubuntu-26.04\n    steps:\n" +
+        checkout +
+        "      - uses: ./.github/actions/setup-producer\n",
+    );
+  write("");
+  assert.deepEqual(checkActionProjections(root), []);
+  assert.throws(
+    () => checkWorkflows({ root }),
+    /additional\.yaml.+workspace checkout/u,
+  );
+  const pin = readActionCatalog(root).actions["actions/checkout"];
+  write(
+    "      - uses: actions/checkout@" +
+      pin.revision +
+      " # " +
+      pin.tag +
+      "\n        with:\n          persist-credentials: false\n",
+  );
+  assert.deepEqual(checkActionProjections(root), []);
+  const { sources } = checkWorkflows({ root, includeSources: true });
+  assert.deepEqual(
+    sources.filter((s) => s.workflow === "./" + file),
+    [
+      {
+        workflow: "./" + file,
+        job: "run",
+        repository: "${{ github.repository }}",
+        ref: "${{ github.sha }}",
+        actions: ["./.github/actions/setup-producer"],
+      },
+    ],
+  );
+});
+
 test("workspace actions follow the reviewed checkout even when the candidate and workflow commits differ", () => {
   for (const [name, job] of [
     ["ci", "acceptance"],

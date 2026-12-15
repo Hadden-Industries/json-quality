@@ -121,11 +121,15 @@ export function projectActionVersions(
   return { source, used: [...used], violations };
 }
 
-function actionConsumers(root) {
-  const workflows = readdirSync(resolve(root, ".github/workflows"))
+/** Use one workflow inventory for both projection and workspace validation. */
+export function workflowConsumers(root = repository) {
+  return readdirSync(resolve(root, ".github/workflows"))
     .filter((name) => /\.ya?ml$/u.test(name))
     .sort()
     .map((name) => `.github/workflows/${name}`);
+}
+
+function actionConsumers(root) {
   const actions = readdirSync(resolve(root, ".github/actions"), {
     withFileTypes: true,
   })
@@ -138,7 +142,7 @@ function actionConsumers(root) {
       ),
     )
     .filter((path) => existsSync(resolve(root, path)));
-  return [...workflows, ...actions];
+  return [...workflowConsumers(root), ...actions];
 }
 
 /** Hosted enforcement has not been demonstrated for this SHA-only repository.
