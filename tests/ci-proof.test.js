@@ -1186,6 +1186,37 @@ test("incomplete layouts, obsolete proof and failed tree observations deny recei
     (record) => {
       record.performance.format.samples[2].terminal.changedPathCount = "1";
     },
+    (record) => {
+      record.performance.check.identities[0].sourceSha256 = "a".repeat(64);
+    },
+    (record) => {
+      record.performance.format.workload.fixtureSha256 = "a".repeat(64);
+    },
+    (record) => {
+      const report = record.performance.check;
+      report.workload.repetitions--;
+      report.observations.pop();
+      report.samples.pop();
+    },
+    (record) => {
+      delete record.performance.format.samples[0].census;
+    },
+    (record) => {
+      const sample = record.performance.format.samples[0];
+      sample.children = sample.children.filter(
+        (child) => child.role !== "git-ignore",
+      );
+      sample.counts["git-ignore"] = 0;
+    },
+    (record) => {
+      const phases = record.performance.format.samples[0].phases.rewrite;
+      phases.source.count++;
+      phases.terminal.count++;
+    },
+    (record) => {
+      const phases = record.performance.check.samples[0].phases.census;
+      phases.finding = structuredClone(phases.source);
+    },
   ];
   for (const mutate of mutations) {
     const f = fixture();

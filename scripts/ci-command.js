@@ -34,6 +34,10 @@ import {
   readRawProof,
 } from "./artifact-upload-binding.js";
 import {
+  performancePaths,
+  hashPerformanceInput,
+} from "./performance-contract.js";
+import {
   parsePolicyInputInventory,
   policyInputInventoryPath,
 } from "../src/policy-inputs.js";
@@ -45,6 +49,45 @@ import {
 
 import { readConsumerProof } from "./consumer-proof.js";
 import { regularBytes, save, sha256 } from "./release-records.js";
+
+// Read the committed benchmark inputs in one batch, independent of the
+// measured worktree. Only Git object IDs are sent to the line-based reader.
+function performanceSnapshot(directory, inventory) {
+  const entries = inventory
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const match = /^100(?:644|755) blob ([a-f0-9]{40})\t(.+)$/su.exec(entry);
+      assert.ok(match, "Unexpected committed benchmark input");
+      return { oid: match[1], path: match[2] };
+    });
+  assert.ok(entries.length, "Empty committed benchmark inventory");
+  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const objects = execFileSync("git", ["cat-file", "--batch"], {
+    cwd: directory,
+    windowsHide: true,
+    timeout: budgets.read,
+    maxBuffer: 8 * 1024 * 1024,
+    input: entries.map(({ oid }) => oid + "\n").join(""),
+  });
+  const hash = createHash("sha256");
+  let offset = 0;
+  for (const { oid, path } of entries) {
+    const end = objects.indexOf(10, offset);
+    assert.ok(end > offset, "Missing committed benchmark input");
+    const [id, type, length] = objects
+      .toString("ascii", offset, end)
+      .split(" ");
+    assert.equal(id, oid);
+    assert.equal(type, "blob");
+    offset = end + 1 + Number(length);
+    assert.equal(objects[offset], 10, "Incomplete committed benchmark input");
+    hashPerformanceInput(hash, path, objects.subarray(end + 1, offset));
+    offset++;
+  }
+  assert.equal(offset, objects.length);
+  return hash.digest("hex");
+}
 
 export function gitSnapshot(directory = process.cwd()) {
   const git = (...args) =>
@@ -120,6 +163,10 @@ export function gitSnapshot(directory = process.cwd()) {
     policyInputsSha256,
     policyControlsSha256,
     cliEntrySha256: digest(blob("src/cli.js")),
+    performanceSourceSha256: performanceSnapshot(
+      directory,
+      git("ls-tree", "-r", "-z", commit, "--", ...performancePaths),
+    ),
     gitQualificationEntrySha256: digest(blob("src/qualification-cli.js")),
     nativeManifestSha256,
     nativeSourceInputsSha256,
@@ -247,6 +294,8 @@ async function main(mode) {
         policyInputsSha256: ctx.snapshot.policyInputsSha256,
         policyControlsSha256: ctx.snapshot.policyControlsSha256,
         sourceInputsSha256: ctx.snapshot.nativeSourceInputsSha256[platform],
+        nativeRuntimeVersions: ctx.snapshot.nativeRuntimeVersions[platform],
+        performanceSourceSha256: ctx.snapshot.performanceSourceSha256,
         gitQualificationEntrySha256: ctx.snapshot.gitQualificationEntrySha256,
       },
     );

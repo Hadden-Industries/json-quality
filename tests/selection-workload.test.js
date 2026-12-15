@@ -409,7 +409,7 @@ const tinyCorpus = [
   "3",
 ];
 
-for (const [label, target, mutation, reason, mode] of [
+for (const [label, target, mutation, reason, mode, domainIssue] of [
   [
     "selected completeness and request correlation",
     "selected-check-invalid-peer",
@@ -587,9 +587,21 @@ for (const [label, target, mutation, reason, mode] of [
       /Git subprocess metadata/u,
     ],
   ],
+  [
+    "a Windows job total below the observed subprocess launches",
+    "selected-preview-positive",
+    "tree.processCount = 2;",
+    [
+      /observation did not complete admission/u,
+      /observation did not complete admission/u,
+    ],
+    undefined,
+    /Process-domain process count/u,
+  ],
 ]) {
   test(
-    "benchmark rejects " + label + " while retaining both samples",
+    "benchmark rejects " + label + " while retaining the samples",
+    { skip: Boolean(domainIssue && process.platform !== "win32") },
     async (t) => {
       const observer = join(
         temporaryDirectory(t, "json-selection-invalid-evidence-"),
@@ -636,6 +648,18 @@ for (const [label, target, mutation, reason, mode] of [
       assert.equal(trialResult.case, target);
       assert.equal(trialResult.processDomain.quiescence, "passed");
       assert.equal(trialResult.samples.length, reason.length);
+      if (domainIssue) {
+        assert.match(trialResult.issues.join(" "), domainIssue);
+        assert.equal(trialResult.processDomain.processCount, 2);
+        assert.ok(trialResult.samples.every((sample) => sample.git.length > 0));
+        assert.ok(
+          trialResult.samples.every(
+            (sample) =>
+              sample.childStarts ===
+              sample.git.length + sample.otherProcessStarts,
+          ),
+        );
+      }
       for (const [i, sample] of trialResult.samples.entries())
         assert.match(sample.issues.join(" "), reason[i]);
       for (const summary of report.summaries.filter(
@@ -736,6 +760,13 @@ for (const [label, target, mutation, secondMutation, expected, mode] of [
     'if (event.type === "selection") { execFile("git", ["-C", process.cwd(), "ls-files", "--others", "--eol", "--", "unrelated/invalid.json"], (error, output) => { if (error || !output.includes("unrelated/invalid.json")) throw new Error("Git EOL control failed"); handler.call(this, chunk, ...args); }); return true; }',
     "",
     [/Git subprocess metadata/u, /^$/u],
+  ],
+  [
+    "mixed source and candidate diagnostic commitments",
+    "selected-preview-positive",
+    'if (event.type === "terminal" && event.scope === "source") original = event.diagnosticSha256; if (event.type === "terminal" && event.scope === "candidate") event.diagnosticSha256 = original;',
+    'if (event.type === "terminal" && event.scope === "source") event.diagnosticSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";',
+    [/diagnostic digest/u, /diagnostic digest/u],
   ],
 ]) {
   test(

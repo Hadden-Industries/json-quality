@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
   expectedIgnoreStarts,
+  hashPerformanceInput,
+  performancePaths,
   validateNoOpSample,
 } from "./performance-contract.js";
 import { gitReadEnvironment } from "../src/repository-discovery.js";
@@ -118,15 +120,7 @@ async function sourceIdentity(source) {
       "--others",
       "--exclude-standard",
       "--",
-      "src",
-      "schemas",
-      "package.json",
-      "package-lock.json",
-      "assets/native-packages.json",
-      "scripts/bench-orchestration.js",
-      "scripts/performance-probe.js",
-      "scripts/observe-process-tree.py",
-      "scripts/performance-contract.js",
+      ...performancePaths,
     ],
     { encoding: "utf8", windowsHide: true, env: gitReadEnvironment() },
   )
@@ -137,12 +131,7 @@ async function sourceIdentity(source) {
   const hash = createHash("sha256");
   for (const path of paths) {
     const bytes = await readFile(join(source, path));
-    hash
-      .update(path)
-      .update("\0")
-      .update(String(bytes.length))
-      .update("\0")
-      .update(bytes);
+    hashPerformanceInput(hash, path, bytes);
   }
   return {
     sourceSha256: hash.digest("hex"),

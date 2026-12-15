@@ -493,6 +493,7 @@ function observationCounters(sample, spec) {
     [
       "stdoutEventBytes",
       "workerStarts",
+      "childStarts",
       "otherProcessStarts",
       "failureDeliveryStarts",
       "candidateCount",
@@ -829,6 +830,36 @@ function basisMatches(event, operation, variant) {
   );
 }
 
+const emptyDiagnosticDigest = createHash("sha256").digest("hex");
+
+function fixtureDiagnosticDigest(finding) {
+  if (!finding) return emptyDiagnosticDigest;
+  const [severity, phase, messageId, ruleId, line, column, endLine, endColumn] =
+    finding;
+  // NFC references contain a transient native value ID. The worker binds
+  // that commitment from the actual finding before reducing the source.
+  if (phase === "lint") return null;
+  return createHash("sha256")
+    .update(
+      // json-identity-contract: bytes; owner: selection benchmark; reason: Independently authored aggregate findings have this serialized native field order.
+      JSON.stringify({
+        type: "finding",
+        severity,
+        value: "0",
+        phase,
+        messageId,
+        line,
+        column,
+        endLine,
+        endColumn,
+        arguments: {},
+        ruleId,
+      }),
+    )
+    .update("\n")
+    .digest("hex");
+}
+
 function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
   const repository = spec.scope === "repository";
   const originals = manifest.manifest
@@ -917,6 +948,7 @@ function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
         !finding,
         !finding,
         finding ? "1" : "0",
+        fixtureDiagnosticDigest(finding),
         finding,
       ]),
     );
@@ -946,6 +978,7 @@ function fixtureSourceDigests(spec, manifest, targets, candidateCount) {
         true,
         true,
         "0",
+        emptyDiagnosticDigest,
         null,
       ]),
     );
@@ -1020,6 +1053,10 @@ function fixtureEvents(
     );
   if (witness?.valid !== true || witness.first !== protocol.opening)
     issues.push("invalid event sequence witness");
+  if (witness?.diagnosticMismatch !== null)
+    issues.push(
+      "native diagnostic digest disagrees with observed fixture findings",
+    );
   const repository = spec.scope === "repository";
   const earlyRefusal = spec.exit === 2;
   const opening = witness?.opening;
@@ -1389,6 +1426,8 @@ function validate(sample, spec, variant, manifest, actual, call, root) {
     issues.push(
       "Git subprocess metadata, exits or pipe measurements disagree with the fixture",
     );
+  if (sample.childStarts !== sample.git.length + sample.otherProcessStarts)
+    issues.push("observed child starts disagree with the subprocess inventory");
   const expectedFailureDeliveries =
     spec.exit === 2 && sample.eventProtocol?.commandValid === null ? 1 : 0;
   if (
@@ -1747,7 +1786,12 @@ async function runCase(variant, source, spec, repetition) {
       nativeRetainedAmplification: null,
       issues: ["Worker observation did not complete admission"],
     }));
-    validateProcessDomain(tree, process.platform, stderr);
+    const observedChildStarts = measured.reduce(
+      (total, sample) =>
+        total + (count(sample?.childStarts) ? sample.childStarts : NaN),
+      0,
+    );
+    validateProcessDomain(tree, process.platform, stderr, observedChildStarts);
     assert.equal(child.status, 0, child.stderr);
     assert.equal(offset, 0, "Missing LF after inherited failure");
     assert.ok(outputText.endsWith("\n"), "Incomplete worker report line");

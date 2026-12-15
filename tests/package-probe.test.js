@@ -177,6 +177,40 @@ test("maintained consumer corpus exercises the current public cohort before tran
   const spawn = childProcess.spawnSync;
   for (const [status, mutate, reason = /command evidence/u] of [
     [
+      0,
+      (events) => {
+        const index = events.findIndex((event) => event.type === "source");
+        const { path, source, schemaVersion, requestId } = events[index];
+        const session = source.referenceId.split(":source:")[0];
+        const value = (ordinal) => ({
+          kind: "value",
+          referenceId: `${session}:value:${ordinal}`,
+        });
+        events.splice(index + 1, 0, {
+          type: "nfc-key-collision-risk",
+          schemaVersion,
+          requestId,
+          path,
+          source,
+          scope: "source",
+          containerValue: value(1),
+          priorValue: value(2),
+          value: value(3),
+          priorLine: "2",
+          priorColumn: "3",
+          priorEndLine: "2",
+          priorEndColumn: "10",
+          line: "3",
+          column: "5",
+          endLine: "3",
+          endColumn: "16",
+          normalizedSha256: "e".repeat(64),
+          normalizedByteLength: "1",
+        });
+      },
+      /unexpected fixture diagnostic/u,
+    ],
+    [
       1,
       (events) => {
         const [policy, member] = events.filter(

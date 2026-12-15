@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { installedRunId } from "./installed-git-identity.js";
 
 export const standaloneTarget = "authored.json";
 export const standalonePeer = "malformed-peer.json";
@@ -24,6 +25,22 @@ export const standaloneRoutes = Object.freeze([
   { name: "direct-root", cwd: "standalone-cwd", argv: namedFormat(true) },
   { name: "npm-root", cwd: "installation", argv: namedFormat(true) },
 ]);
+
+export function standaloneRequestId(context, routeName) {
+  return (
+    "packed-standalone-" + installedRunId(context, "standalone-" + routeName)
+  );
+}
+
+export function standaloneArgv(route, context) {
+  const separator = route.argv.indexOf("--");
+  return [
+    ...route.argv.slice(0, separator),
+    "--request-id",
+    standaloneRequestId(context, route.name),
+    ...route.argv.slice(separator),
+  ];
+}
 
 export const standaloneScope = Object.freeze({
   kind: "selected-files",
@@ -94,20 +111,19 @@ export function validateStandaloneCli(proof, identity, versions) {
   );
   for (const [index, route] of standaloneRoutes.entries()) {
     const observation = proof.observations[index];
+    const argv = standaloneArgv(route, identity);
     assert.equal(observation.route, route.name);
     assert.equal(observation.cwd, route.cwd);
-    assert.deepEqual(observation.argv, route.argv);
+    assert.equal(
+      observation.requestId,
+      standaloneRequestId(identity, route.name),
+      "Standalone request differs from the frozen installation and route",
+    );
+    assert.deepEqual(observation.argv, argv);
     assert.deepEqual(
       observation.npmArgv,
       route.name === "npm-root"
-        ? [
-            "exec",
-            "--offline",
-            "--yes=false",
-            "--",
-            "json-quality",
-            ...route.argv,
-          ]
+        ? ["exec", "--offline", "--yes=false", "--", "json-quality", ...argv]
         : null,
     );
     assert.equal(observation.exitCode, 0);
@@ -141,10 +157,6 @@ export function validateStandaloneCli(proof, identity, versions) {
     );
     assert.deepEqual(observation.scope, standaloneScope);
     assert.equal(observation.terminal, "write-terminal");
-    assert.ok(
-      typeof observation.requestId === "string" &&
-        observation.requestId.length > 0,
-    );
     assert.deepEqual(observation.effects, {
       selectedPath: standaloneTarget,
       beforeSha256: digest(standaloneBefore),

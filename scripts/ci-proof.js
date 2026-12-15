@@ -83,6 +83,7 @@ function context(ctx) {
   for (const path of policyControlPaths)
     assert.match(ctx.snapshot.policyControlsSha256?.[path], /^[a-f0-9]{64}$/u);
   assert.match(ctx.snapshot.cliEntrySha256, /^[a-f0-9]{64}$/u);
+  assert.match(ctx.snapshot.performanceSourceSha256, /^[a-f0-9]{64}$/u);
   assert.match(ctx.snapshot.gitQualificationEntrySha256, /^[a-f0-9]{64}$/u);
   for (const platform of ["linux-x64", "win32-x64"]) {
     assert.match(
@@ -293,15 +294,9 @@ function lanes(records, ctx, matrix) {
       source: ctx.sha,
       ...lane,
       sourceInputsSha256,
+      nativeRuntimeVersions: ctx.snapshot.nativeRuntimeVersions[platform],
+      performanceSourceSha256: ctx.snapshot.performanceSourceSha256,
     });
-    assert.deepEqual(
-      record.performance.check.identities[0].nativeIdentity,
-      {
-        coreSourceInputsSha256: sourceInputsSha256,
-        ...ctx.snapshot.nativeRuntimeVersions[platform],
-      },
-      "Performance versions differ from committed component",
-    );
     assert.ok(
       positive(record.transport.id) && positive(record.transport.size_in_bytes),
     );

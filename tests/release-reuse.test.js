@@ -338,6 +338,34 @@ test("complete reuse admits all original attempts and layouts without invoking a
     spent,
     "An exhausted collection initiated another request",
   );
+  // The downloaded proof can be valid in isolation yet come from an
+  // entirely different execution. Use fresh Git objects for every layout.
+  const substituted = join(world.root, "changed-observations");
+  await assert.rejects(
+    reuseQualification({
+      ...options,
+      read: reader(),
+      destination: substituted,
+      download: async (request) => {
+        await options.download(request);
+        if (request.id === 502) return;
+        for (const layout of ["root", "isolated"]) {
+          const path = join(request.destination, layout + "-result.json");
+          const value = JSON.parse(readFileSync(path, "utf8"));
+          value.immutableGit = installedGitFixture(
+            value,
+            layout,
+            f.ctx.snapshot.gitQualificationEntrySha256,
+            undefined,
+            { node: "changed-" + value.node },
+          );
+          writeFileSync(path, jsonBytes(value));
+        }
+      },
+    }),
+    /Original consumer digest differs/u,
+  );
+  assert.equal(existsSync(substituted), false);
   transfers = 0;
   const rejected = join(world.root, "changed-producer");
   await assert.rejects(

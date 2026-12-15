@@ -23,7 +23,11 @@ import {
   verifyLane,
   verifyReport,
 } from "../scripts/release-qualification-contract.js";
-import { consumerProofFixture, laneInput } from "./ci-proof-fixture.js";
+import {
+  consumerProofFixture,
+  laneInput,
+  standaloneReceipt,
+} from "./ci-proof-fixture.js";
 import { rewriteReason } from "../scripts/rewrite-diagnostic.mjs";
 import {
   diagnosticResult,
@@ -778,7 +782,9 @@ test("fresh and promoted candidate receipts require exact layout bytes, compact 
       verifyLane("", release, record.lane, "transported archive", {
         bytes,
         read: (path) => JSON.parse(bytes(path)),
-        ...(promoted ? { ciReceipt: { lanes: [record] } } : { fresh }),
+        ...(promoted
+          ? { ciReceipt: { lanes: [record], snapshot: record.snapshot } }
+          : { fresh }),
       });
     };
     verify();
@@ -842,7 +848,12 @@ test("release receives frozen policy descriptors in both installed report paths"
           {
             ...report,
             layout,
-            standaloneCli: { ...report.standaloneCli, layout },
+            standaloneCli: standaloneReceipt(
+              report,
+              layout,
+              report.standaloneCli.entry.sha256,
+              report.standaloneCli.coreSourceInputsSha256,
+            ),
             immutableGit: installedGitFixture(report, layout),
           },
         ],
@@ -1437,6 +1448,85 @@ test("CI performance versions must match the committed platform manifest", async
     }
     await assert.rejects(receive(), /versions differ from committed/u);
     record.performance = prior;
+  }
+});
+
+test("standalone route observations cannot be exchanged between layouts", async () => {
+  const { fixture, record, reports, root, release } = laneInput();
+  const context = {
+    source: fixture.ctx.sha,
+    ...record.lane,
+    npm: root.npm,
+    defaultPolicySha256: fixture.ctx.snapshot.defaultPolicySha256,
+    policyInputsSha256: fixture.ctx.snapshot.policyInputsSha256,
+    policyControlsSha256: fixture.ctx.snapshot.policyControlsSha256,
+    gitQualificationEntrySha256:
+      fixture.ctx.snapshot.gitQualificationEntrySha256,
+  };
+  const receive = () =>
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    });
+  const check = () =>
+    verifyReport(root, release, record.lane, "transported archive", "root");
+  check();
+  compactConsumers(reports, context);
+  assert.equal((await receive()).mode, "FULL");
+  const first = record.consumers.root.standaloneCli,
+    second = record.consumers.isolated.standaloneCli;
+  [first.observations, second.observations] = [
+    second.observations,
+    first.observations,
+  ];
+  assert.throws(check);
+  assert.throws(() => compactConsumers(reports, context));
+  await assert.rejects(receive());
+});
+
+test("full CI credit requires the measured sample outcome and timings", async () => {
+  const { fixture, record } = laneInput();
+  const receive = () =>
+    createReceipt({
+      ctx: fixture.ctx,
+      matrix: fixture.matrix,
+      records: fixture.records,
+      needs: fixture.needs,
+      read: fixture.read,
+      now: fixture.now - 1000,
+      sleep: async () => {},
+    });
+  assert.equal((await receive()).mode, "FULL");
+  for (const [operation, change] of [
+    [
+      "check",
+      (sample) => {
+        sample.durationMs = -1;
+      },
+    ],
+    [
+      "check",
+      (sample) => {
+        sample.wallMs = null;
+      },
+    ],
+    [
+      "format",
+      (sample) => {
+        sample.terminal = { type: "execution-terminal", complete: false };
+      },
+    ],
+  ]) {
+    const report = record.performance[operation];
+    const prior = structuredClone(report.samples[0]);
+    change(report.samples[0]);
+    await assert.rejects(receive());
+    report.samples[0] = prior;
   }
 });
 

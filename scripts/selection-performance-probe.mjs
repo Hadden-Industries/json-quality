@@ -163,6 +163,63 @@ const isFailureDelivery = (child) =>
   child.exitCode === 0;
 const selectedGitOperation = (operation) =>
   ["rev-parse", "ls-files", "check-ignore"].includes(operation);
+const emptyDiagnosticDigest = createHash("sha256").digest("hex");
+
+// SourceOutcome hashes the native finding before the CLI adds path, source,
+// request metadata and reference descriptors. These physical JSON fixtures
+// have one known finding at most; use its observed value ID where applicable.
+function nativeDiagnosticDigest(event) {
+  let value = "0",
+    args = {};
+  if (event.phase === "lint") {
+    const argument = event.arguments?.value;
+    const id = /:value:([1-9][0-9]{0,19})$/u.exec(event.value?.referenceId);
+    if (
+      !id ||
+      event.value.kind !== "value" ||
+      argument?.representation !== "decoded-utf8" ||
+      argument.reference?.referenceId !== event.value.referenceId ||
+      Object.keys(event.arguments).length !== 1 ||
+      Object.keys(argument).length !== 2
+    )
+      return null;
+    value = id[1];
+    args = { value: { id: value, representation: "decoded-utf8" } };
+  } else if (event.value !== null || Object.keys(event.arguments ?? {}).length)
+    return null;
+
+  const {
+    type,
+    severity,
+    phase,
+    messageId,
+    line,
+    column,
+    endLine,
+    endColumn,
+    ruleId,
+  } = event;
+  return createHash("sha256")
+    .update(
+      // json-identity-contract: bytes; owner: selection benchmark; reason: SourceOutcome commits to this field order in the serialized native finding.
+      JSON.stringify({
+        type,
+        severity,
+        value,
+        phase,
+        messageId,
+        line,
+        column,
+        endLine,
+        endColumn,
+        arguments: args,
+        ruleId,
+      }),
+    )
+    .update("\n")
+    .digest("hex");
+}
+
 let validatorModules;
 try {
   const { runJsonQualityCli } = await import(
@@ -207,6 +264,7 @@ try {
       schemaValid: true,
       commandValid: null,
       implementationValid: true,
+      diagnosticMismatch: null,
       executionTerminal: null,
       preflight: null,
       valid: true,
@@ -324,6 +382,7 @@ try {
             source: event.source,
             scope: candidate ? "candidate" : "source",
             finding: null,
+            diagnosticSha256: emptyDiagnosticDigest,
           };
         } else if (event.type === "finding" || event.type === "terminal") {
           protocol.valid &&= Boolean(
@@ -336,6 +395,7 @@ try {
           );
           if (sourceOpen && event.type === "finding") {
             protocol.valid &&= sourceOpen.finding === null;
+            sourceOpen.diagnosticSha256 = nativeDiagnosticDigest(event);
             sourceOpen.finding = [
               event.severity,
               event.phase,
@@ -359,6 +419,16 @@ try {
           }
           if (sourceOpen && event.type === "terminal") {
             protocol.valid &&= event.sourceSha256 === sourceOpen.source?.sha256;
+            if (
+              sourceOpen.diagnosticSha256 === null ||
+              event.diagnosticSha256 !== sourceOpen.diagnosticSha256
+            )
+              protocol.diagnosticMismatch ??= {
+                path: sourceOpen.path,
+                scope: sourceOpen.scope,
+                expected: sourceOpen.diagnosticSha256,
+                observed: event.diagnosticSha256,
+              };
             const digest =
               sourceOpen.scope === "candidate" ? candidates : originals;
             digest.update(
@@ -380,6 +450,9 @@ try {
                 event.contractSatisfied,
                 event.qualityPassed,
                 event.findingCount,
+                sourceOpen.finding?.[1] === "lint"
+                  ? null
+                  : event.diagnosticSha256,
                 sourceOpen.finding,
               ]),
             );
@@ -570,6 +643,7 @@ try {
     const children = [
       ...new Set([...observation.processes, ...directChildren]),
     ];
+    snapshot.childStarts = children.length;
     snapshot.otherProcessStarts = children.length - snapshot.git.length;
     snapshot.failureDeliveryStarts = children.filter(isFailureDelivery).length;
     if (selected) {

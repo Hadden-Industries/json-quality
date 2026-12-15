@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  constants as fsConstants,
   copyFileSync,
   lstatSync,
   mkdirSync,
@@ -18,9 +19,11 @@ import { verifyInstalledFixtureAssessments } from "./consumer-cli-probe.js";
 import {
   dataRootOperand,
   standaloneAfter,
+  standaloneArgv,
   standaloneBefore,
   standaloneMalformed,
   standalonePeer,
+  standaloneRequestId,
   standaloneRoutes,
   standaloneScope,
   standaloneTarget,
@@ -29,12 +32,23 @@ import {
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const fileDigest = (path) => digest(readFileSync(path));
-const parseLines = (text) =>
-  text
-    .trim()
-    .split(/\r?\n/u)
-    .filter(Boolean)
+
+function parseLines(text, label) {
+  assert.ok(text.endsWith("\n"), `${label} is missing its final line ending`);
+  return text
+    .slice(0, -1)
+    .split("\n")
     .map((line) => JSON.parse(line));
+}
+
+function directoryInventory(root) {
+  return readdirSync(root)
+    .sort()
+    .map((name) => [
+      name,
+      lstatSync(join(root, name)).mode & fsConstants.S_IFMT,
+    ]);
+}
 
 function assertStandaloneRoot(root) {
   const top = parse(root).root;
@@ -138,7 +152,8 @@ export function qualifyStandaloneCli({
     const peer = join(dataRoot, standalonePeer);
     const beforeSha256 = fileDigest(target);
     const peerSha256 = fileDigest(peer);
-    const childArgv = route.argv.map((value) =>
+    const requestId = standaloneRequestId(identity, route.name);
+    const childArgv = standaloneArgv(route, identity).map((value) =>
       value === dataRootOperand ? dataRoot : value,
     );
     const npmArgv =
@@ -153,6 +168,7 @@ export function qualifyStandaloneCli({
           ]
         : null;
     const cwd = targets[route.cwd];
+    const npmInventory = npmArgv ? directoryInventory(cwd) : undefined;
     const result = spawnSync(
       process.execPath,
       npmArgv ? [npmEntry, ...npmArgv] : [entry, ...childArgv],
@@ -189,7 +205,16 @@ export function qualifyStandaloneCli({
     );
     assert.equal(result.stderr, "");
     assertStandaloneFixtureInventory(dataRoot, other);
-    const traceRecords = parseLines(readFileSync(trace, "utf8"));
+    if (npmInventory)
+      assert.deepEqual(
+        directoryInventory(cwd),
+        npmInventory,
+        "Unexpected standalone npm working-directory inventory",
+      );
+    const traceRecords = parseLines(
+      readFileSync(trace, "utf8"),
+      "Standalone native trace",
+    );
     assert.deepEqual(
       traceRecords.map((record) => record.kind),
       npmArgv ? ["npm", "cli"] : ["cli"],
@@ -215,14 +240,14 @@ export function qualifyStandaloneCli({
     const loadedManifest = fileDigest(
       join(dirname(observed.loaded[0]), "component.json"),
     );
-    const events = parseLines(result.stdout);
+    const events = parseLines(result.stdout, "Standalone CLI stream");
     const stream = commandEvidence({
       operation: "format",
       root: dataRoot,
       cohortVersion: versions.cohortVersion,
       kind: "selected-files",
       policy: "repository",
-      requestId: events[0].requestId,
+      requestId,
       selectionBasis: "named",
       dryRun: false,
       files: [standaloneTarget],
@@ -230,7 +255,7 @@ export function qualifyStandaloneCli({
     for (const event of events) stream.accept(event);
     stream.finish({
       status: result.status,
-      complete: result.signal === null && result.stdout.endsWith("\n"),
+      complete: result.signal === null,
     });
     verifyInstalledFixtureAssessments(
       events,
@@ -240,7 +265,7 @@ export function qualifyStandaloneCli({
     assert.deepEqual(observed.replacements, [standaloneTarget]);
     for (const event of events) {
       assert.equal(event.schemaVersion, versions.eventSchemaVersion);
-      assert.equal(event.requestId, events[0].requestId);
+      assert.equal(event.requestId, requestId);
       assert.notEqual(event.type, "execution-terminal");
       assert.notEqual(event.type, "failure");
     }

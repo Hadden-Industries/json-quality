@@ -302,6 +302,10 @@ const fixtureFindings = {
 /** Fixed fixtures default to a clean assessment. Only fixture specifications
  * select a finding profile, never the received source or aggregate verdict. */
 export function verifyInstalledFixtureAssessments(events, sources, candidates) {
+  assert.ok(
+    !events.some((event) => event.type === "nfc-key-collision-risk"),
+    "Installed CLI observed an unexpected fixture diagnostic",
+  );
   const findings = events.filter((event) => event.type === "finding");
   let nextFinding = 0;
   const assessment = (scope, [path, , profile = "clean"]) => {

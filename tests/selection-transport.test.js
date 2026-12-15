@@ -100,6 +100,23 @@ test("a quiescent genuine supervisor and the authored data root earn timing cred
   assert.ok(report.summaries.every((row) => row.accepted === row.observed));
   const tree = report.trials[0].processDomain;
   assert.ok(Number.isFinite(tree.elapsedMs) && tree.elapsedMs >= 0);
+  const windows = {
+    ...tree,
+    platform: "win32",
+    method: "windows-job",
+    metric: "peak-committed-bytes",
+    processCount: 2,
+  };
+  validateProcessDomain(windows, "win32");
+  assert.throws(
+    () => validateProcessDomain({ ...windows, processCount: 1 }, "win32"),
+    /Process-domain process count/u,
+  );
+  assert.throws(
+    () => validateProcessDomain(windows, "win32", undefined, 1),
+    /Process-domain process count/u,
+  );
+  validateProcessDomain({ ...windows, processCount: 3 }, "win32", undefined, 1);
   for (const [field, value] of [
     ["exitCode", 2],
     ["timedOut", true],

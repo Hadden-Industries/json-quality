@@ -4,6 +4,7 @@ import contractCohort from "../schemas/contract-cohort.json" with { type: "json"
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { policyProvenance } from "../src/policy-provenance.js";
+import { encodeNativeControl } from "../src/native-control.js";
 import { policyInputInventoryPath } from "../src/policy-inputs.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
 import { jobNames, repository, workflow } from "../scripts/ci-proof.js";
@@ -43,6 +44,28 @@ function performanceFixture(
   versions,
 ) {
   const windows = os.startsWith("windows");
+  const format = operation === "format";
+  const files = format ? 50 : 30;
+  const members = files + 1;
+  const roles = ["other", "git-census", "other", "git-census"];
+  if (format)
+    roles.push(
+      "other",
+      "git-census",
+      "git-ignore",
+      "other",
+      "git-census",
+      "other",
+      "git-census",
+      "git-ignore",
+    );
+  const children = roles.map((role, index) => ({
+    role,
+    startMs: 1 + index,
+    durationMs: 0.5,
+    code: role === "git-ignore" ? 1 : 0,
+  }));
+  const repetitions = 5;
   const tree = {
     schemaVersion: 1,
     platform: windows ? "win32" : "linux",
@@ -60,7 +83,35 @@ function performanceFixture(
     metric: windows ? "peak-committed-bytes" : "sampled-sum-rss-bytes",
     peakBytes: 1024,
     samples: 2,
-    processCount: 2,
+    processCount: 2 + children.length,
+  };
+  const phase = (count, firstMs, lastMs = firstMs) => ({
+    count,
+    firstMs,
+    lastMs,
+  });
+  const census = {
+    inventoryMemberCount: String(members),
+    excludedSourceCount: "0",
+    prunedDirectoryCount: "0",
+  };
+  const phases = {
+    census: {
+      execution: phase(1, 1),
+      source: phase(members, 16, 24),
+      terminal: phase(members, 20, 28),
+      "execution-terminal": phase(1, 30),
+    },
+    ...(operation === "format"
+      ? {
+          rewrite: {
+            source: phase(members, 35, 43),
+            terminal: phase(members, 40, 47),
+            "write-preflight": phase(1, 50),
+            "write-terminal": phase(1, 60),
+          },
+        }
+      : {}),
   };
   return {
     schemaVersion: 2,
@@ -68,14 +119,19 @@ function performanceFixture(
     environment: { node: `v${node}`, platform: tree.platform },
     workload: {
       operation,
-      repetitions: 5,
-      warmups: 1,
-      files: operation === "check" ? 30 : 50,
+      files,
       changed: 0,
+      warmups: 1,
+      repetitions,
       nonJsonRecords: 0,
       excludedFiles: 0,
       prunedFiles: 0,
-      fixtureSha256: "f".repeat(64),
+      fixtureSha256: format
+        ? "13404c451765ccc2ff9b5f400c5dafe78a9fc8c76c00ac48fa4b75cc7e2eacc0"
+        : "4ed471918b78a3802cfafcdf8e93004d5de7680a58103929ac61a07f8e4f43d0",
+    },
+    summaries: {
+      candidate: { minMs: 150, medianMs: 150, p95Ms: 150, maxMs: 150 },
     },
     identities: [
       {
@@ -88,33 +144,41 @@ function performanceFixture(
         },
       },
     ],
-    samples: Array.from({ length: 5 }, (_, repetition) => ({
+    samples: Array.from({ length: repetitions }, (_, repetition) => ({
       variant: "candidate",
       repetition,
-      identity: { coreSourceInputsSha256, ...structuredClone(versions) },
-      census: {
-        inventoryMemberCount: operation === "check" ? "31" : "51",
-        excludedSourceCount: "0",
-        prunedDirectoryCount: "0",
+      wallMs: 150,
+      durationMs: 80,
+      children: structuredClone(children),
+      counts: {
+        "git-ignore": format ? 2 : 0,
+        "git-census": format ? 5 : 2,
+        other: format ? 5 : 2,
       },
+      phases: structuredClone(phases),
+      census: { ...census },
+      peak: { rss: 1024, heapUsed: 512, external: 0, arrayBuffers: 0 },
+      managedPeakBytes: "0",
+      scratchPeakBytes: "0",
       terminal:
-        operation === "check"
-          ? { type: "execution-terminal", inventoryMemberCount: "31" }
-          : {
+        operation === "format"
+          ? {
               type: "write-terminal",
               complete: true,
-              selectedPathCount: "51",
+              selectedPathCount: String(members),
               changedPathCount: "0",
               writtenPathCount: "0",
+            }
+          : {
+              type: "execution-terminal",
+              inventoryMemberCount: String(members),
             },
-      counts: { "git-ignore": 2 },
-      children: [{ role: "git-ignore" }, { role: "git-ignore" }],
-      wallMs: 10,
+      identity: { coreSourceInputsSha256, ...structuredClone(versions) },
       tree: { ...tree },
     })),
-    observations: [-1, 0, 1, 2, 3, 4].map((repetition) => ({
+    observations: Array.from({ length: repetitions + 1 }, (_, index) => ({
       variant: "candidate",
-      repetition,
+      repetition: index - 1,
       ...tree,
     })),
   };
@@ -225,6 +289,7 @@ export function qualifiedCiFixture(
       ]),
     ),
     cliEntrySha256: "7".repeat(64),
+    performanceSourceSha256: "e".repeat(64),
     gitQualificationEntrySha256: "6".repeat(64),
     nativeRuntimeVersions: Object.fromEntries(
       ["linux-x64", "win32-x64"].map((platform) => {
@@ -637,35 +702,61 @@ export function standaloneReceipt(
         explicit,
         ["exec", "--offline", "--yes=false", "--", "json-quality", ...explicit],
       ],
-    ].map(([route, cwd, argv, npmArgv]) => ({
-      route,
-      cwd,
-      argv,
-      npmArgv,
-      exitCode: 0,
-      stderrBytes: 0,
-      dataRoot: "data-root",
-      nodeVersion: consumer.node,
-      gitAvailable: false,
-      gitStarts: 0,
-      processStarts: 0,
-      workerStarts: 0,
-      dataDirectoryReads: 0,
-      replacements: ["authored.json"],
-      operation: "format",
-      selectionBasis: "named",
-      selectedPathCount: "1",
-      changedPathCount: "1",
-      peerBodyOpens: 0,
-      targetBodyOpens: 1,
-      entrySha256,
-      manifestSha256: consumer.nativeComponent.manifestSha256,
-      coreSourceInputsSha256,
-      scope: { ...scope },
-      terminal: "write-terminal",
-      requestId: "test-request",
-      effects: { ...effect },
-    })),
+    ].map(([route, cwd, args, npm]) => {
+      const requestId =
+        "packed-standalone-" +
+        createHash("sha256")
+          .update(
+            encodeNativeControl([
+              "installed-qualification-v1",
+              consumer.sourceCommit,
+              consumer.archiveSha256,
+              consumer.installSource,
+              layout,
+              consumer.platform,
+              consumer.node,
+              consumer.npm,
+              "standalone-" + route,
+            ]),
+          )
+          .digest("hex");
+      const argv = [
+        ...args.slice(0, -2),
+        "--request-id",
+        requestId,
+        ...args.slice(-2),
+      ];
+      const npmArgv = npm ? [...npm.slice(0, 5), ...argv] : null;
+      return {
+        route,
+        cwd,
+        argv,
+        npmArgv,
+        exitCode: 0,
+        stderrBytes: 0,
+        dataRoot: "data-root",
+        nodeVersion: consumer.node,
+        gitAvailable: false,
+        gitStarts: 0,
+        processStarts: 0,
+        workerStarts: 0,
+        dataDirectoryReads: 0,
+        replacements: ["authored.json"],
+        operation: "format",
+        selectionBasis: "named",
+        selectedPathCount: "1",
+        changedPathCount: "1",
+        peerBodyOpens: 0,
+        targetBodyOpens: 1,
+        entrySha256,
+        manifestSha256: consumer.nativeComponent.manifestSha256,
+        coreSourceInputsSha256,
+        scope: { ...scope },
+        terminal: "write-terminal",
+        requestId,
+        effects: { ...effect },
+      };
+    }),
   };
 }
 
